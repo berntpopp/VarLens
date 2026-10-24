@@ -192,6 +192,7 @@ describe('security audit fixes (F-14, F-15, F-16, F-37, F-52)', () => {
     // Explicit pre-auth database discovery channels remain accessible before login
     expect(requiredDesktopRole('database:info')).toBeNull()
     expect(requiredDesktopRole('database:open')).toBeNull()
+    expect(requiredDesktopRole('auth:desktopStatus')).toBeNull()
   })
 
   it('F-14: SqliteWriteExecutor preserves authenticated actor across queued writes', async () => {
