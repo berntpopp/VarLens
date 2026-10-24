@@ -9,6 +9,8 @@ export const PRE_AUTH_CHANNELS = new Set([
   'auth:login',
   'auth:logout',
   'auth:currentUser',
+  // Desktop platform sign-in state (#295): the mode only, no data.
+  'auth:desktopStatus',
   'database:cancelSwitch',
   'database:capabilities',
   'database:create',
