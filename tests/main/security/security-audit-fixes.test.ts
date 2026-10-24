@@ -193,6 +193,9 @@ describe('security audit fixes (F-14, F-15, F-16, F-37, F-52)', () => {
     expect(requiredDesktopRole('database:info')).toBeNull()
     expect(requiredDesktopRole('database:open')).toBeNull()
     expect(requiredDesktopRole('auth:desktopStatus')).toBeNull()
+    expect(requiredDesktopRole('auth:desktopSignIn')).toBeNull()
+    expect(requiredDesktopRole('auth:desktopCancelSignIn')).toBeNull()
+    expect(requiredDesktopRole('auth:desktopLock')).toBeNull()
   })
 
   it('F-14: SqliteWriteExecutor preserves authenticated actor across queued writes', async () => {

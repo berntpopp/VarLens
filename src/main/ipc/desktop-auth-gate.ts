@@ -36,8 +36,11 @@ const PRE_AUTH_CHANNELS = new Set([
   'auth:login',
   'auth:logout',
   'auth:currentUser',
-  // Desktop platform sign-in state (#295): the mode only, no data.
+  // Desktop platform sign-in (#295): its state, the sign-in and the lock carry no data.
   'auth:desktopStatus',
+  'auth:desktopSignIn',
+  'auth:desktopCancelSignIn',
+  'auth:desktopLock',
   'database:capabilities',
   'database:create',
   'database:info',
