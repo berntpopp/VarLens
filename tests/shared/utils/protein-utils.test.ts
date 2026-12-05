@@ -207,6 +207,8 @@ describe('getClinVarCategory', () => {
     // Conflicting mentions "pathogenicity" but is not a pathogenic call.
     ['Conflicting classifications of pathogenicity', 'other'],
     ['Conflicting interpretations of pathogenicity', 'other'],
+    ['Likely pathogenic; Likely benign', 'other'],
+    ['Pathogenic/Likely pathogenic', 'pathogenic'],
     ['not provided', 'other']
   ])('%s -> %s', (significance, category) => {
     expect(getClinVarCategory(significance)).toBe(category)

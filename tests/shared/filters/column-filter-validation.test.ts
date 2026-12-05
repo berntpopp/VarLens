@@ -117,6 +117,18 @@ describe('column filter operators', () => {
     )
   })
 
+  it('rejects array values for scalar comparison operators on numeric columns and info.like', () => {
+    expect(() =>
+      assertValidColumnFilterValues({ cadd: { operator: '<', value: ['10', '20'] } })
+    ).toThrow(ColumnFilterValueError)
+    expect(() => assertValidColumnFilterValues({ cadd: { operator: '=', value: [] } })).toThrow(
+      ColumnFilterValueError
+    )
+    expect(() =>
+      assertValidColumnFilterValues({ 'info.TAG': { operator: 'like', value: [] } })
+    ).toThrow(ColumnFilterValueError)
+  })
+
   it('accepts every known operator', () => {
     for (const operator of ['=', '!=', '<', '>', '<=', '>=', 'like', 'is_null', 'not_null']) {
       expect(() =>

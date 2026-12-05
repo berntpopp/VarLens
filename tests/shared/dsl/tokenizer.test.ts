@@ -79,10 +79,33 @@ describe('tokenizer', () => {
     expect(isDslInput('(@rare_pathogenic AND gene:BRCA1)')).toBe(true)
   })
 
-  it('isDslInput rejects shorthand for unknown columns and URL-like text', () => {
+  it('isDslInput rejects shorthand for unknown columns, variant coordinate keys, and URL-like text', () => {
     expect(isDslInput('unknown:value')).toBe(false)
     expect(isDslInput('PKD1:something')).toBe(false)
+    expect(isDslInput('chr1:12345:A:G')).toBe(false)
+    expect(isDslInput('1:12345:AT:A')).toBe(false)
     expect(isDslInput('http://example.com')).toBe(false)
     expect(isDslInput('https://example.com')).toBe(false)
+  })
+
+  it('tokenizes unquoted clinical values with operator/colon characters and combinator words', () => {
+    expect(tokenize('cdna:=:c.123A>G').find((t) => t.type === 'value')?.value).toBe('c.123A>G')
+    expect(tokenize('gene:=:AND').find((t) => t.type === 'value')?.value).toBe('AND')
+    expect(tokenize('gene:OR').find((t) => t.type === 'value')?.value).toBe('OR')
+  })
+
+  it('treats AND/OR after unary is:null/is:notnull as combinators, not values', () => {
+    const orTokens = tokenize('omim_mim_number:is:null OR clinvar:Pathogenic')
+    expect(orTokens.map((t) => [t.type, t.value])).toEqual([
+      ['column', 'omim_mim_number'],
+      ['operator', 'is:null'],
+      ['combinator', 'OR'],
+      ['column', 'clinvar'],
+      ['colon', ':'],
+      ['value', 'Pathogenic']
+    ])
+
+    const andTokens = tokenize('cadd:is:notnull AND gnomad_af:<:0.01')
+    expect(andTokens.find((t) => t.value === 'AND')?.type).toBe('combinator')
   })
 })

@@ -79,6 +79,8 @@ function sanitizeAuditField(key: string, value: unknown): unknown {
     case 'method':
     case 'reason':
       return typeof value === 'string' && value.length <= 120 ? value : undefined
+    case 'override_reason':
+      return typeof value === 'string' && value.length <= 500 ? value : undefined
     case 'audited':
       return value === false ? false : true
     // External reference lookups (web egress audit): which service, what

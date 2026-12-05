@@ -18,7 +18,8 @@ const GENOMIC_COORD_PATTERN = /\b(chr)?([0-9]{1,2}|X|Y|M|MT):(\d+)(-\d+)?\b/gi
  * Regex pattern for patient/sample identifiers
  * Matches: PATIENT-12345, SAMPLE_ABC123, SUBJECT:XYZ789, ID-ABC123
  */
-const PATIENT_ID_PATTERN = /\b(PATIENT|SAMPLE|SUBJECT|ID)[_:-]?[A-Z0-9]{3,}\b/gi
+const PATIENT_ID_PATTERN =
+  /\b(PATIENT|SAMPLE|SUBJECT|ID)(?:[_:-][A-Z0-9]{3,}|(?=[A-Z0-9]*\d)[A-Z0-9]{3,})\b/gi
 
 /**
  * Regex pattern for SQLcipher `key`/`rekey` pragma forms.
@@ -235,8 +236,10 @@ export function sanitizeLogMessage(message: string): string {
     sanitized = sanitized.replace(GENOMIC_COORD_PATTERN, '[REDACTED:COORD]')
   }
 
-  // Quick pre-check for patient IDs (contains known prefixes)
-  if (/\b(PATIENT|SAMPLE|SUBJECT|ID)[_:-]/i.test(sanitized) === true) {
+  // Quick pre-check for patient IDs (known prefixes with separator or digit-bearing suffix)
+  if (
+    /\b(PATIENT|SAMPLE|SUBJECT|ID)(?:[_:-]|(?=[A-Z0-9]*\d)[A-Z0-9]{3})/i.test(sanitized) === true
+  ) {
     sanitized = sanitized.replace(PATIENT_ID_PATTERN, '[REDACTED:ID]')
   }
 

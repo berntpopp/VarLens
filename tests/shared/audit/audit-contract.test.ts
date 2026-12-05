@@ -59,6 +59,20 @@ describe('audit contract', () => {
     ).toBe(JSON.stringify({ success: true, role: 'admin', method: 'cases:query', audited: true }))
   })
 
+  it('keeps override_reason in clinical ACMG audit values', () => {
+    expect(
+      serializeAuditContractValue({
+        acmg_classification: 'Benign',
+        override_reason: 'Segregates with unaffected family members'
+      })
+    ).toBe(
+      JSON.stringify({
+        acmg_classification: 'Benign',
+        override_reason: 'Segregates with unaffected family members'
+      })
+    )
+  })
+
   it('keeps only low-cardinality metadata', () => {
     expect(serializeAuditContractMetadata({ source: 'web-smoke', patient_id: 123 })).toBe(
       JSON.stringify({ source: 'web-smoke' })

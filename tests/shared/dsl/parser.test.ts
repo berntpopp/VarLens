@@ -310,9 +310,13 @@ describe('parseDsl — shortlist scope', () => {
     expect(parseDsl('sv_type:=:DEL AND cnv_copy_number:<:2', 'shortlist').errors).toEqual([])
     expect(parseDsl('sv_type:=:DEL', 'case').errors).not.toEqual([])
     expect(parseDsl('cnv_copy_number:<:2', 'cohort').errors).not.toEqual([])
-    // sv_length was already a numeric column filter in both views
+    // sv_length was already a numeric column filter in both views (case-insensitive)
     expect(parseDsl('sv_length:>:1000', 'shortlist').errors).toEqual([])
     expect(parseDsl('sv_length:>:1000', 'case').errors).toEqual([])
+    expect(parseDsl('SV_LENGTH:>:1000', 'case')).toMatchObject({
+      errors: [],
+      ast: { type: 'rule', column: 'sv_length', operator: '>', value: 1000 }
+    })
     expect(parseDsl('sv_length:>:1000', 'cohort').errors).toEqual([])
   })
 })
