@@ -24,6 +24,7 @@ import {
 } from '../../../shared/genome/contig-naming-plan'
 import { readVcfHeaderLines } from '../../import/vcf/read-vcf-header'
 import { mainLogger } from '../../services/MainLogger'
+import { quoteIdentifier } from './identifiers'
 import { renameCaseWithAnnotations } from './postgres-contig-rename'
 
 type QueryClient = Pick<PoolClient, 'query'>
@@ -32,7 +33,10 @@ interface ScopedPool {
   schema: string
 }
 
-const tblOf = (schema: string) => (table: string) => `"${schema}"."${table}"`
+const tblOf = (schema: string) => {
+  const schemaName = quoteIdentifier(schema)
+  return (table: string) => `${schemaName}."${table}"`
+}
 
 /** Stored names and max positions of a case, for the planner. */
 export async function caseContigs(

@@ -217,7 +217,10 @@ export class CohortService {
   }
 
   /** Aggregated cohort variants from the pre-computed summary table. */
-  getCohortVariants(params: CohortSearchParams): CohortPaginatedResult {
+  getCohortVariants(
+    params: CohortSearchParams,
+    options?: { skipEnrichment?: boolean }
+  ): CohortPaginatedResult {
     const limit = params.limit ?? 50
     const offset = params.offset ?? 0
     const validatedSortKey =
@@ -322,7 +325,7 @@ export class CohortService {
     const results = stmt.all(...bound) as CohortVariant[]
     // Built here, not read: the stored variant_key is the four-field form (#503).
     for (const row of results) row.variant_key = cohortVariantKey(row)
-    if (results.length > 0) {
+    if (results.length > 0 && options?.skipEnrichment !== true) {
       const positions = idListParam('sqlite', pagePositions(results))
       const hits = this.getStatement(cohortTagIdsSql('sqlite')).all(positions)
       attachCohortTagIds(results, hits as Parameters<typeof attachCohortTagIds>[1])

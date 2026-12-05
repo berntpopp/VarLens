@@ -305,31 +305,36 @@ export class PostgresJsonImportRepository {
       insertedCount += baseOnly.length
     }
 
-    // (b) Extension-bearing rows: insert one at a time to learn variant_id
-    // deterministically, then do one jsonb_to_recordset call per extension
-    // table.
+    // (b) Extension-bearing rows: one batch INSERT ordered by embedded `_ord`
+    // RETURNING id (eliminating N+1 single-row round-trips), then one
+    // jsonb_to_recordset call per extension table.
     const transcriptPayload: Array<Record<string, unknown>> = []
     const svPayload: Array<Record<string, unknown>> = []
     const cnvPayload: Array<Record<string, unknown>> = []
     const strPayload: Array<Record<string, unknown>> = []
 
-    for (const row of withExtensions) {
-      const variantId = await this.insertBaseRowSingle(client, caseId, row)
-      insertedCount += 1
+    if (withExtensions.length > 0) {
+      const variantIds = await this.insertBaseBatchReturningIds(client, caseId, withExtensions)
+      insertedCount += variantIds.length
 
-      if (Array.isArray(row._transcripts)) {
-        for (const t of row._transcripts as Array<Record<string, unknown>>) {
-          transcriptPayload.push({ ...t, variant_id: variantId })
+      for (let i = 0; i < withExtensions.length; i++) {
+        const row = withExtensions[i]
+        const variantId = variantIds[i]
+
+        if (Array.isArray(row._transcripts)) {
+          for (const t of row._transcripts as Array<Record<string, unknown>>) {
+            transcriptPayload.push({ ...t, variant_id: variantId })
+          }
         }
-      }
-      if (row._sv !== undefined && row._sv !== null) {
-        svPayload.push({ ...(row._sv as Record<string, unknown>), variant_id: variantId })
-      }
-      if (row._cnv !== undefined && row._cnv !== null) {
-        cnvPayload.push({ ...(row._cnv as Record<string, unknown>), variant_id: variantId })
-      }
-      if (row._str !== undefined && row._str !== null) {
-        strPayload.push({ ...(row._str as Record<string, unknown>), variant_id: variantId })
+        if (row._sv !== undefined && row._sv !== null) {
+          svPayload.push({ ...(row._sv as Record<string, unknown>), variant_id: variantId })
+        }
+        if (row._cnv !== undefined && row._cnv !== null) {
+          cnvPayload.push({ ...(row._cnv as Record<string, unknown>), variant_id: variantId })
+        }
+        if (row._str !== undefined && row._str !== null) {
+          strPayload.push({ ...(row._str as Record<string, unknown>), variant_id: variantId })
+        }
       }
     }
 
@@ -416,34 +421,46 @@ export class PostgresJsonImportRepository {
     await client.query(sql, [JSON.stringify(payloadWithCaseId)])
   }
 
-  private async insertBaseRowSingle(
+  private async insertBaseBatchReturningIds(
     client: Pick<PoolClient, 'query'>,
     caseId: number,
-    row: Record<string, unknown>
-  ): Promise<number> {
+    rows: Array<Record<string, unknown>>
+  ): Promise<number[]> {
     const batchCols = Object.keys(VARIANT_BATCH_RECORDSET_TYPES)
     const recordsetSignature = batchCols
       .map((col) => `"${col}" ${VARIANT_BATCH_RECORDSET_TYPES[col]}`)
       .join(', ')
 
-    const picked = normalizeRecordsetPayload(
-      setSeverityRanks(pickColumns(row, batchCols as readonly string[])),
-      VARIANT_BATCH_RECORDSET_TYPES
-    )
-    if (picked.variant_type === null) picked.variant_type = 'snv'
-    const payload = [{ case_id: caseId, ...picked }]
+    const payload = rows.map((row, index) => {
+      const picked = setSeverityRanks(pickColumns(row, batchCols as readonly string[]))
+      if (picked.variant_type === null) picked.variant_type = 'snv'
+      return {
+        _ord: index,
+        case_id: caseId,
+        ...normalizeRecordsetPayload(picked, VARIANT_BATCH_RECORDSET_TYPES)
+      }
+    })
 
+    // Embed `_ord` directly in each JSON element instead of `WITH ORDINALITY`:
+    // PostgreSQL forbids `WITH ORDINALITY` on a function with a column definition list.
     const sql = `INSERT INTO ${this.schemaName}."variants"
       (${VARIANT_BASE_COLUMNS.map((c) => `"${c}"`).join(', ')})
       SELECT ${VARIANT_BASE_COLUMNS.map((c) => `v."${c}"`).join(', ')}
       FROM jsonb_to_recordset($1::jsonb) AS v(
+        "_ord" bigint,
         "case_id" bigint,
         ${recordsetSignature}
       )
+      ORDER BY v."_ord"
       RETURNING id`
 
     const result = await client.query(sql, [JSON.stringify(payload)])
-    return toNumericId((result.rows[0] as { id: unknown } | undefined)?.id)
+    if (result.rows.length !== rows.length) {
+      throw new Error(
+        `Expected ${rows.length} inserted variant IDs from batch INSERT, got ${result.rows.length}`
+      )
+    }
+    return result.rows.map((r) => toNumericId((r as { id: unknown }).id))
   }
 
   private async insertExtensionBatch(

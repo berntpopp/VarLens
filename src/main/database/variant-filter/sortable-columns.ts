@@ -78,6 +78,9 @@ export function resolveSortColumn(
   if (sortKey === PHENOTYPE_SCORE_KEY) {
     return { sql: casePhenotypeScoreSql('variants'), isExtension: false }
   }
+  if (sortKey === 'filter') {
+    return { sql: 'variants.filter', isExtension: false }
+  }
   if (BASE_SORTABLE_COLUMNS[sortKey] !== undefined) {
     return {
       sql: comparedColumnSql(sortKey, `variants.${BASE_SORTABLE_COLUMNS[sortKey]}`),

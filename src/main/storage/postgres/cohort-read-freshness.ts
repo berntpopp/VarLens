@@ -43,6 +43,7 @@ import { getCohortSummaryState, summaryIsStaleSql } from './cohort-summary-state
 import { liftClientQueryTimeout, runOrDestroy } from './long-running-client'
 import { scheduleSeverityRankBackfill } from './severity-rank-backfill-job'
 import { scheduleContigNaming } from './postgres-contig-naming'
+import { quoteIdentifier } from './identifiers'
 
 const DEFAULT_SYNC_REBUILD_MAX_CASES = 50
 /** A background rebuild of a large cohort may legitimately run this long. */
@@ -128,7 +129,7 @@ async function probeFreshness({
   pool: Pick<Pool, 'query'>
   schema: string
 }): Promise<FreshnessProbe | null> {
-  const tbl = (t: string): string => `"${schema}"."${t}"`
+  const tbl = (t: string): string => `${quoteIdentifier(schema)}."${t}"`
   const result = await pool.query<{
     never_rebuilt: boolean
     variants_present: boolean

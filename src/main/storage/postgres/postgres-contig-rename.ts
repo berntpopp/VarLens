@@ -12,6 +12,7 @@
  * that locus move now too, so each note stays with its own locus.
  */
 import type { PoolClient } from 'pg'
+import { quoteIdentifier } from './identifiers'
 
 import { serializeAuditContractValue } from '../../../shared/audit/audit-contract'
 import {
@@ -28,7 +29,10 @@ type QueryClient = Pick<PoolClient, 'query'>
 type Locus = { pos: number; ref: string; alt: string }
 
 export const CONTIG_MIGRATION_USER = 'VarLens chromosome-name migration'
-const tblOf = (schema: string) => (table: string) => `"${schema}"."${table}"`
+const tblOf = (schema: string) => {
+  const schemaName = quoteIdentifier(schema)
+  return (table: string) => `${schemaName}."${table}"`
+}
 
 const toRow = (r: Record<string, unknown>): AnnotationRow => ({
   id: Number(r.id),

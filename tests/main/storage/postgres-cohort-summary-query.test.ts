@@ -37,7 +37,7 @@ describe('buildSummaryQueryParts', () => {
     const where = result.parts.whereParts.join(' ')
 
     expect(result.unavailable).toBe(false)
-    expect(where).toContain('cvs.gene_symbol =')
+    expect(where).toContain("cvs.gene_symbol ILIKE $1 ESCAPE '\\'")
     expect(where).toContain('cvs.consequence IN (')
     expect(where).toContain('cvs.func IN (')
     expect(where).toContain('cvs.clinvar IN (')
@@ -47,7 +47,7 @@ describe('buildSummaryQueryParts', () => {
     // No alias `v.` leaks into the summary predicates.
     expect(where).not.toMatch(/\bv\./)
     expect(result.parts.values).toEqual([
-      'BRCA1',
+      '%BRCA1%',
       'HIGH',
       'MODERATE',
       'missense_variant',
@@ -357,7 +357,7 @@ describe('buildSummaryQueryParts', () => {
 
     expect(where).toContain('$1')
     expect(where).toContain('$2')
-    expect(result.parts.values).toEqual(['TP53', 2])
+    expect(result.parts.values).toEqual(['%TP53%', 2])
   })
 })
 

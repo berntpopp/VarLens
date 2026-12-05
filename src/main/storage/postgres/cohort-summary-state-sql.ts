@@ -7,6 +7,7 @@
  * to use repo.getState / repo.markStale (Pass-7 MED #4 + Pass-8 #7 + Pass-9 #6).
  */
 import type { PoolClient } from 'pg'
+import { quoteIdentifier } from './identifiers'
 
 interface ScopedClient {
   schema: string
@@ -24,7 +25,8 @@ export async function getCohortSummaryState({
   schema,
   client
 }: ScopedClient): Promise<{ is_stale: boolean; last_rebuilt_at: number }> {
-  const tbl = (t: string): string => `"${schema}"."${t}"`
+  const schemaName = quoteIdentifier(schema)
+  const tbl = (t: string): string => `${schemaName}."${t}"`
   const r = await client.query<{ is_stale: boolean; last_rebuilt_at: string }>(
     `SELECT ${summaryIsStaleSql(tbl, 'cohort_summary_state')} AS is_stale,
             COALESCE(EXTRACT(EPOCH FROM last_rebuilt_at) * 1000, 0)::bigint AS last_rebuilt_at
@@ -45,7 +47,8 @@ export async function markCohortSummaryStale({
   client,
   reason
 }: ScopedClient & { reason: string }): Promise<void> {
-  const tbl = (t: string): string => `"${schema}"."${t}"`
+  const schemaName = quoteIdentifier(schema)
+  const tbl = (t: string): string => `${schemaName}."${t}"`
   await client.query(
     `UPDATE ${tbl('cohort_summary_state')}
      SET is_stale = true, stale_reason = $1, stale_at = now()

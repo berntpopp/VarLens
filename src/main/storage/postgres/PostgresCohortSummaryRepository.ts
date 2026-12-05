@@ -24,6 +24,7 @@
  */
 import { comparedColumnSql } from '../../../shared/sql/unsigned-columns'
 import type { PoolClient } from 'pg'
+import { quoteIdentifier } from './identifiers'
 import { refreshAnnotationFlags } from './cohort-annotation-flags-sql'
 import {
   ANNOTATION_FLAG_COLUMNS,
@@ -136,7 +137,7 @@ export class PostgresCohortSummaryRepository {
     client,
     rowsPerChunk
   }: ScopedClient & { rowsPerChunk?: number }): Promise<void> {
-    const tbl = (t: string): string => `"${schema}"."${t}"`
+    const tbl = (t: string): string => `${quoteIdentifier(schema)}."${t}"`
 
     // Requests left by writers that could not get the lock: this rebuild
     // serves the ones it can see (before it reads the variants).
@@ -216,7 +217,7 @@ export class PostgresCohortSummaryRepository {
     caseId,
     includeProvisional = false
   }: ScopedClient & { caseId: number; includeProvisional?: boolean }): Promise<void> {
-    const tbl = (t: string): string => `"${schema}"."${t}"`
+    const tbl = (t: string): string => `${quoteIdentifier(schema)}."${t}"`
     // Staged and ANALYZEd first so the upsert is planned with real row counts
     // (cohort-case-aggregate-sql.ts).
     await stageCaseAggregate({
@@ -249,7 +250,7 @@ export class PostgresCohortSummaryRepository {
     includeProvisional?: boolean
     prepared?: boolean
   }): Promise<void> {
-    const tbl = (t: string): string => `"${schema}"."${t}"`
+    const tbl = (t: string): string => `${quoteIdentifier(schema)}."${t}"`
     // A summary that waits for its rebuild is left to it (summaryAwaitsRebuild).
     if (await summaryAwaitsRebuild({ schema, client })) {
       if (prepared) {
@@ -315,7 +316,7 @@ export class PostgresCohortSummaryRepository {
     client,
     caseId
   }: ScopedClient & { caseId: number }): Promise<void> {
-    const tbl = (t: string): string => `"${schema}"."${t}"`
+    const tbl = (t: string): string => `${quoteIdentifier(schema)}."${t}"`
     if (await summaryAwaitsRebuild({ schema, client })) return
 
     await removeCaseFromSummary({
@@ -346,7 +347,7 @@ export class PostgresCohortSummaryRepository {
     caseId,
     includeProvisional = false
   }: ScopedClient & { caseId: number; includeProvisional?: boolean }): Promise<void> {
-    const tbl = (t: string): string => `"${schema}"."${t}"`
+    const tbl = (t: string): string => `${quoteIdentifier(schema)}."${t}"`
     const variantsTable = tbl(includeProvisional ? 'variants_all' : 'variants')
 
     await client.query(`DELETE FROM ${tbl('cohort_column_meta')} WHERE case_id = $1`, [caseId])
@@ -445,7 +446,7 @@ export class PostgresCohortSummaryRepository {
     client,
     caseId
   }: ScopedClient & { caseId: number }): Promise<void> {
-    const tbl = (t: string): string => `"${schema}"."${t}"`
+    const tbl = (t: string): string => `${quoteIdentifier(schema)}."${t}"`
     await client.query(`DELETE FROM ${tbl('cohort_column_meta')} WHERE case_id = $1`, [caseId])
   }
   /**

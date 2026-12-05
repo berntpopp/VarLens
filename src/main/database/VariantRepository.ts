@@ -243,10 +243,13 @@ export class VariantRepository extends BaseRepository {
   ): number {
     this.cases.getCase(caseId)
     this.beginBulkInsert()
+    let succeeded = false
     try {
       this.insertBatch(variants, caseId)
+      succeeded = true
     } finally {
-      this.finishBulkInsert(caseId, variants.length)
+      const actualCount = succeeded ? variants.length : this.getVariantCount(caseId)
+      this.finishBulkInsert(caseId, actualCount)
     }
     return variants.length
   }

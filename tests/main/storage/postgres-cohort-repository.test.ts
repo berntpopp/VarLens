@@ -200,7 +200,7 @@ describe('PostgresCohortRepository', () => {
     expect(dataSql).toContain('(cvs.chr = $')
     expect(dataSql).toContain('cvs.pos <= $')
     expect(dataSql).toContain('COALESCE(cvs.end_pos, cvs.pos) >= $')
-    expect(dataSql).toContain('cvs.gene_symbol = $')
+    expect(dataSql).toContain("cvs.gene_symbol ILIKE $10 ESCAPE '\\'")
     expect(dataSql).toContain('cvs.consequence IN ($')
     expect(dataSql).toContain('cvs.clinvar IN ($')
     expect(dataSql).toContain('(cvs.gnomad_af IS NULL OR cvs.gnomad_af <= $')
@@ -221,7 +221,7 @@ describe('PostgresCohortRepository', () => {
       '1',
       200,
       100,
-      `BRCA1'; DROP TABLE variants; --`,
+      `%BRCA1'; DROP TABLE variants; --%`,
       'HIGH',
       'MODERATE',
       'Pathogenic',
@@ -894,10 +894,10 @@ describe('PostgresCohortRepository', () => {
     // The export reads the summary, like the page: same representative row (#469).
     expect(streamArg.cursor?.text).toContain('FROM "public"."cohort_variant_summary" cvs')
     expect(streamArg.cursor?.text).not.toContain('GROUP BY v.chr')
-    expect(streamArg.cursor?.text).toContain('cvs.gene_symbol = $1')
+    expect(streamArg.cursor?.text).toContain("cvs.gene_symbol ILIKE $1 ESCAPE '\\'")
     expect(streamArg.cursor?.text).not.toContain('LIMIT')
     expect(streamArg.cursor?.text).not.toContain('OFFSET')
-    expect(streamArg.cursor?.values).toEqual(['MYH7'])
+    expect(streamArg.cursor?.values).toEqual(['%MYH7%'])
     expect(rows).toEqual([
       {
         chr: '2',

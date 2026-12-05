@@ -76,8 +76,19 @@ export const encodeInteger: CopyColumnEncoder = (value) => {
     }
     return String(value)
   }
-  if (typeof value === 'string' && /^-?\d+$/.test(value)) return value
-  return String(value)
+  if (typeof value === 'object') {
+    throw new EncoderInvalidValueError(undefined, 'object value passed to integer encoder')
+  }
+  const str = String(value)
+  if (/[\t\n\r\0\\]/.test(str)) {
+    throw new EncoderInvalidValueError(
+      undefined,
+      `COPY delimiter character in integer value ${JSON.stringify(str)}`
+    )
+  }
+  const trimmed = str.trim()
+  if (trimmed === '' || trimmed === '.') return NULL_TOKEN
+  return trimmed
 }
 
 export const encodeFloat: CopyColumnEncoder = (value) => {

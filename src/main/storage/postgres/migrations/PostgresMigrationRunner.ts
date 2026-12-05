@@ -26,6 +26,7 @@ export class PostgresMigrationRunner {
   async migrate(): Promise<PostgresMigrationResult> {
     const client: MigrationClient = await this.pool.connect()
     let transactionStarted = false
+    let destroyClient = false
     // Migrations can execute legitimately long backfills (e.g. migration 0023 backfill
     // of cohort_gene_summary on large cohorts): lift both 30 s timers for them.
     const restoreQueryTimeout = liftClientQueryTimeout(client)
@@ -82,12 +83,23 @@ export class PostgresMigrationRunner {
       }
     } catch (error) {
       if (transactionStarted) {
-        await this.rollbackPreservingError(client, error)
+        try {
+          await this.rollbackPreservingError(client, error)
+        } catch (rollbackFailure) {
+          destroyClient = true
+          throw rollbackFailure
+        }
+        if (
+          error instanceof Error &&
+          (error as Error & { rollbackError?: unknown }).rollbackError !== undefined
+        ) {
+          destroyClient = true
+        }
       }
       throw error
     } finally {
       restoreQueryTimeout()
-      client.release()
+      client.release(destroyClient)
     }
   }
 
