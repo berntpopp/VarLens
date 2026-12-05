@@ -19,12 +19,17 @@ import {
   type CaseMetaRow,
   type CaseMetricRow
 } from '../../statistics/contingency'
-import type { AssociationBuildResult, VariantFilters } from '../../statistics/types'
+import type {
+  AssociationBuildResult,
+  GeneContingencyData,
+  VariantFilters
+} from '../../statistics/types'
 import { gtDosageSql } from '../../../shared/sql/genotype-dosage'
 import { autosomeSql, chrRankSql } from '../../../shared/sql/chromosome-order'
 import { quoteIdentifier } from './identifiers'
+import { streamLongQuery } from './long-running-client'
 
-type Queryable = Pick<Pool, 'query'>
+type Queryable = Pick<Pool, 'query'> & Partial<Pick<Pool, 'connect'>>
 
 const EXTENSION_TABLES = ['variant_sv', 'variant_cnv', 'variant_str']
 
@@ -39,8 +44,15 @@ export function toPostgresFragment(
   schemaName: string
 ): { sql: string; next: number } {
   let index = firstIndex
-  let out = sql.replace(/ LIKE \? ESCAPE '\\\\' COLLATE NOCASE/g, " ILIKE ? ESCAPE '\\\\'")
+  // Cast LHS to ::text so ILIKE and empty-string null checks work on integer/float
+  // columns (e.g. sv.sv_is_precise, cadd) as well as text columns.
+  let out = sql.replace(
+    /(\b[a-zA-Z_][a-zA-Z0-9_.]*)\s+LIKE \? ESCAPE '\\' COLLATE NOCASE/g,
+    "$1::text ILIKE ? ESCAPE '\\'"
+  )
   out = out.replace(/ LIKE \? COLLATE NOCASE/g, ' ILIKE ?')
+  out = out.replace(/(\b[a-zA-Z_][a-zA-Z0-9_.]*)\s*=\s*''/g, "$1::text = ''")
+  out = out.replace(/(\b[a-zA-Z_][a-zA-Z0-9_.]*)\s*<>\s*''/g, "$1::text <> ''")
   out = out.replace(/\?/g, () => `$${index++}`)
   for (const table of EXTENSION_TABLES) {
     out = out.replace(new RegExp(`JOIN ${table} `, 'g'), `JOIN ${schemaName}."${table}" `)
@@ -52,6 +64,19 @@ function toNumberOrNull(value: unknown): number | null {
   if (value === null || value === undefined) return null
   const n = Number(value)
   return Number.isFinite(n) ? n : null
+}
+
+function toAssociationVariantRow(row: Record<string, unknown>): AssociationVariantRow {
+  return {
+    gene_symbol: String(row.gene_symbol),
+    case_id: Number(row.case_id),
+    variant_key: String(row.variant_key),
+    gt_num: typeof row.gt_num === 'string' ? row.gt_num : null,
+    // NULL dosage is carried as it is; contingency.ts decides what is missing (rowDosage).
+    dosage: toNumberOrNull(row.dosage),
+    gnomad_af: toNumberOrNull(row.gnomad_af),
+    cadd: toNumberOrNull(row.cadd)
+  }
 }
 
 export class PostgresAssociationDataBuilder {
@@ -87,17 +112,34 @@ export class PostgresAssociationDataBuilder {
     assertSingleGenomeBuild(builds.rows.map((r) => r.genome_build))
 
     const non_autosomal_variants = await this.countNonAutosomalVariants(allIds, filters)
-    const rows = await this.loadVariantRows(allIds, filters)
-    if (rows.length === 0) return { genes: [], non_autosomal_variants }
-
+    // Load covariates before opening the cursor stream so single-connection pools never deadlock.
     const covariateMap =
       covariateNames.length > 0
         ? await this.loadCovariates(allIds, covariateNames)
         : new Map<number, number[]>()
-    return {
-      genes: buildGeneContingencyData(rows, groupA_ids, groupB_ids, covariateMap),
-      non_autosomal_variants
+
+    // Stream rows ordered by gene_symbol COLLATE "C" and flush per gene so WGS
+    // cohort burden runs never buffer every variant row in memory or hit the 30s timeout.
+    const genes: GeneContingencyData[] = []
+    let currentGene: string | null = null
+    let currentGeneRows: AssociationVariantRow[] = []
+
+    for await (const row of this.streamVariantRows(allIds, filters)) {
+      if (currentGene !== null && row.gene_symbol !== currentGene) {
+        genes.push(
+          ...buildGeneContingencyData(currentGeneRows, groupA_ids, groupB_ids, covariateMap)
+        )
+        currentGeneRows = []
+      }
+      currentGene = row.gene_symbol
+      currentGeneRows.push(row)
     }
+
+    if (currentGeneRows.length > 0) {
+      genes.push(...buildGeneContingencyData(currentGeneRows, groupA_ids, groupB_ids, covariateMap))
+    }
+
+    return { genes, non_autosomal_variants }
   }
 
   private buildSiteFilter(
@@ -158,18 +200,17 @@ export class PostgresAssociationDataBuilder {
     return Number(result.rows[0].count)
   }
 
-  private async loadVariantRows(
+  private async *streamVariantRows(
     allIds: number[],
     filters: VariantFilters
-  ): Promise<AssociationVariantRow[]> {
+  ): AsyncGenerator<AssociationVariantRow> {
     const { joins, whereParts, params } = this.buildSiteFilter(
       allIds,
       filters,
       autosomeSql('v.chr')
     )
 
-    const result = await this.pool.query<Record<string, unknown>>(
-      `WITH picked AS (SELECT unnest($1::bigint[]) AS id),
+    const sql = `WITH picked AS (SELECT unnest($1::bigint[]) AS id),
        selected AS (
          SELECT DISTINCT v.gene_symbol, v.chr, v.pos, v.ref, v.alt
          FROM ${this.schemaName}."variants" v
@@ -186,20 +227,19 @@ export class PostgresAssociationDataBuilder {
          FROM selected s
          JOIN ${this.schemaName}."variants" r ON r.chr = s.chr AND r.pos = s.pos AND r.ref = s.ref AND r.alt = s.alt
         WHERE r.case_id IN (SELECT id FROM picked)
-        ORDER BY s.gene_symbol COLLATE "C", r.chr COLLATE "C", r.pos, r.ref COLLATE "C", r.alt COLLATE "C", r.case_id`,
-      params
-    )
+        ORDER BY s.gene_symbol COLLATE "C", r.chr COLLATE "C", r.pos, r.ref COLLATE "C", r.alt COLLATE "C", r.case_id`
 
-    return result.rows.map((row) => ({
-      gene_symbol: String(row.gene_symbol),
-      case_id: Number(row.case_id),
-      variant_key: String(row.variant_key),
-      gt_num: typeof row.gt_num === 'string' ? row.gt_num : null,
-      // NULL dosage is carried as it is; contingency.ts decides what is missing (rowDosage).
-      dosage: toNumberOrNull(row.dosage),
-      gnomad_af: toNumberOrNull(row.gnomad_af),
-      cadd: toNumberOrNull(row.cadd)
-    }))
+    if (typeof this.pool.connect === 'function') {
+      for await (const row of streamLongQuery(this.pool as Pick<Pool, 'connect'>, sql, params)) {
+        yield toAssociationVariantRow(row)
+      }
+      return
+    }
+
+    const result = await this.pool.query<Record<string, unknown>>(sql, params)
+    for (const row of result.rows) {
+      yield toAssociationVariantRow(row)
+    }
   }
 
   private async loadCovariates(

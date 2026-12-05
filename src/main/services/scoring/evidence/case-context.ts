@@ -101,7 +101,27 @@ const bareChr = (chr: string): string => chr.replace(/^chr/i, '').toUpperCase()
  * no reference at import, so repeat-shifted indels are not left-aligned and
  * keep distinct keys.
  */
-export function alleleKey(row: Pick<LightRow, 'chr' | 'pos' | 'ref' | 'alt'>): string {
+export function alleleKey(
+  row: Pick<
+    LightRow,
+    | 'chr'
+    | 'pos'
+    | 'ref'
+    | 'alt'
+    | 'variant_type'
+    | 'end_pos'
+    | 'str_repeat_id'
+    | 'str_variant_catalog_id'
+  >
+): string {
+  // Multi-allelic STR calls (e.g. 1/2 `<STR10>,<STR80>`) split into two rows
+  // for the same locus; key by locus so one het expansion is never counted twice.
+  if (row.variant_type === 'str') {
+    const locusId = row.str_variant_catalog_id ?? row.str_repeat_id
+    return locusId != null && locusId !== ''
+      ? `STR:${bareChr(row.chr)}:${locusId}`
+      : `STR:${bareChr(row.chr)}:${row.pos}:${row.end_pos ?? row.pos}`
+  }
   const { pos, ref, alt } = trimAlleles(row.pos, row.ref.toUpperCase(), row.alt.toUpperCase())
   return `${bareChr(row.chr)}:${pos}:${ref}:${alt}`
 }

@@ -358,9 +358,10 @@ export async function streamInsertJson(
         batch.flush()
       }
     }
-  } finally {
-    // Flush remaining items
+    // Flush remaining items only on normal completion (not when unwinding an error)
     if (!isCancelledFn()) batch.flush()
+  } finally {
+    mapperStream.destroy()
   }
 
   return batch.inserted()
@@ -484,10 +485,10 @@ export async function streamInsertVcf(
         parseVcfHeaderFromLines(headerLines).samples,
         vcfSelectedSamples?.[0]
       )
+    // Flush remaining items only on normal completion (not when unwinding an error)
+    if (!isCancelledFn()) batch.flush()
   } finally {
     fastaReader?.close()
-    // Flush remaining items
-    if (!isCancelledFn()) batch.flush()
     // Ensure stream resources are released
     stream.destroy()
   }

@@ -77,7 +77,7 @@ export function registerJobsHandlers(): void {
         )
       }
       const [validatedFilter] = parsed.data
-      return jobRunner.list(validatedFilter)
+      return jobRunner.list(validatedFilter).map(toJobSnapshot)
     })
   )
 
@@ -90,7 +90,8 @@ export function registerJobsHandlers(): void {
         )
       }
       const [validatedJobId] = parsed.data
-      return jobRunner.get(validatedJobId) ?? null
+      const job = jobRunner.get(validatedJobId)
+      return job ? toJobSnapshot(job) : null
     })
   )
 

@@ -36,6 +36,7 @@ import type {
 } from '../../../shared/types/shortlist'
 import type { SortItem } from '../../../shared/types/database'
 import { compareChromosomes } from '../../../shared/sql/chromosome-order'
+import { clinvarCategory, type ClinvarCategoryId } from '../../../shared/config/severity.config'
 import { SCORING_CONFIG } from './scoring-config'
 import { scoreSnv } from './score-snv'
 import { scoreSv } from './score-sv'
@@ -59,13 +60,26 @@ export function mapConsequenceImpact(consequence: string | null): number {
   return consequence == null ? 0 : (SCORING_CONFIG.consequenceImpact[consequence] ?? 0)
 }
 
+const CLINVAR_CATEGORY_BOOST: Partial<Record<ClinvarCategoryId, number>> = {
+  pathogenic: SCORING_CONFIG.clinvarBoost.Pathogenic,
+  pathogenic_likely_pathogenic: SCORING_CONFIG.clinvarBoost['Pathogenic/Likely_pathogenic'],
+  likely_pathogenic: SCORING_CONFIG.clinvarBoost.Likely_pathogenic,
+  uncertain_significance: SCORING_CONFIG.clinvarBoost.Uncertain_significance,
+  likely_benign: SCORING_CONFIG.clinvarBoost.Likely_benign,
+  benign: SCORING_CONFIG.clinvarBoost.Benign
+}
+
 /**
  * Map a ClinVar significance string to the `clinvar` sub-score boost in
- * [0, 1]. Lookup table lives in `scoring-config.ts`. Returns 0 for null
- * or unknown strings.
+ * [0, 1]. Uses the canonical ClinVar classifier so spaced, compound, and
+ * VEP pipe-separated values (e.g. `Pathogenic|Likely_pathogenic`) map identically.
  */
 export function mapClinvarBoost(clinvar: string | null): number {
-  return clinvar == null ? 0 : (SCORING_CONFIG.clinvarBoost[clinvar] ?? 0)
+  if (clinvar == null) return 0
+  const direct = SCORING_CONFIG.clinvarBoost[clinvar]
+  if (direct !== undefined) return direct
+  const category = clinvarCategory(clinvar)
+  return category === null ? 0 : (CLINVAR_CATEGORY_BOOST[category] ?? 0)
 }
 
 /**

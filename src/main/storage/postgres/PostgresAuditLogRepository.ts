@@ -47,12 +47,28 @@ export class PostgresAuditLogRepository {
     private readonly projectSchema: string
   ) {}
 
-  async getByEntityKey(entityKey: string): Promise<AuditLogEntry[]> {
+  async getByEntityKey(
+    entityKey: string,
+    options?: { entityTypes?: readonly AuditEntityType[]; limit?: number }
+  ): Promise<AuditLogEntry[]> {
+    const limit = Math.min(Math.max(1, Math.trunc(options?.limit ?? 500)), 1000)
+    const entityTypes = options?.entityTypes
+    const hasTypes = entityTypes !== undefined && entityTypes.length > 0
     const result = await this.pool.query<AuditRow>(
-      `SELECT * FROM ${AUDIT_TABLE}
-       WHERE project_schema = $1 AND entity_key = $2
-       ORDER BY created_at ASC`,
-      [this.projectSchema, entityKey]
+      hasTypes
+        ? `SELECT * FROM (
+             SELECT * FROM ${AUDIT_TABLE}
+             WHERE project_schema = $1 AND entity_key = $2 AND entity_type = ANY($3::text[])
+             ORDER BY created_at DESC, id DESC
+             LIMIT ${limit}
+           ) sub ORDER BY created_at ASC, id ASC`
+        : `SELECT * FROM (
+             SELECT * FROM ${AUDIT_TABLE}
+             WHERE project_schema = $1 AND entity_key = $2
+             ORDER BY created_at DESC, id DESC
+             LIMIT ${limit}
+           ) sub ORDER BY created_at ASC, id ASC`,
+      hasTypes ? [this.projectSchema, entityKey, [...entityTypes]] : [this.projectSchema, entityKey]
     )
     return result.rows.map(toAuditLogEntry)
   }

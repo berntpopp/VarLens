@@ -279,7 +279,7 @@ class Parser {
       NUMERIC_COLUMN_FILTER_KEYS.has(found.key)
         ? undefined
         : found
-    const column = colDef?.key ?? colToken.value
+    const column = colDef?.key ?? found?.key ?? colToken.value.toLowerCase()
     // Reject before any request: the other view's backend cannot filter on it
     if (colDef && !isColumnInScope(colDef, this.scope)) {
       return fail(

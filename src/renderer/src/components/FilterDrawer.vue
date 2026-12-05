@@ -24,8 +24,8 @@
         />
         <v-expansion-panel-text>
           <DslSearchBar
-            v-if="dslInput"
-            :raw-input="dslInput"
+            v-if="hasDsl"
+            :raw-input="dslInput!"
             :suggestions="dslSuggestions ?? []"
             :is-dsl-mode="isDslMode ?? false"
             :errors="dslErrors ?? []"
@@ -108,7 +108,7 @@
             placeholder="Search gene symbol (e.g. BRCA1)"
             aria-label="Filter by gene symbol"
             :prepend-inner-icon="mdiMagnify"
-            @update:search="searchGeneSymbols"
+            @update:search="debouncedGeneSearch"
             @click:clear="handleGeneClear"
           />
         </v-expansion-panel-text>
@@ -597,6 +597,7 @@ import { CARRIER_FREQUENCY_COPY } from '../config/uiCopyConfig'
 import CarrierFrequencyField from './filters/CarrierFrequencyField.vue'
 import { INHERITANCE_MODE_META, SOLO_MODES, TRIO_MODES } from '../../../shared/types/inheritance'
 import { useAnalysisGroups } from '../composables/useAnalysisGroups'
+import { useDebounce } from '../composables/useDebounce'
 import AnalysisGroupsDialog from './analysis-groups/AnalysisGroupsDialog.vue'
 import type { Tag } from '../../../shared/types/database-entities'
 import type { FilterDrawerState } from './filterDrawerTypes'
@@ -697,6 +698,12 @@ const {
   onColumnFiltersUpdate,
   onClearTypeFilter
 } = state
+
+// Do NOT use `v-if="dslInput"` directly — Vue unwraps Ref<string> to '' (falsy).
+const hasDsl = dslInput !== undefined
+const { debouncedFn: debouncedGeneSearch } = useDebounce((q: string) => {
+  void searchGeneSymbols(q)
+}, 200)
 
 // Scope for extension column filters (single-case view)
 const columnFilterScope = computed(() => ({ caseId: caseId.value }))

@@ -5,6 +5,7 @@
  * Handles encryption detection and password validation.
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks'
 import Database from 'better-sqlite3-multiple-ciphers'
 import { closeSync, openSync, readSync } from 'node:fs'
 import { DatabaseService } from '../database/DatabaseService'
@@ -30,6 +31,8 @@ export class DatabaseManager {
   private recentDatabases: RecentDatabasesService
   /** Tail of the lifecycle queue: open/switch/create/close run one at a time (#561). */
   private lifecycleTail: Promise<unknown> = Promise.resolve()
+  /** Re-entrancy scope so operations inside `withLifecycleLock` don't deadlock on `serialize`. */
+  private readonly lifecycleLockScope = new AsyncLocalStorage<boolean>()
 
   /**
    * Create a DatabaseManager
@@ -51,6 +54,7 @@ export class DatabaseManager {
    * @throws DatabaseError if database cannot be opened
    */
   async open(dbPath: string, key?: string): Promise<void> {
+    if (this.lifecycleLockScope.getStore() === true) return this.openUnlocked(dbPath, key)
     return this.serialize(() => this.openUnlocked(dbPath, key))
   }
 
@@ -230,7 +234,17 @@ export class DatabaseManager {
    * Safe to call even if no database is open.
    */
   async close(): Promise<void> {
+    if (this.lifecycleLockScope.getStore() === true) return this.closeUnlocked()
     return this.serialize(() => this.closeUnlocked())
+  }
+
+  /**
+   * Hold the lifecycle lock continuously across a multi-step transition (such
+   * as plaintext->encrypted migration) so no concurrent open/switch/create/close
+   * can interleave between close and reopen.
+   */
+  async withLifecycleLock<T>(fn: () => Promise<T>): Promise<T> {
+    return this.serialize(() => this.lifecycleLockScope.run(true, fn))
   }
 
   private async closeUnlocked(): Promise<void> {

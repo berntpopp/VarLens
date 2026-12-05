@@ -20,6 +20,7 @@ import type { Pool, PoolClient } from 'pg'
 import { impactRankCaseSql } from '../../../shared/config/severity.config'
 import { mainLogger } from '../../services/MainLogger'
 import { clinvarLookupRankSql } from './cohort-summary-representative-sql'
+import { quoteIdentifier } from './identifiers'
 
 interface ScopedPool {
   pool: Pick<Pool, 'query' | 'connect'>
@@ -47,7 +48,8 @@ export async function runSeverityRankBackfillBatch(
   { pool, schema }: ScopedPool,
   batchIds = SEVERITY_BACKFILL_BATCH_IDS
 ): Promise<SeverityBackfillProgress | null> {
-  const tbl = (table: string): string => `"${schema}"."${table}"`
+  const schemaName = quoteIdentifier(schema)
+  const tbl = (table: string): string => `${schemaName}."${table}"`
   const client = (await pool.connect()) as PoolClient
   try {
     await client.query('BEGIN')

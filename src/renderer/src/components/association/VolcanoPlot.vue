@@ -69,10 +69,12 @@ function buildPlotData(): Array<Record<string, unknown>> {
   ]
 }
 
+let unmounted = false
+
 async function render(): Promise<void> {
-  if (!plotContainer.value) return
+  if (unmounted || plotContainer.value === null) return
   await loadPlotly()
-  if (Plotly === null) return
+  if (unmounted || plotContainer.value === null || Plotly === null) return
 
   const data = buildPlotData()
   const layout = {
@@ -87,9 +89,10 @@ async function render(): Promise<void> {
   Plotly.newPlot(plotContainer.value, data, layout, { responsive: true })
 }
 
-watch(() => props.results, render)
+watch([() => props.results, () => props.primaryTest, () => props.fdrThreshold], render)
 onMounted(render)
 onBeforeUnmount(() => {
-  if (plotContainer.value !== undefined && Plotly !== null) Plotly.purge(plotContainer.value)
+  unmounted = true
+  if (plotContainer.value !== null && Plotly !== null) Plotly.purge(plotContainer.value)
 })
 </script>

@@ -418,7 +418,9 @@ export function buildSummaryQueryParts(
   }
 
   if (params.gene_symbol !== undefined && params.gene_symbol !== '') {
-    whereParts.push(`cvs.gene_symbol = ${addParam(params.gene_symbol)}`)
+    whereParts.push(
+      `cvs.gene_symbol ILIKE ${addParam(`%${escapeLikePattern(params.gene_symbol)}%`)} ESCAPE '\\'`
+    )
   }
 
   // Impact and ClinVar match by normalised category (severity-filter.ts).

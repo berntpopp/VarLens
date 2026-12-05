@@ -51,18 +51,18 @@ describe('index.html first paint (renderer + web)', () => {
   })
   it('ships each bundled font licence (OFL 1.1) in both builds', () => {
     const webConfig = readFileSync(resolve(__dirname, '../../vite.web-renderer.config.ts'), 'utf-8')
+    expect(webConfig).toContain("publicDir: resolve(__dirname, 'src/renderer/public')")
     for (const [pkg, file] of [
       ['inter', 'OFL-Inter.txt'],
       ['jetbrains-mono', 'OFL-JetBrainsMono.txt']
     ]) {
-      // src/renderer/public is the Electron renderer's publicDir; the web build copies by name.
+      // Both Electron renderer and web builds share src/renderer/public as Vite publicDir.
       const shipped = readFileSync(resolve(__dirname, '../../src/renderer/public', file), 'utf-8')
       const upstream = readFileSync(
         resolve(__dirname, '../../node_modules/@fontsource-variable', pkg, 'LICENSE'),
         'utf-8'
       )
       expect(shipped).toBe(upstream)
-      expect(webConfig).toContain(`'${file}'`)
     }
   })
 })

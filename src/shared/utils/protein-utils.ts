@@ -5,6 +5,7 @@
 
 import type { ConsequenceCategory, ClinVarSignificance } from '../types/protein'
 import { CLINVAR_OTHER_MARK, CONSEQUENCE_COLORS, SEMANTIC_COLORS } from '../config/domain.config'
+import { clinvarCategory } from '../config/severity.config'
 
 /**
  * VEP consequence term → category mapping
@@ -90,15 +91,22 @@ export const CLINVAR_SHAPES: Record<ClinVarSignificance, ClinVarShape> = {
  * Map a ClinVar clinical significance string to a display category
  */
 export function getClinVarCategory(significance: string): ClinVarSignificance {
-  const lower = significance.toLowerCase()
-  // "Conflicting classifications of pathogenicity" is not a pathogenic call.
-  if (lower.includes('conflicting')) return 'other'
-  if (lower.includes('pathogenic') && !lower.includes('likely')) return 'pathogenic'
-  if (lower.includes('likely') && lower.includes('pathogenic')) return 'likely_pathogenic'
-  if (lower.includes('uncertain') || lower.includes('vus')) return 'uncertain'
-  if (lower.includes('likely') && lower.includes('benign')) return 'likely_benign'
-  if (lower.includes('benign') && !lower.includes('likely')) return 'benign'
-  return 'other'
+  switch (clinvarCategory(significance)) {
+    case 'pathogenic':
+    case 'pathogenic_likely_pathogenic':
+      return 'pathogenic'
+    case 'likely_pathogenic':
+      return 'likely_pathogenic'
+    case 'uncertain_significance':
+      return 'uncertain'
+    case 'likely_benign':
+      return 'likely_benign'
+    case 'benign':
+    case 'benign_likely_benign':
+      return 'benign'
+    default:
+      return 'other'
+  }
 }
 
 /**

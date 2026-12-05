@@ -111,7 +111,6 @@
           :gene-structure="proteinData.geneStructure.value"
           :loading="proteinData.geneStructureLoading.value"
           :error="proteinData.geneStructureError.value"
-          @retry="proteinData.refetchGeneStructure()"
           :variant="genomicVariant"
           :variant-build="genomeBuild"
           :gene-symbol="geneSymbol"
@@ -119,6 +118,7 @@
           :clinvar-loading="clinvarLoading"
           :variants="lollipopVariants"
           class="fill-height"
+          @retry="proteinData.refetchGeneStructure()"
         />
 
         <!-- 3D Structure tab -->
@@ -135,7 +135,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
+import { ref, shallowRef, computed, watch } from 'vue'
 import { mdiClose, mdiAlertCircleOutline, mdiDna } from '@mdi/js'
 import { useProteinData } from '../../composables/useProteinData'
 import { useApiService } from '../../composables/useApiService'
@@ -213,15 +213,18 @@ const genomicVariant = computed<GenomicVariant | null>(() => {
   }
 })
 
-// Case variants state
+// Case variants state (shallowRef avoids deep proxying thousands of rows)
 const showCaseVariants = ref(false)
 const caseVariantsLoading = ref(false)
-const caseVariants = ref<(Variant | CohortVariant)[]>([])
+const caseVariants = shallowRef<(Variant | CohortVariant)[]>([])
 const carrierNote = ref<string | null>(null)
+let cohortCarrierSeq = 0
+let caseVariantsSeq = 0
 
 // ClinVar state (shared across Lollipop, Gene Structure, and 3D tabs)
 const clinvarLoading = ref(false)
-const clinvarVariants = ref<ClinVarVariant[]>([])
+const clinvarVariants = shallowRef<ClinVarVariant[]>([])
+let clinvarSeq = 0
 
 // Reset case variants when variant/modal changes
 // Note: ClinVar data is NOT reset here because it is keyed on geneSymbol.
@@ -231,9 +234,12 @@ const clinvarVariants = ref<ClinVarVariant[]>([])
 watch(
   () => [props.modelValue, props.variant],
   () => {
+    cohortCarrierSeq++
+    caseVariantsSeq++
     if (props.modelValue) activeTab.value = props.initialTab
     showCaseVariants.value = false
     caseVariants.value = []
+    caseVariantsLoading.value = false
     carrierNote.value = null
     void fetchCohortCarriers()
   },
@@ -244,20 +250,22 @@ watch(
 async function fetchCohortCarriers(): Promise<void> {
   const gene = geneSymbol.value
   if (!props.modelValue || gene === null || props.loadCohortCarriers === undefined) return
+  const seq = ++cohortCarrierSeq
   caseVariantsLoading.value = true
   try {
     const { rows, total } = await props.loadCohortCarriers(gene)
-    if (gene !== geneSymbol.value) return
+    if (seq !== cohortCarrierSeq || gene !== geneSymbol.value) return
     caseVariants.value = rows
     carrierNote.value = total > rows.length ? carriersTruncatedNote(rows.length, total) : null
     showCaseVariants.value = true
   } catch (err) {
+    if (seq !== cohortCarrierSeq) return
     logService.error(
       `Failed to fetch cohort carriers: ${err instanceof Error ? err.message : 'Unknown'}`,
       'ProteinVisualizationModal'
     )
   } finally {
-    caseVariantsLoading.value = false
+    if (seq === cohortCarrierSeq) caseVariantsLoading.value = false
   }
 }
 
@@ -265,6 +273,7 @@ async function fetchCohortCarriers(): Promise<void> {
 watch(
   geneSymbol,
   async (gene) => {
+    const seq = ++clinvarSeq
     clinvarVariants.value = []
     if (
       gene !== null &&
@@ -275,12 +284,14 @@ watch(
       clinvarLoading.value = true
       try {
         const result = unwrapIpcResult(await api.gnomad.getClinVarVariants(gene))
+        if (seq !== clinvarSeq) return
         if (result.success) {
           clinvarVariants.value = result.variants
         } else {
           logService.warn(`ClinVar fetch failed: ${result.error}`, 'ProteinVisualizationModal')
         }
       } catch (err) {
+        if (seq !== clinvarSeq) return
         logService.error(
           `ClinVar fetch error: ${
             err instanceof Error
@@ -292,8 +303,10 @@ watch(
           'ProteinVisualizationModal'
         )
       } finally {
-        clinvarLoading.value = false
+        if (seq === clinvarSeq) clinvarLoading.value = false
       }
+    } else {
+      clinvarLoading.value = false
     }
   },
   { immediate: true }
@@ -319,19 +332,24 @@ async function handleToggleCaseVariants(): Promise<void> {
     geneSymbol.value !== null &&
     api !== undefined
   ) {
+    const seq = ++caseVariantsSeq
+    const gene = geneSymbol.value
+    const caseId = props.caseId
     caseVariantsLoading.value = true
     try {
       const result = unwrapIpcResult(
-        await api.variants.query(props.caseId, { gene_symbol: geneSymbol.value }, 0, 1000)
+        await api.variants.query(caseId, { gene_symbol: gene }, 0, 1000)
       )
+      if (seq !== caseVariantsSeq || gene !== geneSymbol.value || caseId !== props.caseId) return
       caseVariants.value = result.data
     } catch (err) {
+      if (seq !== caseVariantsSeq) return
       logService.error(
         `Failed to fetch case variants: ${err instanceof Error ? err.message : 'Unknown'}`,
         'ProteinVisualizationModal'
       )
     } finally {
-      caseVariantsLoading.value = false
+      if (seq === caseVariantsSeq) caseVariantsLoading.value = false
     }
   }
 }

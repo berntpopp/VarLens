@@ -32,6 +32,7 @@ import type { PoolClient } from 'pg'
 
 import { carrierRowSql } from '../../../shared/sql/genotype-dosage'
 import { uniqueVariantsSql } from './cohort-unique-variants-sql'
+import { quoteIdentifier } from './identifiers'
 
 type Queryable = Pick<PoolClient, 'query'>
 type Tbl = (table: string) => string
@@ -155,7 +156,7 @@ const dropEmptyGenesSql = (tbl: Tbl): string =>
 const schemaTbl =
   (schema: string): Tbl =>
   (table) =>
-    `"${schema}"."${table}"`
+    `${quoteIdentifier(schema)}."${table}"`
 
 interface CaseScope {
   schema: string

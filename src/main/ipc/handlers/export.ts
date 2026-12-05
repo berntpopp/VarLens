@@ -1,3 +1,4 @@
+import * as electron from 'electron'
 import { dialog, BrowserWindow, shell } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
@@ -29,7 +30,17 @@ import type { ExportCallbacks } from './export-logic'
 
 const AUTOMATED_EXPORT_DIR_ENV = 'VARLENS_AUTOMATED_EXPORT_DIR'
 
+function isPackagedApp(): boolean {
+  try {
+    return (electron as { app?: { isPackaged?: boolean } }).app?.isPackaged === true
+  } catch {
+    return false
+  }
+}
+
 function automatedExportPath(defaultFileName: string): string | null {
+  // Never bypass the save dialog in packaged production builds.
+  if (isPackagedApp()) return null
   const dir = process.env[AUTOMATED_EXPORT_DIR_ENV]
   if (dir === undefined || dir.trim() === '') return null
   mkdirSync(dir, { recursive: true })

@@ -160,18 +160,7 @@ export function mapVcfRecord(
       record.alt.length
     )
 
-    // Step 5: Build sample raw FORMAT values for extension parsers
-    const sampleRawValues = new Map<string, string>()
-    const sampleVals = rec.samples.get(sampleName)
-    if (rec.format.length > 0 && sampleVals !== undefined) {
-      for (let i = 0; i < rec.format.length; i++) {
-        if (i < sampleVals.length && sampleVals[i] !== undefined) {
-          sampleRawValues.set(rec.format[i], sampleVals[i])
-        }
-      }
-    }
-
-    // Step 6: Assemble the mapped variant. Trimmed only now: the split keeps the
+    // Step 5: Assemble the mapped variant. Trimmed only now: the split keeps the
     // full REF (`ATT>A,AT` → `ATT>AT`) and CSQ/ANN matching needs the untrimmed ALT.
     // SV/CNV/STR records keep theirs: their identity is the locus (POS..END).
     const recordType = detectVariantType(rec.ref, altAllele, rec.info, callerName)
@@ -219,14 +208,24 @@ export function mapVcfRecord(
       caller: callerName
     }
 
-    // Step 7: Attach extension data for non-SNV/indel variant types
+    // Step 6: Attach extension data for non-SNV/indel variant types (build FORMAT Map lazily)
     const vt = mapped.variant_type
-    if (vt === 'sv') {
-      mapped._sv = extractSvFields(rec.info, sampleRawValues)
-    } else if (vt === 'cnv') {
-      mapped._cnv = extractCnvFields(rec.info, sampleRawValues)
-    } else if (vt === 'str') {
-      mapped._str = extractStrFields(rec.info, sampleRawValues)
+    if (vt === 'sv' || vt === 'cnv' || vt === 'str') {
+      const sampleRawValues = new Map<string, string>()
+      if (rec.format.length > 0) {
+        for (let i = 0; i < rec.format.length; i++) {
+          if (i < sampleValues.length && sampleValues[i] !== undefined) {
+            sampleRawValues.set(rec.format[i], sampleValues[i])
+          }
+        }
+      }
+      if (vt === 'sv') {
+        mapped._sv = extractSvFields(rec.info, sampleRawValues)
+      } else if (vt === 'cnv') {
+        mapped._cnv = extractCnvFields(rec.info, sampleRawValues)
+      } else {
+        mapped._str = extractStrFields(rec.info, sampleRawValues)
+      }
     }
 
     results.push(mapped)

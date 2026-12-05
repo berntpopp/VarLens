@@ -16,12 +16,13 @@ import { resolve } from 'path'
 import { existsSync } from 'fs'
 import { unlink } from 'fs/promises'
 import { mainLogger } from '../../services/MainLogger'
-import { assertNoActiveDatabaseWork } from '../../services/jobs/database-activity'
-import { DatabaseError } from '../../database/errors'
 import {
-  migratePlaintextToEncrypted,
-  PlaintextMigrationError
-} from '../../database/plaintext-migration'
+  assertNoActiveDatabaseWork,
+  trackDatabaseWorker
+} from '../../services/jobs/database-activity'
+import { DatabaseError } from '../../database/errors'
+import { PlaintextMigrationError } from '../../database/plaintext-migration'
+import { migratePlaintextToEncryptedOffThread } from '../../database/migrate-off-thread'
 import type { DatabaseManager } from '../../services/DatabaseManager'
 import type { DbKeyStoreWithPassphraseLike } from '../../database/db-key-store'
 import type {
@@ -127,92 +128,105 @@ export async function migrateCurrentToEncrypted(
     )
   }
 
-  try {
-    await manager.close()
-  } catch (error) {
-    // We minted a key-store entry above but never touched the database file
-    // -- roll the entry back so a retry at the same path isn't burned.
-    keyStore.removeKey(keyId)
-    if (passphraseOnly) removeRecoverySidecarBestEffort(currentPath)
-    throw error
-  }
+  const runLocked = <T>(fn: () => Promise<T>): Promise<T> =>
+    typeof manager.withLifecycleLock === 'function' ? manager.withLifecycleLock(fn) : fn()
 
-  let migrationCompleted = false
-  try {
-    const migration = migratePlaintextToEncrypted({ path: currentPath, dek, keyId, keyStore })
-    migrationCompleted = true
+  return runLocked(async () => {
+    try {
+      // Re-verify under the lifecycle lock in case an import/rebuild started
+      // between the initial check and acquiring the lock.
+      assertNoActiveDatabaseWork('encrypt the database')
+      await manager.close()
+    } catch (error) {
+      // We minted a key-store entry above but never touched the database file
+      // -- roll the entry back so a retry at the same path isn't burned.
+      keyStore.removeKey(keyId)
+      if (passphraseOnly) removeRecoverySidecarBestEffort(currentPath)
+      throw error
+    }
 
-    if (managed.ok && recoveryPassphrase !== undefined) {
-      const setResult = keyStore.setPassphrase(keyId, recoveryPassphrase)
-      recoveryPassphraseSet = setResult.ok
-      sidecarWritten = setResult.ok ? setResult.sidecarWritten : false
-      if (!setResult.ok) {
+    let migrationCompleted = false
+    try {
+      const migration = await trackDatabaseWorker(
+        'database encryption migration',
+        migratePlaintextToEncryptedOffThread({ path: currentPath, dek, keyId, keyStore })
+      )
+      migrationCompleted = true
+
+      if (managed.ok && recoveryPassphrase !== undefined) {
+        const setResult = keyStore.setPassphrase(keyId, recoveryPassphrase)
+        recoveryPassphraseSet = setResult.ok
+        sidecarWritten = setResult.ok ? setResult.sidecarWritten : false
+        if (!setResult.ok) {
+          mainLogger.warn(
+            'Migration succeeded but setting the recovery passphrase failed; the managed key ' +
+              'remains keyring-only.',
+            'plaintext-migration'
+          )
+        }
+      }
+
+      await manager.open(currentPath, dek)
+      keyStore.activateKey(keyId)
+      try {
+        callbacks.triggerStartupRebuild(manager.getCurrent())
+      } catch (e) {
         mainLogger.warn(
-          'Migration succeeded but setting the recovery passphrase failed; the managed key ' +
-            'remains keyring-only.',
+          `triggerStartupRebuildIfNeeded failed after migration (best effort): ${errorMessage(e)}`,
           'plaintext-migration'
         )
       }
-    }
 
-    await manager.open(currentPath, dek)
-    keyStore.activateKey(keyId)
-    try {
-      callbacks.triggerStartupRebuild(manager.getCurrent())
-    } catch (e) {
-      mainLogger.warn(
-        `triggerStartupRebuildIfNeeded failed after migration (best effort): ${errorMessage(e)}`,
-        'plaintext-migration'
-      )
-    }
+      const info = manager.getCurrentInfo()
+      if (info === null) {
+        throw new DatabaseError(
+          'Migration succeeded but the database session could not be reopened.'
+        )
+      }
 
-    const info = manager.getCurrentInfo()
-    if (info === null) {
-      throw new DatabaseError('Migration succeeded but the database session could not be reopened.')
-    }
+      return {
+        success: true,
+        backupPath: migration.backupPath,
+        recoveryPassphraseSet,
+        sidecarWritten,
+        info: { ...info, keyManaged: true }
+      }
+    } catch (error) {
+      // `migratePlaintextToEncrypted` already restored/left `currentPath` as a
+      // working plaintext database on every one of its own failure paths (see
+      // its module docs). Reopen it here so the app is NEVER left without a
+      // working database, regardless of which step failed.
+      if (migrationCompleted) {
+        throw new DatabaseError(
+          'The encrypted migration completed and was verified, but VarLens could not reopen the ' +
+            'new session. The encryption key remains recoverable; restart VarLens and reopen the ' +
+            'database. Keep the plaintext backup until the encrypted database opens successfully.',
+          error instanceof Error ? error : undefined
+        )
+      }
 
-    return {
-      success: true,
-      backupPath: migration.backupPath,
-      recoveryPassphraseSet,
-      sidecarWritten,
-      info: { ...info, keyManaged: true }
-    }
-  } catch (error) {
-    // `migratePlaintextToEncrypted` already restored/left `currentPath` as a
-    // working plaintext database on every one of its own failure paths (see
-    // its module docs). Reopen it here so the app is NEVER left without a
-    // working database, regardless of which step failed.
-    if (migrationCompleted) {
+      try {
+        await manager.open(currentPath)
+      } catch (reopenError) {
+        mainLogger.error(
+          `Failed to reopen the original database after a failed migration: ${errorMessage(reopenError)}`,
+          'plaintext-migration'
+        )
+      }
+
+      if (passphraseOnly && !migrationCompleted) {
+        removeRecoverySidecarBestEffort(currentPath)
+      }
+
+      if (error instanceof PlaintextMigrationError || error instanceof DatabaseError) {
+        throw error
+      }
       throw new DatabaseError(
-        'The encrypted migration completed and was verified, but VarLens could not reopen the ' +
-          'new session. The encryption key remains recoverable; restart VarLens and reopen the ' +
-          'database. Keep the plaintext backup until the encrypted database opens successfully.',
+        `Failed to migrate database to encrypted-at-rest: ${errorMessage(error)}`,
         error instanceof Error ? error : undefined
       )
     }
-
-    try {
-      await manager.open(currentPath)
-    } catch (reopenError) {
-      mainLogger.error(
-        `Failed to reopen the original database after a failed migration: ${errorMessage(reopenError)}`,
-        'plaintext-migration'
-      )
-    }
-
-    if (passphraseOnly && !migrationCompleted) {
-      removeRecoverySidecarBestEffort(currentPath)
-    }
-
-    if (error instanceof PlaintextMigrationError || error instanceof DatabaseError) {
-      throw error
-    }
-    throw new DatabaseError(
-      `Failed to migrate database to encrypted-at-rest: ${errorMessage(error)}`,
-      error instanceof Error ? error : undefined
-    )
-  }
+  })
 }
 
 function removeRecoverySidecarBestEffort(dbPath: string): void {

@@ -193,6 +193,7 @@ function clearAuthenticatedSession(request: FastifyRequest): void {
   request.session.set('user', undefined)
   request.session.set('authMode', undefined)
   request.session.set('mustChangePassword', false)
+  request.session.set('issuedAt', undefined)
 }
 
 function callbackQuery(request: FastifyRequest): { code?: string; state?: string; error?: string } {
@@ -230,8 +231,7 @@ export function registerPlatformIdentityRoutes(
     '/auth/platform/start',
     {
       schema: { hide: true },
-      ...(onRequest !== undefined ? { onRequest } : {}),
-      config: { rateLimit: platformAuthRateLimit }
+      ...(onRequest !== undefined ? { onRequest } : {})
     },
     async (request, reply) => {
       const query = (request.query ?? {}) as Record<string, unknown>
@@ -261,8 +261,7 @@ export function registerPlatformIdentityRoutes(
     options.identity.config.callbackPath,
     {
       schema: { hide: true },
-      ...(onRequest !== undefined ? { onRequest } : {}),
-      config: { rateLimit: platformAuthRateLimit }
+      ...(onRequest !== undefined ? { onRequest } : {})
     },
     async (request, reply) => {
       const query = callbackQuery(request)
@@ -317,6 +316,7 @@ export function registerPlatformIdentityRoutes(
         request.session.authMode = 'platform'
         request.session.mustChangePassword = false
         request.session.sid = newSessionId()
+        request.session.issuedAt = Date.now()
         await auditBestEffort({
           action: 'auth_login_success',
           subject,

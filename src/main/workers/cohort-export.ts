@@ -118,31 +118,55 @@ export async function runCohortExport(
     const headers = COHORT_EXPORT_COLUMNS.map((col) => col.header)
     const result: XlsxStreamResult = { rowCount: 0, truncated: false }
 
-    const baseParams = { ...params, cursor: undefined, offset: 0 }
+    const EXPORT_PAGE_SIZE = 1_000
+    const baseParams: CohortSearchParams = {
+      ...params,
+      cursor: undefined,
+      offset: 0,
+      _count_needed: false
+    }
 
     async function* generateCohortRows(): AsyncGenerator<readonly XlsxCell[]> {
-      const { data: variants } = cohortService.getCohortVariants({
-        ...baseParams,
-        limit: COHORT_EXPORT_HARD_LIMIT
-      })
-      const totalCount = variants.length
-      onProgress(0, totalCount)
       let yieldedRows = 0
+      let nextCursor: string | undefined
+      let offset = 0
 
-      for (let i = 0; i < variants.length; i += 200) {
-        const chunk = variants.slice(i, i + 200)
-        const annotations = batchLookup(chunk)
-        for (const variant of chunk) {
-          const key =
-            (variant as { id?: unknown }).id ??
-            `${variant.chr}:${variant.pos}:${variant.ref}:${variant.alt}:${variant.genome_build}`
-          const ann = annotations.get(key)
-          const row: Record<string, unknown> = { ...variant, ...ann }
-          yield COHORT_EXPORT_COLUMNS.map((col) => formatCohortCell(col.key, row[col.key]))
-          yieldedRows += 1
-          if (yieldedRows % PROGRESS_EVERY_ROWS === 0) {
-            onProgress(yieldedRows, totalCount)
+      while (yieldedRows < COHORT_EXPORT_HARD_LIMIT) {
+        const pageLimit = Math.min(EXPORT_PAGE_SIZE, COHORT_EXPORT_HARD_LIMIT - yieldedRows)
+        const page = cohortService.getCohortVariants(
+          {
+            ...baseParams,
+            limit: pageLimit,
+            ...(nextCursor !== undefined ? { cursor: nextCursor, offset: 0 } : { offset })
+          },
+          { skipEnrichment: true }
+        )
+        const variants = page.data
+        if (variants.length === 0) break
+
+        for (let i = 0; i < variants.length; i += 200) {
+          const chunk = variants.slice(i, i + 200)
+          const annotations = batchLookup(chunk)
+          for (const variant of chunk) {
+            const key =
+              (variant as { id?: unknown }).id ??
+              `${variant.chr}:${variant.pos}:${variant.ref}:${variant.alt}:${variant.genome_build}`
+            const ann = annotations.get(key)
+            const row: Record<string, unknown> = { ...variant, ...ann }
+            yield COHORT_EXPORT_COLUMNS.map((col) => formatCohortCell(col.key, row[col.key]))
+            yieldedRows += 1
+            if (yieldedRows % PROGRESS_EVERY_ROWS === 0) {
+              onProgress(yieldedRows, 0)
+            }
           }
+        }
+
+        if (variants.length < pageLimit) break
+        if (typeof page.next_cursor === 'string' && page.next_cursor !== '') {
+          nextCursor = page.next_cursor
+        } else {
+          nextCursor = undefined
+          offset = yieldedRows
         }
       }
     }

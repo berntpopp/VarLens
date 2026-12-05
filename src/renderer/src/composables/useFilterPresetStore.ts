@@ -33,10 +33,15 @@ const activeByScope: Record<PresetScope, Ref<Set<number>>> = {
   cohort: ref(new Set<number>())
 }
 
-/** Clear the active presets of both views. For unit tests only. */
-export function __resetFilterPresetStoreForTest(): void {
+/** Clear the active presets of both views (on database switch or tests). */
+export function resetActivePresets(): void {
   activeByScope.case.value = new Set()
   activeByScope.cohort.value = new Set()
+}
+
+/** Clear the active presets of both views. For unit tests only. */
+export function __resetFilterPresetStoreForTest(): void {
+  resetActivePresets()
 }
 
 /** A ranking preset for the Shortlist tab (`kind` may be absent on old rows). */

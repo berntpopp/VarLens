@@ -56,16 +56,7 @@ export function registerMyVariantHandlers({ ipcMain, getDb }: HandlerDependencie
           if (cached) {
             return {
               success: true,
-              scores: {
-                revel_score: cached.data.dbnsfp?.revel?.score ?? null,
-                cadd_phred: cached.data.dbnsfp?.cadd?.phred ?? null,
-                sift_score: null,
-                sift_pred: null,
-                polyphen_score: null,
-                polyphen_pred: null,
-                alphamissense_score: null,
-                alphamissense_pred: null
-              },
+              scores: client.extractScores(cached.data),
               cacheInfo: {
                 cached: true,
                 cachedAt: cached.createdAt

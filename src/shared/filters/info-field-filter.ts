@@ -68,6 +68,9 @@ export function infoFieldFilterProblem(column: string, filter: ColumnFilter): st
       return `INFO field ${key}: 'between' needs two numbers, got ${JSON.stringify(filter.value)}`
     }
   }
+  if (filter.operator === 'like' && Array.isArray(filter.value)) {
+    return `INFO field ${key}: 'like' needs a single text value, got ${JSON.stringify(filter.value)}`
+  }
   if (filter.operator !== 'like' && values.some((v) => typeof v === 'string' && v.includes(','))) {
     return `INFO field ${key}: list values (Number other than 1) cannot be filtered yet`
   }
@@ -128,7 +131,7 @@ export function infoFieldFilterSql(
     case 'not_null':
       return present()
     case 'like': {
-      if (values[0].trim() === '') return null
+      if (values.length === 0 || values[0].trim() === '') return null
       const value = x() // binds in text order: SQLite placeholders are positional
       const pattern = bind(`%${values[0].replace(/[\\%_]/g, (c) => `\\${c}`)}%`)
       return sqlite

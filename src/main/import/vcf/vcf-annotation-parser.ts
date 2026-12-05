@@ -133,47 +133,63 @@ function parseCsqForAlleles(
   if (annotations === null) {
     throw new VcfResourceLimitError(`CSQ has more than ${MAX_VCF_ANNOTATIONS} annotations`)
   }
-  const parsed: CsqTranscript[] = []
-  let totalValues = 0
-
-  for (const ann of annotations) {
-    if (ann === '') continue
-    const parts = splitBounded(ann, '|', MAX_VCF_ANNOTATION_FIELDS)
-    if (parts === null) {
-      throw new VcfResourceLimitError(
-        `CSQ annotation has more than ${MAX_VCF_ANNOTATION_FIELDS} fields`
-      )
-    }
-    totalValues += parts.length
-    if (totalValues > MAX_VCF_TOTAL_ANNOTATION_VALUES) {
-      throw new VcfResourceLimitError(
-        `CSQ has more than ${MAX_VCF_TOTAL_ANNOTATION_VALUES} total values`
-      )
-    }
-    const fields = parseCsqEntry(parts, csqFieldNames)
-
-    parsed.push({ fields, allele: fields.get('Allele') ?? '' })
-  }
-
   const grouped = altAlleles.map(() => [] as CsqTranscript[])
   let totalMatches = 0
+  const alleleNumIdx = csqFieldNames.indexOf('ALLELE_NUM')
 
-  if (csqFieldNames.includes('ALLELE_NUM')) {
+  if (alleleNumIdx >= 0) {
     const targetByAlleleNum = new Map<number, number>()
     for (let targetIndex = 0; targetIndex < originalAltIndexes.length; targetIndex += 1) {
       targetByAlleleNum.set(originalAltIndexes[targetIndex] + 1, targetIndex)
     }
 
-    for (const transcript of parsed) {
-      const alleleNumStr = transcript.fields.get('ALLELE_NUM')
+    let totalValues = 0
+    for (const ann of annotations) {
+      if (ann === '') continue
+      const parts = splitBounded(ann, '|', MAX_VCF_ANNOTATION_FIELDS)
+      if (parts === null) {
+        throw new VcfResourceLimitError(
+          `CSQ annotation has more than ${MAX_VCF_ANNOTATION_FIELDS} fields`
+        )
+      }
+      totalValues += parts.length
+      if (totalValues > MAX_VCF_TOTAL_ANNOTATION_VALUES) {
+        throw new VcfResourceLimitError(
+          `CSQ has more than ${MAX_VCF_TOTAL_ANNOTATION_VALUES} total values`
+        )
+      }
+      // Filter by ALLELE_NUM before allocating a per-transcript Map
+      const alleleNumStr = parts[alleleNumIdx]
       if (alleleNumStr === undefined || !/^[1-9]\d*$/.test(alleleNumStr)) continue
       const alleleNum = Number(alleleNumStr)
       if (!Number.isSafeInteger(alleleNum)) continue
       const targetIndex = targetByAlleleNum.get(alleleNum)
       if (targetIndex === undefined) continue
+      const fields = parseCsqEntry(parts, csqFieldNames)
+      const transcript: CsqTranscript = { fields, allele: fields.get('Allele') ?? '' }
       totalMatches = pushBounded(grouped, targetIndex, transcript, totalMatches, 'CSQ')
     }
   } else {
+    const parsed: CsqTranscript[] = []
+    let totalValues = 0
+    for (const ann of annotations) {
+      if (ann === '') continue
+      const parts = splitBounded(ann, '|', MAX_VCF_ANNOTATION_FIELDS)
+      if (parts === null) {
+        throw new VcfResourceLimitError(
+          `CSQ annotation has more than ${MAX_VCF_ANNOTATION_FIELDS} fields`
+        )
+      }
+      totalValues += parts.length
+      if (totalValues > MAX_VCF_TOTAL_ANNOTATION_VALUES) {
+        throw new VcfResourceLimitError(
+          `CSQ has more than ${MAX_VCF_TOTAL_ANNOTATION_VALUES} total values`
+        )
+      }
+      const fields = parseCsqEntry(parts, csqFieldNames)
+      parsed.push({ fields, allele: fields.get('Allele') ?? '' })
+    }
+
     const spellingsOf = (alt: string): Set<string> =>
       csqAlleleSpellings(alt, ref, originalAltAlleles, minimal)
     assertCsqPotentialMatchBudget(parsed, altAlleles, spellingsOf)

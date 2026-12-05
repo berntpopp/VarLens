@@ -106,6 +106,24 @@ export function tokenize(input: string): Token[] {
       continue
     }
 
+    // Unquoted value immediately after `column:operator:` — allow clinical
+    // tokens containing operator/colon chars (e.g. c.123A>G, <DEL>, HP:0001250).
+    if (
+      tokens[tokens.length - 1]?.type === 'colon' &&
+      tokens[tokens.length - 2]?.type === 'operator'
+    ) {
+      const start = i
+      let value = ''
+      while (i < input.length && /[^\s)]/.test(input[i])) {
+        value += input[i]
+        i++
+      }
+      if (value !== '') {
+        tokens.push({ type: 'value', value, position: start })
+        continue
+      }
+    }
+
     // Check for compound operators (>=, <=, !=, !~)
     if (i + 1 < input.length) {
       const twoChar = input.slice(i, i + 2)
@@ -139,18 +157,15 @@ export function tokenize(input: string): Token[] {
     }
 
     // Classify the word
-    const upper = word.toUpperCase()
-    if (upper === 'AND' || upper === 'OR') {
-      tokens.push({ type: 'combinator', value: upper, position: start })
+    const prev = tokens[tokens.length - 1]
+    const prevIsUnaryOp =
+      prev?.type === 'operator' && (prev.value === 'is:null' || prev.value === 'is:notnull')
+    if (prev?.type === 'colon' || (prev?.type === 'operator' && !prevIsUnaryOp)) {
+      tokens.push({ type: 'value', value: word, position: start })
     } else {
-      // Context-dependent: column name, value, or 'is' prefix
-      // If preceded by a colon, it's a value; otherwise it's a column
-      const prev = tokens[tokens.length - 1]
-      if (prev?.type === 'colon') {
-        tokens.push({ type: 'value', value: word, position: start })
-      } else if (prev?.type === 'operator') {
-        // After operator without colon (shouldn't happen in well-formed input)
-        tokens.push({ type: 'value', value: word, position: start })
+      const upper = word.toUpperCase()
+      if (upper === 'AND' || upper === 'OR') {
+        tokens.push({ type: 'combinator', value: upper, position: start })
       } else {
         tokens.push({ type: 'column', value: word, position: start })
       }
@@ -167,6 +182,15 @@ export function tokenize(input: string): Token[] {
  * Plain text without colons is treated as FTS search.
  */
 export function isDslInput(input: string): boolean {
+  // Variant coordinate keys (e.g. chr1:12345:A:G) belong to coordinate search, not DSL.
+  if (
+    /^(?:chr)?(?:[1-9]|1[0-9]|2[0-2]|X|Y|M|MT):\d+:[ACGTNacgtn*]+:[ACGTNacgtn*]+$/i.test(
+      input.trim()
+    )
+  ) {
+    return false
+  }
+
   if (
     /\w+:[<>=!~^$]/.test(input) ||
     /\w+:is:(null|notnull)/i.test(input) ||

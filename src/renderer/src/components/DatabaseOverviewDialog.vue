@@ -62,6 +62,8 @@ async function getOverviewBlockReason(): Promise<string | null> {
   return getCurrentUnsupportedReason('cases.overview')
 }
 
+let loadSeq = 0
+
 /** Load overview data from the database IPC endpoint */
 async function loadOverview(options: { quiet?: boolean } = {}): Promise<void> {
   // Guard for browser dev mode (no preload)
@@ -69,8 +71,10 @@ async function loadOverview(options: { quiet?: boolean } = {}): Promise<void> {
     return
   }
 
+  const seq = ++loadSeq
   error.value = null
   const reason = await getOverviewBlockReason()
+  if (seq !== loadSeq || !isOpen.value) return
   if (reason !== null) {
     logService.warn(reason, 'backend-capabilities')
     overview.value = null
@@ -82,6 +86,7 @@ async function loadOverview(options: { quiet?: boolean } = {}): Promise<void> {
   loading.value = options.quiet !== true
   try {
     const data = unwrapIpcResult(await api.database.getOverview())
+    if (seq !== loadSeq || !isOpen.value) return
     // Normalize: ensure new annotation fields have safe defaults
     if (data.summary.starred_variants === undefined) {
       data.summary.starred_variants = 0
@@ -101,6 +106,7 @@ async function loadOverview(options: { quiet?: boolean } = {}): Promise<void> {
     if (data.warnings?.staleSummary === true) freshness?.markStale()
     freshness?.start()
   } catch (err) {
+    if (seq !== loadSeq || !isOpen.value) return
     logService.error(
       'Failed to load database overview: ' +
         (err instanceof Error
@@ -112,7 +118,7 @@ async function loadOverview(options: { quiet?: boolean } = {}): Promise<void> {
     )
     error.value = 'Failed to load database overview.'
   } finally {
-    loading.value = false
+    if (seq === loadSeq) loading.value = false
   }
 }
 

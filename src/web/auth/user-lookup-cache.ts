@@ -41,8 +41,7 @@ export class UserLookupCache<V> {
   private readonly maxEntries: number
   private readonly now: () => number
   private readonly entries = new Map<string, CacheEntry<V>>()
-  private readonly inFlight = new Map<string, Promise<V>>()
-  private readonly generations = new Map<string, number>()
+  private readonly inFlight = new Map<string, { promise: Promise<V>; invalidated: boolean }>()
 
   constructor(options: UserLookupCacheOptions) {
     this.ttlMs = Math.max(0, options.ttlMs)
@@ -61,27 +60,30 @@ export class UserLookupCache<V> {
     if (cached !== undefined && cached.expiresAt > this.now()) return cached.value
 
     const pending = this.inFlight.get(key)
-    if (pending !== undefined) return pending
+    if (pending !== undefined) return pending.promise
 
-    const generation = this.generations.get(key) ?? 0
-    const promise = load().then((value) => {
-      if ((this.generations.get(key) ?? 0) === generation) {
+    const flight = { promise: null as unknown as Promise<V>, invalidated: false }
+    flight.promise = load().then((value) => {
+      if (!flight.invalidated) {
         this.store(key, value)
       }
       return value
     })
-    this.inFlight.set(key, promise)
+    this.inFlight.set(key, flight)
     try {
-      return await promise
+      return await flight.promise
     } finally {
-      if (this.inFlight.get(key) === promise) this.inFlight.delete(key)
+      if (this.inFlight.get(key) === flight) this.inFlight.delete(key)
     }
   }
 
   invalidate(key: string): void {
     this.entries.delete(key)
-    this.inFlight.delete(key)
-    this.generations.set(key, (this.generations.get(key) ?? 0) + 1)
+    const pending = this.inFlight.get(key)
+    if (pending !== undefined) {
+      pending.invalidated = true
+      this.inFlight.delete(key)
+    }
   }
 
   clear(): void {

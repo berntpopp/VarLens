@@ -209,7 +209,18 @@
 </template>
 
 <script setup lang="ts">
-import { ref, toRef, watch, computed, onMounted, onActivated, onDeactivated, nextTick } from 'vue'
+import {
+  ref,
+  toRef,
+  watch,
+  computed,
+  inject,
+  onMounted,
+  onActivated,
+  onDeactivated,
+  nextTick,
+  type ComputedRef
+} from 'vue'
 import {
   useTableKeyboardNav,
   hasCommandModifier,
@@ -445,8 +456,13 @@ const handleRowClick = (_event: Event, data: { item: CohortVariant }): void => {
   emit('row-click', data.item)
 }
 
-// KeepAlive: disable keyboard handlers when this view is cached but not active
+// KeepAlive + tab gating: disable keyboard handlers when cached OR on Gene Burden tab
 const viewActive = ref(true)
+const cohortVariantsTabActive = inject<ComputedRef<boolean>>(
+  'cohortVariantsTabActive',
+  computed(() => true)
+)
+const shortcutsActive = computed(() => viewActive.value && cohortVariantsTabActive.value)
 onActivated(() => {
   viewActive.value = true
 })
@@ -461,7 +477,7 @@ const pendingScrollBehavior = ref<ScrollBehavior>('smooth')
 onKeyStroke(
   'ArrowDown',
   (e: KeyboardEvent) => {
-    if (!viewActive.value || isInputFocused()) return
+    if (!shortcutsActive.value || isInputFocused()) return
     e.preventDefault()
     const now = performance.now()
     pendingScrollBehavior.value = getAdaptiveRowScrollBehavior(lastKeyboardMoveAtMs.value, now)
@@ -474,7 +490,7 @@ onKeyStroke(
 onKeyStroke(
   'ArrowUp',
   (e: KeyboardEvent) => {
-    if (!viewActive.value || isInputFocused()) return
+    if (!shortcutsActive.value || isInputFocused()) return
     e.preventDefault()
     const now = performance.now()
     pendingScrollBehavior.value = getAdaptiveRowScrollBehavior(lastKeyboardMoveAtMs.value, now)
@@ -487,7 +503,7 @@ onKeyStroke(
 onKeyStroke(
   SHORTCUTS.openDetails.key,
   (e: KeyboardEvent) => {
-    if (!viewActive.value || isInputFocused()) return
+    if (!shortcutsActive.value || isInputFocused()) return
     if (navSelectedItem.value === null || isControlFocused()) return
     e.preventDefault()
     emit('row-click', navSelectedItem.value)
@@ -498,7 +514,7 @@ onKeyStroke(
 onKeyStroke(
   SHORTCUTS.closeDetails.key,
   (e: KeyboardEvent) => {
-    if (!viewActive.value || isInputFocused()) return
+    if (!shortcutsActive.value || isInputFocused()) return
     e.preventDefault()
     clearSelection()
     emit('deselect')
@@ -510,7 +526,7 @@ onKeyStroke(
 onKeyStroke(
   SHORTCUTS.star.key,
   (e: KeyboardEvent) => {
-    if (hasCommandModifier(e) || !viewActive.value || isInputFocused()) return
+    if (hasCommandModifier(e) || !shortcutsActive.value || isInputFocused()) return
     if (navSelectedItem.value === null) return
     e.preventDefault()
     emit('star-toggle', navSelectedItem.value)
@@ -521,7 +537,7 @@ onKeyStroke(
 onKeyStroke(
   SHORTCUTS.comment.key,
   (e: KeyboardEvent) => {
-    if (hasCommandModifier(e) || !viewActive.value || isInputFocused()) return
+    if (hasCommandModifier(e) || !shortcutsActive.value || isInputFocused()) return
     if (navSelectedItem.value === null) return
     e.preventDefault()
     emit('comment-click', navSelectedItem.value)
@@ -532,7 +548,7 @@ onKeyStroke(
 onKeyStroke(
   SHORTCUTS.acmg.key,
   (e: KeyboardEvent) => {
-    if (hasCommandModifier(e) || !viewActive.value || isInputFocused()) return
+    if (hasCommandModifier(e) || !shortcutsActive.value || isInputFocused()) return
     if (navSelectedItem.value === null) return
     e.preventDefault()
     emit('acmg-evidence-click', navSelectedItem.value)
@@ -543,7 +559,7 @@ onKeyStroke(
 onKeyStroke(
   SHORTCUTS.expandRow.key,
   (e: KeyboardEvent) => {
-    if (hasCommandModifier(e) || !viewActive.value || isInputFocused()) return
+    if (hasCommandModifier(e) || !shortcutsActive.value || isInputFocused()) return
     if (navSelectedItem.value === null) return
     e.preventDefault()
     const key = navSelectedItem.value.variant_key
@@ -557,15 +573,15 @@ onKeyStroke(
   { dedupe: true }
 )
 
-useProteinViewShortcut(() => (viewActive.value ? navSelectedItem.value : null))
+useProteinViewShortcut(() => (shortcutsActive.value ? navSelectedItem.value : null))
 
-// Scroll selected row into view
+// Scroll selected row into view (skip expanded detail <tr>s)
 watch(selectedIndex, async (newIndex) => {
   if (newIndex === null) return
   await nextTick()
   const tableEl = dataTableRef.value?.$el as HTMLElement | undefined
   if (!tableEl) return
-  const rows = tableEl.querySelectorAll('tbody tr')
+  const rows = tableEl.querySelectorAll('tbody tr.v-data-table__tr')
   const row = rows[newIndex] as HTMLElement | undefined
   row?.scrollIntoView({ block: 'nearest', behavior: pendingScrollBehavior.value })
   pendingScrollBehavior.value = 'smooth'

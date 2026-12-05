@@ -7,6 +7,7 @@
 import type { DatabaseService } from '../../database/DatabaseService'
 import { parseVcfHeader } from '../../import/vcf/vcf-header-parser'
 import { ImportWorkerClient } from '../../workers/import-worker-client'
+import { trackDatabaseWorker } from '../../services/jobs/database-activity'
 import { importDataReport } from '../../import/unranked-clinvar'
 import { API_CONFIG } from '../../../shared/config/api.config'
 import type { FileImportRequest } from '../../../shared/types/import-worker'
@@ -65,46 +66,49 @@ export function appendFilesInWorker(p: AppendFilesParams): Promise<AppendedFile[
   }))
   const client = (p.createWorkerClient ?? (() => new ImportWorkerClient()))()
 
-  return new Promise<AppendedFile[]>((resolve) => {
-    const cancel = (): void => client.cancel()
-    p.signal?.addEventListener('abort', cancel, { once: true })
-    const settle = (): void => p.signal?.removeEventListener('abort', cancel)
-    client.start({
-      files,
-      dbPath: p.db.getPath(),
-      encryptionKey: p.db.getEncryptionKey(),
-      throttleMs: API_CONFIG.PROGRESS_THROTTLE_MS,
-      onProgress: (msg) => p.onProgress?.(msg.fileIndex, msg.variantCount, msg.skipped),
-      onSummaryStale: () => p.onSummaryStale?.(),
-      onFileComplete: (msg) => {
-        const { variantCount, skipped } = msg.result
-        outcomes[msg.fileIndex] = {
-          variantCount,
-          skipped: skipped ?? 0,
-          ...importDataReport(msg.result)
+  return trackDatabaseWorker(
+    'multi-file import append',
+    new Promise<AppendedFile[]>((resolve) => {
+      const cancel = (): void => client.cancel()
+      p.signal?.addEventListener('abort', cancel, { once: true })
+      const settle = (): void => p.signal?.removeEventListener('abort', cancel)
+      client.start({
+        files,
+        dbPath: p.db.getPath(),
+        encryptionKey: p.db.getEncryptionKey(),
+        throttleMs: API_CONFIG.PROGRESS_THROTTLE_MS,
+        onProgress: (msg) => p.onProgress?.(msg.fileIndex, msg.variantCount, msg.skipped),
+        onSummaryStale: () => p.onSummaryStale?.(),
+        onFileComplete: (msg) => {
+          const { variantCount, skipped } = msg.result
+          outcomes[msg.fileIndex] = {
+            variantCount,
+            skipped: skipped ?? 0,
+            ...importDataReport(msg.result)
+          }
+        },
+        onError: (msg) => {
+          if (msg.fileIndex >= 0) {
+            outcomes[msg.fileIndex] = { variantCount: 0, skipped: 0, error: msg.error }
+            return
+          }
+          // The worker died or failed as a whole: the files it reported are
+          // committed, the one in flight was rolled back with the rest.
+          settle()
+          for (const outcome of outcomes)
+            if (outcome.error === NOT_IMPORTED) outcome.error = msg.error
+          resolve(outcomes)
+        },
+        onComplete: (msg) => {
+          settle()
+          msg.results.details.forEach((detail, index) => {
+            if (detail.status === 'skipped') outcomes[index].error = detail.error ?? 'Skipped'
+          })
+          resolve(outcomes)
         }
-      },
-      onError: (msg) => {
-        if (msg.fileIndex >= 0) {
-          outcomes[msg.fileIndex] = { variantCount: 0, skipped: 0, error: msg.error }
-          return
-        }
-        // The worker died or failed as a whole: the files it reported are
-        // committed, the one in flight was rolled back with the rest.
-        settle()
-        for (const outcome of outcomes)
-          if (outcome.error === NOT_IMPORTED) outcome.error = msg.error
-        resolve(outcomes)
-      },
-      onComplete: (msg) => {
-        settle()
-        msg.results.details.forEach((detail, index) => {
-          if (detail.status === 'skipped') outcomes[index].error = detail.error ?? 'Skipped'
-        })
-        resolve(outcomes)
-      }
+      })
     })
-  })
+  )
 }
 
 /**

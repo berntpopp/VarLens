@@ -24,6 +24,9 @@ function toOptionalNumber(value: unknown): number | undefined {
 
 /** INNER JOIN to the extension table backing an `sv.*` / `cnv.*` / `str.*` key. */
 export function buildColumnMetaJoins(schemaName: string, columnKey: string): string {
+  if (columnKey === 'phenotype_score') {
+    return `INNER JOIN ${schemaName}."case_phenotype_scores" ps ON ps.case_id = v.case_id AND ps.gene_symbol = v.gene_symbol`
+  }
   if (columnKey.startsWith('sv.')) {
     return `INNER JOIN ${schemaName}."variant_sv" sv ON sv.variant_id = v.id`
   }

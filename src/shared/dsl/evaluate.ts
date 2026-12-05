@@ -26,6 +26,7 @@ import {
   type SeverityKey
 } from '../config/severity.config'
 import { INFO_FIELD_PREFIX } from '../filters/info-field-filter'
+import { UNSIGNED_COLUMN_KEYS } from '../sql/unsigned-columns'
 import { readInfoValue } from '../filters/info-value'
 import { SHORTLIST_EVIDENCE_CONFIG } from '../config/shortlist-evidence.config'
 
@@ -131,9 +132,10 @@ function rulePredicate(rule: DslFilterRule): RowPredicate {
   if (op === 'is:notnull') return (row) => !blank(row[key])
   if (def?.type === 'numeric') {
     const want = Number(rule.value)
+    const unsigned = UNSIGNED_COLUMN_KEYS.has(key)
     return (row) => {
       const v = finite(row[key])
-      return v !== null && compareNumbers(op, v, want)
+      return v !== null && compareNumbers(op, unsigned ? Math.abs(v) : v, want)
     }
   }
   const want = String(rule.value ?? '')

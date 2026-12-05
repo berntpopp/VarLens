@@ -1,4 +1,4 @@
-import type { SortItem, VariantFilter } from '../../shared/types/database'
+import type { AuditEntityType, SortItem, VariantFilter } from '../../shared/types/database'
 import type { VariantPageRequest } from '../../shared/types/variant-paging'
 import type { CohortSearchParams, CohortVariantIdentity } from '../../shared/types/cohort'
 import type { PanelResolutionRequest } from '../../shared/types/panels'
@@ -106,7 +106,13 @@ export type StorageReadTask =
   | { type: 'analysis-groups:list'; params: [] }
   | { type: 'analysis-groups:get'; params: [groupId: number] }
   | { type: 'analysis-groups:getForCase'; params: [caseId: number] }
-  | { type: 'audit:getByEntity'; params: [entityKey: string] }
+  | {
+      type: 'audit:getByEntity'
+      params: [
+        entityKey: string,
+        options?: { entityTypes?: readonly AuditEntityType[]; limit?: number }
+      ]
+    }
   | { type: 'audit:query'; params: [params: AuditQueryParams] }
   | { type: 'transcripts:list'; params: [variantId: number] }
 

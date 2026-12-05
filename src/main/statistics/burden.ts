@@ -50,6 +50,18 @@ function fitLogisticBurden(
     }
   }
 
+  if (!phenotypes.some((g) => g === 1) || !phenotypes.some((g) => g === 0)) {
+    return {
+      p_value: null,
+      beta: null,
+      se: null,
+      ci_lower: null,
+      ci_upper: null,
+      used_firth: false,
+      warning: 'SINGLE_GROUP'
+    }
+  }
+
   const stdResult = logisticRegression(burdens, phenotypes, covariates)
 
   if (stdResult.converged && stdResult.bse_max <= 100) {

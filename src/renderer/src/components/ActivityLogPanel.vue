@@ -59,11 +59,14 @@ const restricted = computed(() => authStore.accountsEnabled && !authStore.isAdmi
 
 const entries = ref<AuditLogEntry[]>([])
 const loading = ref(false)
+let loadSeq = 0
 
 async function loadEntries(): Promise<void> {
+  const seq = ++loadSeq
   const keys = props.entityKeys.filter((key) => key !== '')
   if (restricted.value || keys.length === 0) {
     entries.value = []
+    loading.value = false
     return
   }
 
@@ -72,8 +75,10 @@ async function loadEntries(): Promise<void> {
     const lists = await Promise.all(
       keys.map(async (key) => unwrapIpcResult(await api!.audit.getByEntity(key)))
     )
+    if (seq !== loadSeq) return
     entries.value = lists.flat().sort((a, b) => a.timestamp - b.timestamp)
   } catch (error) {
+    if (seq !== loadSeq) return
     logService.error(
       'Failed to load audit entries: ' +
         (error instanceof Error
@@ -85,7 +90,7 @@ async function loadEntries(): Promise<void> {
     )
     entries.value = []
   } finally {
-    loading.value = false
+    if (seq === loadSeq) loading.value = false
   }
 }
 

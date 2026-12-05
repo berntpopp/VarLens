@@ -55,8 +55,21 @@ function prepareStatements(db: Database.Database): CacheStatements {
   }
 }
 
+const MAX_SQLITE_CACHE_ENTRIES = 5_000
+const MAX_MEMORY_CACHE_ENTRIES = 500
+const MAX_CACHE_PAYLOAD_BYTES = 10 * 1024 * 1024
+
+interface MemoryCacheEntry {
+  data: string
+  createdAt: number
+  expiresAt: number
+}
+
 export class ApiCache {
   private readonly statements = new WeakMap<Database.Database, CacheStatements>()
+  // Bounded in-memory fallback when no SQLite DB is active (e.g. desktop PostgreSQL workspace).
+  private readonly memoryFallback = new Map<string, MemoryCacheEntry>()
+  private writesSincePrune = 0
 
   /**
    * @param source - A connection, or a getter for the current one. Long-lived
@@ -65,12 +78,17 @@ export class ApiCache {
    */
   constructor(private readonly source: Database.Database | (() => Database.Database)) {}
 
-  private get db(): Database.Database {
-    return typeof this.source === 'function' ? this.source() : this.source
+  private tryGetDb(): Database.Database | null {
+    if (typeof this.source !== 'function') return this.source
+    try {
+      const db = this.source()
+      return db ?? null
+    } catch {
+      return null
+    }
   }
 
-  private get stmts(): CacheStatements {
-    const db = this.db
+  private getStmts(db: Database.Database): CacheStatements {
     let stmts = this.statements.get(db)
     if (!stmts) {
       stmts = prepareStatements(db)
@@ -85,7 +103,18 @@ export class ApiCache {
    */
   get(key: string): { data: string; createdAt: number } | null {
     const now = Date.now()
-    const result = this.stmts.get.get(key, now) as CacheEntry | undefined
+    const db = this.tryGetDb()
+    if (db === null) {
+      const hit = this.memoryFallback.get(key)
+      if (hit === undefined) return null
+      if (hit.expiresAt <= now) {
+        this.memoryFallback.delete(key)
+        return null
+      }
+      return { data: hit.data, createdAt: hit.createdAt }
+    }
+
+    const result = this.getStmts(db).get.get(key, now) as CacheEntry | undefined
 
     if (!result) return null
 
@@ -104,6 +133,7 @@ export class ApiCache {
    * @param ttlDays - Time-to-live in days (default 30)
    */
   set(key: string, data: string, ttlDays: number = DATABASE_CONFIG.CACHE_TTL_DAYS): void {
+    if (data.length > MAX_CACHE_PAYLOAD_BYTES) return
     const now = Date.now()
 
     // Add TTL jitter: ±10% to spread expiration times
@@ -112,7 +142,31 @@ export class ApiCache {
     const ttlMs = ttlDays * 24 * 60 * 60 * 1000 * jitterFactor
     const expiresAt = now + ttlMs
 
-    this.runWithoutLockWait(() => this.stmts.set.run(key, data, now, expiresAt))
+    const db = this.tryGetDb()
+    if (db === null) {
+      this.memoryFallback.delete(key)
+      this.memoryFallback.set(key, { data, createdAt: now, expiresAt })
+      while (this.memoryFallback.size > MAX_MEMORY_CACHE_ENTRIES) {
+        const oldest = this.memoryFallback.keys().next().value
+        if (oldest === undefined) break
+        this.memoryFallback.delete(oldest)
+      }
+      return
+    }
+
+    this.runWithoutLockWait(db, () => {
+      this.getStmts(db).set.run(key, data, now, expiresAt)
+      this.writesSincePrune += 1
+      if (this.writesSincePrune >= 50) {
+        this.writesSincePrune = 0
+        this.getStmts(db).cleanupExpired.run(now)
+        db.prepare(
+          `DELETE FROM api_cache WHERE cache_key IN (
+             SELECT cache_key FROM api_cache ORDER BY created_at DESC LIMIT -1 OFFSET ?
+           )`
+        ).run(MAX_SQLITE_CACHE_ENTRIES)
+      }
+    })
   }
 
   /**
@@ -122,16 +176,16 @@ export class ApiCache {
    * optimisation — so the write is attempted without waiting and skipped
    * when the database is locked.
    */
-  private runWithoutLockWait(write: () => void): void {
-    const previous = this.db.pragma('busy_timeout', { simple: true }) as number
-    this.db.pragma('busy_timeout = 0')
+  private runWithoutLockWait(db: Database.Database, write: () => void): void {
+    const previous = db.pragma('busy_timeout', { simple: true }) as number
+    db.pragma('busy_timeout = 0')
     try {
       write()
     } catch (error) {
       const code = (error as { code?: unknown }).code
       if (typeof code !== 'string' || !code.startsWith('SQLITE_BUSY')) throw error
     } finally {
-      this.db.pragma(`busy_timeout = ${previous}`)
+      db.pragma(`busy_timeout = ${previous}`)
     }
   }
 
@@ -154,7 +208,18 @@ export class ApiCache {
       | 'clinvar:'
       | 'ensembl:'
   ): number {
-    const result = this.stmts.deleteByPrefix.run(`${prefix}%`)
+    const db = this.tryGetDb()
+    if (db === null) {
+      let deleted = 0
+      for (const k of [...this.memoryFallback.keys()]) {
+        if (k.startsWith(prefix)) {
+          this.memoryFallback.delete(k)
+          deleted += 1
+        }
+      }
+      return deleted
+    }
+    const result = this.getStmts(db).deleteByPrefix.run(`${prefix}%`)
     return result.changes
   }
 
@@ -166,7 +231,18 @@ export class ApiCache {
    */
   cleanupExpired(): number {
     const now = Date.now()
-    const result = this.stmts.cleanupExpired.run(now)
+    const db = this.tryGetDb()
+    if (db === null) {
+      let deleted = 0
+      for (const [k, entry] of this.memoryFallback.entries()) {
+        if (entry.expiresAt <= now) {
+          this.memoryFallback.delete(k)
+          deleted += 1
+        }
+      }
+      return deleted
+    }
+    const result = this.getStmts(db).cleanupExpired.run(now)
     return result.changes
   }
 
@@ -174,7 +250,19 @@ export class ApiCache {
    * Get cache statistics for settings page
    */
   getCacheStats(): CacheSizeInfo {
-    const result = this.stmts.getCacheStats.get() as {
+    const db = this.tryGetDb()
+    if (db === null) {
+      let vepCount = 0
+      let hpoCount = 0
+      let totalBytes = 0
+      for (const [k, entry] of this.memoryFallback.entries()) {
+        if (k.startsWith('vep:')) vepCount += 1
+        else if (k.startsWith('hpo:')) hpoCount += 1
+        totalBytes += entry.data.length
+      }
+      return { vepCount, hpoCount, totalBytes }
+    }
+    const result = this.getStmts(db).getCacheStats.get() as {
       vep_count: number | null
       hpo_count: number | null
       total_bytes: number | null

@@ -553,16 +553,26 @@ export class PostgresWebAuthService {
     }
     const sch = this.schemaQuoted
     const sel = await this.pool.query<Record<string, unknown>>(
-      `SELECT * FROM ${sch}."users" WHERE username = $1`,
+      `SELECT * FROM ${sch}."users" WHERE username = $1 AND is_active = TRUE`,
       [username]
     )
     if ((sel.rowCount ?? 0) === 0) return false
     const user = mapPgRowToUser(sel.rows[0])
 
+    const now = new Date()
+    const locked =
+      user.locked_until !== null &&
+      user.locked_until !== '' &&
+      new Date(user.locked_until).getTime() > now.getTime()
+    if (locked) {
+      await this.passwordProvider.verifyPassword(user.password_hash, oldPassword)
+      return false
+    }
+
     const valid = await this.passwordProvider.verifyPassword(user.password_hash, oldPassword)
     if (!valid) {
       // A wrong current password is a failed attempt like a wrong login (#563).
-      await this.recordFailedAttempt(user.id, new Date())
+      await this.recordFailedAttempt(user.id, now)
       return false
     }
 
@@ -570,6 +580,7 @@ export class PostgresWebAuthService {
     await this.pool.query(
       `UPDATE ${sch}."users"
          SET password_hash = $1, must_change_password = FALSE,
+             failed_login_count = 0, locked_until = NULL,
              password_changed_at = now(), updated_at = now()
        WHERE username = $2`,
       [passwordHash, username]
@@ -581,9 +592,8 @@ export class PostgresWebAuthService {
   // ---------- settings ----------
 
   async isAccountsEnabled(): Promise<boolean> {
-    const sch = this.schemaQuoted
     const sel = await this.pool.query<{ value: string }>(
-      `SELECT value FROM ${sch}."database_settings" WHERE key = 'accounts_enabled'`
+      `SELECT value FROM ${this.schemaQuoted}."database_settings" WHERE key = 'accounts_enabled'`
     )
     return sel.rows[0]?.value === 'true'
   }

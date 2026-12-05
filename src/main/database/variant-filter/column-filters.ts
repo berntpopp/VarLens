@@ -145,7 +145,12 @@ export function translateBareColumnFilter(
 
   switch (parsed.kind) {
     case 'null':
-      return buildNullCheckSql(sqlColumn, parsed.operator, parsed.numericColumn, options.dialect)
+      return buildNullCheckSql(
+        sqlColumn,
+        parsed.operator,
+        parsed.numericColumn || sqlColumn === 'sv.sv_is_precise',
+        options.dialect
+      )
     case 'in': {
       const placeholders = parsed.values.map((v) => options.bind(v)).join(', ')
       return `${sqlColumn} IN (${placeholders})`
@@ -153,8 +158,11 @@ export function translateBareColumnFilter(
     case 'like': {
       const placeholder = options.bind(parsed.pattern)
       if (options.dialect === 'postgres') {
-        const textColumn = parsed.numericColumn ? `${sqlColumn}::text` : sqlColumn
-        return `${textColumn} ILIKE ${placeholder} ESCAPE '\\'`
+        const lhs =
+          options.numericColumn || sqlColumn === 'sv.sv_is_precise'
+            ? `${sqlColumn}::text`
+            : sqlColumn
+        return `${lhs} ILIKE ${placeholder} ESCAPE '\\'`
       }
       return `${sqlColumn} LIKE ${placeholder} ESCAPE '\\' COLLATE NOCASE`
     }

@@ -116,9 +116,21 @@ export class FieldMapper extends Transform {
         this.extractValue(row, this.cols.FUNC, selectedTranscript, false) as string | null
       )
 
+      const rawPos = this.extractValue(row, this.cols.POS, selectedTranscript, false)
+      const parsedPos =
+        typeof rawPos === 'number'
+          ? Number.isSafeInteger(rawPos) && rawPos > 0
+            ? rawPos
+            : null
+          : typeof rawPos === 'string' && /^\s*\d+\s*$/.test(rawPos)
+            ? Number(rawPos.trim())
+            : null
+
       const mapped: MappedVariant = {
         chr: this.extractValue(row, this.cols.CHR, selectedTranscript, false) as string,
-        pos: this.extractValue(row, this.cols.POS, selectedTranscript, false) as number,
+        pos: (parsedPos !== null && Number.isSafeInteger(parsedPos) && parsedPos > 0
+          ? parsedPos
+          : null) as unknown as number,
         ref: row[this.cols.REF] as string,
         alt: row[this.cols.ALT] as string,
         gene_symbol: this.extractValue(
@@ -187,8 +199,9 @@ export class FieldMapper extends Transform {
         mapped.chr === undefined ||
         mapped.chr === null ||
         mapped.chr === '' ||
-        mapped.pos === undefined ||
-        mapped.pos === null ||
+        typeof mapped.pos !== 'number' ||
+        !Number.isSafeInteger(mapped.pos) ||
+        mapped.pos <= 0 ||
         mapped.ref === undefined ||
         mapped.ref === null ||
         mapped.ref === '' ||

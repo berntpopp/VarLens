@@ -39,6 +39,15 @@ describe('sanitizeLogMessage', () => {
       const result = sanitizeLogMessage('Importing SAMPLE_ABC123 now')
       expect(result).toContain('[REDACTED:ID]')
     })
+
+    it('redacts separator-less digit-bearing patient/sample IDs without touching prose words', () => {
+      expect(sanitizeLogMessage('Loading PATIENT12345 and SAMPLE001')).toBe(
+        'Loading [REDACTED:ID] and [REDACTED:ID]'
+      )
+      expect(sanitizeLogMessage('Verify identity and subjective identifier')).toBe(
+        'Verify identity and subjective identifier'
+      )
+    })
   })
 
   describe('key/password redaction (defense-in-depth, S8)', () => {

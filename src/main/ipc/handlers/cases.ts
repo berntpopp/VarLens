@@ -33,7 +33,6 @@ const CaseDeleteTargetSchema = z.discriminatedUnion('mode', [
 
 /** Shared callbacks that wire logic-layer events to renderer via safeEmit. */
 const deleteCallbacks: DeleteCallbacks = {
-  onDeleted: (data) => safeEmit('cases:deleted', data),
   onCohortStale: (data) => safeEmit('cohort:summaryRebuilt', data)
 }
 
@@ -71,7 +70,6 @@ async function deleteSingleCaseForCurrentSession(
 
     try {
       await session.getWriteExecutor().execute({ type: 'cases:delete', params: [id] })
-      deleteCallbacks.onDeleted?.({ deleted: 1 })
     } finally {
       releaseDeleteLock()
     }

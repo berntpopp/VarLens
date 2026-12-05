@@ -43,6 +43,7 @@ import {
   resolvedGtSql
 } from '../../../shared/sql/genotype-dosage'
 import { CASE_AGG_TABLE, dropCaseAggregate, stageCaseAggregate } from './cohort-case-aggregate-sql'
+import { quoteIdentifier } from './identifiers'
 import { dropEmptySummaryRows } from './cohort-unique-variants-sql'
 
 type QueryClient = Pick<PoolClient, 'query'>
@@ -286,7 +287,8 @@ export async function removeCaseFromSummary(args: {
   aggregateCte: string
 }): Promise<void> {
   const { schema, client, caseId, aggregateCte } = args
-  const tbl: Tbl = (table) => `"${schema}"."${table}"`
+  const schemaName = quoteIdentifier(schema)
+  const tbl: Tbl = (table) => `${schemaName}."${table}"`
   await stageCaseAggregate({ client, aggregateCte, caseId })
   await client.query(recomputeSql(tbl, removalKeysCte(tbl), 'AND v.case_id <> $1'), [caseId])
   await client.query(

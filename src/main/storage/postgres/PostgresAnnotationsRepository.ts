@@ -523,14 +523,14 @@ export class PostgresAnnotationsRepository {
     if (caseId === null) return annotations
 
     // The defensive join on BOTH cva.case_id AND v.case_id rejects any spoofed
-    // variantId crossing a case boundary (Pass-8 #2). The cardinality($6) = 0
-    // short-circuit lets the single named SQL text serve both the with-variantId
-    // and coords-only paths.
-    const variantIds = variantKeys
-      .map((key) => key.variantId)
-      .filter((value): value is number => typeof value === 'number')
+    // variantId crossing a case boundary (Pass-8 #2). Passing per-key nullable
+    // bigint variant_ids preserves mixed batches (some keys with variantId, some
+    // coords-only) and avoids int4 overflow on BIGSERIAL variants.id.
+    const variantIds = variantKeys.map((key) =>
+      typeof key.variantId === 'number' ? key.variantId : null
+    )
     const perCaseResult = await runNamed(this.pool as Pool, {
-      name: 'annotations:get_batch_per_case:v1',
+      name: 'annotations:get_batch_per_case:v2',
       text: `
         SELECT
           k.chr AS key_chr,
@@ -538,14 +538,14 @@ export class PostgresAnnotationsRepository {
           k.ref AS key_ref,
           k.alt AS key_alt,
           cva.*
-        FROM UNNEST($2::text[], $3::bigint[], $4::text[], $5::text[]) AS k(chr, pos, ref, alt)
+        FROM UNNEST($2::text[], $3::bigint[], $4::text[], $5::text[], $6::bigint[]) AS k(chr, pos, ref, alt, variant_id)
         INNER JOIN ${schemaName}."variants" v
           ON v.case_id = $1
          AND v.chr = k.chr
          AND v.pos = k.pos
          AND v.ref = k.ref
          AND v.alt = k.alt
-         AND (cardinality($6::int[]) = 0 OR v.id = ANY ($6::int[]))
+         AND (k.variant_id IS NULL OR v.id = k.variant_id)
         INNER JOIN ${schemaName}."case_variant_annotations" cva
           ON cva.case_id = $1
          AND cva.variant_id = v.id

@@ -150,11 +150,18 @@ export interface EventStreamOptions {
    * Re-check the stream's session. Returns the current role, or `undefined`
    * when the session is no longer valid. Called on every heartbeat.
    */
-  revalidate: (request: FastifyRequest) => Promise<{ role: string } | undefined>
+  revalidate: (
+    request: FastifyRequest,
+    streamOpenedAt?: number
+  ) => Promise<{ role: string } | undefined>
   heartbeatMs?: number
+  maxStreamsPerUser?: number
+  maxTotalStreams?: number
 }
 
 const DEFAULT_HEARTBEAT_MS = 15_000
+const DEFAULT_MAX_STREAMS_PER_USER = 8
+const DEFAULT_MAX_TOTAL_STREAMS = 500
 
 function lastEventIdOf(request: FastifyRequest): string | undefined {
   const header = request.headers['last-event-id']
@@ -173,6 +180,10 @@ export function registerEventStream(
   options: EventStreamOptions
 ): void {
   const heartbeatMs = options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS
+  const maxStreamsPerUser = options.maxStreamsPerUser ?? DEFAULT_MAX_STREAMS_PER_USER
+  const maxTotalStreams = options.maxTotalStreams ?? DEFAULT_MAX_TOTAL_STREAMS
+  const activeByUser = new Map<number, number>()
+  let activeTotal = 0
 
   app.get('/api/events', { schema: { hide: true } }, async (request, reply) => {
     const user = request.session.user
@@ -180,7 +191,28 @@ export function registerEventStream(
       reply.code(401)
       return { code: ErrorCode.UNAUTHENTICATED, message: 'authentication required' }
     }
+    if (request.session.mustChangePassword === true) {
+      reply.code(403)
+      return {
+        code: ErrorCode.UNKNOWN,
+        message: 'password-rotation-required',
+        userMessage: 'Your password must be changed before any other action.'
+      }
+    }
 
+    const userCount = activeByUser.get(user.id) ?? 0
+    if (userCount >= maxStreamsPerUser || activeTotal >= maxTotalStreams) {
+      reply.code(429)
+      return {
+        code: ErrorCode.UNKNOWN,
+        message: 'too-many-event-streams',
+        userMessage: 'Too many active event streams.'
+      }
+    }
+    activeByUser.set(user.id, userCount + 1)
+    activeTotal += 1
+
+    const openedAt = Date.now()
     const viewer: EventViewer = { userId: user.id, role: user.role, sid: request.session.sid }
     reply.hijack()
     const out = reply.raw
@@ -197,6 +229,10 @@ export function registerEventStream(
     const end = (reason?: string): void => {
       if (ended) return
       ended = true
+      activeTotal = Math.max(0, activeTotal - 1)
+      const remaining = (activeByUser.get(user.id) ?? 1) - 1
+      if (remaining <= 0) activeByUser.delete(user.id)
+      else activeByUser.set(user.id, remaining)
       for (const timer of timers) clearInterval(timer)
       unsubscribe()
       if (reason === 'stalled') {
@@ -254,7 +290,7 @@ export function registerEventStream(
       if (ended) return
       revalidating = true
       options
-        .revalidate(request)
+        .revalidate(request, openedAt)
         .then((live) => {
           if (live === undefined) end('session-invalid')
           else viewer.role = live.role

@@ -150,6 +150,14 @@ export function assertValidColumnFilterValues(filters: ColumnFiltersParam | unde
       continue
     }
 
+    if (operator !== 'in' && Array.isArray(value)) {
+      throw new ColumnFilterValueError(
+        column,
+        value,
+        `Comparison operator "${operator}" for column filter "${column}" requires a single numeric value`
+      )
+    }
+
     const values = Array.isArray(value) ? value : [value]
     for (const item of values) {
       if (!isNumericFilterValue(item)) throw new ColumnFilterValueError(column, item)

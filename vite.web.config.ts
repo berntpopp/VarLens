@@ -105,6 +105,6 @@ export default defineConfig({
       ]
     },
     minify: false,
-    sourcemap: true
+    sourcemap: process.env.VARLENS_WEB_SOURCEMAP === '1'
   }
 })

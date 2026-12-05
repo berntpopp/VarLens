@@ -121,9 +121,19 @@ function flushWrites(): void {
     settled()
     return
   }
-  selfNavigations.add(router.resolve({ query: next }).fullPath)
+  const targetPath = router.resolve({ query: next }).fullPath
+  selfNavigations.add(targetPath)
   const navigation = usePush ? router.push({ query: next }) : router.replace({ query: next })
-  void navigation.finally(settled)
+  void navigation
+    .then((failure) => {
+      if (failure !== undefined) {
+        selfNavigations.delete(targetPath)
+      }
+    })
+    .catch(() => {
+      selfNavigations.delete(targetPath)
+    })
+    .finally(settled)
 }
 
 function scheduleWrite(binding: UrlParamBinding): void {

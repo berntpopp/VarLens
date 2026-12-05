@@ -3,17 +3,19 @@
  * worker (bundled with esbuild) upgrades the file, so the main-thread
  * DatabaseService open that follows has nothing left to migrate.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Database from 'better-sqlite3-multiple-ciphers'
 import { DatabaseService } from '../../../src/main/database/DatabaseService'
 import { LATEST_SQLITE_SCHEMA_VERSION } from '../../../src/main/database/migrations'
 import {
+  migratePlaintextToEncryptedOffThread,
   migrateSqliteOffThread,
   setMigrationWorkerPathForTesting
 } from '../../../src/main/database/migrate-off-thread'
+import { PlaintextMigrationError } from '../../../src/main/database/plaintext-migration'
 import { COHORT_KEYSET_INDEX } from '../../../src/shared/sql/cohort-keyset'
 import { bundleWorker } from '../../utils/bundle-worker'
 
@@ -120,5 +122,76 @@ describe('migrateSqliteOffThread', () => {
 
   it('is a no-op for in-memory databases', async () => {
     expect(await migrateSqliteOffThread(':memory:')).toEqual({ ran: false })
+  })
+
+  describe('migratePlaintextToEncryptedOffThread (real worker)', () => {
+    const DEK = 'a'.repeat(64)
+
+    it('encrypts a plaintext SQLite database off-thread and returns a verified backupPath', async () => {
+      const path = join(dir, 'plain-to-enc.db')
+      const db = new Database(path)
+      db.exec(
+        "CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT); INSERT INTO items VALUES (1, 'ok');"
+      )
+      db.close()
+
+      const removeKey = vi.fn()
+      const result = await migratePlaintextToEncryptedOffThread({
+        path,
+        dek: DEK,
+        keyId: 'key-1',
+        keyStore: { removeKey }
+      })
+
+      expect(removeKey).not.toHaveBeenCalled()
+      expect(existsSync(result.backupPath)).toBe(true)
+
+      const encDb = new Database(path, { readonly: true })
+      try {
+        encDb.pragma(`key='${DEK}'`)
+        expect(encDb.prepare('SELECT label FROM items WHERE id = 1').get()).toEqual({ label: 'ok' })
+      } finally {
+        encDb.close()
+      }
+
+      const plainDb = new Database(path, { readonly: true })
+      try {
+        expect(() => plainDb.prepare('SELECT count(*) FROM sqlite_master').get()).toThrow()
+      } finally {
+        plainDb.close()
+      }
+    })
+
+    it('propagates PlaintextMigrationError and rolls back keyStore on already-encrypted or missing DB', async () => {
+      const missingPath = join(dir, 'does-not-exist.db')
+      const removeKeyMissing = vi.fn()
+      await expect(
+        migratePlaintextToEncryptedOffThread({
+          path: missingPath,
+          dek: DEK,
+          keyId: 'key-missing',
+          keyStore: { removeKey: removeKeyMissing }
+        })
+      ).rejects.toSatisfy(
+        (err: unknown) => err instanceof PlaintextMigrationError && err.reason === 'source-missing'
+      )
+      expect(removeKeyMissing).toHaveBeenCalledWith('key-missing')
+
+      const encPath = join(dir, 'already-enc.db')
+      makeV36Database(encPath, KEY)
+      const removeKeyEnc = vi.fn()
+      await expect(
+        migratePlaintextToEncryptedOffThread({
+          path: encPath,
+          dek: DEK,
+          keyId: 'key-enc',
+          keyStore: { removeKey: removeKeyEnc }
+        })
+      ).rejects.toSatisfy(
+        (err: unknown) =>
+          err instanceof PlaintextMigrationError && err.reason === 'already-encrypted'
+      )
+      expect(removeKeyEnc).toHaveBeenCalledWith('key-enc')
+    })
   })
 })

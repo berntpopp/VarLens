@@ -321,7 +321,9 @@ export class PostgresReadExecutor implements StorageReadExecutor {
         return await this.repositories.analysisGroups.getGroupForCase(task.params[0])
 
       case 'audit:getByEntity':
-        return await this.repositories.audit.getByEntityKey(task.params[0])
+        return task.params[1] !== undefined
+          ? await this.repositories.audit.getByEntityKey(task.params[0], task.params[1])
+          : await this.repositories.audit.getByEntityKey(task.params[0])
 
       case 'audit:query':
         return await this.repositories.audit.query(task.params[0])

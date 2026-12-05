@@ -111,6 +111,12 @@ export function passesPreMappingFilters(
       record.info.get('SVTYPE') === 'BND' ||
       record.alt.some((alt) => alt.includes('[') || alt.includes(']'))
     const endRaw = isBreakend ? undefined : record.info.get('END')
+    const refEnd = record.pos + Math.max(record.ref.length - 1, 0)
+    const passesPointOrRefSpan = (): boolean =>
+      refEnd > record.pos
+        ? filters.bedFilter!.containsRange(record.chrom, record.pos, refEnd)
+        : filters.bedFilter!.contains(record.chrom, record.pos)
+
     if (endRaw !== undefined && endRaw !== '') {
       // The whole token must be an integer: parseInt would read "5000junk" as 5000.
       const endPos = /^\d+$/.test(endRaw) ? Number(endRaw) : NaN
@@ -119,12 +125,12 @@ export function passesPreMappingFilters(
           return false
         }
       } else {
-        // Malformed END — degrade to point check on POS so we don't lose
+        // Malformed END — degrade to ref span / point check so we don't lose
         // the record on a single broken field.
-        if (!filters.bedFilter.contains(record.chrom, record.pos)) return false
+        if (!passesPointOrRefSpan()) return false
       }
     } else {
-      if (!filters.bedFilter.contains(record.chrom, record.pos)) return false
+      if (!passesPointOrRefSpan()) return false
     }
   }
 

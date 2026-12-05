@@ -4,9 +4,12 @@ import { withSetup } from '../../../utils/test-helpers'
 import type { Variant } from '../../../../src/shared/types/api'
 
 const mockVariants = ref<Variant[]>([])
+const mockColumnFilters = ref<Record<string, unknown>>({})
 const loadAnnotationsBatchSpy = vi.fn()
 const invalidateAnnotationGenerationSpy = vi.fn()
 const clearAnnotationCacheSpy = vi.fn()
+const invalidateAndReloadSpy = vi.fn()
+const cancelDebounceSpy = vi.fn()
 const querySpy = vi.fn().mockResolvedValue({ data: [], total_count: 0, unfiltered_count: 0 })
 let headerColumnFilters: Record<string, unknown> | undefined
 let fetchPage: (args: Record<string, unknown>) => Promise<unknown>
@@ -31,15 +34,20 @@ vi.mock('../../../../src/renderer/src/composables/useAnnotations', () => ({
 
 vi.mock('../../../../src/renderer/src/composables/useColumnFilters', () => ({
   useColumnFilters: () => ({
-    columnFilters: ref({}),
+    columnFilters: mockColumnFilters,
     getColumnFiltersParam: () => headerColumnFilters,
-    clearAllColumnFilters: vi.fn()
+    clearAllColumnFilters: () => {
+      if (Object.keys(mockColumnFilters.value).length > 0) {
+        mockColumnFilters.value = {}
+      }
+    }
   })
 }))
 
 vi.mock('../../../../src/renderer/src/composables/useDebounce', () => ({
   useDebounce: <T extends (...args: never[]) => unknown>(fn: T) => ({
-    debouncedFn: fn
+    debouncedFn: fn,
+    cancel: cancelDebounceSpy
   })
 }))
 
@@ -54,7 +62,7 @@ vi.mock('../../../../src/renderer/src/composables/useOffsetPagination', () => ({
     totalCount: ref(0),
     loading: ref(false),
     loadPage: vi.fn(),
-    invalidateAndReload: vi.fn(),
+    invalidateAndReload: invalidateAndReloadSpy,
     resetSort: vi.fn(),
     resetState: vi.fn()
   })
@@ -77,9 +85,12 @@ describe('useVariantData hidden-work gating', () => {
 
   beforeEach(() => {
     mockVariants.value = []
+    mockColumnFilters.value = {}
     loadAnnotationsBatchSpy.mockReset()
     invalidateAnnotationGenerationSpy.mockReset()
     clearAnnotationCacheSpy.mockReset()
+    invalidateAndReloadSpy.mockReset()
+    cancelDebounceSpy.mockReset()
   })
 
   afterEach(() => {
@@ -160,5 +171,35 @@ describe('useVariantData hidden-work gating', () => {
     })
     expect(querySpy.mock.calls[0][1]).toEqual(data.buildQueryFilters())
     headerColumnFilters = undefined
+  })
+
+  it('does not trigger a duplicate reload when switching cases with active column filters', async () => {
+    const caseId = ref(1)
+    mockColumnFilters.value = { gene_symbol: { operator: '=', value: 'BRCA1' } }
+
+    const [, appInstance] = withSetup(() =>
+      useVariantData({
+        caseId,
+        filters: ref({}),
+        active: computed(() => true),
+        onCountsUpdate: vi.fn(),
+        onSortUpdate: vi.fn()
+      })
+    )
+    app = appInstance
+
+    // Re-apply an active column filter on case 1 after initial mount cleared it.
+    mockColumnFilters.value = { gene_symbol: { operator: '=', value: 'BRCA1' } }
+    await nextTick()
+    invalidateAndReloadSpy.mockReset()
+    cancelDebounceSpy.mockReset()
+
+    // Switch to case 2: must cancel pending debounce and issue only one reload.
+    caseId.value = 2
+    await nextTick()
+    await nextTick()
+
+    expect(cancelDebounceSpy).toHaveBeenCalledTimes(1)
+    expect(invalidateAndReloadSpy).toHaveBeenCalledTimes(1)
   })
 })

@@ -414,24 +414,19 @@ const AcmgClassificationSchema = z
   ] as const)
   .nullish()
   .transform((val) => {
-    if (val == null) return undefined
-    return normalizeAcmgClassification(val) ?? undefined
+    if (val === undefined) return undefined
+    if (val === null) return null
+    return normalizeAcmgClassification(val) ?? null
   })
 
 /**
  * Schema for global annotation updates
  */
 export const GlobalAnnotationUpdatesSchema = z.object({
-  global_comment: z
-    .string()
-    .nullish()
-    .transform((val) => val ?? undefined),
+  global_comment: z.string().nullish(),
   starred: z.boolean().optional(),
   acmg_classification: AcmgClassificationSchema,
-  acmg_evidence: z
-    .string()
-    .nullish()
-    .transform((val) => val ?? undefined),
+  acmg_evidence: z.string().nullish(),
   user_name: z
     .string()
     .nullish()
@@ -442,16 +437,10 @@ export const GlobalAnnotationUpdatesSchema = z.object({
  * Schema for per-case annotation updates
  */
 export const PerCaseAnnotationUpdatesSchema = z.object({
-  per_case_comment: z
-    .string()
-    .nullish()
-    .transform((val) => val ?? undefined),
+  per_case_comment: z.string().nullish(),
   starred: z.boolean().optional(),
   acmg_classification: AcmgClassificationSchema,
-  acmg_evidence: z
-    .string()
-    .nullish()
-    .transform((val) => val ?? undefined),
+  acmg_evidence: z.string().nullish(),
   user_name: z
     .string()
     .nullish()

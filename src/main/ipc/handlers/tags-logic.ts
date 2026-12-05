@@ -1,15 +1,12 @@
 /**
- * Pure business logic for tags IPC handlers.
+ * Pure business logic for tags IPC read handlers.
  *
- * All functions take explicit dependencies (db, pool) as parameters
- * and never touch IPC/Electron APIs directly.
+ * Write operations route directly through the session write executor in
+ * `tags.ts`. Read helpers take explicit dependencies (db, pool) and never
+ * touch IPC/Electron APIs directly.
  */
 import type { DatabaseService } from '../../database/DatabaseService'
 import type { DbPool } from '../../database/DbPool'
-
-// ============================================================
-// Tag CRUD
-// ============================================================
 
 /**
  * List all tags. Uses pool if available.
@@ -27,34 +24,6 @@ export async function listTags(
 }
 
 /**
- * Create a new tag.
- */
-export function createTag(name: string, color: string, getDb: () => DatabaseService): unknown {
-  const db = getDb()
-  return db.tags.createTag(name, color)
-}
-
-/**
- * Update a tag.
- */
-export function updateTag(
-  id: number,
-  updates: { name?: string; color?: string },
-  getDb: () => DatabaseService
-): unknown {
-  const db = getDb()
-  return db.tags.updateTag(id, updates)
-}
-
-/**
- * Delete a tag.
- */
-export function deleteTag(id: number, getDb: () => DatabaseService): void {
-  const db = getDb()
-  db.tags.deleteTag(id)
-}
-
-/**
  * Get tag usage count. Uses pool if available.
  */
 export async function getUsageCount(
@@ -69,10 +38,6 @@ export async function getUsageCount(
   const db = getDb()
   return db.tags.getTagUsageCount(tagId)
 }
-
-// ============================================================
-// Variant Tag Assignments
-// ============================================================
 
 /**
  * Get all tags for a case-variant pair. Uses pool if available.
@@ -92,43 +57,4 @@ export async function getVariantTags(
   }
   const db = getDb()
   return db.tags.getVariantTags(caseId, variantId)
-}
-
-/**
- * Assign a tag to a case-variant pair.
- */
-export function assignVariantTag(
-  caseId: number,
-  variantId: number,
-  tagId: number,
-  getDb: () => DatabaseService
-): void {
-  const db = getDb()
-  db.tags.assignVariantTag(caseId, variantId, tagId)
-}
-
-/**
- * Remove a tag from a case-variant pair.
- */
-export function removeVariantTag(
-  caseId: number,
-  variantId: number,
-  tagId: number,
-  getDb: () => DatabaseService
-): void {
-  const db = getDb()
-  db.tags.removeVariantTag(caseId, variantId, tagId)
-}
-
-/**
- * Replace all tag assignments for a case-variant pair.
- */
-export function setVariantTags(
-  caseId: number,
-  variantId: number,
-  tagIds: number[],
-  getDb: () => DatabaseService
-): void {
-  const db = getDb()
-  db.tags.setVariantTags(caseId, variantId, tagIds)
 }

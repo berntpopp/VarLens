@@ -16,6 +16,7 @@ import { booleanSearchSql } from '../../../shared/utils/boolean-search'
 import type { Pool } from 'pg'
 
 import { BASE_SORTABLE_COLUMNS } from '../../database/VariantFilterBuilder'
+import { EXTENSION_SORTABLE_DOTTED_KEYS } from '../../../shared/types/variant-extension-registry-data'
 import type {
   PaginatedResult,
   SortItem,
@@ -62,10 +63,15 @@ import {
 } from '../../../shared/utils/phasing'
 
 // The column definitions' SQL: `sv_length` sorts unsigned, as displayed.
-const POSTGRES_BASE_SORT_COLUMNS: Record<string, string> = Object.fromEntries(
-  Object.keys(BASE_SORTABLE_COLUMNS).map((k) => [k, POSTGRES_VARIANT_COLUMN_DEFINITIONS[k].sql])
-)
+// Includes all sortable extension columns (sv.*, cnv.*, str.*) and `filter`.
+const POSTGRES_BASE_SORT_COLUMNS: Record<string, string> = Object.fromEntries([
+  ...Object.keys(BASE_SORTABLE_COLUMNS).map((k) => [k, POSTGRES_VARIANT_COLUMN_DEFINITIONS[k].sql]),
+  ...[...EXTENSION_SORTABLE_DOTTED_KEYS]
+    .filter((k) => POSTGRES_VARIANT_COLUMN_DEFINITIONS[k] !== undefined)
+    .map((k) => [k, POSTGRES_VARIANT_COLUMN_DEFINITIONS[k].sql])
+])
 POSTGRES_BASE_SORT_COLUMNS.id = 'v.id'
+POSTGRES_BASE_SORT_COLUMNS.filter = 'v.filter'
 POSTGRES_BASE_SORT_COLUMNS.phenotype_score = POSTGRES_VARIANT_COLUMN_DEFINITIONS.phenotype_score.sql
 
 const NUMERIC_VARIANT_FIELDS = new Set(
@@ -263,15 +269,35 @@ export function buildPostgresVariantQueryParts(
   }
   const projections = [`v.*`, `${internalAfExpression} AS internal_af`]
 
-  if (filter.variant_type === 'sv' || hasPostgresColumnFilterPrefix(filter, 'sv.')) {
+  const hasSvFilter = hasPostgresColumnFilterPrefix(filter, 'sv.')
+  const hasCnvFilter = hasPostgresColumnFilterPrefix(filter, 'cnv.')
+  const hasStrFilter = hasPostgresColumnFilterPrefix(filter, 'str.')
+  const hasSvSort = sortBy?.some((s) => s.key.startsWith('sv.')) ?? false
+  const hasCnvSort = sortBy?.some((s) => s.key.startsWith('cnv.')) ?? false
+  const hasStrSort = sortBy?.some((s) => s.key.startsWith('str.')) ?? false
+
+  // Parity with SQLite `buildExtensionJoinClauses`: when no explicit variant_type
+  // is set and column_filters target exactly one extension type, narrow to it.
+  if (filter.variant_type === undefined || filter.variant_type === '') {
+    const extFilterTypes = [
+      ...(hasSvFilter ? ['sv'] : []),
+      ...(hasCnvFilter ? ['cnv'] : []),
+      ...(hasStrFilter ? ['str'] : [])
+    ]
+    if (extFilterTypes.length === 1) {
+      addWhere(`v.variant_type = ${addParam(extFilterTypes[0])}`)
+    }
+  }
+
+  if (filter.variant_type === 'sv' || hasSvFilter || hasSvSort) {
     joins.push(`LEFT JOIN ${schemaName}."variant_sv" sv ON sv.variant_id = v.id`)
   }
   if (filter.variant_type === 'sv') projections.push(...SV_PROJECTIONS)
-  if (filter.variant_type === 'cnv' || hasPostgresColumnFilterPrefix(filter, 'cnv.')) {
+  if (filter.variant_type === 'cnv' || hasCnvFilter || hasCnvSort) {
     joins.push(`LEFT JOIN ${schemaName}."variant_cnv" cnv ON cnv.variant_id = v.id`)
   }
   if (filter.variant_type === 'cnv') projections.push(...CNV_PROJECTIONS)
-  if (filter.variant_type === 'str' || hasPostgresColumnFilterPrefix(filter, 'str.')) {
+  if (filter.variant_type === 'str' || hasStrFilter || hasStrSort) {
     joins.push(`LEFT JOIN ${schemaName}."variant_str" str_ext ON str_ext.variant_id = v.id`)
   }
   if (filter.variant_type === 'str') projections.push(...STR_PROJECTIONS)
@@ -508,7 +534,7 @@ export class PostgresVariantReadRepository {
     if (definition === undefined) {
       return { key: columnKey, dataType: 'text', distinctCount: 0 }
     }
-    if ('caseId' in scope && !columnKey.includes('.')) {
+    if ('caseId' in scope && !columnKey.includes('.') && columnKey !== 'phenotype_score') {
       return this.getPerCaseColumnMeta(scope.caseId, definition)
     }
     const caseIds = 'caseId' in scope ? [scope.caseId] : scope.caseIds

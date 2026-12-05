@@ -128,6 +128,8 @@ export function registerPageGate(app: FastifyInstance, options: PageGateOptions)
     if (user !== undefined) {
       if (options.requirePlatformAuth === true && request.session.authMode !== 'platform') {
         request.session.delete()
+      } else if (request.session.mustChangePassword === true) {
+        // Force password rotation on /login before serving the SPA shell.
       } else {
         return
       }

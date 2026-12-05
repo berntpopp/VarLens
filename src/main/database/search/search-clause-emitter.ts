@@ -1,5 +1,8 @@
 import type { AstNode } from '../../../shared/utils/boolean-search'
+import { contigQueryNames } from '../../../shared/utils/contig'
 import type { ExtensionFtsTableEntry } from '../variant-extension-registry'
+
+const COORD_TERM_RE = /^(?:chr)?(\d{1,2}|X|Y|MT?):(\d+)$/i
 
 /**
  * Structured search clause tree that mirrors the boolean AST but separates
@@ -10,6 +13,7 @@ import type { ExtensionFtsTableEntry } from '../variant-extension-registry'
 export type SearchClause =
   | { type: 'fts'; term: string }
   | { type: 'hgvs'; term: string }
+  | { type: 'coord'; chr: string; pos: number }
   | { type: 'and'; left: SearchClause; right: SearchClause }
   | { type: 'or'; left: SearchClause; right: SearchClause }
   | { type: 'not'; operand: SearchClause }
@@ -22,10 +26,15 @@ export interface PresentFtsTables {
 /** Walk the boolean AST and classify each term leaf as FTS or HGVS. */
 export function classifySearchAst(ast: AstNode): SearchClause {
   switch (ast.type) {
-    case 'term':
+    case 'term': {
+      const coordMatch = COORD_TERM_RE.exec(ast.value)
+      if (coordMatch !== null) {
+        return { type: 'coord', chr: coordMatch[1], pos: Number(coordMatch[2]) }
+      }
       return /^[cp]\./.test(ast.value)
         ? { type: 'hgvs', term: ast.value }
         : { type: 'fts', term: ast.value }
+    }
     case 'and':
       return {
         type: 'and',
@@ -62,6 +71,12 @@ export function composeSearchClauses(
         return composeFtsTermUnion(node.term, present, params)
       case 'hgvs':
         return composeHgvsTerm(node.term, params)
+      case 'coord': {
+        const names = contigQueryNames(node.chr)
+        const placeholders = names.map(() => '?').join(', ')
+        params.push(...names, node.pos)
+        return `(chr IN (${placeholders}) AND pos = ?)`
+      }
       case 'and':
         return `(${compose(node.left)} AND ${compose(node.right)})`
       case 'or':

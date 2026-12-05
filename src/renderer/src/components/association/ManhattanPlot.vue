@@ -24,10 +24,12 @@ async function loadPlotly(): Promise<void> {
   Plotly = await import('plotly.js-basic-dist-min')
 }
 
+let unmounted = false
+
 async function render(): Promise<void> {
-  if (!plotContainer.value) return
+  if (unmounted || plotContainer.value === null) return
   await loadPlotly()
-  if (Plotly === null) return
+  if (unmounted || plotContainer.value === null || Plotly === null) return
 
   const genesWithP = buildManhattanPoints(props.results, props.primaryTest)
   const x = genesWithP.map((g) => g.x)
@@ -92,9 +94,10 @@ async function render(): Promise<void> {
   Plotly.newPlot(plotContainer.value, data, layout, { responsive: true })
 }
 
-watch(() => props.results, render)
+watch([() => props.results, () => props.primaryTest], render)
 onMounted(render)
 onBeforeUnmount(() => {
-  if (plotContainer.value !== undefined && Plotly !== null) Plotly.purge(plotContainer.value)
+  unmounted = true
+  if (plotContainer.value !== null && Plotly !== null) Plotly.purge(plotContainer.value)
 })
 </script>

@@ -35,6 +35,8 @@ import { triggerStartupRebuildIfNeeded } from './ipc/handlers/cohort'
 import { installQuitCleanup } from './quit-cleanup'
 import { sweepStaleZipTempDirs } from './import/TempDirectoryManager'
 import { cleanupAllZipExtractions } from './ipc/handlers/batch-import-logic'
+import { cancelActiveExport } from './ipc/handlers/export-logic'
+import { jobRunner } from './services/jobs/runner'
 import { desktopApiFetch, setApiFetch } from './services/api/http-fetch'
 
 if (process.env.VARLENS_APP_DATA_DIR !== undefined && process.env.VARLENS_APP_DATA_DIR !== '') {
@@ -110,7 +112,7 @@ function createWindow(): BrowserWindow {
       v8CacheOptions: 'bypassHeatCheck'
     }
   })
-  const rendererUrl = process.env['ELECTRON_RENDERER_URL']
+  const rendererUrl = is.dev ? process.env['ELECTRON_RENDERER_URL'] : undefined
   // Same path passed to `mainWindow.loadFile(...)` below — kept as a single
   // source of truth so the navigation policy always matches what's loaded.
   const appDocUrl = pathToFileURL(join(__dirname, '../renderer/index.html')).toString()
@@ -275,7 +277,7 @@ if (gotTheLock !== true) {
     // frame-ancestors is enforced on the framed document's response, which
     // Electron classifies as `subFrame`. Other documents and subresources
     // pass through untouched. See src/main/security/csp-header.ts.
-    const rendererUrl = process.env['ELECTRON_RENDERER_URL']
+    const rendererUrl = is.dev ? process.env['ELECTRON_RENDERER_URL'] : undefined
     const appDocUrl = pathToFileURL(join(__dirname, '../renderer/index.html')).toString()
     const isAppDocumentUrl = (url: string): boolean => {
       try {
@@ -296,7 +298,7 @@ if (gotTheLock !== true) {
     // policy is injected so its implementation remains owned by
     // window-navigation-policy.ts (and can be tightened independently).
     installWebContentsSecurityGuards((url) =>
-      isMainWindowNavigationAllowed(url, process.env['ELECTRON_RENDERER_URL'], appDocUrl)
+      isMainWindowNavigationAllowed(url, rendererUrl, appDocUrl)
     )
 
     // Create window after security handlers are registered
@@ -347,11 +349,20 @@ if (gotTheLock !== true) {
     })
   })
 
-  // Hold the quit until ZIP extractions are removed and the database closed
-  // (the session owns its worker pool).
+  // Hold the quit until active workers are cancelled, the database is closed,
+  // and decrypted ZIP extractions are removed (in that order so workers don't
+  // read deleted temp files).
   installQuitCleanup(app, async () => {
-    cleanupAllZipExtractions()
+    const activeJobs = jobRunner
+      .list()
+      .filter((j) => j.status === 'running' || j.status === 'queued')
+    await Promise.allSettled([
+      ...activeJobs.map((j) => jobRunner.cancel(j.id)),
+      cancelActiveExport()
+    ])
+    await jobRunner.waitForIdle(2_500)
     await closeDatabaseManager()
+    cleanupAllZipExtractions()
   })
 
   // Quit when all windows are closed, except on macOS. There, it's common
