@@ -60,6 +60,30 @@ const COLUMN_TO_ANNOTATION_FIELD: Record<string, keyof AnnotationResult> = {
  * @param altCount - Number of ALT alleles in the source line
  * @returns Mapped values and unmapped info_json
  */
+interface InfoLookupEntry {
+  mapping: InfoFieldMapping
+  priority: number
+}
+
+const registryLookupCache = new WeakMap<InfoFieldMapping[], Map<string, InfoLookupEntry>>()
+
+function getRegistryLookup(registry: InfoFieldMapping[]): Map<string, InfoLookupEntry> {
+  let lookup = registryLookupCache.get(registry)
+  if (lookup === undefined) {
+    lookup = new Map<string, InfoLookupEntry>()
+    for (const mapping of registry) {
+      for (let priority = 0; priority < mapping.infoIds.length; priority++) {
+        const infoId = mapping.infoIds[priority]
+        if (!lookup.has(infoId)) {
+          lookup.set(infoId, { mapping, priority })
+        }
+      }
+    }
+    registryLookupCache.set(registry, lookup)
+  }
+  return lookup
+}
+
 export function applyInfoFieldRegistry(
   info: Map<string, string>,
   registry: InfoFieldMapping[],
@@ -68,24 +92,20 @@ export function applyInfoFieldRegistry(
   altCount = 1
 ): InfoFieldResult {
   const mappedValues = new Map<string, string | number | null>()
+  const mappedPriority = new Map<string, number>()
   const unmapped: Record<string, string> = {}
 
-  // Build a reverse lookup: INFO ID -> mapping
-  const infoIdToMapping = new Map<string, InfoFieldMapping>()
-  for (const mapping of registry) {
-    for (const infoId of mapping.infoIds) {
-      infoIdToMapping.set(infoId, mapping)
-    }
-  }
+  const infoIdToMapping = getRegistryLookup(registry)
 
   // Process each INFO field
   for (const [key, value] of info) {
     // Skip annotation fields (CSQ/ANN are handled separately)
     if (ANNOTATION_INFO_IDS.has(key)) continue
 
-    const mapping = infoIdToMapping.get(key)
+    const entry = infoIdToMapping.get(key)
 
-    if (mapping) {
+    if (entry) {
+      const { mapping, priority } = entry
       // Check if the annotation parser already provided this column's value
       const annotationField = COLUMN_TO_ANNOTATION_FIELD[mapping.column]
       if (annotationField && annotation[annotationField] !== null) {
@@ -93,13 +113,18 @@ export function applyInfoFieldRegistry(
         continue
       }
 
-      // Parse and map the value
+      // Parse and map the value; missing (`.`/empty) never overwrites a valid value,
+      // and earlier aliases in `mapping.infoIds` take priority regardless of VCF order.
       const parsed = parseInfoValue(
         mapping.type === 'string' ? value : alleleValue(value, altIdx, altCount),
         mapping.type
       )
-      if (parsed !== undefined) {
-        mappedValues.set(mapping.column, parsed)
+      if (parsed !== null && parsed !== undefined) {
+        const prevPriority = mappedPriority.get(mapping.column)
+        if (prevPriority === undefined || priority < prevPriority) {
+          mappedValues.set(mapping.column, parsed)
+          mappedPriority.set(mapping.column, priority)
+        }
       }
     } else {
       // Unmapped — goes to info_json

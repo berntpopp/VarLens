@@ -161,7 +161,8 @@ export function firthLogisticRegression(
 
   let beta = new Array(p).fill(0)
   let converged = false
-  const maxIter = 50
+  const maxIter = 100
+  const maxStep = 5.0
   const tol = 1e-8
 
   for (let iter = 0; iter < maxIter; iter++) {
@@ -209,22 +210,26 @@ export function firthLogisticRegression(
     }
 
     const delta = matVecMul(I_inv, Ustar, p)
+    let rawMax = 0
+    for (let j = 0; j < p; j++) rawMax = Math.max(rawMax, Math.abs(delta[j]))
+    if (rawMax > maxStep) {
+      const scale = maxStep / rawMax
+      for (let j = 0; j < p; j++) delta[j] *= scale
+    }
 
-    // Step halving if needed
+    // Step halving on Firth penalized log-likelihood (Heinze/Ploner logistf)
+    const currentPenLL = firthPenalizedLogLik(X, y, beta, n, p)
     let step = 1.0
+    let accepted = false
     for (let halving = 0; halving < 25; halving++) {
       const betaTry = beta.map((b: number, j: number) => b + step * delta[j])
-      // Check finite
-      let ok = true
-      for (let j = 0; j < p; j++) {
-        if (!isFinite(betaTry[j])) {
-          ok = false
+      if (betaTry.every(isFinite)) {
+        const tryPenLL = firthPenalizedLogLik(X, y, betaTry, n, p)
+        if (isFinite(tryPenLL) && (!isFinite(currentPenLL) || tryPenLL >= currentPenLL - 1e-10)) {
+          beta = betaTry
+          accepted = true
           break
         }
-      }
-      if (ok) {
-        beta = betaTry
-        break
       }
       step *= 0.5
     }
@@ -232,8 +237,11 @@ export function firthLogisticRegression(
     let maxDelta = 0
     for (let j = 0; j < p; j++) maxDelta = Math.max(maxDelta, Math.abs(step * delta[j]))
 
-    if (maxDelta < tol) {
+    if (rawMax < tol || (accepted && maxDelta < tol)) {
       converged = true
+      break
+    }
+    if (!accepted) {
       break
     }
   }
@@ -353,6 +361,59 @@ function invertMatrix(mat: number[][], p: number): number[][] | null {
   }
 
   return aug.map((row) => row.slice(p))
+}
+
+/** Log-determinant of a symmetric positive-definite p x p matrix via Gaussian elimination. */
+function logDetMatrix(mat: number[][], p: number): number {
+  const m = mat.map((row) => row.slice())
+  let logDet = 0
+  for (let col = 0; col < p; col++) {
+    let maxVal = Math.abs(m[col][col])
+    let maxRow = col
+    for (let row = col + 1; row < p; row++) {
+      if (Math.abs(m[row][col]) > maxVal) {
+        maxVal = Math.abs(m[row][col])
+        maxRow = row
+      }
+    }
+    if (maxVal < 1e-300) return -Infinity
+    if (maxRow !== col) {
+      const tmp = m[col]
+      m[col] = m[maxRow]
+      m[maxRow] = tmp
+    }
+    const pivot = m[col][col]
+    logDet += Math.log(Math.abs(pivot))
+    for (let row = col + 1; row < p; row++) {
+      const factor = m[row][col] / pivot
+      for (let j = col + 1; j < p; j++) {
+        m[row][j] -= factor * m[col][j]
+      }
+    }
+  }
+  return logDet
+}
+
+/** Firth penalized log-likelihood: l(beta) + 0.5 * log|I(beta)|. */
+function firthPenalizedLogLik(
+  X: number[][],
+  y: number[],
+  beta: number[],
+  n: number,
+  p: number
+): number {
+  let ll = 0
+  const W = new Array<number>(n)
+  for (let i = 0; i < n; i++) {
+    let eta = 0
+    for (let j = 0; j < p; j++) eta += X[i][j] * beta[j]
+    const mu = Math.max(1e-15, Math.min(1 - 1e-15, 1 / (1 + Math.exp(-eta))))
+    ll += y[i] * Math.log(mu) + (1 - y[i]) * Math.log(1 - mu)
+    W[i] = mu * (1 - mu)
+  }
+  const I = matMul_XtWX(X, W, n, p)
+  const ld = logDetMatrix(I, p)
+  return isFinite(ld) ? ll + 0.5 * ld : -Infinity
 }
 
 /**

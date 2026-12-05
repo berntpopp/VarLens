@@ -84,8 +84,13 @@ export function createGeneFiller(
       )
       return
     }
+    const fallbackEnd =
+      variant.end_pos ??
+      (variant.sv_length !== null
+        ? variant.pos + Math.abs(variant.sv_length)
+        : variant.pos + Math.max(variant.ref.length - 1, 0))
     variant.gene_symbol =
       (variant.variant_type === 'str' ? strLocusGene(index, variant) : null) ??
-      overlappingGene(index, variant.chr, variant.pos, variant.end_pos ?? variant.pos)
+      overlappingGene(index, variant.chr, variant.pos, fallbackEnd)
   }
 }

@@ -74,11 +74,13 @@ function normalizeString(value: unknown): string | null {
  */
 function normalizeNumber(value: unknown): number | null {
   if (value === null || value === undefined) return null
-  if (Array.isArray(value)) return value.length > 0 ? Number(value[0]) : null
-  if (typeof value === 'number') return value
+  if (Array.isArray(value)) return value.length > 0 ? normalizeNumber(value[0]) : null
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
   if (typeof value === 'string') {
-    const num = parseFloat(value)
-    return isNaN(num) ? null : num
+    const trimmed = value.trim()
+    if (trimmed === '') return null
+    const num = Number(trimmed)
+    return Number.isFinite(num) ? num : null
   }
   return null
 }
@@ -197,8 +199,9 @@ export class ObjectFormatMapper extends Transform {
         mapped.chr === undefined ||
         mapped.chr === null ||
         mapped.chr === '' ||
-        mapped.pos === undefined ||
-        mapped.pos === null ||
+        typeof mapped.pos !== 'number' ||
+        !Number.isSafeInteger(mapped.pos) ||
+        mapped.pos <= 0 ||
         mapped.ref === undefined ||
         mapped.ref === null ||
         mapped.ref === '' ||

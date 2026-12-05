@@ -175,6 +175,7 @@ export function classifyByRules(
   // --- Pathogenic rules (evaluated before Likely Benign to avoid
   //     weak benign evidence overriding strong pathogenic combinations) ---
   // PVS1 combinations
+  if (p.veryStrong >= 2) return 'Pathogenic' // ≥2 PVS
   if (p.veryStrong >= 1) {
     if (p.strong >= 1) return 'Pathogenic' // PVS + PS
     if (p.moderate >= 2) return 'Pathogenic' // PVS + 2 PM

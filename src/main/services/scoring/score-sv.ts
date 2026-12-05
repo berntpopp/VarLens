@@ -35,7 +35,7 @@ export function scoreSv(row: ShortlistCandidate): RankComponents {
     row.sv_is_precise === 1 ? sv.precisePathogenicityFactor : sv.imprecisePathogenicityFactor
   const vaf = row.sv_vaf ?? sv.nullVafDefault
   const impact =
-    row.sv_length != null && row.sv_length >= sv.largeEventLengthThresholdBp
+    row.sv_length != null && Math.abs(row.sv_length) >= sv.largeEventLengthThresholdBp
       ? sv.largeEventImpact
       : sv.smallEventImpact
   return {

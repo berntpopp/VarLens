@@ -24,29 +24,45 @@ export function parseGenotype(
   altAlleleIndex: number = 1,
   adNumber: string = 'R'
 ): GenotypeData {
-  // Build index map for FORMAT fields
-  const fieldIndex = new Map<string, number>()
+  // Linear scan over FORMAT fields (typically 4-8 elements) avoids allocating a Map per variant
+  let gtIdx: number | undefined
+  let gqIdx: number | undefined
+  let dpIdx: number | undefined
+  let psIdx: number | undefined
+  let adIdx: number | undefined
   for (let i = 0; i < formatFields.length; i++) {
-    fieldIndex.set(formatFields[i], i)
+    switch (formatFields[i]) {
+      case 'GT':
+        gtIdx = i
+        break
+      case 'GQ':
+        gqIdx = i
+        break
+      case 'DP':
+        dpIdx = i
+        break
+      case 'PS':
+        psIdx = i
+        break
+      case 'AD':
+        adIdx = i
+        break
+    }
   }
 
   // Extract GT
-  const gtIdx = fieldIndex.get('GT')
   const gt = gtIdx !== undefined && gtIdx < sampleValues.length ? sampleValues[gtIdx] : '.'
 
   // Extract GQ
-  const gqIdx = fieldIndex.get('GQ')
   const gq = parseIntField(gqIdx, sampleValues)
 
   // Extract DP
-  const dpIdx = fieldIndex.get('DP')
   const dp = parseIntField(dpIdx, sampleValues)
 
   // Extract PS (phase set id; Number=1 Integer, missing → null)
-  const ps = parseIntField(fieldIndex.get('PS'), sampleValues)
+  const ps = parseIntField(psIdx, sampleValues)
 
   // Extract AD (comma-separated: ref,alt1[,alt2,...])
-  const adIdx = fieldIndex.get('AD')
   let adRef: number | null = null
   let adAlt: number | null = null
 
