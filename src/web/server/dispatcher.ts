@@ -90,10 +90,11 @@ import type { AppMetrics, OperationMetricName } from './metrics'
  * cookie, the bootstrap user has zero application-surface access
  * until the new password is committed.
  *
- * `auth:logout` is included so a user who's stuck in the rotation
- * flow can drop their session and start over.
+ * `auth:logout` and `auth:login` are included so a user who reloads `/login`
+ * mid-rotation or wants to switch accounts can re-authenticate instead of
+ * being deadlocked by their own pre-rotation cookie.
  */
-const PRE_ROTATION_ALLOWED = new Set<string>(['auth:changePassword', 'auth:logout'])
+const PRE_ROTATION_ALLOWED = new Set<string>(['auth:changePassword', 'auth:logout', 'auth:login'])
 const DEV_API_LATENCY_ENV = 'VARLENS_WEB_API_LATENCY_MS'
 
 /**

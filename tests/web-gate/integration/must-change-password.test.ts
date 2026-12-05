@@ -91,6 +91,21 @@ describe.skipIf(!isWebBuilt || !HAS_PG)('must-change-password gate', () => {
           message: 'password-rotation-required'
         })
 
+        // 3b: reloading /login mid-rotation sends the pre-rotation cookie to
+        // auth:login; re-authenticating must NOT 403-deadlock the user.
+        const midRotationLogin = (await app.inject({
+          method: 'POST',
+          url: '/api/auth/login',
+          payload: { args: [USERNAME, OLD_PASSWORD] },
+          headers: { ...SAME_ORIGIN_HEADERS, cookie }
+        })) as unknown as InjectResult
+        expect(midRotationLogin.statusCode).toBe(200)
+        expect(midRotationLogin.json()).toMatchObject({
+          success: true,
+          mustChangePassword: true
+        })
+        cookie = extractCookies(midRotationLogin) || cookie
+
         // 4: wrong old password → 401, gate still active.
         const wrongOld = (await app.inject({
           method: 'POST',
