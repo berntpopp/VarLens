@@ -193,6 +193,7 @@ function clearAuthenticatedSession(request: FastifyRequest): void {
   request.session.set('user', undefined)
   request.session.set('authMode', undefined)
   request.session.set('mustChangePassword', false)
+  request.session.set('issuedAt', undefined)
 }
 
 function callbackQuery(request: FastifyRequest): { code?: string; state?: string; error?: string } {
@@ -315,6 +316,7 @@ export function registerPlatformIdentityRoutes(
         request.session.authMode = 'platform'
         request.session.mustChangePassword = false
         request.session.sid = newSessionId()
+        request.session.issuedAt = Date.now()
         await auditBestEffort({
           action: 'auth_login_success',
           subject,

@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import fastify, { type FastifyInstance } from 'fastify'
 
 import { registerSessions } from '../../src/web/server/auth'
+import { buildAuthOverrides } from '../../src/web/server/routes/auth'
 import { SessionRevocations } from '../../src/web/server/session-revocation'
 import { registerWebRateLimit } from '../../src/web/server/rate-limit'
 
@@ -161,4 +162,61 @@ test('revoked session cookie remains rejected after server restart', async () =>
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('re-login via auth:login resets issuedAt so an aged cookie does not immediately 401', async () => {
+  vi.stubEnv('VARLENS_SESSION_SECRET_HEX', 'ef'.repeat(32))
+  vi.useFakeTimers({ toFake: ['Date'] })
+  const authService = {
+    getSessionUser: async () => ({
+      id: 1,
+      username: 'admin',
+      role: 'admin',
+      is_active: 1,
+      must_change_password: 0,
+      password_changed_at: null
+    }),
+    authenticate: async () => ({
+      success: true,
+      mustChangePassword: false,
+      user: { id: 1, username: 'admin', role: 'admin', password_changed_at: null }
+    })
+  } as never
+  const authOverrides = buildAuthOverrides()
+  app = fastify()
+  await registerWebRateLimit(app)
+  await registerSessions(app, { authService })
+  app.post('/api/auth/login', async (request, reply) =>
+    authOverrides['auth:login'].handle(['admin', 'secret'], request, reply, {
+      authService,
+      session: { getWriteExecutor: () => ({ execute: async () => undefined }) }
+    } as never)
+  )
+  app.post('/api/cases/list', async () => ({ ok: true }))
+
+  // First login at T0
+  const login1 = await app.inject({
+    method: 'POST',
+    url: '/api/auth/login',
+    headers: { 'sec-fetch-site': 'same-origin' }
+  })
+  const cookie1 = String(login1.headers['set-cookie']).split(';', 1)[0]
+
+  // Advance 3h 55m, then re-login while still carrying the aged cookie
+  vi.advanceTimersByTime(4 * HOUR_MS - 5 * 60_000)
+  const login2 = await app.inject({
+    method: 'POST',
+    url: '/api/auth/login',
+    headers: { 'sec-fetch-site': 'same-origin', cookie: cookie1 }
+  })
+  const cookie2 = String(login2.headers['set-cookie']).split(';', 1)[0]
+
+  // Advance 10m (4h 05m past login1, only 10m past login2): fresh session must stay valid
+  vi.advanceTimersByTime(10 * 60_000)
+  const res = await app.inject({
+    method: 'POST',
+    url: '/api/cases/list',
+    headers: { 'sec-fetch-site': 'same-origin', cookie: cookie2 }
+  })
+  expect(res.statusCode).toBe(200)
 })

@@ -48,8 +48,10 @@ export function buildAuthOverrides(): Record<string, OverrideHandler> {
           const { id, username: name, role, password_changed_at: passwordChangedAt } = result.user
           request.session.user = { id, username: name, role, passwordChangedAt }
           request.session.mustChangePassword = result.mustChangePassword === true
-          // Fresh browser-session id: never inherit a revoked one from a stale cookie.
+          // Fresh browser-session id and issue timestamp: never inherit a revoked
+          // sid or an aged issuedAt from a stale cookie on re-login.
           request.session.sid = newSessionId()
+          request.session.issuedAt = Date.now()
           await recordAuthAudit(deps, {
             action_type: 'auth_login_success',
             username: name,

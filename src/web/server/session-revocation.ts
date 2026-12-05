@@ -47,6 +47,8 @@ export class SessionRevocations {
   private readonly revoked = new Map<string, number>()
   private readonly storagePath?: string
   private pendingWrite: Promise<void> = Promise.resolve()
+  private revision = 0
+  private persistedRevision = 0
 
   constructor(
     private readonly ttlMs = DEFAULT_TTL_MS,
@@ -67,6 +69,7 @@ export class SessionRevocations {
       if (oldest === undefined) break
       this.revoked.delete(oldest)
     }
+    this.revision += 1
   }
 
   revoke(sid: string | undefined): void {
@@ -129,6 +132,7 @@ export class SessionRevocations {
     if (!existsSync(dir)) {
       mkdirSync(dir, { recursive: true, mode: 0o700 })
     }
+    const writingRevision = this.revision
     const data: Record<string, number> = {}
     for (const [sid, expiresAt] of this.revoked) {
       data[sid] = expiresAt
@@ -137,6 +141,7 @@ export class SessionRevocations {
     try {
       writeFileSync(tmp, JSON.stringify(data), { mode: 0o600 })
       renameSync(tmp, this.storagePath)
+      this.persistedRevision = Math.max(this.persistedRevision, writingRevision)
     } catch (err) {
       try {
         if (existsSync(tmp)) rmSync(tmp, { force: true })
@@ -153,20 +158,33 @@ export class SessionRevocations {
   private async saveAsync(): Promise<void> {
     if (this.storagePath === undefined || this.storagePath === '') return
     const storagePath = this.storagePath
-    const snapshot = JSON.stringify(Object.fromEntries(this.revoked))
+    const targetRevision = this.revision
     const run = async (): Promise<void> => {
+      if (this.persistedRevision >= targetRevision) return
       const dir = dirname(storagePath)
       await mkdir(dir, { recursive: true, mode: 0o700 })
-      const tmp = `${storagePath}.${randomBytes(4).toString('hex')}.tmp`
-      try {
-        await writeFile(tmp, snapshot, { mode: 0o600 })
-        await rename(tmp, storagePath)
-      } catch (err) {
-        await rm(tmp, { force: true }).catch(() => undefined)
-        throw new Error(
-          `Failed to persist revoked sessions to ${storagePath}: ${err instanceof Error ? err.message : String(err)}`,
-          { cause: err }
-        )
+      while (this.persistedRevision < this.revision) {
+        const writingRevision = this.revision
+        this.prune()
+        const snapshot = JSON.stringify(Object.fromEntries(this.revoked))
+        const tmp = `${storagePath}.${randomBytes(4).toString('hex')}.tmp`
+        try {
+          await writeFile(tmp, snapshot, { mode: 0o600 })
+          // If a newer sync revoke() flushed while writeFile was awaiting,
+          // drop this stale temp file rather than overwriting storagePath.
+          if (this.persistedRevision >= writingRevision) {
+            await rm(tmp, { force: true }).catch(() => undefined)
+            break
+          }
+          await rename(tmp, storagePath)
+          this.persistedRevision = Math.max(this.persistedRevision, writingRevision)
+        } catch (err) {
+          await rm(tmp, { force: true }).catch(() => undefined)
+          throw new Error(
+            `Failed to persist revoked sessions to ${storagePath}: ${err instanceof Error ? err.message : String(err)}`,
+            { cause: err }
+          )
+        }
       }
     }
     const chained = this.pendingWrite.then(run, run)

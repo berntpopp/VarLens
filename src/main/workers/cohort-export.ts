@@ -166,7 +166,7 @@ export async function runCohortExport(
           nextCursor = page.next_cursor
         } else {
           nextCursor = undefined
-          offset += variants.length
+          offset = yieldedRows
         }
       }
     }

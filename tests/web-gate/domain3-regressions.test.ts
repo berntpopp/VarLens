@@ -6,6 +6,7 @@ import { registerEventStream, WebEventHub } from '../../src/web/server/events'
 import { registerPageGate } from '../../src/web/server/page-gate'
 import { UserLookupCache } from '../../src/web/auth/user-lookup-cache'
 import { buildAuditLogOverrides } from '../../src/web/server/routes/audit-log'
+import { buildAuthOverrides } from '../../src/web/server/routes/auth'
 import { SessionRevocations } from '../../src/web/server/session-revocation'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -154,18 +155,67 @@ describe('Domain 3 web server & auth security regression suite', () => {
     expect(internal.inFlight.size).toBe(0)
   })
 
-  it('Finding 30: SessionRevocations.revokeAsync persists asynchronously and reloads cleanly', async () => {
+  it('Finding 30: SessionRevocations.revokeAsync persists asynchronously, coalesces concurrent revokes, and never clobbers sync revokes', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'varlens-revoc-async-'))
     const filePath = join(dir, 'revocations.json')
     try {
       const r1 = new SessionRevocations(60_000, 10, () => 1000, filePath)
-      await r1.revokeAsync('sid-async-1')
+      const p1 = r1.revokeAsync('sid-async-1')
+      const p2 = r1.revokeAsync('sid-async-2')
+      // Interleave a synchronous revoke while async writes are in flight
+      r1.revoke('sid-sync-3')
+      await Promise.all([p1, p2])
+
       expect(r1.isRevoked('sid-async-1')).toBe(true)
+      expect(r1.isRevoked('sid-async-2')).toBe(true)
+      expect(r1.isRevoked('sid-sync-3')).toBe(true)
 
       const r2 = new SessionRevocations(60_000, 10, () => 1000, filePath)
       expect(r2.isRevoked('sid-async-1')).toBe(true)
+      expect(r2.isRevoked('sid-async-2')).toBe(true)
+      expect(r2.isRevoked('sid-sync-3')).toBe(true)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  it('Finding 21 follow-up: auth:login stamps a fresh issuedAt so re-login overwrites an aged session timestamp', async () => {
+    const overrides = buildAuthOverrides()
+    const staleIssuedAt = Date.now() - 5 * 60 * 60 * 1000
+    const session: Record<string, unknown> = {
+      sid: 'old-sid',
+      issuedAt: staleIssuedAt
+    }
+    const before = Date.now()
+    const result = await overrides['auth:login'].handle(
+      ['alice', 'Secret123!'],
+      { session } as never,
+      { code: vi.fn() } as never,
+      {
+        authService: {
+          authenticate: vi.fn(async () => ({
+            success: true,
+            mustChangePassword: false,
+            user: {
+              id: 7,
+              username: 'alice',
+              role: 'admin',
+              password_changed_at: '2026-01-01T00:00:00Z'
+            }
+          }))
+        },
+        session: {
+          getWriteExecutor: () => ({ execute: vi.fn(async () => undefined) })
+        },
+        metrics: undefined
+      } as never
+    )
+    const after = Date.now()
+
+    expect(result).toMatchObject({ success: true })
+    expect(session.sid).not.toBe('old-sid')
+    expect(typeof session.issuedAt).toBe('number')
+    expect(session.issuedAt as number).toBeGreaterThanOrEqual(before)
+    expect(session.issuedAt as number).toBeLessThanOrEqual(after)
   })
 })
