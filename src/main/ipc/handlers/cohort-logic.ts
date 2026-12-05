@@ -68,17 +68,50 @@ function getPostgresSession(getSession?: GetSession): StorageSession | undefined
  *   Does NOT settle the Promise — only the terminal `complete` / `error`
  *   messages do that.
  */
+const activeRebuilds = new Map<
+  string,
+  { promise: Promise<void>; listeners: Set<(data: CohortRebuildProgressData) => void> }
+>()
+
 export function spawnRebuildWorker(
   dbPath: string,
   encryptionKey?: string,
   onProgress?: (data: CohortRebuildProgressData) => void
 ): Promise<void> {
+  // Single-flight per database path: concurrent rebuild requests (e.g. startup
+  // rebuild + manual click) join the in-flight worker instead of racing.
+  const existing = activeRebuilds.get(dbPath)
+  if (existing !== undefined) {
+    if (onProgress !== undefined) existing.listeners.add(onProgress)
+    return existing.promise
+  }
+
+  const listeners = new Set<(data: CohortRebuildProgressData) => void>()
+  if (onProgress !== undefined) listeners.add(onProgress)
+
+  const dispatchProgress = (data: CohortRebuildProgressData): void => {
+    for (const listener of listeners) {
+      try {
+        listener(data)
+      } catch {
+        // Ignore individual callback failures so the rebuild continues.
+      }
+    }
+  }
+
   // Not a JobRunner job (it also runs at startup and after imports), so it
   // registers itself: a re-key must not start while this worker is writing.
-  return trackDatabaseWorker(
+  const promise = trackDatabaseWorker(
     'cohort summary rebuild',
-    runRebuildWorker(dbPath, encryptionKey, onProgress)
-  )
+    runRebuildWorker(dbPath, encryptionKey, dispatchProgress)
+  ).finally(() => {
+    if (activeRebuilds.get(dbPath)?.promise === promise) {
+      activeRebuilds.delete(dbPath)
+    }
+  })
+
+  activeRebuilds.set(dbPath, { promise, listeners })
+  return promise
 }
 
 function runRebuildWorker(

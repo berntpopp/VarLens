@@ -14,6 +14,10 @@ import { initializeSchema } from '../database/schema'
 import { runMigrations } from '../database/migrations'
 import { applyConnectionPragmas } from '../database/connection-pragmas'
 import { assertNotHexLiteralKey } from '../database/sqlcipher-key-guard'
+import {
+  migratePlaintextToEncrypted,
+  PlaintextMigrationError
+} from '../database/plaintext-migration'
 import type { MigrationWorkerRequest, MigrationWorkerResponse } from './migration-worker-protocol'
 
 if (!parentPort) throw new Error('Must be run as worker thread')
@@ -21,6 +25,28 @@ if (!parentPort) throw new Error('Must be run as worker thread')
 const port = parentPort
 
 port.once('message', (msg: MigrationWorkerRequest) => {
+  if (msg.kind === 'encrypt-plaintext') {
+    let response: MigrationWorkerResponse
+    try {
+      // Key registry mutations stay on the main thread (caller calls removeKey on error).
+      const result = migratePlaintextToEncrypted({
+        path: msg.dbPath,
+        dek: msg.dek,
+        keyId: msg.keyId,
+        keyStore: { removeKey: () => undefined }
+      })
+      response = { type: 'encrypted', backupPath: result.backupPath }
+    } catch (error) {
+      if (error instanceof PlaintextMigrationError) {
+        response = { type: 'error', error: error.message, reason: error.reason }
+      } else {
+        response = { type: 'error', error: error instanceof Error ? error.message : String(error) }
+      }
+    }
+    port.postMessage(response)
+    return
+  }
+
   let response: MigrationWorkerResponse
   const started = Date.now()
   let db: Database.Database | null = null

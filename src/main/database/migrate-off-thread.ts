@@ -16,6 +16,12 @@ import type {
   MigrationWorkerRequest,
   MigrationWorkerResponse
 } from '../workers/migration-worker-protocol'
+import {
+  migratePlaintextToEncrypted,
+  PlaintextMigrationError,
+  type MigratePlaintextToEncryptedParams,
+  type MigratePlaintextToEncryptedResult
+} from './plaintext-migration'
 
 export interface OffThreadMigrationResult {
   ran: boolean
@@ -60,8 +66,10 @@ export function migrateSqliteOffThread(
           )
         }
         finish({ ran: true, ...msg })
-      } else {
+      } else if (msg.type === 'error') {
         finish({ ran: false, error: msg.error })
+      } else {
+        finish({ ran: false, error: `Unexpected migration worker response: ${msg.type}` })
       }
     })
     worker.once('error', (error: Error) => finish({ ran: false, error: error.message }))
@@ -69,5 +77,64 @@ export function migrateSqliteOffThread(
       finish({ ran: false, error: `migration worker exited with code ${code}` })
     )
     worker.postMessage({ dbPath, encryptionKey } satisfies MigrationWorkerRequest)
+  })
+}
+
+/**
+ * Run the plaintext -> encrypted SQLite migration off the main thread via
+ * `migration-worker.js` when the bundled worker is present. Falls back to
+ * in-process execution in unit tests where the worker bundle does not exist.
+ *
+ * Key-store rollback (`removeKey`) always runs on the main thread when the
+ * worker reports an error or exits abnormally.
+ */
+export function migratePlaintextToEncryptedOffThread(
+  params: MigratePlaintextToEncryptedParams
+): Promise<MigratePlaintextToEncryptedResult> {
+  const workerPath = workerPathOverride ?? resolve(__dirname, 'migration-worker.js')
+  if (!existsSync(workerPath)) {
+    return Promise.resolve().then(() => migratePlaintextToEncrypted(params))
+  }
+
+  return new Promise((resolveResult, rejectResult) => {
+    const worker = new Worker(workerPath)
+    let settled = false
+    const settleSuccess = (result: MigratePlaintextToEncryptedResult): void => {
+      if (settled) return
+      settled = true
+      resolveResult(result)
+      worker.terminate().catch(() => undefined)
+    }
+    const settleFailure = (error: Error): void => {
+      if (settled) return
+      settled = true
+      params.keyStore.removeKey(params.keyId)
+      rejectResult(error)
+      worker.terminate().catch(() => undefined)
+    }
+
+    worker.once('message', (msg: MigrationWorkerResponse) => {
+      if (msg.type === 'encrypted') {
+        settleSuccess({ backupPath: msg.backupPath })
+      } else if (msg.type === 'error') {
+        settleFailure(
+          msg.reason !== undefined
+            ? new PlaintextMigrationError(msg.error, msg.reason)
+            : new Error(msg.error)
+        )
+      } else {
+        settleFailure(new Error(`Unexpected migration worker response: ${msg.type}`))
+      }
+    })
+    worker.once('error', (error: Error) => settleFailure(error))
+    worker.once('exit', (code) =>
+      settleFailure(new Error(`encryption migration worker exited with code ${code}`))
+    )
+    worker.postMessage({
+      kind: 'encrypt-plaintext',
+      dbPath: params.path,
+      dek: params.dek,
+      keyId: params.keyId
+    } satisfies MigrationWorkerRequest)
   })
 }

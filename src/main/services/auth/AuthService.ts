@@ -188,20 +188,31 @@ export class AuthService {
     oldPassword: string,
     newPassword: string
   ): Promise<boolean> {
-    const user = this.db.prepare('SELECT * FROM users WHERE username = ?').get(username) as
-      User | undefined
+    const user = this.db
+      .prepare('SELECT * FROM users WHERE username = ? AND is_active = 1')
+      .get(username) as User | undefined
 
     if (!user) return false
+
+    const now = new Date()
+    if (
+      user.locked_until !== null &&
+      user.locked_until !== '' &&
+      new Date(user.locked_until) > now
+    ) {
+      return false
+    }
 
     const valid = await this.passwordProvider.verifyPassword(user.password_hash, oldPassword)
     if (!valid) {
       // A wrong current password is a failed attempt like a wrong login (#563).
-      await this.recordFailedAttempt(user.id, new Date())
+      await this.recordFailedAttempt(user.id, now)
       return false
     }
 
     const passwordHash = await this.passwordProvider.hashPassword(newPassword)
     await this.writer({ op: 'changePassword', username, passwordHash })
+    await this.writer({ op: 'clearFailedLogins', userId: user.id })
 
     return true
   }

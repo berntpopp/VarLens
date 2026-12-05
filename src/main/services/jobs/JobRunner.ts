@@ -201,6 +201,31 @@ export class JobRunner {
     }
   }
 
+  /**
+   * Wait until every currently in-flight job settles, or `timeoutMs` elapses.
+   * Used during shutdown so cancelled worker threads exit before the database
+   * closes and temporary files are removed.
+   */
+  async waitForIdle(timeoutMs = 2_500): Promise<void> {
+    const pending = [...this.inFlight.values()]
+    if (pending.length === 0) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const settled = Promise.allSettled(pending).then(() => undefined)
+    if (timeoutMs <= 0) {
+      await settled
+      return
+    }
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, timeoutMs)
+      timer.unref?.()
+    })
+    try {
+      await Promise.race([settled, timeout])
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  }
+
   get(jobId: string): Job | undefined {
     return this.jobs.get(jobId)
   }

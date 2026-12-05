@@ -212,7 +212,7 @@ export class MyVariantApiClient {
    * Extract scores from myvariant.info response
    * Handles both single values and arrays (takes first/max as appropriate)
    */
-  private extractScores(data: MyVariantResponse): MyVariantScores {
+  extractScores(data: MyVariantResponse): MyVariantScores {
     const dbnsfp = data.dbnsfp
 
     // Helper to get first value from number or array
