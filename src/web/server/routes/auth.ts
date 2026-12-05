@@ -98,7 +98,11 @@ export function buildAuthOverrides(): Record<string, OverrideHandler> {
           }
         } finally {
           request.session.delete()
-          deps.sessions?.revoke(sid)
+          if (deps.sessions?.revokeAsync !== undefined) {
+            await deps.sessions.revokeAsync(sid)
+          } else {
+            deps.sessions?.revoke(sid)
+          }
         }
         return { ok: true }
       }

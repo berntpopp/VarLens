@@ -354,7 +354,7 @@ export function registerRequestMetrics(app: FastifyInstance, metrics: AppMetrics
     { start: bigint; method: string; route: string; ipc?: string }
   >()
 
-  app.addHook('onRequest', async (request) => {
+  app.addHook('onRequest', async (request, reply) => {
     const method = request.method
     const route = resolveMetricsRoute(method, request.url)
     const ipc = resolveMetricsIpc(method, request.url)
@@ -363,6 +363,10 @@ export function registerRequestMetrics(app: FastifyInstance, metrics: AppMetrics
     if (ipc !== undefined) {
       metrics.beginIpc(ipc)
     }
+    // Hijacked SSE streams bypass onResponse when aborted/destroyed; close is idempotent.
+    reply.raw.once('close', () => {
+      recordResponse(metrics, requests, request, reply)
+    })
   })
 
   app.addHook('onResponse', async (request, reply) => {

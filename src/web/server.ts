@@ -254,7 +254,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   registerExportDownloadRoutes(app, dispatcherDeps)
   registerDispatcher(app, dispatcherDeps, overrides)
   registerEventStream(app, events, {
-    revalidate: (request) => revalidateStreamSession(request, authService, revocations)
+    revalidate: (request, openedAt) =>
+      revalidateStreamSession(request, authService, revocations, platformIdentity, openedAt)
   })
 
   // Liveness answers as soon as the event loop does: it must not depend on

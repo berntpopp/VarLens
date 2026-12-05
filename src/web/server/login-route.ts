@@ -211,8 +211,7 @@ export function registerLoginRoute(
     '/login',
     {
       schema: { hide: true },
-      onRequest: [loginPageRateLimiter],
-      config: { rateLimit: loginPageRateLimit }
+      onRequest: [loginPageRateLimiter]
     },
     handler
   )
@@ -220,8 +219,7 @@ export function registerLoginRoute(
     '/login/',
     {
       schema: { hide: true },
-      onRequest: [loginPageRateLimiter],
-      config: { rateLimit: loginPageRateLimit }
+      onRequest: [loginPageRateLimiter]
     },
     handler
   )

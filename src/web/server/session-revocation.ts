@@ -14,6 +14,7 @@
  * store; VarLens web runs one process per deployment today.
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join } from 'node:path'
 import { randomBytes, randomUUID } from 'node:crypto'
 
@@ -45,6 +46,7 @@ export function resolveDefaultRevocationsPath(
 export class SessionRevocations {
   private readonly revoked = new Map<string, number>()
   private readonly storagePath?: string
+  private pendingWrite: Promise<void> = Promise.resolve()
 
   constructor(
     private readonly ttlMs = DEFAULT_TTL_MS,
@@ -56,8 +58,7 @@ export class SessionRevocations {
     this.load()
   }
 
-  revoke(sid: string | undefined): void {
-    if (sid === undefined) return
+  private recordInMemory(sid: string): void {
     this.prune()
     this.revoked.delete(sid)
     this.revoked.set(sid, this.now() + this.ttlMs)
@@ -66,7 +67,19 @@ export class SessionRevocations {
       if (oldest === undefined) break
       this.revoked.delete(oldest)
     }
+  }
+
+  revoke(sid: string | undefined): void {
+    if (sid === undefined) return
+    this.recordInMemory(sid)
     this.save()
+  }
+
+  /** Non-blocking fail-closed revocation persistence for HTTP logout handlers. */
+  async revokeAsync(sid: string | undefined): Promise<void> {
+    if (sid === undefined) return
+    this.recordInMemory(sid)
+    await this.saveAsync()
   }
 
   isRevoked(sid: string | undefined): boolean {
@@ -135,6 +148,30 @@ export class SessionRevocations {
         { cause: err }
       )
     }
+  }
+
+  private async saveAsync(): Promise<void> {
+    if (this.storagePath === undefined || this.storagePath === '') return
+    const storagePath = this.storagePath
+    const snapshot = JSON.stringify(Object.fromEntries(this.revoked))
+    const run = async (): Promise<void> => {
+      const dir = dirname(storagePath)
+      await mkdir(dir, { recursive: true, mode: 0o700 })
+      const tmp = `${storagePath}.${randomBytes(4).toString('hex')}.tmp`
+      try {
+        await writeFile(tmp, snapshot, { mode: 0o600 })
+        await rename(tmp, storagePath)
+      } catch (err) {
+        await rm(tmp, { force: true }).catch(() => undefined)
+        throw new Error(
+          `Failed to persist revoked sessions to ${storagePath}: ${err instanceof Error ? err.message : String(err)}`,
+          { cause: err }
+        )
+      }
+    }
+    const chained = this.pendingWrite.then(run, run)
+    this.pendingWrite = chained.catch(() => undefined)
+    await chained
   }
 }
 

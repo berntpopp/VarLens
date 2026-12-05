@@ -121,12 +121,12 @@ function requestOrigin(request: FastifyRequest, configOrigin?: string): string {
   if (configOrigin !== undefined && configOrigin !== '') {
     return configOrigin
   }
-  const forwardedProto = parseFirstHeaderValue(request.headers['x-forwarded-proto'])
-  const rawProto = forwardedProto ?? request.protocol
+  // Rely on Fastify's trustProxy-aware `request.protocol` and `request.host`
+  // so X-Forwarded-* headers are honored only from configured trusted proxies.
+  const rawProto = request.protocol
   const proto = rawProto === 'https' || rawProto === 'http' ? rawProto : 'https'
 
-  const forwardedHost = parseFirstHeaderValue(request.headers['x-forwarded-host'])
-  const rawHost = forwardedHost ?? parseFirstHeaderValue(request.headers.host)
+  const rawHost = parseFirstHeaderValue(request.host) ?? parseFirstHeaderValue(request.headers.host)
   if (rawHost === undefined || !SAFE_HOST_REGEX.test(rawHost)) {
     throw new Error('Host header is required for OIDC redirect URI construction')
   }

@@ -230,8 +230,7 @@ export function registerPlatformIdentityRoutes(
     '/auth/platform/start',
     {
       schema: { hide: true },
-      ...(onRequest !== undefined ? { onRequest } : {}),
-      config: { rateLimit: platformAuthRateLimit }
+      ...(onRequest !== undefined ? { onRequest } : {})
     },
     async (request, reply) => {
       const query = (request.query ?? {}) as Record<string, unknown>
@@ -261,8 +260,7 @@ export function registerPlatformIdentityRoutes(
     options.identity.config.callbackPath,
     {
       schema: { hide: true },
-      ...(onRequest !== undefined ? { onRequest } : {}),
-      config: { rateLimit: platformAuthRateLimit }
+      ...(onRequest !== undefined ? { onRequest } : {})
     },
     async (request, reply) => {
       const query = callbackQuery(request)

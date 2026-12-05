@@ -18,6 +18,7 @@ import type { DispatcherDeps } from './types'
 const DEFAULT_UPLOAD_TTL_MS = 24 * 60 * 60 * 1000
 const DEFAULT_MAX_UPLOAD_BYTES = 1024 * 1024 * 1024
 const DEFAULT_MAX_STAGED_BYTES_PER_USER = 20 * 1024 * 1024 * 1024
+const DEFAULT_MAX_STAGED_FILES_PER_USER = 500
 const UPLOAD_REF_PREFIX = 'web-upload:'
 /** How long a staged upload survives the import that used it (see holdWebUploads). */
 export const UPLOAD_RELEASE_GRACE_MS = 5 * 60 * 1000
@@ -54,9 +55,48 @@ const stagedUploads = new Map<string, StagedUpload>()
 /** Upload id → imports currently reading it. A held upload is never swept. */
 const heldUploads = new Map<string, number>()
 const inFlightBytesByUser = new Map<number, number>()
+const inFlightFilesByUser = new Map<number, number>()
+const stagedBytesByUser = new Map<number, number>()
+const stagedFilesByUser = new Map<number, number>()
+const expiryTimers = new Map<string, NodeJS.Timeout>()
 
 export function inFlightBytesOf(userId: number): number {
   return inFlightBytesByUser.get(userId) ?? 0
+}
+
+function trackStagedAdd(upload: StagedUpload): void {
+  stagedUploads.set(upload.id, upload)
+  stagedBytesByUser.set(upload.userId, (stagedBytesByUser.get(upload.userId) ?? 0) + upload.size)
+  stagedFilesByUser.set(upload.userId, (stagedFilesByUser.get(upload.userId) ?? 0) + 1)
+}
+
+function trackStagedRemove(upload: StagedUpload): void {
+  if (!stagedUploads.delete(upload.id)) return
+  const timer = expiryTimers.get(upload.id)
+  if (timer !== undefined) {
+    clearTimeout(timer)
+    expiryTimers.delete(upload.id)
+  }
+  const nextBytes = Math.max(0, (stagedBytesByUser.get(upload.userId) ?? 0) - upload.size)
+  if (nextBytes === 0) stagedBytesByUser.delete(upload.userId)
+  else stagedBytesByUser.set(upload.userId, nextBytes)
+  const nextFiles = Math.max(0, (stagedFilesByUser.get(upload.userId) ?? 1) - 1)
+  if (nextFiles === 0) stagedFilesByUser.delete(upload.userId)
+  else stagedFilesByUser.set(upload.userId, nextFiles)
+}
+
+function scheduleUploadExpiry(uploadId: string, delayMs: number): void {
+  const existing = expiryTimers.get(uploadId)
+  if (existing !== undefined) clearTimeout(existing)
+  const timer = setTimeout(
+    () => {
+      expiryTimers.delete(uploadId)
+      cleanupExpiredUploads()
+    },
+    Math.min(Math.max(1, delayMs), MAX_TIMER_DELAY_MS)
+  )
+  timer.unref()
+  expiryTimers.set(uploadId, timer)
 }
 
 /**
@@ -65,9 +105,14 @@ export function inFlightBytesOf(userId: number): number {
  * directories this module creates are removed, in case the root is shared.
  */
 export async function clearStagedUploads(): Promise<void> {
+  for (const timer of expiryTimers.values()) clearTimeout(timer)
+  expiryTimers.clear()
   stagedUploads.clear()
   heldUploads.clear()
   inFlightBytesByUser.clear()
+  inFlightFilesByUser.clear()
+  stagedBytesByUser.clear()
+  stagedFilesByUser.clear()
   const root = resolveUploadRoot()
   const entries = await readdir(root, { withFileTypes: true }).catch((error: unknown) => {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
@@ -109,9 +154,11 @@ export function holdWebUploads(refs: readonly unknown[]): (imported?: boolean) =
       }
       heldUploads.delete(id)
       const upload = stagedUploads.get(id)
-      if (upload !== undefined) upload.expiresAt = Date.now() + retention
+      if (upload !== undefined) {
+        upload.expiresAt = Date.now() + retention
+        scheduleUploadExpiry(id, retention + 1)
+      }
     }
-    setTimeout(cleanupExpiredUploads, retention + 1).unref()
   }
 }
 
@@ -119,7 +166,7 @@ export function holdWebUploads(refs: readonly unknown[]): (imported?: boolean) =
 export function discardWebUploads(uploads: readonly StagedUpload[]): void {
   for (const upload of uploads) {
     void deleteUpload(upload).catch(() => undefined)
-    stagedUploads.delete(upload.id)
+    trackStagedRemove(upload)
   }
 }
 
@@ -335,6 +382,7 @@ async function stageUpload(params: {
   const storedPath = join(uploadDir, params.safeName)
   const maxBytes = resolveMaxUploadBytes()
   const maxStagedBytes = resolveMaxStagedBytesPerUser()
+  const maxStagedFiles = resolveMaxStagedFilesPerUser()
   const quotaExceeded = (): UploadTooLargeError =>
     new UploadTooLargeError(
       'upload-quota-exceeded',
@@ -344,13 +392,21 @@ async function stageUpload(params: {
         'then try again with fewer files'
     )
 
+  const currentFiles =
+    (stagedFilesByUser.get(params.userId) ?? 0) + (inFlightFilesByUser.get(params.userId) ?? 0)
+  if (currentFiles >= maxStagedFiles) {
+    throw new UploadTooLargeError(
+      'upload-quota-exceeded',
+      `Staged uploads would exceed the ${maxStagedFiles} file limit per user.`
+    )
+  }
   const quotaLeft = maxStagedBytes - (stagedBytesOf(params.userId) + inFlightBytesOf(params.userId))
   if (quotaLeft <= 0) throw quotaExceeded()
 
-  await mkdir(uploadDir, { recursive: true, mode: 0o700 })
-
+  inFlightFilesByUser.set(params.userId, (inFlightFilesByUser.get(params.userId) ?? 0) + 1)
   let size: number
   try {
+    await mkdir(uploadDir, { recursive: true, mode: 0o700 })
     const written = await writeLimitedUpload(params.source, storedPath, params.userId, (bytes) => {
       if (bytes > maxBytes) {
         throw new UploadTooLargeError(
@@ -362,13 +418,20 @@ async function stageUpload(params: {
         throw quotaExceeded()
       }
     })
-    // No await between this re-check and stagedUploads.set below: parallel
-    // uploads of one user cannot each fit and together pass the cap.
-    if (stagedBytesOf(params.userId) + written > maxStagedBytes) throw quotaExceeded()
+    if (
+      stagedBytesOf(params.userId) + written > maxStagedBytes ||
+      (stagedFilesByUser.get(params.userId) ?? 0) >= maxStagedFiles
+    ) {
+      throw quotaExceeded()
+    }
     size = written
   } catch (error) {
     await rm(uploadDir, { recursive: true, force: true })
     throw error
+  } finally {
+    const nextInFlight = Math.max(0, (inFlightFilesByUser.get(params.userId) ?? 1) - 1)
+    if (nextInFlight === 0) inFlightFilesByUser.delete(params.userId)
+    else inFlightFilesByUser.set(params.userId, nextInFlight)
   }
 
   const createdAt = Date.now()
@@ -382,12 +445,9 @@ async function stageUpload(params: {
     createdAt,
     expiresAt: createdAt + resolveUploadTtlMs()
   }
-  stagedUploads.set(upload.id, upload)
+  trackStagedAdd(upload)
   // Sweep an upload nobody imports when it expires, not on some later request.
-  setTimeout(
-    cleanupExpiredUploads,
-    Math.min(upload.expiresAt - createdAt + 1, MAX_TIMER_DELAY_MS)
-  ).unref()
+  scheduleUploadExpiry(upload.id, upload.expiresAt - createdAt + 1)
   return upload
 }
 
@@ -470,26 +530,21 @@ function resolveUploadRoot(): string {
   return root
 }
 
-function resolveUploadTtlMs(): number {
-  return resolvePositiveIntegerEnv('VARLENS_WEB_UPLOAD_TTL_MS', DEFAULT_UPLOAD_TTL_MS)
-}
-
-function resolveMaxUploadBytes(): number {
-  return resolvePositiveIntegerEnv('VARLENS_WEB_MAX_UPLOAD_BYTES', DEFAULT_MAX_UPLOAD_BYTES)
-}
-
-function resolveMaxStagedBytesPerUser(): number {
-  return resolvePositiveIntegerEnv(
+const resolveUploadTtlMs = (): number =>
+  resolvePositiveIntegerEnv('VARLENS_WEB_UPLOAD_TTL_MS', DEFAULT_UPLOAD_TTL_MS)
+const resolveMaxUploadBytes = (): number =>
+  resolvePositiveIntegerEnv('VARLENS_WEB_MAX_UPLOAD_BYTES', DEFAULT_MAX_UPLOAD_BYTES)
+const resolveMaxStagedBytesPerUser = (): number =>
+  resolvePositiveIntegerEnv(
     'VARLENS_WEB_MAX_STAGED_BYTES_PER_USER',
     DEFAULT_MAX_STAGED_BYTES_PER_USER
   )
-}
-
-function stagedBytesOf(userId: number): number {
-  let bytes = 0
-  for (const upload of stagedUploads.values()) if (upload.userId === userId) bytes += upload.size
-  return bytes
-}
+const resolveMaxStagedFilesPerUser = (): number =>
+  resolvePositiveIntegerEnv(
+    'VARLENS_WEB_MAX_STAGED_FILES_PER_USER',
+    DEFAULT_MAX_STAGED_FILES_PER_USER
+  )
+const stagedBytesOf = (userId: number): number => stagedBytesByUser.get(userId) ?? 0
 
 function resolvePositiveIntegerEnv(name: string, fallback: number): number {
   const raw = process.env[name]
@@ -507,17 +562,10 @@ function sanitizeUploadName(value: string): string {
   return safe === '' || safe === '.' || safe === '..' ? 'upload.dat' : safe
 }
 
+const ALLOWED_UPLOAD_EXTS = ['.vcf', '.vcf.gz', '.json', '.json.gz', '.bed', '.zip', '.gz']
 function isAllowedUploadName(name: string): boolean {
   const lower = name.toLowerCase()
-  return (
-    lower.endsWith('.vcf') ||
-    lower.endsWith('.vcf.gz') ||
-    lower.endsWith('.json') ||
-    lower.endsWith('.json.gz') ||
-    lower.endsWith('.bed') ||
-    lower.endsWith('.zip') ||
-    lower.endsWith('.gz')
-  )
+  return ALLOWED_UPLOAD_EXTS.some((ext) => lower.endsWith(ext))
 }
 
 function toReadable(value: unknown): Readable | null {

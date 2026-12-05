@@ -70,6 +70,8 @@ declare module '@fastify/secure-session' {
      * streams opened under it.
      */
     sid?: string
+    /** Absolute epoch ms when this session was first established (4h hard cap). */
+    issuedAt?: number
   }
 }
 
@@ -298,7 +300,21 @@ export async function registerSessions(
         userMessage: 'Please log in again.'
       })
     }
+    const nowMs = Date.now()
+    if (
+      request.session.issuedAt !== undefined &&
+      nowMs - request.session.issuedAt >= SESSION_MAX_AGE_SECONDS * 1000
+    ) {
+      request.session.delete()
+      reply.code(401)
+      return reply.send({
+        code: 'UNAUTHENTICATED',
+        message: 'session expired',
+        userMessage: 'Your session has expired. Please log in again.'
+      })
+    }
     if (request.session.sid === undefined) request.session.sid = newSessionId()
+    if (request.session.issuedAt === undefined) request.session.issuedAt = nowMs
 
     if (request.session.authMode === 'platform') {
       if (options.platformIdentity === undefined) {
@@ -318,8 +334,19 @@ export async function registerSessions(
         if (platformUser.id !== sessionUser.id) {
           throw new PlatformIdentityRevokedError('platform user id changed')
         }
-        request.session.mustChangePassword = false
-        request.session.user = platformUser
+        // Only write to request.session when values actually changed so
+        // @fastify/secure-session does not re-encrypt & slide the 4h cookie on every response.
+        if (request.session.mustChangePassword !== false) {
+          request.session.mustChangePassword = false
+        }
+        if (
+          sessionUser.id !== platformUser.id ||
+          sessionUser.username !== platformUser.username ||
+          sessionUser.role !== platformUser.role ||
+          sessionUser.passwordChangedAt !== platformUser.passwordChangedAt
+        ) {
+          request.session.user = platformUser
+        }
       } catch (error) {
         if (error instanceof PlatformIdentityRevokedError) {
           request.session.delete()
@@ -366,12 +393,38 @@ export async function registerSessions(
       })
     }
 
-    request.session.mustChangePassword = liveUser.must_change_password === 1
-    request.session.user = {
-      id: liveUser.id,
-      username: liveUser.username,
-      role: liveUser.role,
-      passwordChangedAt: liveUser.password_changed_at
+    const nextMustChange = liveUser.must_change_password === 1
+    if (request.session.mustChangePassword !== nextMustChange) {
+      request.session.mustChangePassword = nextMustChange
+    }
+    if (
+      sessionUser.id !== liveUser.id ||
+      sessionUser.username !== liveUser.username ||
+      sessionUser.role !== liveUser.role ||
+      sessionUser.passwordChangedAt !== liveUser.password_changed_at
+    ) {
+      request.session.user = {
+        id: liveUser.id,
+        username: liveUser.username,
+        role: liveUser.role,
+        passwordChangedAt: liveUser.password_changed_at
+      }
+    }
+
+    // Enforce pre-rotation gate on non-dispatcher /api/* endpoints (OpenAPI/docs/events)
+    if (
+      nextMustChange &&
+      (path === '/api/openapi.json' ||
+        path === '/api/docs' ||
+        path.startsWith('/api/docs/') ||
+        path === '/api/events')
+    ) {
+      reply.code(403)
+      return reply.send({
+        code: 'UNKNOWN',
+        message: 'password-rotation-required',
+        userMessage: 'Your password must be changed before any other action.'
+      })
     }
   })
 
