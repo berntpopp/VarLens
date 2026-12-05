@@ -128,6 +128,19 @@ export function useMolstarViewer(
   let viewerInstance: MolstarViewerInstance | null = null
   let loadSubscription: { unsubscribe: () => void } | null = null
   let activeInitToken = 0
+  let bgRestoreTimer: ReturnType<typeof setTimeout> | null = null
+  let highlightTimer: ReturnType<typeof setTimeout> | null = null
+
+  function clearPostLoadTimers(): void {
+    if (bgRestoreTimer !== null) {
+      clearTimeout(bgRestoreTimer)
+      bgRestoreTimer = null
+    }
+    if (highlightTimer !== null) {
+      clearTimeout(highlightTimer)
+      highlightTimer = null
+    }
+  }
 
   /** The warm-light background color used across the panel */
   const BG_COLOR = { r: 250, g: 248, b: 246 }
@@ -163,11 +176,18 @@ export function useMolstarViewer(
         labelMolstarButtons()
         // Restore background color after every load (including representation changes
         // that use fullLoad=true, which resets the canvas bg to black)
+        clearPostLoadTimers()
         restoreBgColor()
-        setTimeout(() => restoreBgColor(), 300)
+        bgRestoreTimer = setTimeout(() => {
+          bgRestoreTimer = null
+          restoreBgColor()
+        }, 300)
         // Delay highlighting slightly to ensure the visual API is fully initialized
         // after the loadComplete event fires
-        setTimeout(() => void highlightVariants(true), 500)
+        highlightTimer = setTimeout(() => {
+          highlightTimer = null
+          void highlightVariants(true)
+        }, 500)
         logService.info('3D structure loaded successfully', 'MolstarViewer')
       } else {
         loading.value = false
@@ -216,6 +236,7 @@ export function useMolstarViewer(
   }
 
   function teardownViewer(invalidatePendingInit = true): void {
+    clearPostLoadTimers()
     if (invalidatePendingInit) {
       activeInitToken++
     }

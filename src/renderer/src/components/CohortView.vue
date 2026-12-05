@@ -150,6 +150,10 @@ defineEmits<{
 }>()
 
 const activeTab = ref('variants')
+provide(
+  'cohortVariantsTabActive',
+  computed(() => activeTab.value === 'variants')
+)
 const cohortTableRef = ref<InstanceType<typeof CohortTable> | null>(null)
 const burdenViewRef = ref<InstanceType<typeof GeneBurdenView> | null>(null)
 
@@ -215,6 +219,29 @@ watch(liveDataGeneration, () => {
   if (viewActive.value) void softRefresh()
 })
 
+const resetAndReloadForDataChange = async (): Promise<void> => {
+  lastSeenGeneration.value = dataGeneration.value
+  lastSeenLiveGeneration.value = liveDataGeneration.value
+  cohortDataInstance.reset()
+  filtersInstance.reset()
+  try {
+    await loadAvailableBuilds()
+    validateLinkedBuild()
+    await refresh()
+  } catch (error) {
+    logService.error(
+      'Failed to refresh cohort view after database change: ' + formatError(error),
+      'cohort'
+    )
+  }
+}
+
+watch(dataGeneration, () => {
+  if (viewActive.value && dataGeneration.value !== lastSeenGeneration.value) {
+    void resetAndReloadForDataChange()
+  }
+})
+
 onDeactivated(() => {
   viewActive.value = false
 })
@@ -222,16 +249,7 @@ onDeactivated(() => {
 onActivated(async () => {
   viewActive.value = true
   if (dataGeneration.value !== lastSeenGeneration.value) {
-    lastSeenGeneration.value = dataGeneration.value
-    lastSeenLiveGeneration.value = liveDataGeneration.value
-    try {
-      await refresh()
-    } catch (error) {
-      logService.error(
-        'Failed to refresh cohort view on activation: ' + formatError(error),
-        'cohort'
-      )
-    }
+    await resetAndReloadForDataChange()
   } else if (liveDataGeneration.value !== lastSeenLiveGeneration.value) {
     await softRefresh()
   }

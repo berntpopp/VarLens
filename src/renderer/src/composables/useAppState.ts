@@ -10,6 +10,9 @@
  * - In child components: call `useAppState()` which injects from the provider
  */
 import { invalidateServerData } from '../queries/invalidation'
+import { _resetPanelManagerState } from './usePanelManager'
+import { resetAnalysisGroupsState } from './useAnalysisGroups'
+import { resetActivePresets } from './useFilterPresetStore'
 import { ref, shallowRef, computed, inject, toRaw } from 'vue'
 import type { Ref, ComputedRef, InjectionKey } from 'vue'
 import type { VariantFilter, Variant } from '../../../shared/types/api'
@@ -304,6 +307,9 @@ export function createAppState(): AppStateReturn {
    */
   function resetForDatabaseSwitch(options: { keepView?: boolean } = {}): void {
     closePanelWithoutAsking()
+    _resetPanelManagerState()
+    resetAnalysisGroupsState()
+    resetActivePresets()
     void invalidateServerData('database-switch')
     incrementDataGeneration()
     resetCaseContext()

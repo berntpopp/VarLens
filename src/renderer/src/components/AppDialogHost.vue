@@ -6,6 +6,7 @@
   />
   <VcfImportDialog
     v-if="vcfImportMounted"
+    ref="vcfImportDialogRef"
     v-model:open="vcfImportOpen"
     @case-imported="handleVcfCaseImported"
   />
@@ -80,6 +81,7 @@ const emit = defineEmits<{
 
 // Dialog refs
 const importWizardRef = ref<InstanceType<typeof ImportWizard> | null>(null)
+const vcfImportDialogRef = ref<{ isInProgress?: () => boolean } | null>(null)
 const snackbarRef = ref<InstanceType<typeof AppSnackbar> | null>(null)
 const disclaimerRef = ref<InstanceType<typeof DisclaimerDialog> | null>(null)
 const faqDialogRef = ref<InstanceType<typeof FaqDialog> | null>(null)
@@ -239,15 +241,18 @@ defineExpose({
   },
   showSnackbar: (message: string, type: 'success' | 'error') =>
     snackbarRef.value?.show(message, type),
-  reopenImportDialog: () => importWizardRef.value?.reopen(),
+  reopenImportDialog: () => {
+    if (vcfImportMounted.value && vcfImportDialogRef.value?.isInProgress?.() === true) {
+      vcfImportOpen.value = true
+      return
+    }
+    importWizardRef.value?.reopen()
+  },
   reopenBatchImportDialog: () => importWizardRef.value?.reopen(),
   reopenVcfImportDialog: async () => {
-    // Re-surface the multi-file VCF wizard after the user dismissed it via
-    // "Continue in Background". The wizard component keeps its progress
-    // state intact while unmounted-but-kept-alive (see the guarded
-    // `resetToSelect` call in `VcfImportDialog.vue`'s open watcher).
-    vcfImportMounted.value = true
-    await nextTick()
+    // Only re-surface the multi-file VCF wizard when it is already mounted and
+    // running in the background; never stack it on top of ImportWizard.
+    if (!vcfImportMounted.value || vcfImportDialogRef.value?.isInProgress?.() !== true) return
     vcfImportOpen.value = true
   },
   toggleLogViewer: () => {

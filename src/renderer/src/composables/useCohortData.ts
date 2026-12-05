@@ -12,7 +12,7 @@
  * SOL-02: Centralized cohort data management for CohortTable.vue.
  */
 
-import { ref, inject, watch } from 'vue'
+import { ref, inject, watch, onScopeDispose } from 'vue'
 import type { Ref, InjectionKey } from 'vue'
 import { watchSummaryFreshness } from './useSummaryFreshness'
 import type { CohortVariant } from '../../../shared/types/cohort'
@@ -207,20 +207,29 @@ export function useCohortData(): UseCohortDataReturn {
   // Register on init
   registerSummaryListener()
 
+  // Monotonic epoch incremented on reset() so stale in-flight requests from a
+  // previous database cannot write cursors, builds, status, or column meta.
+  let resetEpoch = 0
+  let buildsSeq = 0
+  let columnMetaSeq = 0
+
   // Read staleness from the current status: on init (catches in-progress
   // rebuilds) and on activation (a rebuild may have ended, unheard, meanwhile).
   function readSummaryStatus(): void {
     if (!api) return
+    const epoch = resetEpoch
     const cohortApi = api.cohort
     cohortApi
       .getSummaryStatus()
       .then((statusResult) => {
+        if (epoch !== resetEpoch) return
         const status = unwrapIpcResult(statusResult)
         summaryStale.value = status.is_stale
         // Unchanged `true` does not fire the watcher below; restart the poll here.
         if (status.is_stale) freshness?.markStale()
       })
       .catch((e: unknown) => {
+        if (epoch !== resetEpoch) return
         logService.warn('Failed to get cohort summary status: ' + formatError(e), 'cohort')
       })
   }
@@ -253,7 +262,9 @@ export function useCohortData(): UseCohortDataReturn {
 
   const cleanupListeners = (): void => {
     unregisterSummaryListener()
+    freshness?.stop()
   }
+  onScopeDispose(() => cleanupListeners())
 
   /**
    * Build IPC-safe params from query parameters.
@@ -347,8 +358,11 @@ export function useCohortData(): UseCohortDataReturn {
    */
   const loadAvailableBuilds = async (): Promise<void> => {
     if (!api) return
+    const epoch = resetEpoch
+    const seq = ++buildsSeq
     try {
       const result = unwrapIpcResult(await api.cases.availableBuilds())
+      if (epoch !== resetEpoch || seq !== buildsSeq) return
       availableBuilds.value = result ?? []
       // Only auto-seed on first load (when the user hasn't picked a build yet)
       if (
@@ -358,6 +372,7 @@ export function useCohortData(): UseCohortDataReturn {
         genomeBuild.value = availableBuilds.value[0].build
       }
     } catch (err) {
+      if (epoch !== resetEpoch || seq !== buildsSeq) return
       logService.error(
         'Failed to load available builds: ' +
           (err instanceof Error
@@ -386,6 +401,7 @@ export function useCohortData(): UseCohortDataReturn {
   const queryPage = async (params: CohortQueryParams): Promise<CohortQueryResult> => {
     if (!api) return { data: [], total_count: 0 }
 
+    const epoch = resetEpoch
     const ipcParams = buildIpcParams(params)
     const offset = params.offset ?? 0
     // `_count_needed` is a per-request hint, not part of the query scope: a
@@ -402,7 +418,7 @@ export function useCohortData(): UseCohortDataReturn {
     const result = unwrapIpcResult(await api.cohort.getVariants(ipcParams))
 
     const nextCursor = (result as { next_cursor?: string }).next_cursor
-    if (nextCursor !== undefined) {
+    if (nextCursor !== undefined && epoch === resetEpoch) {
       if (pageCursors.size >= MAX_PAGE_CURSORS) pageCursors.clear()
       pageCursors.set(`${cursorScope}@${offset + params.limit}`, nextCursor)
     }
@@ -414,11 +430,15 @@ export function useCohortData(): UseCohortDataReturn {
    */
   const fetchColumnMeta = async (): Promise<void> => {
     if (!api) return
+    const epoch = resetEpoch
+    const seq = ++columnMetaSeq
 
     try {
       const result = unwrapIpcResult(await api.cohort.getColumnMeta())
+      if (epoch !== resetEpoch || seq !== columnMetaSeq) return
       columnMeta.value = result ?? []
     } catch (e) {
+      if (epoch !== resetEpoch || seq !== columnMetaSeq) return
       logService.warn(
         'Failed to load column metadata: ' +
           (e instanceof Error
@@ -436,6 +456,7 @@ export function useCohortData(): UseCohortDataReturn {
    * Reset all state (for database context changes)
    */
   const reset = (): void => {
+    resetEpoch++
     summaryStale.value = false
     rebuildPhase.value = null
     rebuildPhaseIndex.value = null

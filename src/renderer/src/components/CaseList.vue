@@ -445,6 +445,7 @@ const handleDelete = async (): Promise<void> => {
   // awaiting it kept the case visible (and clickable) for seconds. Remove it
   // from the list now, fire the IPC async, and re-insert it with an error
   // snackbar on failure.
+  const deleteGen = generation
   const deletedId = caseToDelete.id
   const deletedName = caseToDelete.name
   const priorIndex = cases.value.findIndex((c) => c.id === deletedId)
@@ -452,48 +453,36 @@ const handleDelete = async (): Promise<void> => {
 
   // Remove from the visible list + clear any stale selection state.
   const priorListLength = cases.value.length
+  const priorTotalCount = totalCaseCount.value
   cases.value = markRaw(cases.value.filter((c) => c.id !== deletedId))
   const removedCount = priorListLength - cases.value.length
   if (totalCaseCount.value > 0) totalCaseCount.value -= 1
-  // Keep `currentOffset` in sync with the visible list length. Because
-  // pagination is offset-based (see onLoad), a stale offset that points past
-  // the correct next-page boundary would cause the next scroll load to skip
-  // rows on the server side. Decrement by the number of rows actually
-  // removed, floored at 0.
-  if (removedCount > 0) {
-    currentOffset.value = Math.max(0, currentOffset.value - removedCount)
-  }
-  if (selected.value.includes(deletedId) === true) {
-    selected.value = []
-  }
+  const totalDelta = priorTotalCount - totalCaseCount.value
+  // Keep offset-based pagination in sync with the removed rows, floored at 0.
+  if (removedCount > 0) currentOffset.value = Math.max(0, currentOffset.value - removedCount)
+  if (selected.value.includes(deletedId) === true) selected.value = []
   if (multiSelected.value.has(deletedId)) {
     const newSet = new Set(multiSelected.value)
     newSet.delete(deletedId)
     multiSelected.value = newSet
   }
 
-  // Emit so the parent (App.vue) can clear its own routing state — crucial
-  // because the app-level `selectedCaseId` keeps the variant panel open on
-  // the now-deleted case otherwise.
   emit('case-deleted', deletedId)
   snackbarRef.value?.show(`Deleting "${deletedName}"…`)
 
-  // Fire-and-forget — still catch errors and roll back the optimistic
-  // update if the worker rejects the delete. We intentionally do NOT
-  // `await` so the UI stays responsive during large deletes.
   deleteCase(deletedId)
     .then(() => {
       snackbarRef.value?.show(`Deleted "${deletedName}"`)
     })
     .catch((error) => {
       logService.error(`Failed to delete case ${deletedId}: ${formatError(error)}`, 'case-list')
-      // Roll back: re-insert at the original position.
-      if (priorSnapshot !== null) {
+      // Roll back only if the list has not been reset (DB switch / filter change).
+      if (deleteGen === generation && priorSnapshot !== null) {
         const next = [...cases.value]
-        const insertAt = Math.min(priorIndex, next.length)
-        next.splice(insertAt, 0, priorSnapshot)
+        next.splice(Math.min(priorIndex, next.length), 0, priorSnapshot)
         cases.value = markRaw(next)
-        totalCaseCount.value += 1
+        totalCaseCount.value += totalDelta
+        if (removedCount > 0) currentOffset.value += removedCount
       }
       snackbarRef.value?.show(`Failed to delete "${deletedName}": ${formatError(error)}`)
     })
@@ -522,8 +511,10 @@ const handleDeleteSelected = async (): Promise<void> => {
   if (confirmed !== true) return
 
   // ── Optimistic UI update (same rationale as handleDelete above) ──
+  const deleteGen = generation
   const idSet = new Set(ids)
   const priorSnapshots = cases.value.filter((c) => idSet.has(c.id))
+  const priorTotalCount = totalCaseCount.value
   cases.value = markRaw(cases.value.filter((c) => !idSet.has(c.id)))
   // Decrement the pagination offset by the number of rows actually removed
   // from `cases.value` so offset-based page fetches don't skip server rows
@@ -535,6 +526,7 @@ const handleDeleteSelected = async (): Promise<void> => {
   if (totalCaseCount.value > 0) {
     totalCaseCount.value = Math.max(0, totalCaseCount.value - ids.length)
   }
+  const totalDelta = priorTotalCount - totalCaseCount.value
 
   // Clear single selection if it was part of the batch
   if (selected.value.length > 0 && ids.includes(selected.value[0])) {
@@ -557,11 +549,11 @@ const handleDeleteSelected = async (): Promise<void> => {
         `Failed to delete cases [${ids.join(', ')}]: ${formatError(error)}`,
         'case-list'
       )
-      // Roll back: re-insert all affected cases. Order is approximate
-      // (they may not land in their original positions) but they reappear.
-      if (priorSnapshots.length > 0) {
+      // Roll back only if the list has not been reset (DB switch / filter change).
+      if (deleteGen === generation && priorSnapshots.length > 0) {
         cases.value = markRaw([...priorSnapshots, ...cases.value])
-        totalCaseCount.value += priorSnapshots.length
+        totalCaseCount.value += totalDelta
+        currentOffset.value += priorSnapshots.length
       }
       snackbarRef.value?.show(`Failed to delete cases: ${formatError(error)}`)
     })

@@ -24,8 +24,8 @@
         />
         <v-expansion-panel-text>
           <DslSearchBar
-            v-if="dslInput"
-            :raw-input="dslInput"
+            v-if="hasDsl"
+            :raw-input="dslInput!"
             :suggestions="dslSuggestions ?? []"
             :is-dsl-mode="isDslMode ?? false"
             :errors="dslErrors ?? []"
@@ -108,7 +108,7 @@
             placeholder="Search gene symbol (e.g. BRCA1)"
             aria-label="Filter by gene symbol"
             :prepend-inner-icon="mdiMagnify"
-            @update:search="searchGeneSymbols"
+            @update:search="debouncedGeneSearch"
           />
         </v-expansion-panel-text>
       </v-expansion-panel>
@@ -397,6 +397,7 @@ import { ACMG_FILTER_OPTIONS, formatAfPercent } from '../../utils/filters'
 import { summarizeInternalFilters } from '../../utils/filters/activeFilters'
 import { CARRIER_FREQUENCY_COPY } from '../../config/uiCopyConfig'
 import CarrierFrequencyField from '../filters/CarrierFrequencyField.vue'
+import { useDebounce } from '../../composables/useDebounce'
 import type { CohortFilterDrawerState } from './cohortFilterDrawerTypes'
 import {
   mdiAlertCircle,
@@ -494,6 +495,12 @@ const {
   onClearTypeFilter
 } = state
 
+// Do NOT use `v-if="dslInput"` directly — Vue unwraps Ref<string> to '' (falsy).
+const hasDsl = dslInput !== undefined
+const { debouncedFn: debouncedGeneSearch } = useDebounce((q: string) => {
+  void searchGeneSymbols(q)
+}, 200)
+
 const columnFilterScope = computed(() => ({ caseIds: cohortCaseIds.value }))
 const extensionColumnsActive = computed(() => Object.keys(columnFilters.value).length > 0)
 const extensionColumnsSummary = computed(() => {
@@ -554,20 +561,16 @@ const acmgFilterOptions = ACMG_FILTER_OPTIONS
 
 const toggleImpactPreset = (value: string): void => {
   const current = selectedImpactPresets.value
-  if (current.includes(value)) {
-    selectedImpactPresets.value = current.filter((v) => v !== value)
-  } else {
-    selectedImpactPresets.value = [...current, value]
-  }
+  selectedImpactPresets.value = current.includes(value)
+    ? current.filter((v) => v !== value)
+    : [...current, value]
 }
 
 const toggleAcmgClassification = (value: string): void => {
   const current = filters.value.acmgClassifications
-  if (current.includes(value)) {
-    filters.value.acmgClassifications = current.filter((v: string) => v !== value)
-  } else {
-    filters.value.acmgClassifications = [...current, value]
-  }
+  filters.value.acmgClassifications = current.includes(value)
+    ? current.filter((v: string) => v !== value)
+    : [...current, value]
 }
 </script>
 

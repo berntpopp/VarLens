@@ -184,13 +184,22 @@ export function useVariantData(options: UseVariantDataOptions) {
     await reloadCurrentPage()
   }
 
+  // Debounced reload when per-column filters change (declared before caseId
+  // watcher so case switches can cancel pending timers and ignore the empty
+  // object created by clearAllColumnFilters).
+  const { debouncedFn: debouncedColumnFilterReload, cancel: cancelColumnFilterReload } =
+    useDebounce(invalidateAndReload, 300)
+  let clearedColumnFiltersRef: unknown = null
+
   // Reset state on case change; unfiltered count is fetched with the first page load
   watch(
     caseId,
     (newCaseId, oldCaseId) => {
       caseGeneration++
       selectedVariantId.value = null
+      cancelColumnFilterReload?.()
       clearAllColumnFilters()
+      clearedColumnFiltersRef = columnFilterState.columnFilters.value
       pageCursors.clear()
 
       if (newCaseId !== undefined && newCaseId !== 0) {
@@ -228,9 +237,12 @@ export function useVariantData(options: UseVariantDataOptions) {
     invalidateAndReload()
   })
 
-  // Debounced reload when per-column filters change
-  const { debouncedFn: debouncedColumnFilterReload } = useDebounce(invalidateAndReload, 300)
-  watch(columnFilterState.columnFilters, () => {
+  watch(columnFilterState.columnFilters, (newVal) => {
+    if (clearedColumnFiltersRef !== null && newVal === clearedColumnFiltersRef) {
+      clearedColumnFiltersRef = null
+      return
+    }
+    clearedColumnFiltersRef = null
     if (!active.value) {
       markPending()
       return

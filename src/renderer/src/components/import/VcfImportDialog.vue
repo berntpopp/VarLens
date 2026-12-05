@@ -801,6 +801,10 @@ function handleError(context: string, err: unknown): void {
   errorMessage.value = `${context}: ${message}`
   logService.error(`${context}: ${message}`, 'VcfImportDialog')
 }
+
+defineExpose({
+  isInProgress: () => phase.value === 'progress'
+})
 </script>
 
 <style scoped>

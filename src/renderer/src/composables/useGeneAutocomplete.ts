@@ -40,15 +40,20 @@ export function useGeneAutocomplete(
 ): UseGeneAutocompleteReturn {
   const geneSymbolSuggestions = ref<string[]>([])
   const loadingSuggestions = ref(false)
+  let searchSeq = 0
 
   const handleGeneClear = (): void => {
+    searchSeq++
     filters.value.geneSymbol = ''
     geneSymbolSuggestions.value = []
+    loadingSuggestions.value = false
   }
 
   const searchGeneSymbols = async (query: string): Promise<void> => {
+    const seq = ++searchSeq
     if (!query || query.length < 2) {
       geneSymbolSuggestions.value = []
+      loadingSuggestions.value = false
       return
     }
 
@@ -56,8 +61,10 @@ export function useGeneAutocomplete(
     try {
       // Use optimized geneSymbols API - direct LIKE query instead of FTS5
       const results = unwrapIpcResult(await api!.variants.geneSymbols(caseIdRef.value, query, 50))
+      if (seq !== searchSeq) return
       geneSymbolSuggestions.value = results
     } catch (e) {
+      if (seq !== searchSeq) return
       logService.warn(
         'Gene symbol autocomplete failed: ' +
           (e instanceof Error
@@ -69,7 +76,7 @@ export function useGeneAutocomplete(
       )
       geneSymbolSuggestions.value = []
     } finally {
-      loadingSuggestions.value = false
+      if (seq === searchSeq) loadingSuggestions.value = false
     }
   }
 

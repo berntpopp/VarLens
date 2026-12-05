@@ -102,7 +102,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, shallowRef, computed, onMounted, onBeforeUnmount } from 'vue'
 import AssociationConfigPanel from './AssociationConfigPanel.vue'
 import AssociationResultsTable from './AssociationResultsTable.vue'
 import VolcanoPlot from './VolcanoPlot.vue'
@@ -144,7 +144,7 @@ const {
 
 const cases = ref<CaseInfo[]>([])
 const cohortGroups = ref<CohortGroup[]>([])
-const results = ref<AssociationResultsData | null>(null)
+const results = shallowRef<AssociationResultsData | null>(null)
 const isRunning = ref(false)
 const error = ref<string | null>(null)
 const showWarnings = ref(false)

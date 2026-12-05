@@ -439,14 +439,18 @@ const handleMetadataChanged = async (): Promise<void> => {
 
 const handleShowImportProgress = (): void => {
   dialogHostRef.value?.reopenImportDialog()
-  dialogHostRef.value?.reopenBatchImportDialog()
-  void dialogHostRef.value?.reopenVcfImportDialog()
 }
 
 const handleCancelImport = async (): Promise<void> => {
-  if (api != null) unwrapIpcResult(await api.import.cancel())
-  if (api?.batchImport != null) {
-    unwrapIpcResult(await api.batchImport.cancel())
+  try {
+    if (api != null) unwrapIpcResult(await api.import.cancel())
+    if (api?.batchImport != null) {
+      unwrapIpcResult(await api.batchImport.cancel())
+    }
+  } catch (error) {
+    const message = formatError(error)
+    logService.error(`Failed to cancel import: ${message}`, 'import')
+    dialogHostRef.value?.showSnackbar(`Failed to cancel import: ${message}`, 'error')
   }
 }
 

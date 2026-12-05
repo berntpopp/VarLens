@@ -407,19 +407,23 @@ const isFilterGroupActive = (groupId: string): boolean => {
   }
 }
 
+let geneSearchSeq = 0
+
 /**
  * Search gene symbols for autocomplete suggestions
  */
 const searchGeneSymbols = async (query: string) => {
+  const seq = ++geneSearchSeq
   if (!query || query.length < 2) {
     geneSymbolSuggestions.value = []
+    loadingGeneSuggestions.value = false
     return
   }
 
   if (api == null) return
 
   if (!(await canUseOrWarn('cohort.query'))) {
-    geneSymbolSuggestions.value = []
+    if (seq === geneSearchSeq) geneSymbolSuggestions.value = []
     return
   }
 
@@ -428,19 +432,22 @@ const searchGeneSymbols = async (query: string) => {
     const result = unwrapIpcResult(
       await api.cohort.getVariants({
         gene_symbol: query,
-        limit: 100
+        limit: 100,
+        _count_needed: false
       })
     )
+    if (seq !== geneSearchSeq) return
 
     const variants: CohortVariant[] = result?.data ?? []
     geneSymbolSuggestions.value = [
       ...new Set(variants.map((v) => v.gene_symbol).filter((s): s is string => s !== null))
     ]
   } catch (e) {
+    if (seq !== geneSearchSeq) return
     logService.warn('Gene symbol autocomplete failed: ' + formatError(e), 'filters')
     geneSymbolSuggestions.value = []
   } finally {
-    loadingGeneSuggestions.value = false
+    if (seq === geneSearchSeq) loadingGeneSuggestions.value = false
   }
 }
 
@@ -466,16 +473,21 @@ const { data: cohortInfoFieldsData } = useQuery(() => ({
     [...cohortCaseIds.value].sort((a, b) => a - b).join(',')
   ] as const,
   query: async () => {
-    const settled = await Promise.allSettled(
-      cohortCaseIds.value
-        .slice(0, 50)
-        .map(
+    // Batch in groups of 5 rather than saturating IPC/HTTP with 50 parallel calls.
+    const ids = cohortCaseIds.value.slice(0, 50)
+    const dictionaries: Array<string | null | undefined> = []
+    for (let i = 0; i < ids.length; i += 5) {
+      const batch = ids.slice(i, i + 5)
+      const settled = await Promise.allSettled(
+        batch.map(
           async (id) => unwrapIpcResult(await api!.caseMetadata.getDataInfo(id))?.field_dictionary
         )
-    )
-    return mergeCohortInfoFields(
-      settled.map((r) => (r.status === 'fulfilled' ? r.value : undefined))
-    )
+      )
+      for (const r of settled) {
+        dictionaries.push(r.status === 'fulfilled' ? r.value : undefined)
+      }
+    }
+    return mergeCohortInfoFields(dictionaries)
   },
   staleTime: Infinity,
   enabled: api?.caseMetadata?.getDataInfo !== undefined && cohortCaseIds.value.length > 0
