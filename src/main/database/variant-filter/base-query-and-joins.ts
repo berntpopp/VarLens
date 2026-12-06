@@ -29,7 +29,10 @@ export function createBaseVariantQuery(
   filter: VariantFilter,
   includeInternalAf = true
 ): VariantQueryBuilder {
-  const needsBuildTotals = includeInternalAf || filter.max_internal_af !== undefined
+  const needsBuildTotals =
+    includeInternalAf ||
+    filter.max_internal_af !== undefined ||
+    filter.carrier_count_max !== undefined
   let query: VariantQueryBuilder = kysely.selectFrom('variants').selectAll('variants')
   if (needsBuildTotals) {
     query = query.leftJoin(

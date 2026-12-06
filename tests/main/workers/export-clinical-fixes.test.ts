@@ -186,6 +186,15 @@ describe('export clinical fidelity, cohort parity, perf, and shortlist validatio
       )
       expect(withAf.sql).toContain('cohort_variant_summary')
 
+      const withCarrierCap = db.variants.compileExportQuery(
+        { case_id: caseId, carrier_count_max: 2 },
+        1000
+      )
+      expect(withCarrierCap.sql).toContain('cohort_variant_summary')
+      expect(() =>
+        db.database.prepare(withCarrierCap.sql).all(...withCarrierCap.parameters)
+      ).not.toThrow()
+
       const svCompiled = db.variants.compileExportQuery(
         { case_id: caseId, variant_type: 'sv' },
         1000
