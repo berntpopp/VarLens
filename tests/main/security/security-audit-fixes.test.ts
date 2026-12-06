@@ -177,6 +177,7 @@ describe('security audit fixes (F-14, F-15, F-16, F-37, F-52)', () => {
     expect(requiredDesktopRole('transcripts:switch')).toBe('analyst')
     expect(requiredDesktopRole('region-files:importBed')).toBe('analyst')
     expect(requiredDesktopRole('cohort:rebuildSummary')).toBe('analyst')
+    expect(requiredDesktopRole('batch-import:checkDuplicates')).toBe('analyst')
     expect(requiredDesktopRole('cases:startDelete', [{ mode: 'single' }])).toBe('analyst')
 
     // Destructive DB, cache-clear, policy, delete-all, and unknown channels fail closed to admin
