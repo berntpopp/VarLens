@@ -51,6 +51,7 @@ function createTestDb(): DatabaseType {
   // the DB to remain open and accessible
   const dbPath = join(tmpDir, `test-${Date.now()}-${Math.random().toString(36).slice(2)}.db`)
   const db = new Database(dbPath)
+  db.pragma('synchronous = OFF')
   initializeSchema(db)
   runMigrations(db)
   return db
@@ -424,7 +425,9 @@ describe('runExportPipeline — CSV', () => {
     })
 
     it.runIf(linuxUser)('rejects when writes fail under backpressure', async () => {
-      for (let i = 0; i < 20000; i++) insertVariant(db, caseId, { chr: '1', pos: 100 + i })
+      db.transaction(() => {
+        for (let i = 0; i < 20000; i++) insertVariant(db, caseId, { chr: '1', pos: 100 + i })
+      })()
       // /dev/full opens but every write fails with ENOSPC.
       await expect(
         runExportPipeline(makeCsvParams({ outputFilePath: '/dev/full' }))
@@ -433,7 +436,9 @@ describe('runExportPipeline — CSV', () => {
 
     it('rejects and removes the partial file when the export fails mid-stream', async () => {
       // Enough rows to fill the stream buffer, so the file is open and partly written at the failure.
-      for (let i = 0; i < 5000; i++) insertVariant(db, caseId, { chr: '1', pos: 100 + i })
+      db.transaction(() => {
+        for (let i = 0; i < 5000; i++) insertVariant(db, caseId, { chr: '1', pos: 100 + i })
+      })()
       const params = makeCsvParams({
         onProgress: (rows) => {
           if (rows === 4000) throw new Error('source failed')
@@ -444,7 +449,9 @@ describe('runExportPipeline — CSV', () => {
     })
 
     it('preserves an existing file at outputFilePath untouched if pipeline throws mid-export, leaving no .part file', async () => {
-      for (let i = 0; i < 5000; i++) insertVariant(db, caseId, { chr: '1', pos: 100 + i })
+      db.transaction(() => {
+        for (let i = 0; i < 5000; i++) insertVariant(db, caseId, { chr: '1', pos: 100 + i })
+      })()
       const existing = join(tmpDir, 'existing-to-preserve.csv')
       writeFileSync(existing, 'original content must not be overwritten')
       const params = makeCsvParams({
@@ -472,7 +479,9 @@ describe('runExportPipeline — CSV', () => {
     })
 
     it('preserves an existing <outputFilePath>.part file untouched when export fails', async () => {
-      for (let i = 0; i < 5000; i++) insertVariant(db, caseId, { chr: '1', pos: 100 + i })
+      db.transaction(() => {
+        for (let i = 0; i < 5000; i++) insertVariant(db, caseId, { chr: '1', pos: 100 + i })
+      })()
       const output = join(tmpDir, 'export-fail.csv')
       const existingPart = `${output}.part`
       writeFileSync(existingPart, 'pre-existing part content must not be touched')

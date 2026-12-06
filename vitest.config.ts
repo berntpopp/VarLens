@@ -86,9 +86,13 @@ export default defineConfig({
     teardownTimeout: 30_000,
 
     // Worker termination timeouts with native modules are still a known
-    // Vitest issue in rare cases — keep the graceful-ignore so they don't
-    // fail the run when all tests have already passed.
-    dangerouslyIgnoreUnhandledErrors: true,
+    // Vitest issue in rare cases — ignore ONLY that specific error so real
+    // unhandled rejections still fail the test run.
+    onUnhandledError(error): boolean | void {
+      if (/Timeout terminating .* worker/i.test(error.message)) {
+        return false
+      }
+    },
 
     env: transformTemp.workerEnv,
 
