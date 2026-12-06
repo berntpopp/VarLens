@@ -353,8 +353,7 @@ function formatText(val: string | null | undefined): string {
         </template>
         <code>{{ variant._str_repeat_unit }}</code>
         <span v-if="variant._str_display_ru" class="text-medium-emphasis ml-2">
-          (display: <code>{{ variant._str_display_ru }}</code
-          >)
+          (display: <code>{{ variant._str_display_ru }}</code>)
         </span>
       </v-list-item>
       <v-list-item class="px-2">

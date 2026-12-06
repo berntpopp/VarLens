@@ -12,7 +12,7 @@ const router = useRouter()
 const { carrierTarget, panelOpen, selectedPanelVariant, cohortViewRef } = useAppState()
 
 // cohortViewRef is used as template ref (not detected by vue-tsc from destructured composable)
-void cohortViewRef
+void cohortViewRef.value
 
 /**
  * Open the carrier's case on the variant's own type tab, narrowed to the exact

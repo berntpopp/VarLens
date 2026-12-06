@@ -201,8 +201,7 @@
         <v-card-title>Delete Panel</v-card-title>
         <v-card-text>
           Are you sure you want to delete
-          <strong>{{ deletingPanel?.name }}</strong
-          >? This cannot be undone.
+          <strong>{{ deletingPanel?.name }}</strong>? This cannot be undone.
         </v-card-text>
         <v-card-actions>
           <v-spacer />

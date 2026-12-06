@@ -558,17 +558,13 @@ onUnmounted(() => {
   transition: none !important;
 }
 
-/* Docked details panel: shrink the main area in a single frame. Animating its
-   padding slid every right-aligned control (pagination, toolbar) across ~12
-   frames of layout shift. The panel itself keeps its transform slide-in, and
-   the app footer spans beneath it (layout `order`), so the footer never moves. */
-.shell--instant-main :deep(.v-main) {
-  transition: none !important;
-}
-
+/* Never animate `.v-main` padding (docked drawers, or Vuetify 4.3 resize across
+   mobile-breakpoint): animating padding slides content across ~12 frames of CLS.
+   Drawers keep their own transform slide-in; the footer spans beneath them. */
 :deep(.v-main) {
   --v-layout-top: 0px !important;
   padding-top: var(--app-bar-height, 48px) !important;
+  transition: none !important;
 }
 
 :deep(.v-window) {
