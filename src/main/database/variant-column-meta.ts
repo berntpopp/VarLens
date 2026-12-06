@@ -3,11 +3,12 @@ import type { ColumnFilterMeta } from '../../shared/types/column-filters'
 import { withOfferedValues } from '../../shared/config'
 import { NUMERIC_COLUMN_FILTER_KEYS } from '../../shared/filters/column-filter-validation'
 import { BASE_SORTABLE_COLUMNS } from './VariantFilterBuilder'
-import { comparedColumnSql } from '../../shared/sql/unsigned-columns'
+import { comparedColumnSql, UNSIGNED_COLUMN_KEYS } from '../../shared/sql/unsigned-columns'
 import { isExtensionColumnKey, resolveExtensionColumnKey } from './variant-extension-registry'
 
 export const COMPUTED_COLUMNS = new Set(['internal_af'])
 
+const REAL_COLUMN_KEYS = new Set(['gnomad_af', 'cadd', 'qual', 'hpo_sim_score'])
 const totalChangesStatements = new WeakMap<DatabaseType, Statement>()
 
 export function getCaseStamp(db: DatabaseType, mutationSeq: number): string {
@@ -44,78 +45,59 @@ export function computeAllColumnMetas(db: DatabaseType, caseId: number): ColumnF
     ([key]) => !COMPUTED_COLUMNS.has(key)
   )
 
-  // Query 1: Single scan — COUNT(DISTINCT col) for all columns + MIN/MAX for numeric columns
-  const selectParts: string[] = []
-  for (const [key, sqlCol] of columns) {
-    selectParts.push(`COUNT(DISTINCT "${sqlCol}") AS "cnt_${key}"`)
-    if (NUMERIC_COLUMN_FILTER_KEYS.has(key)) {
-      selectParts.push(`MIN(${comparedColumnSql(key, `"${sqlCol}"`)}) AS "min_${key}"`)
-      selectParts.push(`MAX(${comparedColumnSql(key, `"${sqlCol}"`)}) AS "max_${key}"`)
+  const colCount = columns.length
+  const isNumericFlags = columns.map(([key]) => NUMERIC_COLUMN_FILTER_KEYS.has(key))
+  const isRealFlags = columns.map(([key]) => REAL_COLUMN_KEYS.has(key))
+  const isUnsignedFlags = columns.map(([key]) => UNSIGNED_COLUMN_KEYS.has(key))
+  const distinctSets: Set<string>[] = columns.map(() => new Set<string>())
+  const mins: (number | undefined)[] = new Array<number | undefined>(colCount).fill(undefined)
+  const maxs: (number | undefined)[] = new Array<number | undefined>(colCount).fill(undefined)
+
+  // Single table scan via raw tuple iterator (F-24): avoids 22 COUNT(DISTINCT)
+  // SQLite B-tree sorters + N-way UNION ALL rescans.
+  const selectSql = columns.map(([, sqlCol]) => `"${sqlCol}"`).join(', ')
+  const stmt = db.prepare(`SELECT ${selectSql} FROM variants WHERE case_id = ?`).raw(true)
+  for (const row of stmt.iterate(caseId) as IterableIterator<unknown[]>) {
+    for (let i = 0; i < colCount; i++) {
+      const val = row[i]
+      if (val === null || val === undefined) continue
+      const textVal =
+        typeof val === 'number' && isRealFlags[i] && Number.isInteger(val)
+          ? `${val}.0`
+          : String(val)
+      distinctSets[i].add(textVal)
+      if (isNumericFlags[i]) {
+        const rawNum = typeof val === 'number' ? val : Number(val)
+        if (Number.isFinite(rawNum)) {
+          const num = isUnsignedFlags[i] ? Math.abs(rawNum) : rawNum
+          const curMin = mins[i]
+          const curMax = maxs[i]
+          if (curMin === undefined || num < curMin) mins[i] = num
+          if (curMax === undefined || num > curMax) maxs[i] = num
+        }
+      }
     }
   }
-  const aggSql = `SELECT ${selectParts.join(', ')} FROM variants WHERE case_id = ?`
-  const aggRow = db.prepare(aggSql).get(caseId) as Record<string, number | null>
 
-  // Build initial meta entries from aggregate results
-  const meta: ColumnFilterMeta[] = []
-  const lowCardinalityColumns: [string, string][] = []
-
-  for (const [key, sqlCol] of columns) {
-    const isNumeric = NUMERIC_COLUMN_FILTER_KEYS.has(key)
-    const distinctCount = (aggRow[`cnt_${key}`] as number) ?? 0
-
+  const meta: ColumnFilterMeta[] = new Array<ColumnFilterMeta>(colCount)
+  for (let i = 0; i < colCount; i++) {
+    const [key] = columns[i]
+    const isNumeric = isNumericFlags[i]
+    const distinct = distinctSets[i]
+    const distinctCount = distinct.size
     const entry: ColumnFilterMeta = {
       key,
       dataType: isNumeric ? 'numeric' : 'text',
       distinctCount
     }
-
     if (isNumeric) {
-      const minVal = aggRow[`min_${key}`]
-      const maxVal = aggRow[`max_${key}`]
-      entry.min = minVal ?? undefined
-      entry.max = maxVal ?? undefined
+      entry.min = mins[i]
+      entry.max = maxs[i]
     }
-
     if (distinctCount > 0 && distinctCount <= DISTINCT_THRESHOLD) {
-      lowCardinalityColumns.push([key, sqlCol])
+      entry.distinctValues = Array.from(distinct).sort((a, b) => a.localeCompare(b))
     }
-
-    meta.push(entry)
-  }
-
-  // Query 2: UNION ALL for distinct values of all low-cardinality columns
-  if (lowCardinalityColumns.length > 0) {
-    // SAFETY: sqlCol values come from hardcoded BASE_SORTABLE_COLUMNS constant
-    const unionParts = lowCardinalityColumns.map(
-      ([key, sqlCol]) =>
-        `SELECT '${key}' AS col_key, CAST("${sqlCol}" AS TEXT) AS val FROM variants WHERE case_id = ? AND "${sqlCol}" IS NOT NULL GROUP BY "${sqlCol}"`
-    )
-    const unionSql = unionParts.join(' UNION ALL ')
-    const params = lowCardinalityColumns.map(() => caseId)
-    const rows = db.prepare(unionSql).all(...params) as {
-      col_key: string
-      val: string
-    }[]
-
-    // Group results by column key
-    const valuesByKey = new Map<string, string[]>()
-    for (const row of rows) {
-      let arr = valuesByKey.get(row.col_key)
-      if (arr === undefined) {
-        arr = []
-        valuesByKey.set(row.col_key, arr)
-      }
-      arr.push(row.val)
-    }
-
-    // Attach sorted distinct values to corresponding meta entries
-    for (const entry of meta) {
-      const values = valuesByKey.get(entry.key)
-      if (values !== undefined) {
-        entry.distinctValues = values.sort((a, b) => a.localeCompare(b))
-      }
-    }
+    meta[i] = entry
   }
 
   return meta.map(withOfferedValues)

@@ -65,7 +65,11 @@
       </router-view>
     </v-main>
 
-    <ImportStatusBar @expand="handleShowImportProgress" @cancel="handleCancelImport" />
+    <ImportStatusBar
+      v-if="importStore.isActive"
+      @expand="handleShowImportProgress"
+      @cancel="handleCancelImport"
+    />
 
     <VariantDetailsPanel
       v-if="detailsPanelMounted"

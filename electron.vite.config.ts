@@ -7,7 +7,11 @@ import pkg from './package.json'
 export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin()],
+    esbuild: {
+      keepNames: true
+    },
     build: {
+      minify: 'esbuild',
       rollupOptions: {
         external: ['better-sqlite3-multiple-ciphers'],
         input: {
@@ -35,7 +39,13 @@ export default defineConfig({
     }
   },
   preload: {
-    plugins: [externalizeDepsPlugin()]
+    plugins: [externalizeDepsPlugin()],
+    esbuild: {
+      keepNames: true
+    },
+    build: {
+      minify: 'esbuild'
+    }
   },
   renderer: {
     server: {
@@ -57,6 +67,8 @@ export default defineConfig({
       __APP_VERSION__: JSON.stringify(pkg.version)
     },
     build: {
+      minify: 'esbuild',
+      cssMinify: true,
       // Inline small assets to avoid extra file-protocol round-trips in Electron
       assetsInlineLimit: 8192,
       rollupOptions: {

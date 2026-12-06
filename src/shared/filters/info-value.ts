@@ -19,17 +19,37 @@ export function isJsonNumberText(text: string): boolean {
 
 const MISSING: InfoValue = { present: false, text: null, num: null }
 
-export function readInfoValue(infoJson: string | null | undefined, key: string): InfoValue {
-  if (infoJson == null || infoJson === '') return MISSING
+// Single-entry last-string cache (F-26): evidence scoring queries 10-22 `info.*`
+// keys sequentially against the same row's `info_json`. Caching the last parsed
+// object avoids re-running `JSON.parse` on every key while keeping memory O(1).
+let lastInfoJsonRaw: string | null = null
+let lastInfoJsonParsed: Record<string, unknown> | null = null
+
+function parseInfoJsonObject(infoJson: string): Record<string, unknown> | null {
+  if (infoJson === lastInfoJsonRaw) return lastInfoJsonParsed
   let parsed: unknown
   try {
     parsed = JSON.parse(infoJson)
   } catch {
-    return MISSING
+    lastInfoJsonRaw = infoJson
+    lastInfoJsonParsed = null
+    return null
   }
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return MISSING
+  const obj =
+    parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null
+  lastInfoJsonRaw = infoJson
+  lastInfoJsonParsed = obj
+  return obj
+}
+
+export function readInfoValue(infoJson: string | null | undefined, key: string): InfoValue {
+  if (infoJson == null || infoJson === '') return MISSING
+  const parsed = parseInfoJsonObject(infoJson)
+  if (parsed === null) return MISSING
   if (!Object.prototype.hasOwnProperty.call(parsed, key)) return MISSING
-  const raw = (parsed as Record<string, unknown>)[key]
+  const raw = parsed[key]
   if (raw === null || raw === undefined) return MISSING
   const text = typeof raw === 'string' ? raw : JSON.stringify(raw)
   if (text === '.') return { present: false, text, num: null }
