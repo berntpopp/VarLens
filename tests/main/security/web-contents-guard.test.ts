@@ -102,6 +102,7 @@ describe('guardWebContents', () => {
       }
       handlers['will-attach-webview'](event, webPreferences, {})
 
+      expect(event.preventDefault).toHaveBeenCalledOnce()
       expect(webPreferences.preload).toBeUndefined()
       expect('preload' in webPreferences).toBe(false)
       expect(webPreferences.nodeIntegration).toBe(false)

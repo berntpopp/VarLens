@@ -20,11 +20,13 @@ export const useAuthStore = defineStore('auth', () => {
       accountsEnabled.value = unwrapIpcResult(await api.auth.isAccountsEnabled())
       if (accountsEnabled.value) {
         const user = unwrapIpcResult(await api.auth.currentUser())
-        if (user !== null && user !== undefined) {
-          currentUser.value = user
-        }
+        currentUser.value = user ?? null
+      } else {
+        currentUser.value = null
       }
     } catch (e) {
+      accountsEnabled.value = false
+      currentUser.value = null
       logService.warn(
         'Auth check failed: ' +
           (e instanceof Error
@@ -35,6 +37,11 @@ export const useAuthStore = defineStore('auth', () => {
         'auth'
       )
     }
+  }
+
+  function reset(): void {
+    currentUser.value = null
+    accountsEnabled.value = false
   }
 
   async function login(
@@ -91,6 +98,7 @@ export const useAuthStore = defineStore('auth', () => {
     isAdmin,
     displayName,
     checkAccountsEnabled,
+    reset,
     login,
     logout
   }

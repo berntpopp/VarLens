@@ -200,6 +200,9 @@
       "artifactName": "${productName}-Setup-${version}.${ext}",
       "signtoolOptions": {
         "sign": "scripts/release/windows-sign-hook.mjs",
+        "publisherName": [
+          "Bernt Popp"
+        ],
         "signingHashAlgorithms": [
           "sha256"
         ]

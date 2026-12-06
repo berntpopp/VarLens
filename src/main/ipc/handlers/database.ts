@@ -7,7 +7,7 @@
  */
 
 import { app, dialog, safeStorage, shell } from 'electron'
-import { mkdir, readFile, writeFile } from 'fs/promises'
+import { chmod, mkdir, readFile, writeFile } from 'fs/promises'
 import { dirname, join } from 'path'
 import { wrapHandler } from '../errorHandler'
 import { InvalidParametersError } from '../errors'
@@ -69,10 +69,23 @@ interface EncryptedSecretFile {
 class ElectronSafeStorageSecretStore implements SecretStore {
   constructor(private readonly secretPath: string) {}
 
-  async set(key: string, value: string): Promise<void> {
+  private assertSecureBackend(): void {
     if (!safeStorage.isEncryptionAvailable()) {
       throw new Error('Secure credential storage is not available on this system')
     }
+    const backend =
+      typeof safeStorage.getSelectedStorageBackend === 'function'
+        ? safeStorage.getSelectedStorageBackend()
+        : undefined
+    if (backend === 'basic_text') {
+      throw new Error(
+        'Secure credential storage is not available on this system (OS keyring unavailable; refusing plaintext fallback)'
+      )
+    }
+  }
+
+  async set(key: string, value: string): Promise<void> {
+    this.assertSecureBackend()
 
     const data = await this.readSecrets()
     data.secrets[key] = safeStorage.encryptString(value).toString('base64')
@@ -86,9 +99,7 @@ class ElectronSafeStorageSecretStore implements SecretStore {
       return null
     }
 
-    if (!safeStorage.isEncryptionAvailable()) {
-      throw new Error('Secure credential storage is not available on this system')
-    }
+    this.assertSecureBackend()
 
     return safeStorage.decryptString(Buffer.from(encrypted, 'base64'))
   }
@@ -117,7 +128,11 @@ class ElectronSafeStorageSecretStore implements SecretStore {
 
   private async writeSecrets(data: { secrets: Record<string, string> }): Promise<void> {
     await mkdir(dirname(this.secretPath), { recursive: true })
-    await writeFile(this.secretPath, JSON.stringify(data, null, 2), 'utf8')
+    await writeFile(this.secretPath, JSON.stringify(data, null, 2), {
+      encoding: 'utf8',
+      mode: 0o600
+    })
+    await chmod(this.secretPath, 0o600).catch(() => undefined)
   }
 }
 
@@ -159,7 +174,11 @@ class InsecureLocalPostgresSecretStore implements SecretStore {
 
   private async writeSecrets(data: { secrets: Record<string, string> }): Promise<void> {
     await mkdir(dirname(this.secretPath), { recursive: true })
-    await writeFile(this.secretPath, JSON.stringify(data, null, 2), 'utf8')
+    await writeFile(this.secretPath, JSON.stringify(data, null, 2), {
+      encoding: 'utf8',
+      mode: 0o600
+    })
+    await chmod(this.secretPath, 0o600).catch(() => undefined)
   }
 }
 

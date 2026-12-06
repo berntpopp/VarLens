@@ -7,6 +7,7 @@
 import { computed, ref, watch, type ComputedRef, type Ref } from 'vue'
 import type { HpoExplanation } from '../../../../shared/types/hpo-profile'
 import { unwrapIpcResult } from '../../../../shared/types/errors'
+import { LruMap } from '../../../../shared/utils/lru-map'
 import type { ColumnPreferences } from '../../composables/useColumnPreferences'
 import { useCaseMetadata } from '../../composables/useCaseMetadata'
 import { phenotypeChange } from '../../composables/phenotypeChanges'
@@ -50,9 +51,14 @@ export function usePhenotypeRefresh(
   return refreshing
 }
 
-// One explanation per case and gene until the next term or HPO data change.
-const explanations = new Map<string, Promise<HpoExplanation | null>>()
+// Bounded explanation cache per case+gene until term/HPO/database change (F-41).
+const MAX_EXPLANATION_ENTRIES = 500
+const explanations = new LruMap<string, Promise<HpoExplanation | null>>(MAX_EXPLANATION_ENTRIES)
 let explainedFor = phenotypeChange.value
+
+export function clearPhenotypeExplanations(): void {
+  explanations.clear()
+}
 
 export function explainPhenotype(caseId: number, gene: string): Promise<HpoExplanation | null> {
   if (explainedFor !== phenotypeChange.value) {

@@ -65,14 +65,32 @@ export function useShellLifecycle({
   // The path is unknown (null) until the database info has loaded, so its
   // first value is the startup database being reported, not a switch away from
   // one: keep the view the URL asked for (deep link / reload of `/cohort`).
+  // Deduplicate against `handleDatabaseSwitched` using the database revision so
+  // switching databases does not run `resetForDatabaseSwitch()` twice (F-42).
   let databasePathSeen = currentDatabasePath.value !== null
+  let lastResetKey: string | null = null
+  const currentSwitchKey = (): string => {
+    try {
+      const db = useDatabaseStore()
+      return `${db.revision}:${currentDatabasePath.value ?? ''}`
+    } catch {
+      return `0:${currentDatabasePath.value ?? ''}`
+    }
+  }
+  const runResetOnce = (options?: { keepView?: boolean }): void => {
+    const key = currentSwitchKey()
+    if (lastResetKey === key) return
+    lastResetKey = key
+    resetForDatabaseSwitch(options)
+  }
+
   watch(currentDatabasePath, () => {
-    resetForDatabaseSwitch({ keepView: !databasePathSeen })
+    runResetOnce({ keepView: !databasePathSeen })
     databasePathSeen = true
   })
 
   const handleDatabaseSwitched = async (): Promise<void> => {
-    resetForDatabaseSwitch()
+    runResetOnce()
     clearMetadataCache()
     await caseListRef.value?.refreshCases()
     dialogHostRef.value?.showSnackbar(`Switched to ${currentDatabaseName.value}`, 'success')

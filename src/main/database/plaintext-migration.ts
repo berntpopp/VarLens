@@ -69,7 +69,7 @@
 
 import Database from 'better-sqlite3-multiple-ciphers'
 import type { Database as DatabaseType } from 'better-sqlite3-multiple-ciphers'
-import { existsSync, copyFileSync, renameSync, unlinkSync, statSync } from 'fs'
+import { chmodSync, existsSync, copyFileSync, renameSync, unlinkSync, statSync } from 'fs'
 import { randomUUID } from 'crypto'
 import { assertNotHexLiteralKey } from './sqlcipher-key-guard'
 import { isNotADatabaseError } from './sqlite-error'
@@ -357,7 +357,21 @@ export function migratePlaintextToEncrypted(
   const backupPath = `${path}.plaintext-backup-${Date.now()}`
   try {
     copyFileSync(path, backupPath)
+    try {
+      chmodSync(backupPath, 0o600)
+    } catch {
+      // Best-effort on platforms without POSIX modes (Windows)
+    }
     copySidecarsIfPresent(path, backupPath)
+    for (const suffix of ['-wal', '-shm']) {
+      if (existsSync(`${backupPath}${suffix}`)) {
+        try {
+          chmodSync(`${backupPath}${suffix}`, 0o600)
+        } catch {
+          // Best-effort
+        }
+      }
+    }
     fsyncFile(backupPath)
     fsyncContainingDirectory(backupPath)
     afterBackupCopy(backupPath)

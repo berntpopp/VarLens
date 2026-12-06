@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { lstatSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { mainLogger } from '../services/MainLogger'
@@ -29,8 +29,10 @@ export function sweepStaleZipTempDirs(
   for (const name of names) {
     const path = join(root, name)
     try {
-      const stats = statSync(path)
-      if (!stats.isDirectory() || now - stats.mtimeMs < STALE_ZIP_TEMP_MIN_AGE_MS) continue
+      const stats = lstatSync(path)
+      if (stats.isSymbolicLink() || !stats.isDirectory() || now - stats.mtimeMs < STALE_ZIP_TEMP_MIN_AGE_MS) {
+        continue
+      }
       removeDirectory(path, REMOVE_OPTIONS)
       mainLogger.info(`Removed stale ZIP extraction ${path}`, 'import')
     } catch (error) {

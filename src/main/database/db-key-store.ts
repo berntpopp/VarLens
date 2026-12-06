@@ -515,7 +515,7 @@ export class DbKeyStore {
 
   private preserveCorruptBackup(raw: string): void {
     try {
-      writeFileSync(`${this.registryPath}.bak`, raw, 'utf-8')
+      writeFileSync(`${this.registryPath}.bak`, raw, { encoding: 'utf-8', mode: 0o600 })
     } catch (e) {
       mainLogger.warn(
         `Failed to preserve corrupt key registry backup: ${errorMessage(e)}`,
@@ -530,7 +530,7 @@ export class DbKeyStore {
     mkdirSync(dir, { recursive: true })
     const json = JSON.stringify(registry, null, 2)
     const tmpPath = `${this.registryPath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`
-    writeFileSync(tmpPath, json, 'utf-8')
+    writeFileSync(tmpPath, json, { encoding: 'utf-8', mode: 0o600 })
     fsyncFile(tmpPath)
     renameSync(tmpPath, this.registryPath)
     fsyncContainingDirectory(this.registryPath)

@@ -5,6 +5,13 @@ vi.mock('electron', () => ({
   app: {
     getPath: vi.fn(() => '/nonexistent-electron-app-path')
   },
+  BrowserWindow: {
+    getFocusedWindow: vi.fn(() => undefined),
+    getAllWindows: vi.fn(() => [])
+  },
+  dialog: {
+    showMessageBox: vi.fn(async () => ({ response: 1 }))
+  },
   shell: {
     openExternal: vi.fn(),
     showItemInFolder: vi.fn()
@@ -16,7 +23,7 @@ vi.mock('../../../../src/main/utils/url-validation', () => ({
   isUrlSafeForExternal: vi.fn(() => true)
 }))
 
-import { shell } from 'electron'
+import { dialog, shell } from 'electron'
 import { registerShellHandlers } from '../../../../src/main/ipc/handlers/shell'
 import { setUserDomains, isUrlSafeForExternal } from '../../../../src/main/utils/url-validation'
 
@@ -109,5 +116,30 @@ describe('shell IPC handlers', () => {
     registerShellHandlers({ ipcMain } as never)
 
     expect(ipcMain.handle).not.toHaveBeenCalledWith('shell:showItemInFolder', expect.any(Function))
+  })
+
+  it('F-20: prompts for confirmation before opening a user-added domain and respects cancel', async () => {
+    const ipcMain = makeIpcMain()
+    registerShellHandlers({ ipcMain } as never)
+
+    // Allowed overall (via user domain) but NOT in built-in clinical allowlist
+    vi.mocked(isUrlSafeForExternal).mockImplementation((_url, opts) => opts?.includeUserDomains !== false)
+    vi.mocked(dialog.showMessageBox).mockResolvedValueOnce({ response: 0, checkboxChecked: false })
+
+    const cancelled = await invokeHandler(ipcMain, 'shell:openExternal', 'https://custom.lab.org/v1')
+    expect(isIpcError(cancelled)).toBe(true)
+    expect(dialog.showMessageBox).toHaveBeenCalledTimes(1)
+    expect(shell.openExternal).not.toHaveBeenCalled()
+
+    // Confirm once -> opens and caches approval for the session
+    vi.mocked(dialog.showMessageBox).mockResolvedValueOnce({ response: 1, checkboxChecked: false })
+    const approved = await invokeHandler(ipcMain, 'shell:openExternal', 'https://custom.lab.org/v1')
+    expect(approved).toEqual({ success: true })
+    expect(shell.openExternal).toHaveBeenCalledTimes(1)
+
+    // Second call to same confirmed hostname does not re-prompt
+    const second = await invokeHandler(ipcMain, 'shell:openExternal', 'https://custom.lab.org/v2')
+    expect(second).toEqual({ success: true })
+    expect(dialog.showMessageBox).toHaveBeenCalledTimes(2)
   })
 })

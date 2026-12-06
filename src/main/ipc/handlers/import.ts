@@ -1,5 +1,5 @@
 import { dialog } from 'electron'
-import { statSync } from 'node:fs'
+import { lstatSync } from 'node:fs'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import type { z } from 'zod'
 import { wrapHandler } from '../errorHandler'
@@ -57,7 +57,7 @@ function isSupportedDroppedVcf(filePath: string): boolean {
 
 function isRegularFile(filePath: string): boolean {
   try {
-    return statSync(filePath).isFile()
+    return lstatSync(filePath).isFile()
   } catch {
     return false
   }

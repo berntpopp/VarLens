@@ -14,7 +14,7 @@ import { createWindowApi } from './window-api/create-window-api'
 
 const api = createWindowApi()
 
-// Expose to renderer via contextBridge (secure)
+// Expose to renderer via contextBridge (secure; fail closed if contextIsolation is disabled)
 if (process.contextIsolated === true) {
   try {
     contextBridge.exposeInMainWorld('api', api)
@@ -23,7 +23,5 @@ if (process.contextIsolated === true) {
     console.error('Failed to expose API via contextBridge:', error)
   }
 } else {
-  // Fallback for non-isolated context (development/testing)
-  // @ts-expect-error - window.api defined in global declaration
-  window.api = api
+  console.error('Refusing to expose window.api because contextIsolation is disabled')
 }

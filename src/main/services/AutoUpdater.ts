@@ -92,15 +92,37 @@ export async function checkForUpdates(): Promise<void> {
   await autoUpdater.checkForUpdates()
 }
 
+/**
+ * Platforms where electron-updater enforces cryptographic signature verification
+ * before executing an update payload (macOS Squirrel/codesign, Windows Authenticode
+ * with `publisherName`). Linux AppImage updates have no signature check in
+ * electron-updater, so in-place download/install is blocked there (F-16).
+ */
+export function isSignedAutoInstallSupported(platform: NodeJS.Platform = process.platform): boolean {
+  return platform !== 'linux'
+}
+
 /** Start downloading the available update. */
 export async function downloadUpdate(): Promise<void> {
   if (is.dev) return
+  if (!isSignedAutoInstallSupported()) {
+    const msg =
+      'Automatic update installation is disabled on Linux because AppImage updates are not cryptographically signed. Please download the verified release from GitHub.'
+    mainLogger.warn(msg, 'updater')
+    broadcastStatus({ state: 'error', error: msg })
+    throw new Error(msg)
+  }
   await autoUpdater.downloadUpdate()
 }
 
 /** Quit the app and install the downloaded update. */
 export function installUpdate(): void {
   if (is.dev) return
+  if (!isSignedAutoInstallSupported()) {
+    throw new Error(
+      'Automatic update installation is disabled on Linux; download the verified release from GitHub.'
+    )
+  }
   autoUpdater.quitAndInstall()
 }
 
