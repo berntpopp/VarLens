@@ -297,6 +297,7 @@ describe('PostgreSQL clinical variant filters', () => {
         {
           variants: '"public"."variants"',
           members: '"public"."analysis_group_members"',
+          cases: '"public"."cases"',
           caseParam,
           groupParam
         },

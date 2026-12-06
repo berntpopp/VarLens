@@ -159,12 +159,15 @@ export function registerExportHandlers({
               }
             ]
           })) as AsyncIterable<Record<string, unknown>>
-          const result = await exportPostgresVariants(
-            rows,
-            outputFilePath,
-            exportCallbacks,
-            validated.data.filters.variant_type
-          )
+          const result =
+            validated.data.filters.variant_type !== undefined
+              ? await exportPostgresVariants(
+                  rows,
+                  outputFilePath,
+                  exportCallbacks,
+                  validated.data.filters.variant_type
+                )
+              : await exportPostgresVariants(rows, outputFilePath, exportCallbacks)
           if (result.success) addAllowedExportRevealPath(outputFilePath)
           return result
         }

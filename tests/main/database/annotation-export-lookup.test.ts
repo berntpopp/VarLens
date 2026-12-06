@@ -96,8 +96,10 @@ describe('annotation-export-lookup', () => {
         String(sql).includes('FROM variant_annotations')
       )
 
-      expect(caseAnnQueries.length).toBe(3)
-      expect(globalAnnQueries.length).toBe(3)
+      // Two full 200-row chunks reuse the pre-prepared statements (F-27b);
+      // only the 50-row trailing chunk calls db.prepare().
+      expect(caseAnnQueries.length).toBe(1)
+      expect(globalAnnQueries.length).toBe(1)
     })
   })
 
@@ -142,7 +144,9 @@ describe('annotation-export-lookup', () => {
       const globalAnnQueries = prepareSpy.mock.calls.filter(([sql]) =>
         String(sql).includes('variant_annotations')
       )
-      expect(globalAnnQueries.length).toBe(3)
+      // Two full 200-row chunks reuse the pre-prepared statement (F-27b);
+      // only the 50-row trailing chunk calls db.prepare().
+      expect(globalAnnQueries.length).toBe(1)
     })
   })
 })

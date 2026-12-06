@@ -61,7 +61,7 @@ describe('postgres export logic', () => {
 
       expect(csv).toContain('Chromosome,Position,Reference,Alternate,Gene')
       expect(csv).toContain('1,101,A,G,BRCA1')
-      expect(csv).toContain('2,4,0.5')
+      expect(csv).toContain('2,4,50.0%')
     } finally {
       await rm(tempDir, { recursive: true, force: true })
     }

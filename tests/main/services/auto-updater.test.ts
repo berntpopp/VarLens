@@ -121,15 +121,41 @@ describe('AutoUpdater service', () => {
     expect(mockAutoUpdater.checkForUpdates).toHaveBeenCalled()
   })
 
-  it('downloadUpdate calls autoUpdater.downloadUpdate', async () => {
-    autoUpdaterService.initAutoUpdater()
-    await autoUpdaterService.downloadUpdate()
-    expect(mockAutoUpdater.downloadUpdate).toHaveBeenCalled()
+  it('downloadUpdate calls autoUpdater.downloadUpdate on signed platforms', async () => {
+    const orig = Object.getOwnPropertyDescriptor(process, 'platform')
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+    try {
+      autoUpdaterService.initAutoUpdater()
+      await autoUpdaterService.downloadUpdate()
+      expect(mockAutoUpdater.downloadUpdate).toHaveBeenCalled()
+    } finally {
+      if (orig) Object.defineProperty(process, 'platform', orig)
+    }
   })
 
-  it('installUpdate calls autoUpdater.quitAndInstall', () => {
-    autoUpdaterService.initAutoUpdater()
-    autoUpdaterService.installUpdate()
-    expect(mockAutoUpdater.quitAndInstall).toHaveBeenCalled()
+  it('installUpdate calls autoUpdater.quitAndInstall on signed platforms', () => {
+    const orig = Object.getOwnPropertyDescriptor(process, 'platform')
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    try {
+      autoUpdaterService.initAutoUpdater()
+      autoUpdaterService.installUpdate()
+      expect(mockAutoUpdater.quitAndInstall).toHaveBeenCalled()
+    } finally {
+      if (orig) Object.defineProperty(process, 'platform', orig)
+    }
+  })
+
+  it('blocks unsigned downloadUpdate and installUpdate on Linux (F-16)', async () => {
+    const orig = Object.getOwnPropertyDescriptor(process, 'platform')
+    Object.defineProperty(process, 'platform', { value: 'linux', configurable: true })
+    try {
+      autoUpdaterService.initAutoUpdater()
+      await expect(autoUpdaterService.downloadUpdate()).rejects.toThrow(/disabled on Linux/i)
+      expect(() => autoUpdaterService.installUpdate()).toThrow(/disabled on Linux/i)
+      expect(mockAutoUpdater.downloadUpdate).not.toHaveBeenCalled()
+      expect(mockAutoUpdater.quitAndInstall).not.toHaveBeenCalled()
+    } finally {
+      if (orig) Object.defineProperty(process, 'platform', orig)
+    }
   })
 })

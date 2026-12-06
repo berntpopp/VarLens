@@ -183,7 +183,7 @@ export function autosomalRecessiveSql(ctx: TrioSqlContext, row: string): string 
   return `(
           ${row}.gt_num IN ${HOM_GT_SQL}
           AND ${row}.case_id = ${ctx.caseParam}
-          AND ${autosomalOrParXSql(row, ctx.cases)}
+          AND ${autosomalOrParXSql(row, ctx.cases ?? 'cases')}
           AND NOT EXISTS (
             SELECT 1 FROM ${ctx.members} agm
             WHERE agm.group_id = ${ctx.groupParam} AND agm.role IN ('father', 'mother')
@@ -203,7 +203,7 @@ export function autosomalDominantSql(ctx: TrioSqlContext, row: string): string {
   return `(
           ${row}.gt_num IN ${HET_GT_SQL}
           AND ${row}.case_id = ${ctx.caseParam}
-          AND ${autosomalOrParXSql(row, ctx.cases)}
+          AND ${autosomalOrParXSql(row, ctx.cases ?? 'cases')}
           AND EXISTS (
             SELECT 1 FROM ${ctx.members} agm
             WHERE agm.group_id = ${ctx.groupParam}
