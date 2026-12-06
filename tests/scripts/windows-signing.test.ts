@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { dirname, join } from 'path'
 
@@ -340,6 +340,34 @@ describe('signFile', () => {
     await expect(
       signFile({ file: writePe('b/Varlens.exe'), role: 'app', mode: 'esigner', env, deps })
     ).rejects.toThrow(/"app" signature was already spent/)
+    expect(backend).toHaveBeenCalledTimes(1)
+  })
+
+  it('reuses the signed elevate helper when electron-builder stages a second identical copy', async () => {
+    const backend = stubSigner()
+    const deps = { backend, ...fakeClock() }
+    const first = writePe('stage-1/resources/elevate.exe', 'identical elevate bytes')
+    const second = writePe('stage-2/resources/elevate.exe', 'identical elevate bytes')
+    expect(await signFile({ file: first, role: 'elevate', mode: 'esigner', env, deps })).toBe(
+      'signed'
+    )
+    expect(await signFile({ file: second, role: 'elevate', mode: 'esigner', env, deps })).toBe(
+      'already-signed'
+    )
+    expect(backend).toHaveBeenCalledTimes(1)
+    expect(readLedger(env.VARLENS_WINDOWS_SIGN_LEDGER).attempts).toBe(1)
+    expect(readFileSync(second)).toEqual(readFileSync(first))
+  })
+
+  it('refuses a second elevate helper whose unsigned bytes differ from the signed one', async () => {
+    const backend = stubSigner()
+    const deps = { backend, ...fakeClock() }
+    const first = writePe('stage-1/resources/elevate.exe', 'elevate bytes v1')
+    const second = writePe('stage-2/resources/elevate.exe', 'different elevate bytes')
+    await signFile({ file: first, role: 'elevate', mode: 'esigner', env, deps })
+    await expect(
+      signFile({ file: second, role: 'elevate', mode: 'esigner', env, deps })
+    ).rejects.toThrow(/"elevate" signature was already spent/)
     expect(backend).toHaveBeenCalledTimes(1)
   })
 
