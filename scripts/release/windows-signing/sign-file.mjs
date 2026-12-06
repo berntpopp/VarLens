@@ -14,8 +14,9 @@
 //             later than the step in which the previous call *finished*.
 //   proof   — success is the signature being present in the file afterwards,
 //             never the tool's exit code (CodeSignTool can exit 0 unsigned).
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { basename, dirname } from 'node:path'
+import { createHash } from 'node:crypto'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -45,6 +46,18 @@ function ledgerPath(env) {
   const path = (env.VARLENS_WINDOWS_SIGN_LEDGER ?? '').trim()
   if (!path) throw new Error('signing is enabled but VARLENS_WINDOWS_SIGN_LEDGER is not set')
   return path
+}
+
+function sha256File(file) {
+  return createHash('sha256').update(readFileSync(file)).digest('hex')
+}
+
+function elevateCachePaths(path) {
+  const dir = dirname(path)
+  return {
+    binary: join(dir, 'signed-elevate.exe'),
+    hash: join(dir, 'signed-elevate.sha256')
+  }
 }
 
 /** Milliseconds to wait so a call starts in a TOTP step later than `lastStep`. */
@@ -106,17 +119,41 @@ export async function signFile({ file, role, mode, env = process.env, deps = {} 
     throw new Error(`${name} already carries a signature this run did not create — refusing it`)
   }
   if (previous) {
+    // electron-builder 26.18+ stages a separate copy of elevate.exe per NSIS
+    // target (nsis + portable). Reuse the already-signed binary when the
+    // incoming unsigned bytes are identical so each release still spends 5.
+    if (role === 'elevate') {
+      const cache = elevateCachePaths(path)
+      if (
+        existsSync(cache.binary) &&
+        existsSync(cache.hash) &&
+        readFileSync(cache.hash, 'utf8').trim() === sha256File(file) &&
+        isSigned(cache.binary)
+      ) {
+        copyFileSync(cache.binary, file)
+        if (!isSigned(file)) throw new Error(`reused ${name} copy has no Authenticode signature`)
+        process.stdout.write(`reused signed ${name} (${role}, 0 quota spent)\n`)
+        return 'already-signed'
+      }
+    }
     throw new Error(
       `the "${role}" signature was already spent on ${basename(previous.file)} — ` +
         `signing ${name} as well would exceed the planned ${EXPECTED_SIGNATURE_COUNT} per release`
     )
   }
 
+  const unsignedHash = role === 'elevate' ? sha256File(file) : null
   const backend = deps.backend ?? createBackend(mode, { env })
   let failure = null
   for (let attempt = 1; attempt <= ATTEMPTS_PER_FILE[mode]; attempt += 1) {
     failure = await attemptOnce({ file, mode, backend, ledger, path, now, sleep })
     if (isSigned(file)) {
+      if (role === 'elevate' && unsignedHash) {
+        const cache = elevateCachePaths(path)
+        mkdirSync(dirname(cache.binary), { recursive: true })
+        copyFileSync(file, cache.binary)
+        writeFileSync(cache.hash, `${unsignedHash}\n`)
+      }
       ledger.signed.push({ role, file, attempt, mode })
       writeLedger(path, ledger)
       process.stdout.write(`signed ${name} (${role}, ${mode}, attempt ${attempt})\n`)
