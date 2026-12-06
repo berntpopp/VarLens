@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
+import { createAppState } from '../../../src/renderer/src/composables/useAppState'
 import { useAuthStore } from '../../../src/renderer/src/stores/authStore'
 import { useDatabaseStore } from '../../../src/renderer/src/stores/databaseStore'
 import {
@@ -94,5 +95,22 @@ describe('renderer auth & DB-switch isolation fixes (F-13, F-41, F-42)', () => {
     clearPhenotypeExplanations()
     await explainPhenotype(1, 'BRCA1')
     expect(mockApi.hpoData.explainGene).toHaveBeenCalledTimes(2)
+  })
+
+  it('F-13: resetForDatabaseSwitch preserves authStore on initial startup discovery (keepView=true) and clears on real DB switch', () => {
+    const auth = useAuthStore()
+    auth.accountsEnabled = true
+    auth.currentUser = { id: 1, username: 'clinician', role: 'analyst' }
+
+    const appState = createAppState()
+    // Initial startup path discovery (e.g., web `web:postgres`) must NOT wipe auth
+    appState.resetForDatabaseSwitch({ keepView: true })
+    expect(auth.accountsEnabled).toBe(true)
+    expect(auth.currentUser?.username).toBe('clinician')
+
+    // Real database switch clears stale auth until re-checked
+    appState.resetForDatabaseSwitch()
+    expect(auth.accountsEnabled).toBe(false)
+    expect(auth.currentUser).toBeNull()
   })
 })

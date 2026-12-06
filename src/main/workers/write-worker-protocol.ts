@@ -1,6 +1,7 @@
 import type { EncodedWorkerError } from '../database/worker-error-codec'
 import type { StorageWriteTask } from '../storage/write-executor'
 import type { AuthWriteOp } from '../services/auth/auth-writes'
+import type { RequestActor } from '../security/request-context'
 
 /** Data the write worker needs to open its connection. */
 export interface WriteWorkerData {
@@ -8,9 +9,9 @@ export interface WriteWorkerData {
   encryptionKey?: string
 }
 
-/** Main → write worker: a storage write task, or a desktop auth write. */
+/** Main → write worker: a storage write task (with optional authenticated actor), or a desktop auth write. */
 export type WriteWorkerRequest =
-  { id: number; task: StorageWriteTask } | { id: number; auth: AuthWriteOp }
+  { id: number; task: StorageWriteTask; actor?: RequestActor } | { id: number; auth: AuthWriteOp }
 
 /** Write worker → main. */
 export type WriteWorkerResponse =

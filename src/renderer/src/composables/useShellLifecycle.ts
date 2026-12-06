@@ -9,6 +9,7 @@ import { invalidateServerData } from '../queries/invalidation'
 import { useLiveDataSignal } from './useLiveDataSignal'
 import { leadingTrailingThrottle } from '../utils/leadingTrailingThrottle'
 import { useDatabaseStore } from '../stores/databaseStore'
+import { useAuthStore } from '../stores/authStore'
 
 /** At most one in-place refresh per interval while a batch keeps finishing files. */
 export const LIVE_REFRESH_INTERVAL_MS = 1000
@@ -92,6 +93,11 @@ export function useShellLifecycle({
   const handleDatabaseSwitched = async (): Promise<void> => {
     runResetOnce()
     clearMetadataCache()
+    try {
+      void useAuthStore().checkAccountsEnabled()
+    } catch {
+      // Pinia may be inactive in isolated unit tests.
+    }
     await caseListRef.value?.refreshCases()
     dialogHostRef.value?.showSnackbar(`Switched to ${currentDatabaseName.value}`, 'success')
   }

@@ -68,7 +68,7 @@ export const REFERENCE_SERVICE_CATALOG: Record<ReferenceServiceId, ReferenceServ
   vep: {
     label: 'Ensembl VEP',
     sends: 'Variant coordinates (chromosome, position, ref, alt)',
-    hosts: ['rest.ensembl.org']
+    hosts: ['rest.ensembl.org', 'grch37.rest.ensembl.org']
   },
   myvariant: {
     label: 'MyVariant.info',

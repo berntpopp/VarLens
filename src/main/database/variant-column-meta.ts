@@ -40,6 +40,7 @@ export function getCaseStamp(db: DatabaseType, mutationSeq: number): string {
 
 export function computeAllColumnMetas(db: DatabaseType, caseId: number): ColumnFilterMeta[] {
   const DISTINCT_THRESHOLD = 50
+  const DISTINCT_CAP = DISTINCT_THRESHOLD + 1
   // Exclude computed columns (e.g. internal_af) which don't exist as physical table columns
   const columns = Object.entries(BASE_SORTABLE_COLUMNS).filter(
     ([key]) => !COMPUTED_COLUMNS.has(key)
@@ -50,22 +51,30 @@ export function computeAllColumnMetas(db: DatabaseType, caseId: number): ColumnF
   const isRealFlags = columns.map(([key]) => REAL_COLUMN_KEYS.has(key))
   const isUnsignedFlags = columns.map(([key]) => UNSIGNED_COLUMN_KEYS.has(key))
   const distinctSets: Set<string>[] = columns.map(() => new Set<string>())
+  const overflowed = new Uint8Array(colCount)
   const mins: (number | undefined)[] = new Array<number | undefined>(colCount).fill(undefined)
   const maxs: (number | undefined)[] = new Array<number | undefined>(colCount).fill(undefined)
 
   // Single table scan via raw tuple iterator (F-24): avoids 22 COUNT(DISTINCT)
-  // SQLite B-tree sorters + N-way UNION ALL rescans.
+  // SQLite B-tree sorters + N-way UNION ALL rescans, with O(51) bounded memory
+  // per column so 4-5M-variant WGS cases never blow up V8 heap.
   const selectSql = columns.map(([, sqlCol]) => `"${sqlCol}"`).join(', ')
   const stmt = db.prepare(`SELECT ${selectSql} FROM variants WHERE case_id = ?`).raw(true)
   for (const row of stmt.iterate(caseId) as IterableIterator<unknown[]>) {
     for (let i = 0; i < colCount; i++) {
       const val = row[i]
       if (val === null || val === undefined) continue
-      const textVal =
-        typeof val === 'number' && isRealFlags[i] && Number.isInteger(val)
-          ? `${val}.0`
-          : String(val)
-      distinctSets[i].add(textVal)
+      if (overflowed[i] === 0) {
+        const textVal =
+          typeof val === 'number' && isRealFlags[i] && Number.isInteger(val)
+            ? `${val}.0`
+            : String(val)
+        const set = distinctSets[i]
+        set.add(textVal)
+        if (set.size >= DISTINCT_CAP) {
+          overflowed[i] = 1
+        }
+      }
       if (isNumericFlags[i]) {
         const rawNum = typeof val === 'number' ? val : Number(val)
         if (Number.isFinite(rawNum)) {
@@ -84,7 +93,7 @@ export function computeAllColumnMetas(db: DatabaseType, caseId: number): ColumnF
     const [key] = columns[i]
     const isNumeric = isNumericFlags[i]
     const distinct = distinctSets[i]
-    const distinctCount = distinct.size
+    const distinctCount = overflowed[i] === 1 ? DISTINCT_CAP : distinct.size
     const entry: ColumnFilterMeta = {
       key,
       dataType: isNumeric ? 'numeric' : 'text',

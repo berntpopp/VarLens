@@ -312,10 +312,14 @@ export function createAppState(): AppStateReturn {
     closePanelWithoutAsking()
     clearAnnotationCache()
     clearPhenotypeExplanations()
-    try {
-      useAuthStore().reset()
-    } catch {
-      // Pinia may be inactive in isolated unit tests.
+    // Initial startup path discovery (`keepView: true`) must not wipe an
+    // active web session's `authStore` populated concurrently by AccountMenu.
+    if (options.keepView !== true) {
+      try {
+        useAuthStore().reset()
+      } catch {
+        // Pinia may be inactive in isolated unit tests.
+      }
     }
     _resetPanelManagerState()
     resetAnalysisGroupsState()

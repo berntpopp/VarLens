@@ -198,7 +198,7 @@ describe('web reference services egress policy', () => {
         service: 'vep',
         identifier: 'chr7:117559590:G>A',
         outcome: 'allowed',
-        hosts: ['rest.ensembl.org']
+        hosts: ['rest.ensembl.org', 'grch37.rest.ensembl.org']
       })
     })
   })

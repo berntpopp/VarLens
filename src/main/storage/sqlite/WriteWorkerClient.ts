@@ -8,6 +8,7 @@ import type {
 } from '../../workers/write-worker-protocol'
 import type { StorageWriteTask } from '../write-executor'
 import type { AuthWriteOp } from '../../services/auth/auth-writes'
+import type { RequestActor } from '../../security/request-context'
 
 interface Pending {
   resolve: (value: unknown) => void
@@ -29,8 +30,8 @@ export class WriteWorkerClient {
     private readonly getWorkerData: () => WriteWorkerData
   ) {}
 
-  run(task: StorageWriteTask): Promise<unknown> {
-    return this.post((id) => ({ id, task }))
+  run(task: StorageWriteTask, actor?: RequestActor): Promise<unknown> {
+    return this.post((id) => (actor !== undefined ? { id, task, actor } : { id, task }))
   }
 
   runAuth(auth: AuthWriteOp): Promise<unknown> {

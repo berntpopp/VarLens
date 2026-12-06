@@ -32,7 +32,11 @@ import {
 } from '../../../src/main/database/recovery-sidecar'
 import { DbKeyStore } from '../../../src/main/database/db-key-store'
 import { sweepStaleZipTempDirs } from '../../../src/main/import/TempDirectoryManager'
-import { gateIpcMainOnDesktopAuth } from '../../../src/main/ipc/desktop-auth-gate'
+import {
+  gateIpcMainOnDesktopAuth,
+  requiredDesktopRole
+} from '../../../src/main/ipc/desktop-auth-gate'
+import { SqliteWriteExecutor } from '../../../src/main/storage/sqlite/SqliteWriteExecutor'
 import { runWithRequestContext } from '../../../src/main/security/request-context'
 import { isSignedAutoInstallSupported } from '../../../src/main/services/AutoUpdater'
 import {
@@ -144,6 +148,73 @@ describe('security audit fixes (F-14, F-15, F-16, F-37, F-52)', () => {
       // 4. Admin can do everything
       db.setCurrentUser({ id: admin.id, username: admin.username, role: admin.role })
       expect(await handlers.get('cases:deleteAll')!({})).toBe('deleted')
+
+      // 5. Deactivated user is blocked even from auth:changePassword, and in-session
+      // role demotion takes effect immediately without logout
+      gated.handle('auth:changePassword', async () => true)
+      await db.auth.deactivateUser('viewer1')
+      db.setCurrentUser({ id: viewerRow.id, username: viewerRow.username, role: viewerRow.role })
+      const deactChange = await handlers.get('auth:changePassword')!({})
+      expect(isIpcError(deactChange) && deactChange.code === ErrorCode.UNAUTHENTICATED).toBe(true)
+
+      await db.auth.createUser('analyst1', 'Analyst', 'AnalystPass123!', 'admin', 'analyst')
+      await db.auth.changePassword('analyst1', 'AnalystPass123!', 'AnalystPass456!')
+      const analystRow = db.auth.getUser('analyst1')!
+      db.setCurrentUser({ id: analystRow.id, username: analystRow.username, role: 'analyst' })
+      // Demote in DB while cached db.user still says 'analyst'
+      await db.auth.setRole('analyst1', 'viewer')
+      const demotedWrite = await handlers.get('annotations:upsertGlobal')!({})
+      expect(isIpcError(demotedWrite) && demotedWrite.code === ErrorCode.FORBIDDEN).toBe(true)
+    } finally {
+      db.close()
+    }
+  })
+
+  it('F-15: requiredDesktopRole covers real IPC channel names and fails closed to admin', () => {
+    // Real write channels (including camelCase analysisGroups and presets) require analyst
+    expect(requiredDesktopRole('presets:create')).toBe('analyst')
+    expect(requiredDesktopRole('analysisGroups:update')).toBe('analyst')
+    expect(requiredDesktopRole('transcripts:switch')).toBe('analyst')
+    expect(requiredDesktopRole('region-files:importBed')).toBe('analyst')
+    expect(requiredDesktopRole('cohort:rebuildSummary')).toBe('analyst')
+    expect(requiredDesktopRole('cases:startDelete', [{ mode: 'single' }])).toBe('analyst')
+
+    // Destructive DB, cache-clear, policy, delete-all, and unknown channels fail closed to admin
+    expect(requiredDesktopRole('cases:startDelete', [{ mode: 'all' }])).toBe('admin')
+    expect(requiredDesktopRole('database:deleteFile')).toBe('admin')
+    expect(requiredDesktopRole('database:rekey')).toBe('admin')
+    expect(requiredDesktopRole('database:overview')).toBe('admin')
+    expect(requiredDesktopRole('vep:clearCache')).toBe('admin')
+    expect(requiredDesktopRole('reference-services:setPolicy')).toBe('admin')
+    expect(requiredDesktopRole('brand-new:unknownChannel')).toBe('admin')
+
+    // Explicit pre-auth database discovery channels remain accessible before login
+    expect(requiredDesktopRole('database:info')).toBeNull()
+    expect(requiredDesktopRole('database:open')).toBeNull()
+  })
+
+  it('F-14: SqliteWriteExecutor preserves authenticated actor across queued writes', async () => {
+    const db = new DatabaseService(':memory:')
+    try {
+      const executor = new SqliteWriteExecutor(db, { workerPath: null })
+      await runWithRequestContext(
+        {
+          actor: { id: 42, username: 'verified_user', role: 'analyst' },
+          runtime: 'desktop',
+          operation: 'annotations:upsertGlobal'
+        },
+        () =>
+          executor.execute({
+            type: 'annotations:upsertGlobalWithAudit',
+            params: [
+              { chr: '1', pos: 100, ref: 'A', alt: 'G', genome_build: 'GRCh38' },
+              { starred: true, user_name: 'spoofed_actor' }
+            ]
+          })
+      )
+      const auditRows = db.auditLog.query({ entity_type: 'variant_annotation' }).data
+      expect(auditRows.length).toBeGreaterThan(0)
+      expect(auditRows.every((r) => r.user_name === 'verified_user')).toBe(true)
     } finally {
       db.close()
     }
