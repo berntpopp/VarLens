@@ -26,20 +26,24 @@ export const CASE_CARRIER_FREQUENCY_SQL = `CAST(CAST(${CASE_CARRIER_COUNT_SQL} A
  */
 export function createBaseVariantQuery(
   kysely: Kysely<VarlensDatabase>,
-  filter: VariantFilter
+  filter: VariantFilter,
+  includeInternalAf = true
 ): VariantQueryBuilder {
-  return kysely
-    .selectFrom('variants')
-    .selectAll('variants')
-    .leftJoin(
+  const needsBuildTotals = includeInternalAf || filter.max_internal_af !== undefined
+  let query: VariantQueryBuilder = kysely.selectFrom('variants').selectAll('variants')
+  if (needsBuildTotals) {
+    query = query.leftJoin(
       sql`(${sql.raw(classTotalsSql(SQLITE_CARRIER_FREQUENCY_RELATIONS))})`.as('bt'),
       (join) =>
         join.on(
           sql<boolean>`bt.build = (SELECT genome_build FROM cases WHERE id = ${filter.case_id}) AND bt.vclass = ${sql.raw(variantClassSql('variants.variant_type'))}`
         )
     )
-    .select(sql<number | null>`${sql.raw(CASE_CARRIER_FREQUENCY_SQL)}`.as('internal_af'))
-    .where('variants.case_id', '=', filter.case_id)
+  }
+  if (includeInternalAf) {
+    query = query.select(sql<number | null>`${sql.raw(CASE_CARRIER_FREQUENCY_SQL)}`.as('internal_af'))
+  }
+  return query.where('variants.case_id', '=', filter.case_id)
 }
 
 /** Variant type filter (snv includes both snv and indel unless `exact_variant_type`). */

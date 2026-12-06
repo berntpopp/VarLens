@@ -74,7 +74,7 @@ export function buildSummaryCountSql(
  * / `omim_mim_number` columns to the CohortVariant field names (`cadd_phred`,
  * `omim_id`). `totalCases` is interpolated (a number, never user input).
  */
-function summarySelectList(totalCases: number): string {
+function summarySelectList(_totalCases: number): string {
   return `cvs.chr,
       cvs.pos,
       cvs.ref,
@@ -85,7 +85,7 @@ function summarySelectList(totalCases: number): string {
       cvs.cdna,
       cvs.aa_change,
       cvs.carrier_count,
-      ${totalCases}::bigint AS total_cases,
+      COALESCE(bt.total, 0)::bigint AS total_cases,
       ${SUMMARY_FREQUENCY_SQL} AS cohort_frequency,
       cvs.het_count,
       cvs.hom_count,

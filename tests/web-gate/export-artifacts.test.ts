@@ -21,9 +21,9 @@ vi.mock('../../src/web/server/web-gene-reference', () => ({
   })
 }))
 
-import { zipStream } from '../../src/web/server/downloads/zip-stream'
+import { zipStream } from '../../src/shared/export/zip-stream'
 import { truncationNote } from '../../src/web/server/downloads/export-artifacts'
-import { MAX_XLSX_DATA_ROWS, xlsxStream } from '../../src/web/server/downloads/xlsx-stream'
+import { MAX_XLSX_DATA_ROWS, xlsxStream } from '../../src/shared/export/xlsx-stream'
 import { DownloadGrantRegistry } from '../../src/web/server/downloads/download-grants'
 import { buildDispatcher, registerDispatcher } from '../../src/web/server/dispatcher'
 import { registerExportDownloadRoutes } from '../../src/web/server/routes/export-download'

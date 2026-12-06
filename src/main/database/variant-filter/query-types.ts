@@ -16,4 +16,6 @@ export interface VariantFilterBuildOptions {
   forceOrChain?: boolean
   /** Sort keys, used only to pre-compute the extension-table JOINs they need. */
   sortBy?: SortItem[]
+  /** Whether to project computed `internal_af` (default true; false skips unused per-row probe on export). */
+  includeInternalAf?: boolean
 }

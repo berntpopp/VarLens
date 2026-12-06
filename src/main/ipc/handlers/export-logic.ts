@@ -5,8 +5,6 @@
  * and never touch IPC/Electron APIs directly. This makes them testable
  * without mocking Electron internals.
  */
-import { createWriteStream } from 'node:fs'
-import { rm } from 'node:fs/promises'
 import { mainLogger } from '../../services/MainLogger'
 import { jobRunner } from '../../services/jobs/runner'
 import type { JobContext } from '../../services/jobs/JobRunner'
@@ -21,7 +19,12 @@ import {
   waitForCurrentCohortSummary
 } from '../../../shared/errors/cohort-summary-refreshing'
 import type { ExportFilterSummary } from '../../../shared/types/export-worker'
-import { EXPORT_COLUMNS, type ExportColumn } from '../../workers/export-pipeline'
+import {
+  EXPORT_COLUMNS,
+  getExportColumns,
+  streamToExportFile,
+  type ExportColumn
+} from '../../workers/export-pipeline'
 import { csvEscape, formatCellValue } from '../../workers/export-renderer'
 import { resolveCohortPanelOnCallingThread } from './panelIntervalHelper'
 import { buildVariantFilter } from './variants-logic'
@@ -150,6 +153,9 @@ export async function prepareVariantExport(
  */
 export function buildFilterSummary(filters: Partial<VariantFilter>): ExportFilterSummary {
   return {
+    ...(filters.variant_type !== undefined && filters.variant_type !== ''
+      ? { variant_type: filters.variant_type }
+      : {}),
     ...(filters.gene_symbol !== undefined && filters.gene_symbol !== ''
       ? { gene_symbol: filters.gene_symbol }
       : {}),
@@ -161,9 +167,30 @@ export function buildFilterSummary(filters: Partial<VariantFilter>): ExportFilte
       ? { clinvars: filters.clinvars }
       : {}),
     ...(filters.gnomad_af_max !== undefined ? { gnomad_af_max: filters.gnomad_af_max } : {}),
+    ...(filters.max_internal_af !== undefined ? { max_internal_af: filters.max_internal_af } : {}),
     ...(filters.cadd_min !== undefined ? { cadd_min: filters.cadd_min } : {}),
     ...(filters.carrier_count_max !== undefined
       ? { carrier_count_max: filters.carrier_count_max }
+      : {}),
+    ...(filters.hpo_sim_score_min !== undefined
+      ? { hpo_sim_score_min: filters.hpo_sim_score_min }
+      : {}),
+    ...(filters.inheritance_modes !== undefined && filters.inheritance_modes.length > 0
+      ? { inheritance_modes: filters.inheritance_modes }
+      : {}),
+    ...(filters.active_panel_ids !== undefined && filters.active_panel_ids.length > 0
+      ? { active_panel_ids: filters.active_panel_ids }
+      : {}),
+    ...(filters.acmg_classifications !== undefined && filters.acmg_classifications.length > 0
+      ? { acmg_classifications: filters.acmg_classifications }
+      : {}),
+    ...(filters.tag_ids !== undefined && filters.tag_ids.length > 0
+      ? { tag_ids: filters.tag_ids }
+      : {}),
+    ...(filters.starred_only === true ? { starred_only: true } : {}),
+    ...(filters.has_comment === true ? { has_comment: true } : {}),
+    ...(filters.search_query !== undefined && filters.search_query !== ''
+      ? { search_query: filters.search_query }
       : {})
   }
 }
@@ -203,6 +230,13 @@ export function exportVariants(
   )
 }
 
+class ExportCancelledError extends Error {
+  constructor(readonly rowCount: number) {
+    super('Export cancelled')
+    this.name = 'ExportCancelledError'
+  }
+}
+
 async function exportRowsToCsv(
   rows: AsyncIterable<Record<string, unknown>>,
   outputFilePath: string,
@@ -211,110 +245,58 @@ async function exportRowsToCsv(
   label: string,
   signal?: AbortSignal
 ): Promise<ExportResult> {
-  const stream = createWriteStream(outputFilePath, { encoding: 'utf8' })
-  let fileOpened = false
-  let streamError: Error | null = null
-  const onStreamError = (err: Error): void => {
-    streamError = err
-  }
-  stream.on('error', onStreamError)
-  stream.once('open', () => {
-    fileOpened = true
-  })
+  let rowCount = 0
 
-  const writeLine = async (line: string): Promise<void> => {
-    if (streamError !== null) throw streamError
-    if (stream.write(`${line}\r\n`)) {
-      if (streamError !== null) throw streamError
-      return
+  async function* csvLines(): AsyncGenerator<string> {
+    if (signal?.aborted === true) {
+      throw new ExportCancelledError(0)
     }
+    yield `${columns.map((column) => csvEscape(column.header)).join(',')}\r\n`
 
-    let onDrain: () => void
-    let onError: (err: unknown) => void
-    await new Promise<void>((resolve, reject) => {
-      onDrain = () => resolve()
-      onError = (err) => reject(err)
-      stream.once('drain', onDrain)
-      stream.once('error', onError)
-    }).finally(() => {
-      stream.off('drain', onDrain)
-      stream.off('error', onError)
-    })
-  }
-
-  try {
-    let onOpen: () => void
-    let onOpenError: (err: unknown) => void
-    await new Promise<void>((resolve, reject) => {
-      onOpen = () => resolve()
-      onOpenError = (err) => reject(err)
-      stream.once('open', onOpen)
-      stream.once('error', onOpenError)
-    }).finally(() => {
-      stream.off('open', onOpen)
-      stream.off('error', onOpenError)
-    })
-    await writeLine(columns.map((column) => csvEscape(column.header)).join(','))
-
-    let rowCount = 0
     for await (const row of rows) {
       if (signal?.aborted === true) {
-        stream.destroy()
-        if (fileOpened) {
-          await rm(outputFilePath, { force: true }).catch(() => undefined)
-        }
-        mainLogger.info(`${label} cancelled after ${rowCount} rows`, 'export')
-        return CANCELLED_RESULT
+        throw new ExportCancelledError(rowCount)
       }
       const line = columns
         .map((column) => csvEscape(formatCellValue(column.key, row[column.key])))
         .join(',')
-      await writeLine(line)
+      yield `${line}\r\n`
       rowCount += 1
 
       if (rowCount % 1000 === 0) {
         callbacks.onProgress?.({ current: rowCount, total: 0 })
       }
     }
+  }
 
-    await new Promise<void>((resolve, reject) => {
-      if (streamError !== null) {
-        reject(streamError)
-        return
-      }
-      stream.once('finish', resolve)
-      stream.once('error', reject)
-      stream.end()
-    })
-
+  try {
+    await streamToExportFile(csvLines(), { outputFilePath, encoding: 'utf8' })
     mainLogger.info(`${label} complete: ${rowCount} rows to ${outputFilePath}`, 'export')
     return { success: true, filePath: outputFilePath }
   } catch (error) {
-    stream.destroy()
-    // A file with a header and some of the rows must not be left behind.
-    if (fileOpened) {
-      await rm(outputFilePath, { force: true }).catch(() => undefined)
+    if (error instanceof ExportCancelledError) {
+      mainLogger.info(`${label} cancelled after ${error.rowCount} rows`, 'export')
+      return CANCELLED_RESULT
     }
     const message = error instanceof Error ? error.message : String(error)
     mainLogger.error(`${label} error: ${message}`, 'export')
     // Typed, user-facing: reported as it is rather than as a failed export.
     if (error instanceof CohortSummaryRefreshingError) throw error
     throw new AppError(ErrorCode.UNKNOWN, message, message)
-  } finally {
-    stream.off('error', onStreamError)
   }
 }
 
 export function exportPostgresVariants(
   rows: AsyncIterable<Record<string, unknown>>,
   outputFilePath: string,
-  callbacks: ExportCallbacks
+  callbacks: ExportCallbacks,
+  variantType?: string
 ): Promise<ExportResult> {
   return runExportJob('postgres-variants', (ctx) =>
     exportRowsToCsv(
       rows,
       outputFilePath,
-      EXPORT_COLUMNS,
+      variantType !== undefined ? getExportColumns(variantType) : EXPORT_COLUMNS,
       callbacks,
       'PostgreSQL variant export',
       ctx.signal

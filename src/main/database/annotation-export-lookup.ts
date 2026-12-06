@@ -37,14 +37,26 @@ export function createCaseAnnotationBatchLookup<T extends CaseLookupRow = CaseLo
 ): (rows: readonly T[]) => Map<unknown, ReturnType<typeof caseExportCells>> {
   let cachedCaseId: number | string | undefined = caseId
   let cachedGenomeBuild: string | null = null
+  const getBuildStmt = db.prepare('SELECT genome_build FROM cases WHERE id = ?')
+  const fullOwnPlaceholders = Array(CHUNK_SIZE).fill('?').join(', ')
+  const fullOwnStmt = db.prepare(
+    `SELECT variant_id, acmg_classification, acmg_evidence, per_case_comment AS comment
+     FROM case_variant_annotations
+     WHERE case_id = ? AND variant_id IN (${fullOwnPlaceholders})`
+  )
+  const fullGlobalPlaceholders = Array(CHUNK_SIZE).fill('(?, ?, ?, ?)').join(', ')
+  const fullGlobalStmt = db.prepare(
+    `SELECT chr, pos, ref, alt, acmg_classification, acmg_evidence, global_comment AS comment
+     FROM variant_annotations
+     WHERE genome_build = ? AND (chr, pos, ref, alt) IN (${fullGlobalPlaceholders})`
+  )
 
   const getBuild = (cid: number | string): string | null => {
     if (cachedCaseId === cid && cachedGenomeBuild !== null) {
       return cachedGenomeBuild
     }
     cachedCaseId = cid
-    const buildRow = db.prepare('SELECT genome_build FROM cases WHERE id = ?').get(cid) as
-      { genome_build: string } | undefined
+    const buildRow = getBuildStmt.get(cid) as { genome_build: string } | undefined
     cachedGenomeBuild = buildRow?.genome_build ?? null
     return cachedGenomeBuild
   }
@@ -66,14 +78,17 @@ export function createCaseAnnotationBatchLookup<T extends CaseLookupRow = CaseLo
         const chunk = rows.slice(i, i + CHUNK_SIZE)
         const variantIds = chunk.map((r) => r.id).filter((id) => id !== undefined && id !== null)
         if (variantIds.length > 0) {
-          const placeholders = variantIds.map(() => '?').join(', ')
-          const annRows = db
-            .prepare(
-              `SELECT variant_id, acmg_classification, acmg_evidence, per_case_comment AS comment
-               FROM case_variant_annotations
-               WHERE case_id = ? AND variant_id IN (${placeholders})`
-            )
-            .all(cid, ...variantIds) as Array<ExportedAnnotation & { variant_id: unknown }>
+          const stmt =
+            variantIds.length === CHUNK_SIZE
+              ? fullOwnStmt
+              : db.prepare(
+                  `SELECT variant_id, acmg_classification, acmg_evidence, per_case_comment AS comment
+                   FROM case_variant_annotations
+                   WHERE case_id = ? AND variant_id IN (${variantIds.map(() => '?').join(', ')})`
+                )
+          const annRows = stmt.all(cid, ...variantIds) as Array<
+            ExportedAnnotation & { variant_id: unknown }
+          >
 
           for (const r of annRows) {
             ownMap.set(r.variant_id, {
@@ -90,18 +105,19 @@ export function createCaseAnnotationBatchLookup<T extends CaseLookupRow = CaseLo
     if (currentBuild !== null && currentBuild !== '') {
       for (let i = 0; i < rows.length; i += CHUNK_SIZE) {
         const chunk = rows.slice(i, i + CHUNK_SIZE)
-        const placeholders = chunk.map(() => '(?, ?, ?, ?)').join(', ')
         const params: unknown[] = [currentBuild]
         for (const r of chunk) {
           params.push(r.chr, r.pos, r.ref, r.alt)
         }
-        const globalRows = db
-          .prepare(
-            `SELECT chr, pos, ref, alt, acmg_classification, acmg_evidence, global_comment AS comment
-             FROM variant_annotations
-             WHERE genome_build = ? AND (chr, pos, ref, alt) IN (${placeholders})`
-          )
-          .all(...params) as Array<
+        const stmt =
+          chunk.length === CHUNK_SIZE
+            ? fullGlobalStmt
+            : db.prepare(
+                `SELECT chr, pos, ref, alt, acmg_classification, acmg_evidence, global_comment AS comment
+                 FROM variant_annotations
+                 WHERE genome_build = ? AND (chr, pos, ref, alt) IN (${chunk.map(() => '(?, ?, ?, ?)').join(', ')})`
+              )
+        const globalRows = stmt.all(...params) as Array<
           ExportedAnnotation & { chr: string; pos: number; ref: string; alt: string }
         >
 
@@ -128,6 +144,13 @@ export function createCaseAnnotationBatchLookup<T extends CaseLookupRow = CaseLo
 export function createCohortAnnotationBatchLookup<T extends CohortLookupRow = CohortLookupRow>(
   db: DatabaseType
 ): (rows: readonly T[]) => Map<unknown, ReturnType<typeof cohortExportCells>> {
+  const fullGlobalPlaceholders = Array(CHUNK_SIZE).fill('(?, ?, ?, ?, ?)').join(', ')
+  const fullGlobalStmt = db.prepare(
+    `SELECT chr, pos, ref, alt, genome_build, acmg_classification, acmg_evidence, global_comment AS comment
+     FROM variant_annotations
+     WHERE (chr, pos, ref, alt, genome_build) IN (${fullGlobalPlaceholders})`
+  )
+
   return (rows: readonly T[]) => {
     const result = new Map<unknown, ReturnType<typeof cohortExportCells>>()
     if (rows.length === 0) return result
@@ -135,18 +158,19 @@ export function createCohortAnnotationBatchLookup<T extends CohortLookupRow = Co
     const globalMap = new Map<string, ExportedAnnotation>()
     for (let i = 0; i < rows.length; i += CHUNK_SIZE) {
       const chunk = rows.slice(i, i + CHUNK_SIZE)
-      const placeholders = chunk.map(() => '(?, ?, ?, ?, ?)').join(', ')
       const params: unknown[] = []
       for (const r of chunk) {
         params.push(r.chr, r.pos, r.ref, r.alt, r.genome_build)
       }
-      const globalRows = db
-        .prepare(
-          `SELECT chr, pos, ref, alt, genome_build, acmg_classification, acmg_evidence, global_comment AS comment
-           FROM variant_annotations
-           WHERE (chr, pos, ref, alt, genome_build) IN (${placeholders})`
-        )
-        .all(...params) as Array<
+      const stmt =
+        chunk.length === CHUNK_SIZE
+          ? fullGlobalStmt
+          : db.prepare(
+              `SELECT chr, pos, ref, alt, genome_build, acmg_classification, acmg_evidence, global_comment AS comment
+               FROM variant_annotations
+               WHERE (chr, pos, ref, alt, genome_build) IN (${chunk.map(() => '(?, ?, ?, ?, ?)').join(', ')})`
+            )
+      const globalRows = stmt.all(...params) as Array<
         ExportedAnnotation & {
           chr: string
           pos: number

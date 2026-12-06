@@ -290,7 +290,7 @@ export class CohortService {
         cvs.cdna,
         cvs.aa_change,
         cvs.carrier_count,
-        ${totalCases} AS total_cases,
+        COALESCE(bt.total, 0) AS total_cases,
         ${COHORT_FREQUENCY_SQL} AS cohort_frequency,
         cvs.het_count,
         cvs.hom_count,

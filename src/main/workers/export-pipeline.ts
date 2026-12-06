@@ -68,7 +68,7 @@ import {
   type XlsxSheetSpec,
   type XlsxStreamResult,
   type XlsxCell
-} from '../../web/server/downloads/xlsx-stream'
+} from '../../shared/export/xlsx-stream'
 
 /** Column definition for export output. */
 export interface ExportColumn {
@@ -97,6 +97,46 @@ export const EXPORT_COLUMNS: ExportColumn[] = [
   { key: 'moi', header: 'MOI' },
   ...CASE_ANNOTATION_EXPORT_COLUMNS
 ]
+
+/** Extra columns appended for SV variant exports. */
+export const SV_EXPORT_COLUMNS: readonly ExportColumn[] = [
+  { key: 'end_pos', header: 'End Position' },
+  { key: 'sv_type', header: 'SV Type' },
+  { key: 'sv_length', header: 'SV Length' },
+  { key: '_sv_support', header: 'SV Support' },
+  { key: '_sv_vaf', header: 'SV VAF' },
+  { key: '_sv_is_precise', header: 'SV Precise' }
+]
+
+/** Extra columns appended for CNV variant exports. */
+export const CNV_EXPORT_COLUMNS: readonly ExportColumn[] = [
+  { key: 'end_pos', header: 'End Position' },
+  { key: 'sv_type', header: 'CNV Type' },
+  { key: 'sv_length', header: 'CNV Length' },
+  { key: '_cnv_copy_number', header: 'Copy Number' },
+  { key: '_cnv_gq', header: 'CNV Quality' }
+]
+
+/** Extra columns appended for STR variant exports. */
+export const STR_EXPORT_COLUMNS: readonly ExportColumn[] = [
+  { key: 'end_pos', header: 'End Position' },
+  { key: '_str_repeat_id', header: 'Repeat ID' },
+  { key: '_str_repeat_unit', header: 'Repeat Unit' },
+  { key: '_str_ref_copies', header: 'Ref Copies' },
+  { key: '_str_alt_copies', header: 'Alt Copies' },
+  { key: '_str_status', header: 'STR Status' },
+  { key: '_str_normal_max', header: 'Normal Max' },
+  { key: '_str_pathologic_min', header: 'Pathologic Min' },
+  { key: '_str_disease', header: 'STR Disease' }
+]
+
+/** Return export columns for the active variant type (default/SNV keeps base columns). */
+export function getExportColumns(variantType?: string): readonly ExportColumn[] {
+  if (variantType === 'sv') return [...EXPORT_COLUMNS, ...SV_EXPORT_COLUMNS]
+  if (variantType === 'cnv') return [...EXPORT_COLUMNS, ...CNV_EXPORT_COLUMNS]
+  if (variantType === 'str') return [...EXPORT_COLUMNS, ...STR_EXPORT_COLUMNS]
+  return EXPORT_COLUMNS
+}
 
 /** Parameters for running an export pipeline. */
 export interface ExportPipelineParams {
@@ -268,11 +308,12 @@ async function runCsvPipeline(params: ExportPipelineParams): Promise<ExportPipel
 
   onProgress?.(0, 0)
 
+  const columns = getExportColumns(params.filterSummary.variant_type)
   let rowCount = 0
   function* csvLines(): Generator<string> {
-    yield EXPORT_COLUMNS.map((col) => csvEscape(col.header)).join(',') + '\r\n'
+    yield columns.map((col) => csvEscape(col.header)).join(',') + '\r\n'
     for (const row of iterateAnnotatedRows(db, compiledSql, compiledParams)) {
-      const cells = EXPORT_COLUMNS.map((col) => csvEscape(formatCellValue(col.key, row[col.key])))
+      const cells = columns.map((col) => csvEscape(formatCellValue(col.key, row[col.key])))
       yield cells.join(',') + '\r\n'
       rowCount++
       if (rowCount % 1000 === 0) onProgress?.(rowCount, 0)
@@ -305,6 +346,9 @@ export function buildMetadataSheet(
     ['Export Date', new Date().toISOString()],
     [''],
     ['Active Filters'],
+    ...(filterSummary.variant_type !== undefined && filterSummary.variant_type !== ''
+      ? [['Variant Type', filterSummary.variant_type]]
+      : []),
     ...(filterSummary.gene_symbol !== undefined && filterSummary.gene_symbol !== ''
       ? [['Gene', filterSummary.gene_symbol]]
       : []),
@@ -320,10 +364,34 @@ export function buildMetadataSheet(
     ...(filterSummary.gnomad_af_max !== undefined
       ? [['Max gnomAD AF', filterSummary.gnomad_af_max]]
       : []),
+    ...(filterSummary.max_internal_af !== undefined
+      ? [['Max Internal AF', filterSummary.max_internal_af]]
+      : []),
     ...(filterSummary.carrier_count_max !== undefined
       ? [['Max Carrier Cases', filterSummary.carrier_count_max]]
       : []),
-    ...(filterSummary.cadd_min !== undefined ? [['Min CADD', filterSummary.cadd_min]] : [])
+    ...(filterSummary.cadd_min !== undefined ? [['Min CADD', filterSummary.cadd_min]] : []),
+    ...(filterSummary.hpo_sim_score_min !== undefined
+      ? [['Min HPO Similarity', filterSummary.hpo_sim_score_min]]
+      : []),
+    ...(filterSummary.inheritance_modes !== undefined && filterSummary.inheritance_modes.length > 0
+      ? [['Inheritance Modes', filterSummary.inheritance_modes.join(', ')]]
+      : []),
+    ...(filterSummary.active_panel_ids !== undefined && filterSummary.active_panel_ids.length > 0
+      ? [['Active Panel IDs', filterSummary.active_panel_ids.join(', ')]]
+      : []),
+    ...(filterSummary.acmg_classifications !== undefined &&
+    filterSummary.acmg_classifications.length > 0
+      ? [['ACMG Classifications', filterSummary.acmg_classifications.join(', ')]]
+      : []),
+    ...(filterSummary.tag_ids !== undefined && filterSummary.tag_ids.length > 0
+      ? [['Tag IDs', filterSummary.tag_ids.join(', ')]]
+      : []),
+    ...(filterSummary.starred_only === true ? [['Starred Only', 'Yes']] : []),
+    ...(filterSummary.has_comment === true ? [['Has Comment', 'Yes']] : []),
+    ...(filterSummary.search_query !== undefined && filterSummary.search_query !== ''
+      ? [['Search Query', filterSummary.search_query]]
+      : [])
   ]
 }
 
@@ -345,12 +413,13 @@ async function runXlsxPipeline(params: ExportPipelineParams): Promise<ExportPipe
 
   onProgress?.(0, 0)
 
-  const headers = EXPORT_COLUMNS.map((col) => col.header)
+  const columns = getExportColumns(filterSummary.variant_type)
+  const headers = columns.map((col) => col.header)
   const result: XlsxStreamResult = { rowCount: 0, truncated: false }
 
   async function* generateRows(): AsyncGenerator<readonly XlsxCell[]> {
     for (const row of iterateAnnotatedRows(db, compiledSql, compiledParams)) {
-      yield EXPORT_COLUMNS.map((col) => formatCellValue(col.key, row[col.key]))
+      yield columns.map((col) => formatCellValue(col.key, row[col.key]))
       if ((result.rowCount + 1) % 1000 === 0) {
         onProgress?.(result.rowCount + 1, 0)
       }

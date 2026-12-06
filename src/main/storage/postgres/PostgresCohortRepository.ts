@@ -463,7 +463,10 @@ export class PostgresCohortRepository {
       variant_type: String(row.variant_type ?? ''),
       genome_build: String(row.genome_build ?? '')
     }
-    const totalCases = toNumber(row.total_cases) || fallbackTotalCases
+    const totalCases =
+      row.total_cases !== undefined && row.total_cases !== null
+        ? toNumber(row.total_cases)
+        : fallbackTotalCases
 
     return {
       ...identity,

@@ -38,7 +38,7 @@ import {
 } from '../../../src/main/workers/export-pipeline'
 import { COHORT_EXPORT_COLUMNS } from '../../../src/main/workers/cohort-export'
 import type { ExportPipelineParams } from '../../../src/main/workers/export-pipeline'
-import * as xlsxStreamModule from '../../../src/web/server/downloads/xlsx-stream'
+import * as xlsxStreamModule from '../../../src/shared/export/xlsx-stream'
 
 // ---------------------------------------------------------------------------
 // Helpers
