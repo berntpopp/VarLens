@@ -44,16 +44,25 @@ Object.defineProperty(global, 'window', {
     api: mockApi,
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
-    matchMedia: vi.fn().mockImplementation((query: string) => ({
-      matches: false,
-      media: query,
-      onchange: null,
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      dispatchEvent: vi.fn()
-    })),
+    matchMedia: vi.fn().mockImplementation((query: string) => {
+      const width = window.innerWidth || 0
+      const minMatch = /\(\s*min-width:\s*(\d+(?:\.\d+)?)px\s*\)/.exec(query)
+      const maxMatch = /\(\s*max-width:\s*(\d+(?:\.\d+)?)px\s*\)/.exec(query)
+      const matches =
+        Boolean(minMatch || maxMatch) &&
+        (!minMatch || width >= Number(minMatch[1])) &&
+        (!maxMatch || width <= Number(maxMatch[1]))
+      return {
+        matches,
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn()
+      }
+    }),
     getComputedStyle: vi.fn().mockReturnValue({
       getPropertyValue: vi.fn().mockReturnValue(''),
       overflow: 'auto',

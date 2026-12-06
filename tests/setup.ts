@@ -78,18 +78,27 @@ if (typeof window !== 'undefined') {
     configurable: true
   })
 
-  // Mock matchMedia (required by Vuetify)
+  // Mock matchMedia (required by Vuetify 4.3+ breakpoint queries via @vuetify/v0)
   Object.defineProperty(window, 'matchMedia', {
-    value: (query: string) => ({
-      matches: false,
-      media: query,
-      onchange: null,
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      dispatchEvent: vi.fn()
-    }),
+    value: (query: string) => {
+      const width = window.innerWidth || 0
+      const minMatch = /\(\s*min-width:\s*(\d+(?:\.\d+)?)px\s*\)/.exec(query)
+      const maxMatch = /\(\s*max-width:\s*(\d+(?:\.\d+)?)px\s*\)/.exec(query)
+      const matches =
+        Boolean(minMatch || maxMatch) &&
+        (!minMatch || width >= Number(minMatch[1])) &&
+        (!maxMatch || width <= Number(maxMatch[1]))
+      return {
+        matches,
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn()
+      }
+    },
     writable: true,
     configurable: true
   })

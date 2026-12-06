@@ -154,7 +154,11 @@ describe('PanelUnmappedGenesWarning', () => {
     await new Promise((resolve) => setTimeout(resolve, 400))
     await flushPromises()
     const details = document.body.querySelector('[data-testid="panel-unmapped-genes-details"]')
-    expect(details?.classList.contains('v-alert')).toBe(true)
+    // Vuetify 4.3 wraps VAlert in MaybeTransition, which vue-test-utils stubs around .v-alert
+    const alertEl = details?.classList.contains('v-alert')
+      ? details
+      : details?.querySelector('.v-alert')
+    expect(alertEl).not.toBeNull()
     expect(details?.textContent).toContain(symbols.join(', '))
   })
 
