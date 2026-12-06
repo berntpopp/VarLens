@@ -72,7 +72,11 @@ export type InterProResponse = z.infer<typeof InterProResponseSchema>
 
 // ── AlphaFold DB API ──────────────────────────────────────────────
 
-const ALPHAFOLD_ALLOWED_HOSTS = new Set(['alphafold.ebi.ac.uk', 'files.rcsb.org', 'models.rcsb.org'])
+const ALPHAFOLD_ALLOWED_HOSTS = new Set([
+  'alphafold.ebi.ac.uk',
+  'files.rcsb.org',
+  'models.rcsb.org'
+])
 
 const AlphaFoldHttpsUrlSchema = z
   .string()

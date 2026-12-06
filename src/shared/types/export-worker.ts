@@ -53,7 +53,6 @@ export interface ExportFilterSummary {
   carrier_count_max?: number
   cadd_min?: number
   max_internal_af?: number
-  hpo_sim_score_min?: number
   inheritance_modes?: string[]
   active_panel_ids?: number[]
   starred_only?: boolean

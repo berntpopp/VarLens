@@ -26,7 +26,10 @@ vi.mock('@electron-toolkit/utils', () => ({
   is: { dev: false }
 }))
 import { DatabaseService } from '../../../src/main/database'
-import { writeRecoverySidecar, recoverySidecarPathFor } from '../../../src/main/database/recovery-sidecar'
+import {
+  writeRecoverySidecar,
+  recoverySidecarPathFor
+} from '../../../src/main/database/recovery-sidecar'
 import { DbKeyStore } from '../../../src/main/database/db-key-store'
 import { sweepStaleZipTempDirs } from '../../../src/main/import/TempDirectoryManager'
 import { gateIpcMainOnDesktopAuth } from '../../../src/main/ipc/desktop-auth-gate'
@@ -108,7 +111,11 @@ describe('security audit fixes (F-14, F-15, F-16, F-37, F-52)', () => {
         getCurrentSessionOrNull: () => ({ capabilities: { backend: 'sqlite' } })
       } as never
 
-      const gated = gateIpcMainOnDesktopAuth(fakeIpcMain, () => fakeDbManager, () => db)
+      const gated = gateIpcMainOnDesktopAuth(
+        fakeIpcMain,
+        () => fakeDbManager,
+        () => db
+      )
       gated.handle('cases:list', async () => ['case-1'])
       gated.handle('annotations:upsertGlobal', async () => 'ok')
       gated.handle('cases:deleteAll', async () => 'deleted')

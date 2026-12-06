@@ -38,10 +38,7 @@ const PRE_AUTH_CHANNELS = new Set([
 
 const PRE_AUTH_PREFIXES = ['system:', 'database:', 'updater:', 'debug:']
 
-const MUST_CHANGE_PASSWORD_ALLOWED = new Set([
-  ...PRE_AUTH_CHANNELS,
-  'auth:changePassword'
-])
+const MUST_CHANGE_PASSWORD_ALLOWED = new Set([...PRE_AUTH_CHANNELS, 'auth:changePassword'])
 
 const ADMIN_CHANNELS = new Set([
   'auth:listUsers',
@@ -113,8 +110,7 @@ const ANALYST_PREFIXES = [
 
 function isPreAuthChannel(channel: string): boolean {
   return (
-    PRE_AUTH_CHANNELS.has(channel) ||
-    PRE_AUTH_PREFIXES.some((prefix) => channel.startsWith(prefix))
+    PRE_AUTH_CHANNELS.has(channel) || PRE_AUTH_PREFIXES.some((prefix) => channel.startsWith(prefix))
   )
 }
 

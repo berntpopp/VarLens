@@ -8,10 +8,13 @@
 import type { VcfHeader, AnnotationResult } from './types'
 import { IMPACT_RANK_BY_LEVEL } from '../../../shared/config/severity.config'
 import {
+  buildCsqFieldIndices,
   decodeCsqValue,
-  parseFiniteFloat,
+  extractFromCsq,
+  getCsqField,
   parseCsqEntry,
-  extractFromCsq
+  parseFiniteFloat,
+  type CsqFieldIndices
 } from './vcf-csq-extractor'
 import {
   canonicalizeTranscriptSemantics,
@@ -112,43 +115,6 @@ export function parseAnnotationsForAlleles(
 interface CsqTranscript {
   parts: string[]
   allele: string
-}
-
-interface CsqFieldIndices {
-  allele: number
-  alleleNum: number
-  feature: number
-  symbol: number
-  consequence: number
-  impact: number
-  hgvsc: number
-  hgvsp: number
-  maneSelect: number
-  canonical: number
-  biotype: number
-}
-
-function buildCsqFieldIndices(csqFieldNames: string[]): CsqFieldIndices {
-  return {
-    allele: csqFieldNames.indexOf('Allele'),
-    alleleNum: csqFieldNames.indexOf('ALLELE_NUM'),
-    feature: csqFieldNames.indexOf('Feature'),
-    symbol: csqFieldNames.indexOf('SYMBOL'),
-    consequence: csqFieldNames.indexOf('Consequence'),
-    impact: csqFieldNames.indexOf('IMPACT'),
-    hgvsc: csqFieldNames.indexOf('HGVSc'),
-    hgvsp: csqFieldNames.indexOf('HGVSp'),
-    maneSelect: csqFieldNames.indexOf('MANE_SELECT'),
-    canonical: csqFieldNames.indexOf('CANONICAL'),
-    biotype: csqFieldNames.indexOf('BIOTYPE')
-  }
-}
-
-function getCsqField(parts: string[], idx: number): string | null {
-  if (idx < 0 || idx >= parts.length) return null
-  const val = parts[idx]
-  if (val === '' || val === '.') return null
-  return decodeCsqValue(val)
 }
 
 function parseCsqForAlleles(
@@ -266,10 +232,7 @@ function buildCsqResult(
   for (const t of filtered) {
     const tid = getCsqField(t.parts, indices.feature) ?? ''
     const existing = transcriptMap.get(tid)
-    if (
-      existing === undefined ||
-      selectBestTranscript([existing, t], indices, impactFirst) === 1
-    ) {
+    if (existing === undefined || selectBestTranscript([existing, t], indices, impactFirst) === 1) {
       transcriptMap.set(tid, t)
     }
   }
@@ -305,9 +268,7 @@ function buildCsqResult(
     selectedFields?.get('Consequence') ?? null
   )
 
-  const extracted = extractFromCsq(
-    selectedFields !== undefined ? { fields: selectedFields } : null
-  )
+  const extracted = extractFromCsq(selectedFields !== undefined ? { fields: selectedFields } : null)
 
   return {
     geneSymbol: selectedFields?.get('SYMBOL') ?? null,

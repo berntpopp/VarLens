@@ -60,8 +60,7 @@ describe('export clinical fidelity, cohort parity, perf, and shortlist validatio
       acmg_classifications: ['Pathogenic'],
       tag_ids: [11],
       search_query: 'frameshift',
-      max_internal_af: 0.05,
-      hpo_sim_score_min: 0.2
+      max_internal_af: 0.05
     })
 
     const rows = buildMetadataSheet('Case1', 12, summary)
@@ -76,7 +75,6 @@ describe('export clinical fidelity, cohort parity, perf, and shortlist validatio
     expect(map.get('Tag IDs')).toBe('11')
     expect(map.get('Search Query')).toBe('frameshift')
     expect(map.get('Max Internal AF')).toBe(0.05)
-    expect(map.get('Min HPO Similarity')).toBe(0.2)
   })
 
   it('F-11c: exportPostgresVariants writes atomically and preserves pre-existing file on error or cancel', async () => {

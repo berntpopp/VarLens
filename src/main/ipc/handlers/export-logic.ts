@@ -172,9 +172,6 @@ export function buildFilterSummary(filters: Partial<VariantFilter>): ExportFilte
     ...(filters.carrier_count_max !== undefined
       ? { carrier_count_max: filters.carrier_count_max }
       : {}),
-    ...(filters.hpo_sim_score_min !== undefined
-      ? { hpo_sim_score_min: filters.hpo_sim_score_min }
-      : {}),
     ...(filters.inheritance_modes !== undefined && filters.inheritance_modes.length > 0
       ? { inheritance_modes: filters.inheritance_modes }
       : {}),
@@ -247,14 +244,16 @@ async function exportRowsToCsv(
 ): Promise<ExportResult> {
   let rowCount = 0
 
+  const isAborted = (): boolean => signal?.aborted === true
+
   async function* csvLines(): AsyncGenerator<string> {
-    if (signal?.aborted === true) {
+    if (isAborted()) {
       throw new ExportCancelledError(0)
     }
     yield `${columns.map((column) => csvEscape(column.header)).join(',')}\r\n`
 
     for await (const row of rows) {
-      if (signal?.aborted === true) {
+      if (isAborted()) {
         throw new ExportCancelledError(rowCount)
       }
       const line = columns

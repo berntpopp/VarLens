@@ -84,7 +84,10 @@ describe('Clinical API audit regressions (F-01, F-06, F-08, F-09, F-38)', () => 
                   pos: 7577120,
                   exome: { ac: 80, an: 100, af: 0.8 },
                   genome: { ac: 60, an: 100, af: 0.6 },
-                  transcript_consequence: { major_consequence: 'missense_variant', hgvsp: 'p.Arg273His' }
+                  transcript_consequence: {
+                    major_consequence: 'missense_variant',
+                    hgvsp: 'p.Arg273His'
+                  }
                 }
               ]
             }

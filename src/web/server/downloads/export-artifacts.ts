@@ -29,7 +29,11 @@ import {
 import { PanelExportBedSchema } from '../../../shared/types/ipc-schemas'
 import type { ExportFilterSummary } from '../../../shared/types/export-worker'
 import { getWebGeneReferenceService } from '../web-gene-reference'
-import { xlsxStream, type XlsxCell, type XlsxStreamResult } from '../../../shared/export/xlsx-stream'
+import {
+  xlsxStream,
+  type XlsxCell,
+  type XlsxStreamResult
+} from '../../../shared/export/xlsx-stream'
 
 const ExportFormatSchema = z.enum(['csv', 'xlsx']).default('csv')
 
@@ -165,7 +169,6 @@ function filterSummary(filters: Record<string, unknown>): ExportFilterSummary {
     max_internal_af: pick('max_internal_af'),
     cadd_min: pick('cadd_min'),
     carrier_count_max: pick('carrier_count_max'),
-    hpo_sim_score_min: pick('hpo_sim_score_min'),
     inheritance_modes: pick('inheritance_modes'),
     active_panel_ids: pick('active_panel_ids'),
     acmg_classifications: pick('acmg_classifications'),

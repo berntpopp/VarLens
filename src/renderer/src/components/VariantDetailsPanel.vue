@@ -404,7 +404,7 @@ const {
 } = useVepEnrichment()
 
 const fetchVepForBuild = (chr: string, pos: number, ref: string, alt: string): Promise<void> =>
-  fetchVep(chr, pos, ref, alt, genomeBuild.value)
+  fetchVep(chr, pos, ref, alt, genomeBuild.value ?? undefined)
 
 // Global ACMG classification (for showing in case mode)
 const globalAcmgClassification = computed<AcmgClassification | null>(() => {

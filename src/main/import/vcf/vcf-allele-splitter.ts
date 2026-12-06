@@ -135,11 +135,7 @@ function splitSingleAlleleInfoFast(
       }
     } else if (number === 'R') {
       const comma = value.indexOf(',')
-      if (
-        comma <= 0 ||
-        comma === value.length - 1 ||
-        value.indexOf(',', comma + 1) !== -1
-      ) {
+      if (comma <= 0 || comma === value.length - 1 || value.indexOf(',', comma + 1) !== -1) {
         return splitInfoFields(info, infoDefs, 0)
       }
     }

@@ -41,7 +41,9 @@ export function createBaseVariantQuery(
     )
   }
   if (includeInternalAf) {
-    query = query.select(sql<number | null>`${sql.raw(CASE_CARRIER_FREQUENCY_SQL)}`.as('internal_af'))
+    query = query.select(
+      sql<number | null>`${sql.raw(CASE_CARRIER_FREQUENCY_SQL)}`.as('internal_af')
+    )
   }
   return query.where('variants.case_id', '=', filter.case_id)
 }

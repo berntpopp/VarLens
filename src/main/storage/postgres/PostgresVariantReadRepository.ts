@@ -197,7 +197,9 @@ export function buildPostgresVariantQueryParts(
   }
 
   if (filter.gene_symbol !== undefined && filter.gene_symbol !== '') {
-    addWhere(`v.gene_symbol ILIKE ${addParam(`%${escapeLikePattern(filter.gene_symbol)}%`)} ESCAPE '\\'`)
+    addWhere(
+      `v.gene_symbol ILIKE ${addParam(`%${escapeLikePattern(filter.gene_symbol)}%`)} ESCAPE '\\'`
+    )
   }
 
   const ranks = carrierRanks('v', (table) => `${schemaName}."${table}"`)

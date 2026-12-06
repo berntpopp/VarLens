@@ -123,10 +123,16 @@ describe('shell IPC handlers', () => {
     registerShellHandlers({ ipcMain } as never)
 
     // Allowed overall (via user domain) but NOT in built-in clinical allowlist
-    vi.mocked(isUrlSafeForExternal).mockImplementation((_url, opts) => opts?.includeUserDomains !== false)
+    vi.mocked(isUrlSafeForExternal).mockImplementation(
+      (_url, opts) => opts?.includeUserDomains !== false
+    )
     vi.mocked(dialog.showMessageBox).mockResolvedValueOnce({ response: 0, checkboxChecked: false })
 
-    const cancelled = await invokeHandler(ipcMain, 'shell:openExternal', 'https://custom.lab.org/v1')
+    const cancelled = await invokeHandler(
+      ipcMain,
+      'shell:openExternal',
+      'https://custom.lab.org/v1'
+    )
     expect(isIpcError(cancelled)).toBe(true)
     expect(dialog.showMessageBox).toHaveBeenCalledTimes(1)
     expect(shell.openExternal).not.toHaveBeenCalled()

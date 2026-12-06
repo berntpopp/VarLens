@@ -63,7 +63,11 @@ function currentStorageCapabilities(
   return getDbManager().getCurrentSessionOrNull()?.capabilities ?? null
 }
 
-export function registerSystemHandlers({ ipcMain, getDb, getDbManager }: HandlerDependencies): void {
+export function registerSystemHandlers({
+  ipcMain,
+  getDb,
+  getDbManager
+}: HandlerDependencies): void {
   // Desktop capability document: local single-user mode has admin role; when
   // SQLite accounts are enabled, reflect the signed-in user's role (default viewer).
   ipcMain.handle('system:capabilities', async () => {

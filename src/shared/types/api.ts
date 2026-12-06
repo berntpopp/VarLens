@@ -532,7 +532,13 @@ export interface VariantAnnotationsResult {
 export type AnnotationsAPI = AnnotationsDomainContract
 
 export interface VepAPI {
-  fetch: (chr: string, pos: number, ref: string, alt: string) => Promise<IpcResult<VepFetchResult>>
+  fetch: (
+    chr: string,
+    pos: number,
+    ref: string,
+    alt: string,
+    genomeBuild?: string
+  ) => Promise<IpcResult<VepFetchResult>>
   cancel: () => Promise<IpcResult<void>>
   clearCache: () => Promise<IpcResult<{ success: boolean }>>
   getCacheStats: () => Promise<IpcResult<CacheSizeInfo>>
@@ -548,7 +554,8 @@ export interface MyVariantAPI {
     chr: string,
     pos: number,
     ref: string,
-    alt: string
+    alt: string,
+    genomeBuild?: string
   ) => Promise<IpcResult<MyVariantFetchResult>>
   clearCache: () => Promise<IpcResult<{ success: boolean }>>
 }
@@ -558,7 +565,8 @@ export interface SpliceAIAPI {
     chr: string,
     pos: number,
     ref: string,
-    alt: string
+    alt: string,
+    genomeBuild?: string
   ) => Promise<IpcResult<SpliceAIFetchResult>>
   clearCache: () => Promise<IpcResult<{ success: boolean }>>
 }

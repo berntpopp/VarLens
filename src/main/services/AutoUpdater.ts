@@ -98,7 +98,9 @@ export async function checkForUpdates(): Promise<void> {
  * with `publisherName`). Linux AppImage updates have no signature check in
  * electron-updater, so in-place download/install is blocked there (F-16).
  */
-export function isSignedAutoInstallSupported(platform: NodeJS.Platform = process.platform): boolean {
+export function isSignedAutoInstallSupported(
+  platform: NodeJS.Platform = process.platform
+): boolean {
   return platform !== 'linux'
 }
 

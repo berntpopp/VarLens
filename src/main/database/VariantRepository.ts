@@ -429,9 +429,7 @@ export class VariantRepository extends BaseRepository {
   ): { sql: string; parameters: readonly unknown[] } {
     // No temp table for compiled queries — they don't transfer to worker threads
     const query = this.filterBuilder
-      .applySort(
-        this.filterBuilder.build(filter, { forceOrChain: true, includeInternalAf: false })
-      )
+      .applySort(this.filterBuilder.build(filter, { forceOrChain: true, includeInternalAf: false }))
       .limit(limit)
     return query.compile()
   }

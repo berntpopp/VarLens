@@ -18,6 +18,43 @@ export function parseFiniteFloat(raw: unknown): number | null {
   return Number.isFinite(n) ? n : null
 }
 
+export interface CsqFieldIndices {
+  allele: number
+  alleleNum: number
+  feature: number
+  symbol: number
+  consequence: number
+  impact: number
+  hgvsc: number
+  hgvsp: number
+  maneSelect: number
+  canonical: number
+  biotype: number
+}
+
+export function buildCsqFieldIndices(csqFieldNames: string[]): CsqFieldIndices {
+  return {
+    allele: csqFieldNames.indexOf('Allele'),
+    alleleNum: csqFieldNames.indexOf('ALLELE_NUM'),
+    feature: csqFieldNames.indexOf('Feature'),
+    symbol: csqFieldNames.indexOf('SYMBOL'),
+    consequence: csqFieldNames.indexOf('Consequence'),
+    impact: csqFieldNames.indexOf('IMPACT'),
+    hgvsc: csqFieldNames.indexOf('HGVSc'),
+    hgvsp: csqFieldNames.indexOf('HGVSp'),
+    maneSelect: csqFieldNames.indexOf('MANE_SELECT'),
+    canonical: csqFieldNames.indexOf('CANONICAL'),
+    biotype: csqFieldNames.indexOf('BIOTYPE')
+  }
+}
+
+export function getCsqField(parts: string[], idx: number): string | null {
+  if (idx < 0 || idx >= parts.length) return null
+  const val = parts[idx]
+  if (val === '' || val === '.') return null
+  return decodeCsqValue(val)
+}
+
 export function parseCsqEntry(parts: string[], csqFieldNames: string[]): Map<string, string> {
   const fields = new Map<string, string>()
   for (let i = 0; i < csqFieldNames.length && i < parts.length; i++) {

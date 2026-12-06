@@ -31,8 +31,12 @@ describe('Clinical SQL filter & search regressions (F-02, F-03, F-04, F-07, F-12
       }
     ])
 
-    expect(svc.variants.getVariants({ case_id: caseId, search_query: 'chr1:12345' }, 50).total_count).toBe(1)
-    expect(svc.variants.getVariants({ case_id: caseId, search_query: '1:12345' }, 50).total_count).toBe(1)
+    expect(
+      svc.variants.getVariants({ case_id: caseId, search_query: 'chr1:12345' }, 50).total_count
+    ).toBe(1)
+    expect(
+      svc.variants.getVariants({ case_id: caseId, search_query: '1:12345' }, 50).total_count
+    ).toBe(1)
   })
 
   it('scopes trio compound_het pairing to active-filter-qualifying rows only (F-03)', () => {
@@ -46,14 +50,46 @@ describe('Clinical SQL filter & search regressions (F-02, F-03, F-04, F-07, F-12
     svc.analysisGroups.addMember(group.id, motherId, 'mother', 'unaffected')
 
     svc.variants.insertVariantsBatch(probandId, [
-      { chr: 'chr7', pos: 1000, ref: 'A', alt: 'G', gene_symbol: 'CFTR', gt_num: '0/1', gnomad_af: 0.0001 },
-      { chr: 'chr7', pos: 2000, ref: 'C', alt: 'T', gene_symbol: 'CFTR', gt_num: '0/1', gnomad_af: 0.5 }
+      {
+        chr: 'chr7',
+        pos: 1000,
+        ref: 'A',
+        alt: 'G',
+        gene_symbol: 'CFTR',
+        gt_num: '0/1',
+        gnomad_af: 0.0001
+      },
+      {
+        chr: 'chr7',
+        pos: 2000,
+        ref: 'C',
+        alt: 'T',
+        gene_symbol: 'CFTR',
+        gt_num: '0/1',
+        gnomad_af: 0.5
+      }
     ])
     svc.variants.insertVariantsBatch(fatherId, [
-      { chr: 'chr7', pos: 1000, ref: 'A', alt: 'G', gene_symbol: 'CFTR', gt_num: '0/1', gnomad_af: 0.0001 }
+      {
+        chr: 'chr7',
+        pos: 1000,
+        ref: 'A',
+        alt: 'G',
+        gene_symbol: 'CFTR',
+        gt_num: '0/1',
+        gnomad_af: 0.0001
+      }
     ])
     svc.variants.insertVariantsBatch(motherId, [
-      { chr: 'chr7', pos: 2000, ref: 'C', alt: 'T', gene_symbol: 'CFTR', gt_num: '0/1', gnomad_af: 0.5 }
+      {
+        chr: 'chr7',
+        pos: 2000,
+        ref: 'C',
+        alt: 'T',
+        gene_symbol: 'CFTR',
+        gt_num: '0/1',
+        gnomad_af: 0.5
+      }
     ])
 
     // Common maternal variant is filtered out by gnomad_af_max -> must NOT form a trio compound_het pair

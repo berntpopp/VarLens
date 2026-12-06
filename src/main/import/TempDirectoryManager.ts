@@ -30,7 +30,11 @@ export function sweepStaleZipTempDirs(
     const path = join(root, name)
     try {
       const stats = lstatSync(path)
-      if (stats.isSymbolicLink() || !stats.isDirectory() || now - stats.mtimeMs < STALE_ZIP_TEMP_MIN_AGE_MS) {
+      if (
+        stats.isSymbolicLink() ||
+        !stats.isDirectory() ||
+        now - stats.mtimeMs < STALE_ZIP_TEMP_MIN_AGE_MS
+      ) {
         continue
       }
       removeDirectory(path, REMOVE_OPTIONS)

@@ -47,7 +47,8 @@ function isValidImportFieldProfile(value: unknown): value is ImportFieldProfile 
     if (
       choiceKeys.length === 2 &&
       'key' in c &&
-      (c.key === undefined || (typeof c.key === 'string' && c.key.length >= 1 && c.key.length <= 64))
+      (c.key === undefined ||
+        (typeof c.key === 'string' && c.key.length >= 1 && c.key.length <= 64))
     ) {
       continue
     }

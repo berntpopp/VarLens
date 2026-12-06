@@ -371,9 +371,6 @@ export function buildMetadataSheet(
       ? [['Max Carrier Cases', filterSummary.carrier_count_max]]
       : []),
     ...(filterSummary.cadd_min !== undefined ? [['Min CADD', filterSummary.cadd_min]] : []),
-    ...(filterSummary.hpo_sim_score_min !== undefined
-      ? [['Min HPO Similarity', filterSummary.hpo_sim_score_min]]
-      : []),
     ...(filterSummary.inheritance_modes !== undefined && filterSummary.inheritance_modes.length > 0
       ? [['Inheritance Modes', filterSummary.inheritance_modes.join(', ')]]
       : []),

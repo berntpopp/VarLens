@@ -122,10 +122,7 @@ describe('Clinical import & normalization regressions (F-05, F-10, F-32, F-35)',
         dictionaries: { gene: {}, consequence: {}, clinvar: {}, func: {}, moi: {}, hpo: {} },
         columnIndices: { CHR: 0, POS: 1, REF: 2, ALT: 3 } as never
       }),
-      [
-        { value: ['1', 100, 'ATG', 'A'] },
-        { value: ['1', 200, 'A', 'G'] }
-      ]
+      [{ value: ['1', 100, 'ATG', 'A'] }, { value: ['1', 200, 'A', 'G'] }]
     )
     expect(colRows.map((r) => r.variant_type)).toEqual(['indel', 'snv'])
   })
