@@ -16,39 +16,56 @@ export interface EnrichmentTarget {
   pos: number
   ref: string
   alt: string
+  genomeBuild?: string
 }
 
 /** `null` while nothing has been requested: the query is then disabled. */
 type Requested = EnrichmentTarget | null
 
 const NOTHING: EnrichmentTarget = { chr: '', pos: 0, ref: '', alt: '' }
-const id = (t: Requested): string => (t === null ? '' : `${t.chr}:${t.pos}:${t.ref}:${t.alt}`)
+const id = (t: Requested): string =>
+  t === null ? '' : `${t.genomeBuild ?? 'GRCh38'}:${t.chr}:${t.pos}:${t.ref}:${t.alt}`
 
 export const vepQuery = defineQueryOptions((target: Requested) => {
-  const { chr, pos, ref, alt } = target ?? NOTHING
+  const { chr, pos, ref, alt, genomeBuild } = target ?? NOTHING
   return {
     key: queryKeys.enrichment('vep', id(target)),
-    query: async () => unwrapIpcResult(await queryApi().vep.fetch(chr, pos, ref, alt)),
+    query: async () =>
+      unwrapIpcResult(
+        genomeBuild !== undefined
+          ? await queryApi().vep.fetch(chr, pos, ref, alt, genomeBuild)
+          : await queryApi().vep.fetch(chr, pos, ref, alt)
+      ),
     enabled: target !== null && canQueryFeature('vepEnrichment'),
     staleTime: ALWAYS_STALE
   }
 })
 
 export const myvariantQuery = defineQueryOptions((target: Requested) => {
-  const { chr, pos, ref, alt } = target ?? NOTHING
+  const { chr, pos, ref, alt, genomeBuild } = target ?? NOTHING
   return {
     key: queryKeys.enrichment('myvariant', id(target)),
-    query: async () => unwrapIpcResult(await queryApi().myvariant.fetch(chr, pos, ref, alt)),
+    query: async () =>
+      unwrapIpcResult(
+        genomeBuild !== undefined
+          ? await queryApi().myvariant.fetch(chr, pos, ref, alt, genomeBuild)
+          : await queryApi().myvariant.fetch(chr, pos, ref, alt)
+      ),
     enabled: target !== null && canQueryFeature('myvariantEnrichment'),
     staleTime: ALWAYS_STALE
   }
 })
 
 export const spliceaiQuery = defineQueryOptions((target: Requested) => {
-  const { chr, pos, ref, alt } = target ?? NOTHING
+  const { chr, pos, ref, alt, genomeBuild } = target ?? NOTHING
   return {
     key: queryKeys.enrichment('spliceai', id(target)),
-    query: async () => unwrapIpcResult(await queryApi().spliceai.fetch(chr, pos, ref, alt)),
+    query: async () =>
+      unwrapIpcResult(
+        genomeBuild !== undefined
+          ? await queryApi().spliceai.fetch(chr, pos, ref, alt, genomeBuild)
+          : await queryApi().spliceai.fetch(chr, pos, ref, alt)
+      ),
     enabled: target !== null && canQueryFeature('spliceaiEnrichment'),
     staleTime: ALWAYS_STALE
   }

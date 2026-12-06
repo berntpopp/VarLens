@@ -106,19 +106,19 @@ describe('GnomadApiClient', () => {
 
       expect(result.success).toBe(true)
       if (result.success) {
-        // First variant: exome AF > 0, so use exome AF
+        // First variant: exome ac=5, an=150000; genome null
         const missenseVariant = result.variants.find((v) => v.variantId === '17-7674220-C-T')
         expect(missenseVariant).toBeDefined()
-        expect(missenseVariant?.alleleFrequency).toBe(0.0000333)
-        expect(missenseVariant?.alleleCount).toBe(5) // exome ac=5 + genome null (0)
-        expect(missenseVariant?.alleleNumber).toBe(150000) // max(150000, 0)
+        expect(missenseVariant?.alleleCount).toBe(5)
+        expect(missenseVariant?.alleleNumber).toBe(150000)
+        expect(missenseVariant?.alleleFrequency).toBeCloseTo(5 / 150000)
 
-        // Second variant: exome AF = 0, so use genome AF
+        // Second variant: pooled exome (0/150000) + genome (1/76000) = 1/226000
         const synonymousVariant = result.variants.find((v) => v.variantId === '17-7674230-G-A')
         expect(synonymousVariant).toBeDefined()
-        expect(synonymousVariant?.alleleFrequency).toBe(0.0000132)
-        expect(synonymousVariant?.alleleCount).toBe(1) // exome ac=0 + genome ac=1
-        expect(synonymousVariant?.alleleNumber).toBe(150000) // max(150000, 76000)
+        expect(synonymousVariant?.alleleCount).toBe(1)
+        expect(synonymousVariant?.alleleNumber).toBe(226000)
+        expect(synonymousVariant?.alleleFrequency).toBeCloseTo(1 / 226000)
       }
     })
 

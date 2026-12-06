@@ -6,7 +6,8 @@ export interface SpliceaiDomainContract {
     chr: string,
     pos: number,
     ref: string,
-    alt: string
+    alt: string,
+    genomeBuild?: string
   ) => Promise<IpcResult<SpliceAIFetchResult>>
   clearCache: () => Promise<IpcResult<{ success: boolean }>>
 }

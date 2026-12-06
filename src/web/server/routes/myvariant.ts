@@ -1,3 +1,4 @@
+import { resolveMyVariantAssembly } from '../../../main/services/api/MyVariantApiClient'
 import {
   parseVariantCoordArgs,
   runReferenceLookup,
@@ -15,7 +16,8 @@ export function buildMyVariantOverrides(): Record<string, OverrideHandler> {
         if (coords === null) {
           return badRequest(reply, 'invalid-myvariant-fetch', 'Invalid myvariant.fetch parameters')
         }
-        const { chr, pos, ref, alt } = coords
+        const { chr, pos, ref, alt, genomeBuild } = coords
+        const assembly = resolveMyVariantAssembly(genomeBuild)
         return await runReferenceLookup({
           deps,
           request,
@@ -23,7 +25,7 @@ export function buildMyVariantOverrides(): Record<string, OverrideHandler> {
           service: 'myvariant',
           method: 'myvariant:fetch',
           identifier: variantIdentifier(chr, pos, ref, alt),
-          run: (clients) => clients.myvariant().fetchVariantScores(chr, pos, ref, alt, 'hg38')
+          run: (clients) => clients.myvariant().fetchVariantScores(chr, pos, ref, alt, assembly)
         })
       }
     },

@@ -90,7 +90,8 @@ export class GnomadApiClient {
     geneSymbol: string,
     dataset: string = DATASET
   ): Promise<GnomadFetchResult | ProteinApiError> {
-    const cacheKey = `gnomad:${geneSymbol}:${REFERENCE_GENOME}:${dataset}`
+    const genome = dataset.includes('r2') ? 'GRCh37' : REFERENCE_GENOME
+    const cacheKey = `gnomad:${geneSymbol}:${genome}:${dataset}`
 
     // Check cache first
     const cached = this.cache.get(cacheKey)
@@ -119,7 +120,7 @@ export class GnomadApiClient {
 
     try {
       const rawResponse = await this.limiter.schedule(() =>
-        this.makeGnomadRequest(geneSymbol, dataset)
+        this.makeGnomadRequest(geneSymbol, dataset, genome)
       )
 
       const data = GnomadResponseSchema.parse(rawResponse)
@@ -172,7 +173,11 @@ export class GnomadApiClient {
    * @private
    * @throws Error on non-OK response
    */
-  private async makeGnomadRequest(geneSymbol: string, dataset: string = DATASET): Promise<unknown> {
+  private async makeGnomadRequest(
+    geneSymbol: string,
+    dataset: string = DATASET,
+    referenceGenome: string = REFERENCE_GENOME
+  ): Promise<unknown> {
     const response = await apiFetch(GNOMAD_ENDPOINT, {
       method: 'POST',
       signal: AbortSignal.timeout(API_CONFIG.GNOMAD_TIMEOUT_MS),
@@ -183,7 +188,7 @@ export class GnomadApiClient {
         query: GNOMAD_QUERY,
         variables: {
           geneSymbol,
-          referenceGenome: REFERENCE_GENOME,
+          referenceGenome,
           dataset
         }
       })
@@ -221,7 +226,6 @@ export class GnomadApiClient {
     return rawVariants.map((v) => {
       const exomeAf = v.exome?.af ?? 0
       const genomeAf = v.genome?.af ?? 0
-      const alleleFrequency = exomeAf > 0 ? exomeAf : genomeAf
 
       const exomeAc = v.exome?.ac ?? 0
       const genomeAc = v.genome?.ac ?? 0
@@ -229,7 +233,9 @@ export class GnomadApiClient {
 
       const exomeAn = v.exome?.an ?? 0
       const genomeAn = v.genome?.an ?? 0
-      const alleleNumber = Math.max(exomeAn, genomeAn)
+      const alleleNumber = exomeAn + genomeAn
+      const alleleFrequency =
+        alleleNumber > 0 ? alleleCount / alleleNumber : exomeAf > 0 ? exomeAf : genomeAf
 
       const hgvsp = v.transcript_consequence?.hgvsp ?? null
       const consequence = v.transcript_consequence?.major_consequence ?? 'unknown'
@@ -382,7 +388,7 @@ export class GnomadApiClient {
       const genomeAc = v.gnomad?.genome?.ac ?? 0
       const genomeAn = v.gnomad?.genome?.an ?? 0
       const totalAc = exomeAc + genomeAc
-      const totalAn = Math.max(exomeAn, genomeAn)
+      const totalAn = exomeAn + genomeAn
       if (totalAn > 0) {
         alleleFrequency = totalAc / totalAn
       }

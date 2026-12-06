@@ -11,6 +11,7 @@
 
 import Bottleneck from 'bottleneck'
 import { bareContig } from '../../../shared/utils/contig'
+import { canonicalGenomeBuildId } from '../../../shared/config/genome-builds.config'
 import { ApiCache } from './ApiCache'
 import {
   VepResponseSchema,
@@ -39,12 +40,28 @@ export function normalizeChromosome(chr: string): string {
   return bareContig(chr)
 }
 
+export type VepGenomeBuild = 'GRCh37' | 'GRCh38'
+
+export function resolveVepBuild(genomeBuild?: string): VepGenomeBuild {
+  if (genomeBuild !== undefined && canonicalGenomeBuildId(genomeBuild) === 'GRCh37') {
+    return 'GRCh37'
+  }
+  return 'GRCh38'
+}
+
 /**
- * Cache key for a VEP lookup. `v2`: entries written before #494 were fetched
- * without the reference span, so non-SNV results under the old keys are wrong.
+ * Cache key for a VEP lookup. `v3`: includes genome build so GRCh37 and GRCh38
+ * coordinates never collide or reuse wrong-build responses from `v2`.
  */
-export function vepCacheKey(chr: string, pos: number, ref: string, alt: string): string {
-  return `vep:v2:${normalizeChromosome(chr)}:${pos}:${ref}:${alt}`
+export function vepCacheKey(
+  chr: string,
+  pos: number,
+  ref: string,
+  alt: string,
+  genomeBuild?: string
+): string {
+  const build = resolveVepBuild(genomeBuild)
+  return `vep:v3:${build}:${normalizeChromosome(chr)}:${pos}:${ref}:${alt}`
 }
 
 /**
@@ -93,6 +110,7 @@ export class VepApiClient {
   private limiter: Bottleneck
   private abortController: AbortController | undefined
   private readonly baseUrl = 'https://rest.ensembl.org'
+  private readonly baseUrlGrch37 = 'https://grch37.rest.ensembl.org'
 
   constructor(cache: ApiCache | null) {
     this.cache = cache
@@ -142,11 +160,13 @@ export class VepApiClient {
     chr: string,
     pos: number,
     ref: string,
-    alt: string
+    alt: string,
+    genomeBuild?: string
   ): Promise<VepFetchResult> {
     // Generate normalized cache key
+    const build = resolveVepBuild(genomeBuild)
     const normalizedChr = normalizeChromosome(chr)
-    const cacheKey = vepCacheKey(chr, pos, ref, alt)
+    const cacheKey = vepCacheKey(chr, pos, ref, alt, build)
 
     if (
       !CHROMOSOME_PATTERN.test(normalizedChr) ||
@@ -213,7 +233,7 @@ export class VepApiClient {
     try {
       // Schedule request with rate limiting
       const rawResponse = await this.limiter.schedule(() =>
-        this.makeVepRequest(normalizedChr, pos, ref, alt, signal)
+        this.makeVepRequest(normalizedChr, pos, ref, alt, build, signal)
       )
 
       // Validate response with zod
@@ -274,6 +294,7 @@ export class VepApiClient {
     pos: number,
     ref: string,
     alt: string,
+    build: VepGenomeBuild,
     signal: AbortSignal
   ): Promise<unknown> {
     // Use GET endpoint for single variants (more reliable than POST)
@@ -283,7 +304,8 @@ export class VepApiClient {
     // - sift=b: Request SIFT prediction and score (b = both)
     // - polyphen=b: Request PolyPhen prediction and score (b = both)
     // Note: REVEL and SpliceAI are NOT available via REST API (require VEP plugins)
-    const url = `${this.baseUrl}/vep/human/region/${vepRegionAllele(chr, pos, ref, alt)}?content-type=application/json&CADD=1&sift=b&polyphen=b&merged=1`
+    const host = build === 'GRCh37' ? this.baseUrlGrch37 : this.baseUrl
+    const url = `${host}/vep/human/region/${vepRegionAllele(chr, pos, ref, alt)}?content-type=application/json&CADD=1&sift=b&polyphen=b&merged=1`
 
     const response = await apiFetch(url, {
       signal: AbortSignal.any([signal, AbortSignal.timeout(API_CONFIG.LOOKUP_TIMEOUT_MS)]),

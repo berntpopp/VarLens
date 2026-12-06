@@ -11,11 +11,26 @@
 
 import Bottleneck from 'bottleneck'
 import { bareContig } from '../../../shared/utils/contig'
+import { canonicalGenomeBuildId } from '../../../shared/config/genome-builds.config'
 import { z } from 'zod'
 import { ApiCache } from './ApiCache'
 import { mainLogger } from '../MainLogger'
 import { API_CONFIG } from '../../../shared/config'
 import { apiFetch } from './http-fetch'
+
+const CHROMOSOME_PATTERN = /^[A-Za-z0-9_.]+$/
+const SEQUENCE_ALLELE_PATTERN = /^[ACGTN]+$/i
+
+export function resolveSpliceAiAssembly(genomeBuild?: string): '38' | '37' {
+  if (genomeBuild !== undefined && canonicalGenomeBuildId(genomeBuild) === 'GRCh37') {
+    return '37'
+  }
+  return '38'
+}
+
+export function buildSpliceAiVariantId(chr: string, pos: number, ref: string, alt: string): string {
+  return `${bareContig(chr)}-${pos}-${ref}-${alt}`
+}
 
 /**
  * Zod schema for SpliceAI Lookup API response
@@ -118,9 +133,20 @@ export class SpliceAIApiClient {
     assembly: '38' | '37' = '38'
   ): Promise<SpliceAIResult> {
     const normalizedChr = bareContig(chr)
+    if (
+      !CHROMOSOME_PATTERN.test(normalizedChr) ||
+      !SEQUENCE_ALLELE_PATTERN.test(ref) ||
+      !SEQUENCE_ALLELE_PATTERN.test(alt)
+    ) {
+      return {
+        success: false,
+        error: 'SpliceAI lookup needs a chromosome and sequence alleles',
+        offline: false
+      }
+    }
 
     // Format: 17-43092919-G-A
-    const variantId = `${normalizedChr}-${pos}-${ref}-${alt}`
+    const variantId = buildSpliceAiVariantId(chr, pos, ref, alt)
     const cacheKey = `spliceai:${assembly}:${variantId}`
 
     // Check cache first
@@ -201,7 +227,7 @@ export class SpliceAIApiClient {
     // - distance: max distance to look for splice sites (default 500)
     // - mask: mask scores (0 = no masking)
     // - variant: variant ID in format chr-pos-ref-alt
-    const url = `${baseUrl}/spliceai/?hg=${assembly}&bc=basic&distance=500&mask=0&variant=${variantId}`
+    const url = `${baseUrl}/spliceai/?hg=${assembly}&bc=basic&distance=500&mask=0&variant=${encodeURIComponent(variantId)}`
 
     const response = await apiFetch(url, {
       signal: AbortSignal.timeout(API_CONFIG.LOOKUP_TIMEOUT_MS),
@@ -221,7 +247,7 @@ export class SpliceAIApiClient {
    * Extract scores from SpliceAI response
    * Prioritizes MANE Select transcript, then first available
    */
-  private extractScores(data: SpliceAIResponse): SpliceAIScores | null {
+  extractScores(data: SpliceAIResponse): SpliceAIScores | null {
     const scores = data.scores
     if (!scores || scores.length === 0) {
       return null
@@ -235,11 +261,15 @@ export class SpliceAIApiClient {
       selectedScore = scores[0]
     }
 
-    // Parse string scores to numbers
-    const ds_ag = parseFloat(selectedScore.DS_AG)
-    const ds_al = parseFloat(selectedScore.DS_AL)
-    const ds_dg = parseFloat(selectedScore.DS_DG)
-    const ds_dl = parseFloat(selectedScore.DS_DL)
+    // Parse string scores to numbers; missing/`.` deltas default to 0 rather than NaN
+    const parseDelta = (value: string): number => {
+      const n = parseFloat(value)
+      return Number.isFinite(n) ? n : 0
+    }
+    const ds_ag = parseDelta(selectedScore.DS_AG)
+    const ds_al = parseDelta(selectedScore.DS_AL)
+    const ds_dg = parseDelta(selectedScore.DS_DG)
+    const ds_dl = parseDelta(selectedScore.DS_DL)
 
     // Calculate max delta
     const max_delta = Math.max(ds_ag, ds_al, ds_dg, ds_dl)

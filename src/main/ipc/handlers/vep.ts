@@ -33,10 +33,17 @@ export function registerVepHandlers({ ipcMain, getDb }: HandlerDependencies): vo
    */
   ipcMain.handle(
     'vep:fetch',
-    async (_event, chr: unknown, pos: unknown, ref: unknown, alt: unknown) => {
+    async (
+      _event,
+      chr: unknown,
+      pos: unknown,
+      ref: unknown,
+      alt: unknown,
+      genomeBuild?: unknown
+    ) => {
       return wrapHandler(async () => {
         // ANTI-07: Runtime validation at IPC boundary
-        const validated = VariantCoordsSchema.safeParse({ chr, pos, ref, alt })
+        const validated = VariantCoordsSchema.safeParse({ chr, pos, ref, alt, genomeBuild })
         if (!validated.success) {
           mainLogger.error(`Invalid vep:fetch params: ${validated.error.message}`, 'vep')
           throw new Error('Invalid parameters')
@@ -47,8 +54,8 @@ export function registerVepHandlers({ ipcMain, getDb }: HandlerDependencies): vo
 
         // If offline, try to get cached data
         if (!isOnline) {
-          const { chr, pos, ref, alt } = validated.data
-          const cacheKey = vepCacheKey(chr, pos, ref, alt)
+          const { chr, pos, ref, alt, genomeBuild: build } = validated.data
+          const cacheKey = vepCacheKey(chr, pos, ref, alt, build)
           const cached = client.getCached(cacheKey)
 
           if (cached) {
@@ -75,7 +82,8 @@ export function registerVepHandlers({ ipcMain, getDb }: HandlerDependencies): vo
           validated.data.chr,
           validated.data.pos,
           validated.data.ref,
-          validated.data.alt
+          validated.data.alt,
+          validated.data.genomeBuild
         )
       })
     }

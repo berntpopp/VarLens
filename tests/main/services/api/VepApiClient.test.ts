@@ -183,13 +183,13 @@ describe('VepApiClient', () => {
       await client.fetchVariantAnnotation('chr1', 100, 'A', 'T')
 
       // Check that cache key was normalized (chr prefix removed)
-      const cached = cache.get('vep:v2:1:100:A:T')
+      const cached = cache.get('vep:v3:GRCh38:1:100:A:T')
       expect(cached).not.toBe(null)
     })
 
     it('should return cached data when available', async () => {
       // Pre-populate cache
-      const cacheKey = 'vep:v2:1:100:A:T'
+      const cacheKey = 'vep:v3:GRCh38:1:100:A:T'
       cache.set(cacheKey, JSON.stringify(mockVepResponse), 30)
 
       // Should not make HTTP request - don't register any nock mocks
@@ -281,7 +281,7 @@ describe('VepApiClient', () => {
 
   describe('getCached', () => {
     it('should return cached response when available', () => {
-      const cacheKey = 'vep:v2:1:100:A:T'
+      const cacheKey = 'vep:v3:GRCh38:1:100:A:T'
       cache.set(cacheKey, JSON.stringify(mockVepResponse), 30)
 
       const result = client.getCached(cacheKey)
@@ -294,12 +294,12 @@ describe('VepApiClient', () => {
     })
 
     it('should return null when not cached', () => {
-      const result = client.getCached('vep:v2:1:100:A:T')
+      const result = client.getCached('vep:v3:GRCh38:1:100:A:T')
       expect(result).toBe(null)
     })
 
     it('should return null for corrupted cache entry', () => {
-      const cacheKey = 'vep:v2:1:100:A:T'
+      const cacheKey = 'vep:v3:GRCh38:1:100:A:T'
       cache.set(cacheKey, 'invalid json', 30)
 
       const result = client.getCached(cacheKey)
@@ -506,7 +506,7 @@ describe('VepApiClient', () => {
   describe('clearCache', () => {
     it('should clear all VEP cache entries', () => {
       // Add VEP cache entries
-      cache.set('vep:v2:1:100:A:T', JSON.stringify(mockVepResponse), 30)
+      cache.set('vep:v3:GRCh38:1:100:A:T', JSON.stringify(mockVepResponse), 30)
       cache.set('vep:2:200:C:G', JSON.stringify(mockVepResponse), 30)
 
       // Add HPO cache entry (should not be cleared)
@@ -515,7 +515,7 @@ describe('VepApiClient', () => {
       client.clearCache()
 
       // VEP entries should be gone
-      expect(cache.get('vep:v2:1:100:A:T')).toBe(null)
+      expect(cache.get('vep:v3:GRCh38:1:100:A:T')).toBe(null)
       expect(cache.get('vep:2:200:C:G')).toBe(null)
 
       // HPO entry should remain
