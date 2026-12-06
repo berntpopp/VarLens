@@ -106,8 +106,7 @@
       <v-card-text>
         <p>
           Are you sure you want to delete
-          <strong>{{ tagToDelete?.name }}</strong
-          >?
+          <strong>{{ tagToDelete?.name }}</strong>?
         </p>
         <p v-if="tagToDelete && tagToDelete.usage_count > 0" class="text-warning mt-2">
           <v-icon :icon="mdiAlert" size="small" class="mr-1" />

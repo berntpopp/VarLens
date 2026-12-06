@@ -109,8 +109,7 @@
       <v-card-text>
         <p>
           Are you sure you want to delete
-          <strong>{{ cohortToDelete?.name }}</strong
-          >?
+          <strong>{{ cohortToDelete?.name }}</strong>?
         </p>
         <p v-if="cohortToDelete && cohortToDelete.member_count > 0" class="text-warning mt-2">
           <v-icon :icon="mdiAlert" size="small" class="mr-1" />
