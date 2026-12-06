@@ -72,9 +72,9 @@ export function buildSummaryCountSql(
 /**
  * Select list of a cohort row read from the summary. Aliases the stored `cadd`
  * / `omim_mim_number` columns to the CohortVariant field names (`cadd_phred`,
- * `omim_id`). `totalCases` is interpolated (a number, never user input).
+ * `omim_id`). `total_cases` comes from `bt.total` (matching `cohort_frequency`).
  */
-function summarySelectList(totalCases: number): string {
+function summarySelectList(): string {
   return `cvs.chr,
       cvs.pos,
       cvs.ref,
@@ -85,7 +85,7 @@ function summarySelectList(totalCases: number): string {
       cvs.cdna,
       cvs.aa_change,
       cvs.carrier_count,
-      ${totalCases}::bigint AS total_cases,
+      COALESCE(bt.total, 0)::bigint AS total_cases,
       ${SUMMARY_FREQUENCY_SQL} AS cohort_frequency,
       cvs.het_count,
       cvs.hom_count,
@@ -106,13 +106,13 @@ export function buildSummaryPageSql(
   qualifiedTable: string,
   whereParts: string[],
   orderBy: string,
-  totalCases: number,
+  _totalCases: number,
   limitParamIndex: number,
   offsetParamIndex: number,
   buildTotalsJoin: string
 ): string {
   return `SELECT
-      ${summarySelectList(totalCases)},
+      ${summarySelectList()},
       cvs.variant_type AS _keyset_variant_type,
       cvs.genome_build AS _keyset_genome_build
     FROM ${qualifiedTable} cvs
@@ -131,13 +131,13 @@ export function buildSummaryExportSql(
   qualifiedTable: string,
   whereParts: string[],
   orderBy: string,
-  totalCases: number,
+  _totalCases: number,
   buildTotalsJoin: string,
   limitOffsetSql: string,
   extraColumns = ''
 ): string {
   return `SELECT
-      ${summarySelectList(totalCases)}${
+      ${summarySelectList()}${
         extraColumns === ''
           ? ''
           : `,

@@ -1598,7 +1598,8 @@ describe('Variant Operations', () => {
 
       const geneMeta = opts.columnMeta.find((m) => m.key === 'gene_symbol')
       expect(geneMeta).toBeDefined()
-      expect(geneMeta!.distinctCount).toBe(60)
+      // Distinct count is capped at DISTINCT_THRESHOLD + 1 (51) to bound memory on WGS cases
+      expect(geneMeta!.distinctCount).toBe(51)
       expect(geneMeta!.distinctValues).toBeUndefined()
     })
   })

@@ -10,6 +10,8 @@
  */
 import { z } from 'zod'
 
+import { resolveSortColumn } from '../../main/database/variant-filter/sortable-columns'
+
 import { GenomeBuildArgSchema, VariantKeysSchema } from '../../shared/api/schemas/annotations'
 import { CaseCommentInvokeBodySchemas } from '../../shared/api/schemas/case-comments'
 import {
@@ -100,7 +102,21 @@ export const AUTO_ROUTE_ARG_SCHEMAS: Readonly<Record<string, z.ZodType<unknown[]
   'variants:typeCounts': oneId,
   'variants:typesPresent': z.tuple([TypesPresentPayloadSchema]),
   'variants:geneSymbols': z.tuple([id, VariantSearchQuerySchema, orDefault(LimitSchema, 50)]),
-  'variants:shortlist': z.tuple([GetShortlistParamsSchema]),
+  'variants:shortlist': z.tuple([
+    GetShortlistParamsSchema.superRefine((data, ctx) => {
+      if ('adHocConfig' in data && data.adHocConfig.tieBreakers != null) {
+        data.adHocConfig.tieBreakers.forEach((tb, index) => {
+          if (resolveSortColumn(tb.key) === null) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ['adHocConfig', 'tieBreakers', index, 'key'],
+              message: `Unknown tieBreaker sort key: "${tb.key}"`
+            })
+          }
+        })
+      }
+    })
+  ]),
 
   'tags:list': none,
   'tags:getUsageCount': TagsInvokeBodySchemas.tagId.shape.args,

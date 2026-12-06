@@ -120,7 +120,7 @@ export function writeRecoverySidecar(dbPath: string, passWrap: PassphraseWrap): 
   const sidecar: RecoverySidecar = { version: 1, passWrap }
   const json = JSON.stringify(sidecar, null, 2)
   const tmpPath = `${sidecarPath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`
-  writeFileSync(tmpPath, json, 'utf-8')
+  writeFileSync(tmpPath, json, { encoding: 'utf-8', mode: 0o600 })
   fsyncFile(tmpPath)
   renameSync(tmpPath, sidecarPath)
   fsyncContainingDirectory(sidecarPath)

@@ -45,7 +45,12 @@ export function severityFilterSql(
   const texts = [...new Set(values.map((value) => String(value)))]
   const parts: string[] = []
   // Ranks are integers from the configuration, never user input.
-  if (ranks.length > 0) parts.push(`${target.rank} IN (${ranks.join(', ')})`)
+  // When negating, guard against SQL 3VL if target.rank can be NULL so
+  // `NOT (NULL IN (...) OR FALSE)` evaluates to TRUE rather than UNKNOWN.
+  if (ranks.length > 0) {
+    const rankIn = `${target.rank} IN (${ranks.join(', ')})`
+    parts.push(negate ? `(${target.rank} IS NOT NULL AND ${rankIn})` : rankIn)
+  }
   // The value's own text always matches as well: a value that is no known
   // category, and a row whose rank was not written by the import pipeline.
   parts.push(`${target.column} IN (${texts.map(target.bind).join(', ')})`)

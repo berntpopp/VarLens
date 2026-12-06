@@ -16,6 +16,7 @@ import {
 } from '../../shared/filters/column-filter-validation'
 import { COHORT_FREQUENCY_KEY, COHORT_FREQUENCY_SQL } from './cohort-frequency-sql'
 import { cohortPhenotypeScoreSql, PHENOTYPE_SCORE_KEY } from '../../shared/sql/phenotype-score-sql'
+import { escapeLikePattern } from './search/search-clause-emitter'
 import { translateBareColumnFilter } from './variant-filter/column-filters'
 
 export interface BuildBaseWhereContext {
@@ -23,6 +24,10 @@ export interface BuildBaseWhereContext {
   baseAlias: string
   /** Scope-specific invariants. */
   scope: 'case' | 'cohort-listing' | 'cohort-burden'
+  /** Target SQL dialect; defaults to 'sqlite'. */
+  dialect?: 'sqlite' | 'postgres'
+  /** Optional severity-rank SQL overrides (e.g. Postgres COALESCE fallback during backfill). */
+  severityRanks?: { impact: string; clinvar: string }
 }
 
 export interface BaseFilterInput {
@@ -136,7 +141,11 @@ export function buildBaseWhere(
 
   // Impact and ClinVar match by normalised category (severity-filter.ts).
   const bySeverity = (key: 'consequence' | 'clinvar', values?: string[]): void => {
-    const clause = severityFilterSql(key, values ?? [], severityTarget(key, baseAlias, params))
+    const clause = severityFilterSql(
+      key,
+      values ?? [],
+      severityTarget(key, baseAlias, params, ctx.severityRanks)
+    )
     if (clause !== null) conditions.push(clause)
   }
   bySeverity('consequence', filters.consequences)
@@ -157,8 +166,9 @@ export function buildBaseWhere(
   }
 
   if (filters.gene_symbol !== undefined && filters.gene_symbol !== '') {
-    conditions.push(`${q('gene_symbol')} LIKE ?`)
-    params.push(`%${filters.gene_symbol}%`)
+    const op = ctx.dialect === 'postgres' ? 'ILIKE' : 'LIKE'
+    conditions.push(`${q('gene_symbol')} ${op} ? ESCAPE '\\'`)
+    params.push(`%${escapeLikePattern(filters.gene_symbol)}%`)
   }
   if (filters.gene_list !== undefined && filters.gene_list.length > 0) {
     const ph = filters.gene_list.map(() => '?').join(', ')
@@ -177,7 +187,15 @@ export function buildBaseWhere(
   if (filters.column_filters !== undefined) {
     for (const [key, filter] of Object.entries(filters.column_filters)) {
       if (isExtensionColumnKey(key)) continue
-      const clause = translateColumnFilter(key, filter, baseAlias, params, scope)
+      const clause = translateColumnFilter(
+        key,
+        filter,
+        baseAlias,
+        params,
+        scope,
+        ctx.dialect ?? 'sqlite',
+        ctx.severityRanks
+      )
       if (clause === null) continue
       conditions.push(clause)
       if (isCohortSummaryScope && key === COHORT_FREQUENCY_KEY) needsBuildTotals = true
@@ -193,11 +211,17 @@ const IDENTIFIER_RE = /^[a-zA-Z_][a-zA-Z0-9_]*$/
 function severityTarget(
   key: 'consequence' | 'clinvar',
   baseAlias: string,
-  params: (string | number)[]
+  params: (string | number)[],
+  severityRanks?: { impact: string; clinvar: string }
 ): SeverityFilterTarget {
   return {
     column: `${baseAlias}.${key}`,
-    rank: `${baseAlias}.${SEVERITY_RANK_COLUMN[key]}`,
+    rank:
+      severityRanks !== undefined
+        ? key === 'clinvar'
+          ? severityRanks.clinvar
+          : severityRanks.impact
+        : `${baseAlias}.${SEVERITY_RANK_COLUMN[key]}`,
     bind: (value) => {
       params.push(value)
       return '?'
@@ -222,7 +246,9 @@ function translateColumnFilter(
   filter: ColumnFilter,
   baseAlias: string,
   params: (string | number)[],
-  scope: BuildBaseWhereContext['scope']
+  scope: BuildBaseWhereContext['scope'],
+  dialect: 'sqlite' | 'postgres',
+  severityRanks?: { impact: string; clinvar: string }
 ): string | null {
   if (!IDENTIFIER_RE.test(column)) return null
   // cohort-listing scope is exempt: cohort.ts remaps + validates bare keys
@@ -242,17 +268,17 @@ function translateColumnFilter(
     scope === 'cohort-listing' && column === COHORT_FREQUENCY_KEY
       ? COHORT_FREQUENCY_SQL
       : scope === 'cohort-listing' && column === PHENOTYPE_SCORE_KEY
-        ? cohortPhenotypeScoreSql(baseAlias, 'sqlite')
+        ? cohortPhenotypeScoreSql(baseAlias, dialect)
         : comparedColumnSql(column, `${baseAlias}.${column}`)
   const { operator, value } = filter
   const severity = isSeverityKey(column) ? severityFilterOperands(operator, value) : null
   if (isSeverityKey(column) && severity !== null) {
-    const target = severityTarget(column, baseAlias, params)
+    const target = severityTarget(column, baseAlias, params, severityRanks)
     return severityFilterSql(column, severity.values, target, severity.negate)
   }
 
   return translateBareColumnFilter(col, filter, {
-    dialect: 'sqlite',
+    dialect,
     numericColumn: NUMERIC_COLUMN_FILTER_KEYS.has(column),
     bind: (val) => {
       params.push(val as string | number)

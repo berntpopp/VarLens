@@ -1,5 +1,4 @@
-import * as electron from 'electron'
-import { dialog, BrowserWindow, shell } from 'electron'
+import { app, dialog, BrowserWindow, shell } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -32,7 +31,7 @@ const AUTOMATED_EXPORT_DIR_ENV = 'VARLENS_AUTOMATED_EXPORT_DIR'
 
 function isPackagedApp(): boolean {
   try {
-    return (electron as { app?: { isPackaged?: boolean } }).app?.isPackaged === true
+    return app?.isPackaged === true
   } catch {
     return false
   }
@@ -160,7 +159,15 @@ export function registerExportHandlers({
               }
             ]
           })) as AsyncIterable<Record<string, unknown>>
-          const result = await exportPostgresVariants(rows, outputFilePath, exportCallbacks)
+          const result =
+            validated.data.filters.variant_type !== undefined
+              ? await exportPostgresVariants(
+                  rows,
+                  outputFilePath,
+                  exportCallbacks,
+                  validated.data.filters.variant_type
+                )
+              : await exportPostgresVariants(rows, outputFilePath, exportCallbacks)
           if (result.success) addAllowedExportRevealPath(outputFilePath)
           return result
         }

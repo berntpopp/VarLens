@@ -3,7 +3,7 @@ import Database from 'better-sqlite3-multiple-ciphers'
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildHpoFromFiles } from '../../../../src/main/services/phenotype/hpo-build-worker-client'
 import { replaceFile, updateHpoData } from '../../../../src/main/services/phenotype/hpo-data-update'
 import { readHpoDataStatus } from '../../../../src/main/services/phenotype/hpo-similarity-db'
@@ -57,20 +57,26 @@ let dir: string
 let dbPath: string
 let geneRefDir: string
 let geneRefPath: string
-beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'hpo-update-'))
-  dbPath = join(dir, 'hpo_similarity.db')
+beforeAll(() => {
   geneRefDir = mkdtempSync(join(tmpdir(), 'hpo-update-generef-'))
   geneRefPath = join(geneRefDir, 'gene_reference.db')
   const db = new Database(geneRefPath)
   db.exec('CREATE TABLE genes (hgnc_id TEXT PRIMARY KEY, entrez_id TEXT)')
   const insert = db.prepare('INSERT INTO genes VALUES (?, ?)')
-  for (const [entrez, hgnc] of ENTREZ_TO_HGNC) insert.run(hgnc, entrez)
+  db.transaction(() => {
+    for (const [entrez, hgnc] of ENTREZ_TO_HGNC) insert.run(hgnc, entrez)
+  })()
   db.close()
+})
+afterAll(() => {
+  rmSync(geneRefDir, { recursive: true, force: true })
+})
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'hpo-update-'))
+  dbPath = join(dir, 'hpo_similarity.db')
 })
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true })
-  rmSync(geneRefDir, { recursive: true, force: true })
 })
 
 const deps = (fetch: ReturnType<typeof releaseFetch>, online = true) => ({

@@ -203,32 +203,47 @@ export class DatabaseService {
    * handled asynchronously via a worker thread after IPC handlers are
    * registered (see cohort.ts `triggerStartupRebuildIfNeeded`).
    */
+  /**
+   * Best-effort expired API cache cleanup with `busy_timeout = 0` so an active
+   * import writer never blocks the main thread for 5 seconds (F-39).
+   */
+  private cleanupExpiredApiCache(contextLabel: string): void {
+    if (!this.db.open || this.db.inTransaction) return
+    let prevTimeout: number | null = null
+    try {
+      const current = this.db.pragma('busy_timeout', { simple: true })
+      if (typeof current === 'number') prevTimeout = current
+      this.db.pragma('busy_timeout = 0')
+      this.db.prepare('DELETE FROM api_cache WHERE expires_at < ?').run(Date.now())
+    } catch (e) {
+      const code = (e as { code?: unknown } | null)?.code
+      if (code === 'SQLITE_BUSY' || code === 'SQLITE_LOCKED') {
+        // Another writer (e.g. import worker) holds the write lock; try again next interval.
+        return
+      }
+      mainLogger.warn(
+        `${contextLabel}: ` + (e instanceof Error ? e.message : String(e)),
+        'database'
+      )
+    } finally {
+      if (prevTimeout !== null && this.db.open) {
+        try {
+          this.db.pragma(`busy_timeout = ${prevTimeout}`)
+        } catch {
+          // ignore if closed
+        }
+      }
+    }
+  }
+
   private _deferredInit(): void {
     process.nextTick(() => {
-      try {
-        if (!this.db.open || this.db.inTransaction) return
-        // Clean up expired API cache entries
-        this.db.prepare('DELETE FROM api_cache WHERE expires_at < ?').run(Date.now())
-      } catch (e) {
-        mainLogger.warn(
-          'Failed to clean up expired API cache entries: ' +
-            (e instanceof Error ? e.message : String(e)),
-          'database'
-        )
-      }
+      this.cleanupExpiredApiCache('Failed to clean up expired API cache entries')
     })
 
     // Schedule periodic cache cleanup to prevent unbounded growth during long sessions
     this._cacheCleanupTimer = setInterval(() => {
-      try {
-        this.db.prepare('DELETE FROM api_cache WHERE expires_at < ?').run(Date.now())
-      } catch (e) {
-        mainLogger.warn(
-          'Periodic API cache cleanup failed (DB may be closed): ' +
-            (e instanceof Error ? e.message : String(e)),
-          'database'
-        )
-      }
+      this.cleanupExpiredApiCache('Periodic API cache cleanup failed (DB may be closed)')
     }, DATABASE_CONFIG.CACHE_CLEANUP_INTERVAL_MS)
     // Prevent the timer from keeping the Node.js event loop alive during quit
     this._cacheCleanupTimer.unref()

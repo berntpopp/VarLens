@@ -64,6 +64,11 @@ export class FastaIndexedReader {
       if (!this.entries.has(upper)) this.entries.set(upper, entry)
       if (!this.entries.has(bare)) this.entries.set(bare, entry)
       if (!this.entries.has(prefixed)) this.entries.set(prefixed, entry)
+      if (bare === 'M' || bare === 'MT') {
+        for (const mitoAlias of ['M', 'MT', 'CHRM', 'CHRMT']) {
+          if (!this.entries.has(mitoAlias)) this.entries.set(mitoAlias, entry)
+        }
+      }
     }
   }
 

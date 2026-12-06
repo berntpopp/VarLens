@@ -1,3 +1,4 @@
+import { resolveSpliceAiAssembly } from '../../../main/services/api/SpliceAIApiClient'
 import {
   parseVariantCoordArgs,
   runReferenceLookup,
@@ -15,7 +16,8 @@ export function buildSpliceAiOverrides(): Record<string, OverrideHandler> {
         if (coords === null) {
           return badRequest(reply, 'invalid-spliceai-fetch', 'Invalid spliceai.fetch parameters')
         }
-        const { chr, pos, ref, alt } = coords
+        const { chr, pos, ref, alt, genomeBuild } = coords
+        const assembly = resolveSpliceAiAssembly(genomeBuild)
         return await runReferenceLookup({
           deps,
           request,
@@ -23,7 +25,7 @@ export function buildSpliceAiOverrides(): Record<string, OverrideHandler> {
           service: 'spliceai',
           method: 'spliceai:fetch',
           identifier: variantIdentifier(chr, pos, ref, alt),
-          run: (clients) => clients.spliceai().fetchSpliceAIScores(chr, pos, ref, alt, '38')
+          run: (clients) => clients.spliceai().fetchSpliceAIScores(chr, pos, ref, alt, assembly)
         })
       }
     },

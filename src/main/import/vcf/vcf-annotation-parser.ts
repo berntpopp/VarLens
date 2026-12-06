@@ -8,10 +8,13 @@
 import type { VcfHeader, AnnotationResult } from './types'
 import { IMPACT_RANK_BY_LEVEL } from '../../../shared/config/severity.config'
 import {
+  buildCsqFieldIndices,
   decodeCsqValue,
-  parseFiniteFloat,
+  extractFromCsq,
+  getCsqField,
   parseCsqEntry,
-  extractFromCsq
+  parseFiniteFloat,
+  type CsqFieldIndices
 } from './vcf-csq-extractor'
 import {
   canonicalizeTranscriptSemantics,
@@ -110,7 +113,7 @@ export function parseAnnotationsForAlleles(
 // ── CSQ (VEP) Parser ─────────────────────────────────────────
 
 interface CsqTranscript {
-  fields: Map<string, string>
+  parts: string[]
   allele: string
 }
 
@@ -135,7 +138,8 @@ function parseCsqForAlleles(
   }
   const grouped = altAlleles.map(() => [] as CsqTranscript[])
   let totalMatches = 0
-  const alleleNumIdx = csqFieldNames.indexOf('ALLELE_NUM')
+  const indices = buildCsqFieldIndices(csqFieldNames)
+  const alleleNumIdx = indices.alleleNum
 
   if (alleleNumIdx >= 0) {
     const targetByAlleleNum = new Map<number, number>()
@@ -158,15 +162,17 @@ function parseCsqForAlleles(
           `CSQ has more than ${MAX_VCF_TOTAL_ANNOTATION_VALUES} total values`
         )
       }
-      // Filter by ALLELE_NUM before allocating a per-transcript Map
+      // Filter by ALLELE_NUM before storing transcript (no per-transcript Map allocation, F-25)
       const alleleNumStr = parts[alleleNumIdx]
       if (alleleNumStr === undefined || !/^[1-9]\d*$/.test(alleleNumStr)) continue
       const alleleNum = Number(alleleNumStr)
       if (!Number.isSafeInteger(alleleNum)) continue
       const targetIndex = targetByAlleleNum.get(alleleNum)
       if (targetIndex === undefined) continue
-      const fields = parseCsqEntry(parts, csqFieldNames)
-      const transcript: CsqTranscript = { fields, allele: fields.get('Allele') ?? '' }
+      const transcript: CsqTranscript = {
+        parts,
+        allele: getCsqField(parts, indices.allele) ?? ''
+      }
       totalMatches = pushBounded(grouped, targetIndex, transcript, totalMatches, 'CSQ')
     }
   } else {
@@ -186,8 +192,7 @@ function parseCsqForAlleles(
           `CSQ has more than ${MAX_VCF_TOTAL_ANNOTATION_VALUES} total values`
         )
       }
-      const fields = parseCsqEntry(parts, csqFieldNames)
-      parsed.push({ fields, allele: fields.get('Allele') ?? '' })
+      parsed.push({ parts, allele: getCsqField(parts, indices.allele) ?? '' })
     }
 
     const spellingsOf = (alt: string): Set<string> =>
@@ -210,66 +215,73 @@ function parseCsqForAlleles(
 
   // SV/CNV rows span several genes: a gene they hit beats a MANE one they only flank.
   const impactFirst = info.has('SVTYPE') || originalAltAlleles.some((alt) => alt.startsWith('<'))
-  return grouped.map((filtered) => buildCsqResult(filtered, impactFirst))
+  return grouped.map((filtered) => buildCsqResult(filtered, csqFieldNames, indices, impactFirst))
 }
 
 export { decodeCsqValue, parseFiniteFloat, parseCsqEntry, extractFromCsq }
 
-function buildCsqResult(filtered: CsqTranscript[], impactFirst: boolean): AnnotationResult {
+function buildCsqResult(
+  filtered: CsqTranscript[],
+  csqFieldNames: string[],
+  indices: CsqFieldIndices,
+  impactFirst: boolean
+): AnnotationResult {
   if (filtered.length === 0) return emptyResult()
 
   const transcriptMap = new Map<string, CsqTranscript>()
   for (const t of filtered) {
-    const tid = t.fields.get('Feature') ?? ''
+    const tid = getCsqField(t.parts, indices.feature) ?? ''
     const existing = transcriptMap.get(tid)
-    if (existing === undefined || selectBestTranscript([existing, t], impactFirst) === 1) {
+    if (existing === undefined || selectBestTranscript([existing, t], indices, impactFirst) === 1) {
       transcriptMap.set(tid, t)
     }
   }
   const transcripts: TranscriptInsertRow[] = Array.from(transcriptMap.values()).map((t) => {
     const semantics = canonicalizeTranscriptSemantics(
-      t.fields.get('IMPACT') ?? null,
-      t.fields.get('Consequence') ?? null
+      getCsqField(t.parts, indices.impact),
+      getCsqField(t.parts, indices.consequence)
     )
     return {
-      transcript_id: t.fields.get('Feature') ?? '',
-      gene_symbol: t.fields.get('SYMBOL') ?? null,
+      transcript_id: getCsqField(t.parts, indices.feature) ?? '',
+      gene_symbol: getCsqField(t.parts, indices.symbol),
       // Canonical model: consequence = IMPACT level, func = SO term.
       consequence: semantics.consequence,
       func: semantics.func,
-      cdna: t.fields.get('HGVSc') ?? null,
-      aa_change: t.fields.get('HGVSp') ?? null,
+      cdna: getCsqField(t.parts, indices.hgvsc),
+      aa_change: getCsqField(t.parts, indices.hgvsp),
       hpo_sim_score: null,
       moi: null,
       is_selected: 0
     }
   })
 
-  const bestIdx = selectBestTranscript(filtered, impactFirst)
-  const bestTid = bestIdx >= 0 ? (filtered[bestIdx].fields.get('Feature') ?? '') : ''
+  const bestIdx = selectBestTranscript(filtered, indices, impactFirst)
+  const best = bestIdx >= 0 ? filtered[bestIdx] : null
+  const bestTid = best !== null ? (getCsqField(best.parts, indices.feature) ?? '') : ''
   const bestTranscriptRow = transcripts.find((t) => t.transcript_id === bestTid)
   if (bestTranscriptRow) bestTranscriptRow.is_selected = 1
 
-  const best = bestIdx >= 0 ? filtered[bestIdx] : null
+  // Materialize the full field Map ONLY for the single winning transcript (F-25).
+  const selectedFields = best !== null ? parseCsqEntry(best.parts, csqFieldNames) : undefined
   const bestSemantics = canonicalizeTranscriptSemantics(
-    best?.fields.get('IMPACT') ?? null,
-    best?.fields.get('Consequence') ?? null
+    selectedFields?.get('IMPACT') ?? null,
+    selectedFields?.get('Consequence') ?? null
   )
 
-  const extracted = extractFromCsq(best)
+  const extracted = extractFromCsq(selectedFields !== undefined ? { fields: selectedFields } : null)
 
   return {
-    geneSymbol: best?.fields.get('SYMBOL') ?? null,
-    consequence: best?.fields.get('Consequence') ?? null,
+    geneSymbol: selectedFields?.get('SYMBOL') ?? null,
+    consequence: selectedFields?.get('Consequence') ?? null,
     impact: bestSemantics.consequence,
-    transcript: best?.fields.get('Feature') ?? null,
-    cdna: best?.fields.get('HGVSc') ?? null,
-    aaChange: best?.fields.get('HGVSp') ?? null,
+    transcript: selectedFields?.get('Feature') ?? null,
+    cdna: selectedFields?.get('HGVSc') ?? null,
+    aaChange: selectedFields?.get('HGVSp') ?? null,
     gnomadAf: extracted.gnomadAf,
     cadd: extracted.cadd,
     clinvar: extracted.clinvar,
     vepClinSig: extracted.vepClinSig,
-    selectedFields: best?.fields,
+    selectedFields,
     transcripts
   }
 }
@@ -502,28 +514,32 @@ function addTarget(targets: Map<string, number[]>, allele: string, targetIndex: 
  * MANE Select > Canonical > highest IMPACT > first protein_coding,
  * or highest IMPACT > named gene > MANE ... when `impactFirst` (SV/CNV rows).
  */
-function selectBestTranscript(transcripts: CsqTranscript[], impactFirst: boolean): number {
+function selectBestTranscript(
+  transcripts: CsqTranscript[],
+  indices: CsqFieldIndices,
+  impactFirst: boolean
+): number {
   if (transcripts.length === 0) return -1
 
   let bestIdx = 0
   let bestScore = -1
 
   for (let i = 0; i < transcripts.length; i++) {
-    const t = transcripts[i]
+    const parts = transcripts[i].parts
     let score = 0
 
-    const mane = t.fields.get('MANE_SELECT')
+    const mane = getCsqField(parts, indices.maneSelect)
     if (mane != null && mane !== '') score += 1000
 
-    const canonical = t.fields.get('CANONICAL')
+    const canonical = getCsqField(parts, indices.canonical)
     if (canonical === 'YES') score += 100
 
-    const impact = t.fields.get('IMPACT') ?? 'MODIFIER'
+    const impact = getCsqField(parts, indices.impact) ?? 'MODIFIER'
     score += (IMPACT_RANK_BY_LEVEL[impact] ?? 0) * (impactFirst ? 10_000 : 10)
     // VEP leaves SYMBOL empty on unnamed transcripts; an SV/CNV row needs a gene.
-    if (impactFirst && (t.fields.get('SYMBOL') ?? '') !== '') score += 5_000
+    if (impactFirst && (getCsqField(parts, indices.symbol) ?? '') !== '') score += 5_000
 
-    const biotype = t.fields.get('BIOTYPE')
+    const biotype = getCsqField(parts, indices.biotype)
     if (biotype === 'protein_coding') score += 5
 
     if (score > bestScore) {

@@ -122,16 +122,27 @@ function autosomalRecessiveCondition(cid: number, gid: number): SqlCondition {
   return bound(autosomalRecessiveSql(TRIO_CONTEXT, 'variants'), cid, gid)
 }
 
-/** Het variants of a pair inherited from opposite parents (inheritance-sql.ts). */
-function compoundHetCondition(cid: number, gid: number): SqlCondition {
-  return sql`(variants.id IN (${bound(compoundHetPairIdsSql(TRIO_CONTEXT), cid, gid)}))`
+/** Het variants of a pair inherited from opposite parents among qualifying rows (inheritance-sql.ts). */
+function compoundHetCondition(
+  cid: number,
+  gid: number,
+  qualifying: VariantQueryBuilder
+): SqlCondition {
+  const rows = qualifying
+    .clearSelect()
+    .select(QUALIFYING_ROW_COLUMNS.map((column) => `variants.${column}` as const))
+  const [before, after] = compoundHetPairIdsSql(TRIO_CONTEXT, QUALIFYING_MARK).split(
+    QUALIFYING_MARK
+  )
+  return sql`(variants.id IN (${bound(before, cid, gid)}(${rows})${bound(after, cid, gid)}))`
 }
 
 /** Trio modes — require an analysis group (father/mother/relative members). */
 function buildTrioConditions(
   modes: string[],
   filter: VariantFilter,
-  groupId: number
+  groupId: number,
+  qualifying: VariantQueryBuilder
 ): SqlCondition[] {
   const caseId = filter.case_id
   const conditions: SqlCondition[] = []
@@ -139,7 +150,9 @@ function buildTrioConditions(
   if (modes.includes('autosomal_recessive')) {
     conditions.push(autosomalRecessiveCondition(caseId, groupId))
   }
-  if (modes.includes('compound_het')) conditions.push(compoundHetCondition(caseId, groupId))
+  if (modes.includes('compound_het')) {
+    conditions.push(compoundHetCondition(caseId, groupId, qualifying))
+  }
   if (modes.includes('autosomal_dominant')) {
     conditions.push(bound(autosomalDominantSql(TRIO_CONTEXT, 'variants'), caseId, groupId))
   }
@@ -182,7 +195,7 @@ export function applyInheritanceFilters(
   const groupId = filter.analysis_group_id ?? null
   const conditions = buildSoloConditions(modes, query)
   if (groupId !== null) {
-    conditions.push(...buildTrioConditions(modes, filter, groupId))
+    conditions.push(...buildTrioConditions(modes, filter, groupId, query))
   } else if (modes.some(isTrioMode)) {
     conditions.push(sql`FALSE`)
   }

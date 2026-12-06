@@ -163,57 +163,87 @@ export async function runContigNamingStep({ pool, schema }: ScopedPool): Promise
 
 const RETRY_BASE_MS = 5 * 60 * 1000
 const RETRY_MAX_MS = 6 * 60 * 60 * 1000
-const running = new Map<string, Promise<void>>()
-const completed = new Set<string>()
-const failures = new Map<string, { count: number; retryAt: number }>()
 
-async function runUntilDone(scope: ScopedPool): Promise<void> {
+interface PoolJobState {
+  running: Map<string, Promise<void>>
+  completed: Set<string>
+  failures: Map<string, { count: number; retryAt: number }>
+}
+
+const stateByPool = new WeakMap<object, PoolJobState>()
+const activeBySchema = new Map<string, Set<Promise<void>>>()
+
+function poolState(pool: object): PoolJobState {
+  let state = stateByPool.get(pool)
+  if (state === undefined) {
+    state = { running: new Map(), completed: new Set(), failures: new Map() }
+    stateByPool.set(pool, state)
+  }
+  return state
+}
+
+async function runUntilDone(scope: ScopedPool, state: PoolJobState): Promise<void> {
   let steps = 0
   while (await runContigNamingStep(scope)) steps++
-  completed.add(scope.schema)
+  state.completed.add(scope.schema)
   if (steps > 0) {
     mainLogger.info(`Chromosome-name update of ${scope.schema}: ${steps} step(s) done`, 'cohort')
   }
 }
 
 /**
- * Start the job for a schema unless it runs, is complete or backs off after
- * a failure. Cheap to call on every cohort read. `requeued`: the user queued
- * cases again (confirmed builds), so a completed schema runs once more.
+ * Start the job for a pool + schema unless it runs, is complete or backs off
+ * after a failure. Cheap to call on every cohort read. `requeued`: the user
+ * queued cases again (confirmed builds), so a completed schema runs once more.
  */
 export function scheduleContigNaming(scope: ScopedPool, requeued = false): void {
+  const state = poolState(scope.pool)
   if (requeued) {
-    completed.delete(scope.schema)
-    failures.delete(scope.schema)
+    state.completed.delete(scope.schema)
+    state.failures.delete(scope.schema)
   }
-  if (completed.has(scope.schema) || running.has(scope.schema)) return
-  const failed = failures.get(scope.schema)
+  if (state.completed.has(scope.schema) || state.running.has(scope.schema)) return
+  const failed = state.failures.get(scope.schema)
   if (failed !== undefined && Date.now() < failed.retryAt) return
-  const task = runUntilDone(scope)
+  let active = activeBySchema.get(scope.schema)
+  if (active === undefined) {
+    active = new Set()
+    activeBySchema.set(scope.schema, active)
+  }
+  const task = runUntilDone(scope, state)
     .then(() => {
-      failures.delete(scope.schema)
+      state.failures.delete(scope.schema)
     })
     .catch((error: unknown) => {
-      const count = (failures.get(scope.schema)?.count ?? 0) + 1
+      const count = (state.failures.get(scope.schema)?.count ?? 0) + 1
       const wait = Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** (count - 1))
-      failures.set(scope.schema, { count, retryAt: Date.now() + wait })
+      state.failures.set(scope.schema, { count, retryAt: Date.now() + wait })
       mainLogger.error(
         `Chromosome-name update of ${scope.schema} failed (attempt ${count}): ${error instanceof Error ? error.message : String(error)}; next attempt in ${Math.round(wait / 60000)} min.`,
         'cohort'
       )
     })
     .finally(() => {
-      running.delete(scope.schema)
+      state.running.delete(scope.schema)
+      active.delete(task)
+      if (active.size === 0) activeBySchema.delete(scope.schema)
     })
-  running.set(scope.schema, task)
+  state.running.set(scope.schema, task)
+  active.add(task)
 }
 
-/** The job of this schema failed and waits for its next attempt. */
-export function contigNamingFailed(schema: string): boolean {
-  return failures.has(schema)
+/** The job of this pool + schema failed and waits for its next attempt. */
+export function contigNamingFailed(schema: string, pool?: object): boolean {
+  if (pool !== undefined) return poolState(pool).failures.has(schema)
+  return false
 }
 
-/** Test-only: await the in-flight job of a schema. */
-export async function awaitContigNaming(schema: string): Promise<void> {
-  await running.get(schema)
+/** Test-only: await the in-flight job of a schema (optionally scoped to a pool). */
+export async function awaitContigNaming(schema: string, pool?: object): Promise<void> {
+  if (pool !== undefined) {
+    await poolState(pool).running.get(schema)
+    return
+  }
+  const tasks = activeBySchema.get(schema)
+  if (tasks !== undefined) await Promise.all([...tasks])
 }

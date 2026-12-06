@@ -30,7 +30,16 @@ export function summaryVersionSql(tbl: Tbl): string {
          FROM ${tbl('cohort_summary_state')} s WHERE s.id = 1`
 }
 
-const cache = new Map<string, { version: string; sql: string }>()
+const cacheByPool = new WeakMap<object, Map<string, { version: string; sql: string }>>()
+
+function poolCache(pool: Queryable): Map<string, { version: string; sql: string }> {
+  let map = cacheByPool.get(pool)
+  if (map === undefined) {
+    map = new Map()
+    cacheByPool.set(pool, map)
+  }
+  return map
+}
 
 /** The denominators of `schema` for its current summary version, as literal SQL. */
 export async function carrierTotalsSql(pool: Queryable, schema: string): Promise<string> {
@@ -38,6 +47,7 @@ export async function carrierTotalsSql(pool: Queryable, schema: string): Promise
   const tbl: Tbl = (table) => `${quoted}."${table}"`
   const versionRows = await pool.query<{ version: string }>(summaryVersionSql(tbl))
   const version = versionRows.rows[0]?.version ?? ''
+  const cache = poolCache(pool)
   const hit = cache.get(schema)
   if (hit?.version === version) return hit.sql
 

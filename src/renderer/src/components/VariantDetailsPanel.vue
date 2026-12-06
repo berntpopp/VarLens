@@ -66,7 +66,7 @@
             :variant-pos="variant.pos"
             :variant-ref="variant.ref"
             :variant-alt="variant.alt"
-            :fetch-vep="vepFetchAvailable ? fetchVep : undefined"
+            :fetch-vep="vepFetchAvailable ? fetchVepForBuild : undefined"
             :fetch-vep-unavailable-reason="capabilities.capabilityReason('vepEnrichment')"
             class="mb-4"
             @transcript-switched="emit('variant-updated')"
@@ -402,6 +402,9 @@ const {
   fetchVep,
   clearData: clearVepData
 } = useVepEnrichment()
+
+const fetchVepForBuild = (chr: string, pos: number, ref: string, alt: string): Promise<void> =>
+  fetchVep(chr, pos, ref, alt, genomeBuild.value ?? undefined)
 
 // Global ACMG classification (for showing in case mode)
 const globalAcmgClassification = computed<AcmgClassification | null>(() => {

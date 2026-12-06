@@ -219,6 +219,7 @@ export class ObjectFormatMapper extends Transform {
         mapped,
         leftAlignAlleles(mapped.pos, mapped.ref, mapped.alt, this.referenceLookup?.(mapped.chr))
       )
+      mapped.variant_type ??= mapped.ref.length === 1 && mapped.alt.length === 1 ? 'snv' : 'indel'
       if (recordBytes !== undefined) setRecordBytes(mapped, recordBytes)
       this.push(mapped as MappedVariantWithTranscripts)
       callback()

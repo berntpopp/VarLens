@@ -102,18 +102,45 @@ export function splitAlleleForSample(
       splitOneSampleFields(record.format, sampleValues, formatDefs, altIdx, record.alt.length)
     )
   }
+  const singleAllelic = record.alt.length === 1 && altIdx === 0
   return {
     chrom: record.chrom,
     pos: record.pos,
     id: record.id,
     ref: record.ref,
-    alt: [record.alt[altIdx]],
+    alt: singleAllelic ? record.alt : [record.alt[altIdx]],
     qual: record.qual,
     filter: record.filter,
-    info: splitInfoFields(record.info, infoDefs, altIdx),
+    info: singleAllelic
+      ? splitSingleAlleleInfoFast(record.info, infoDefs)
+      : splitInfoFields(record.info, infoDefs, altIdx),
     format: record.format,
     samples
   }
+}
+
+/**
+ * Single-allelic INFO fast path (F-25): avoids allocating and copying the full
+ * INFO Map on ~95% of VCF rows when no Number=A or Number=R key needs rewriting.
+ */
+function splitSingleAlleleInfoFast(
+  info: Map<string, string>,
+  infoDefs: Map<string, InfoFieldDef>
+): Map<string, string> {
+  for (const [key, value] of info) {
+    const number = infoDefs.get(key)?.number
+    if (number === 'A') {
+      if (value === '' || value.includes(',')) {
+        return splitInfoFields(info, infoDefs, 0)
+      }
+    } else if (number === 'R') {
+      const comma = value.indexOf(',')
+      if (comma <= 0 || comma === value.length - 1 || value.indexOf(',', comma + 1) !== -1) {
+        return splitInfoFields(info, infoDefs, 0)
+      }
+    }
+  }
+  return info
 }
 
 /**

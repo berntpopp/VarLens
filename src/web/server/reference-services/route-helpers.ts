@@ -53,15 +53,16 @@ export function variantIdentifier(chr: string, pos: number, ref: string, alt: st
   return `${chr}:${pos}:${ref}>${alt}`
 }
 
-/** Desktop `VariantCoordsSchema` bounds for `(chr, pos, ref, alt)` positional args. */
+/** Desktop `VariantCoordsSchema` bounds for `(chr, pos, ref, alt, genomeBuild?)` positional args. */
 export function parseVariantCoordArgs(
   args: unknown[]
-): { chr: string; pos: number; ref: string; alt: string } | null {
+): { chr: string; pos: number; ref: string; alt: string; genomeBuild?: string } | null {
   const parsed = VariantCoordsSchema.safeParse({
     chr: args[0],
     pos: args[1],
     ref: args[2],
-    alt: args[3]
+    alt: args[3],
+    genomeBuild: args[4]
   })
   return parsed.success ? parsed.data : null
 }

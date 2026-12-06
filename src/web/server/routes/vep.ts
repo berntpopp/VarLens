@@ -20,7 +20,7 @@ export function buildVepOverrides(): Record<string, OverrideHandler> {
         if (coords === null) {
           return badRequest(reply, 'invalid-vep-fetch', 'Invalid vep.fetch parameters')
         }
-        const { chr, pos, ref, alt } = coords
+        const { chr, pos, ref, alt, genomeBuild } = coords
         if (webParityFixturesEnabled()) return buildVepFixtureResponse(chr, pos, ref, alt)
         return await runReferenceLookup({
           deps,
@@ -29,7 +29,7 @@ export function buildVepOverrides(): Record<string, OverrideHandler> {
           service: 'vep',
           method: 'vep:fetch',
           identifier: variantIdentifier(chr, pos, ref, alt),
-          run: (clients) => clients.vep().fetchVariantAnnotation(chr, pos, ref, alt)
+          run: (clients) => clients.vep().fetchVariantAnnotation(chr, pos, ref, alt, genomeBuild)
         })
       }
     },

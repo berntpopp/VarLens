@@ -19,6 +19,7 @@ import { assertNotHexLiteralKey } from '../database/sqlcipher-key-guard'
 import { encodeWorkerError } from '../database/worker-error-codec'
 import { executeSqliteWriteTask } from '../storage/sqlite/sqlite-write-dispatch'
 import { applyAuthWrite } from '../services/auth/auth-writes'
+import { runWithRequestContext } from '../security/request-context'
 import type {
   WriteWorkerData,
   WriteWorkerRequest,
@@ -67,7 +68,11 @@ port.on('message', (request: WriteWorkerRequest) => {
       const result =
         'auth' in request
           ? applyAuthWrite(db, request.auth)
-          : await executeSqliteWriteTask(repos, request.task)
+          : request.actor !== undefined
+            ? await runWithRequestContext({ actor: request.actor, runtime: 'desktop' }, () =>
+                executeSqliteWriteTask(repos, request.task)
+              )
+            : await executeSqliteWriteTask(repos, request.task)
       response = { id: request.id, ok: true, result }
     } catch (error) {
       response = { id: request.id, ok: false, error: encodeWorkerError(error) }

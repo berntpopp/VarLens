@@ -11,6 +11,7 @@ import { InvalidParametersError } from '../errors'
 import { mainLogger } from '../../services/MainLogger'
 import { getMainPerfSnapshot } from '../../services/MainPerfTrace'
 import { computeCapabilityDocument } from '../../../shared/ipc/capability-document'
+import { normalizeUserRole, ROLE_ADMIN, ROLE_VIEWER } from '../../../shared/auth/auth-constants'
 import type { StorageCapabilities } from '../../../shared/types/storage-capabilities'
 
 /**
@@ -62,17 +63,33 @@ function currentStorageCapabilities(
   return getDbManager().getCurrentSessionOrNull()?.capabilities ?? null
 }
 
-export function registerSystemHandlers({ ipcMain, getDbManager }: HandlerDependencies): void {
-  // Desktop capability document: the local user owns the workspace (admin role)
-  // and every manifest method is reachable; storage flags come from the session.
+export function registerSystemHandlers({
+  ipcMain,
+  getDb,
+  getDbManager
+}: HandlerDependencies): void {
+  // Desktop capability document: local single-user mode has admin role; when
+  // SQLite accounts are enabled, reflect the signed-in user's role (default viewer).
   ipcMain.handle('system:capabilities', async () => {
-    return wrapHandler(async () =>
-      computeCapabilityDocument({
+    return wrapHandler(async () => {
+      const storage = currentStorageCapabilities(getDbManager)
+      let role = ROLE_ADMIN
+      if (storage?.backend === 'sqlite') {
+        try {
+          const db = getDb()
+          if (db.isAccountsEnabled()) {
+            role = normalizeUserRole(db.user?.role) ?? ROLE_VIEWER
+          }
+        } catch {
+          // Database not ready; fall back to default desktop capabilities
+        }
+      }
+      return computeCapabilityDocument({
         runtime: 'desktop',
-        role: 'admin',
-        storage: currentStorageCapabilities(getDbManager)
+        role,
+        storage
       })
-    )
+    })
   })
 
   ipcMain.handle('system:version', async () => {

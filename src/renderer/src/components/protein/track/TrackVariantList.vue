@@ -1,15 +1,13 @@
 <template>
   <!-- The plotted variants as a table: a screen-reader alternative to the
        plot, and a quick way to jump to one or make it the variant of interest. -->
-  <v-data-table
+  <v-data-table-virtual
     :headers="headers"
     :items="items"
     item-value="key"
     density="compact"
-    :items-per-page="-1"
-    hide-default-footer
     fixed-header
-    :height="height"
+    :height="height ?? 400"
     class="track-variant-list text-body-small"
     :row-props="rowProps"
     @click:row="(_e: unknown, row: { item: Row }) => goTo(row.item)"
@@ -27,7 +25,7 @@
         @click.stop="nav.setAnchor(item.key)"
       />
     </template>
-  </v-data-table>
+  </v-data-table-virtual>
 </template>
 
 <script setup lang="ts">

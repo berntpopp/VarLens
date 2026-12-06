@@ -16,7 +16,7 @@ import { z } from 'zod'
 import { COHORT_EXPORT_COLUMNS } from '../../../main/workers/cohort-export'
 import {
   buildMetadataSheet,
-  EXPORT_COLUMNS,
+  getExportColumns,
   type ExportColumn
 } from '../../../main/workers/export-pipeline'
 import { csvEscape, formatCellValue } from '../../../main/workers/export-renderer'
@@ -29,7 +29,11 @@ import {
 import { PanelExportBedSchema } from '../../../shared/types/ipc-schemas'
 import type { ExportFilterSummary } from '../../../shared/types/export-worker'
 import { getWebGeneReferenceService } from '../web-gene-reference'
-import { xlsxStream, type XlsxCell, type XlsxStreamResult } from './xlsx-stream'
+import {
+  xlsxStream,
+  type XlsxCell,
+  type XlsxStreamResult
+} from '../../../shared/export/xlsx-stream'
 
 const ExportFormatSchema = z.enum(['csv', 'xlsx']).default('csv')
 
@@ -156,13 +160,22 @@ function filterSummary(filters: Record<string, unknown>): ExportFilterSummary {
   const pick = <K extends keyof ExportFilterSummary>(key: K): ExportFilterSummary[K] =>
     filters[key] as ExportFilterSummary[K]
   return {
+    variant_type: pick('variant_type'),
     gene_symbol: pick('gene_symbol'),
     consequences: pick('consequences'),
     funcs: pick('funcs'),
     clinvars: pick('clinvars'),
     gnomad_af_max: pick('gnomad_af_max'),
+    max_internal_af: pick('max_internal_af'),
     cadd_min: pick('cadd_min'),
-    carrier_count_max: pick('carrier_count_max')
+    carrier_count_max: pick('carrier_count_max'),
+    inheritance_modes: pick('inheritance_modes'),
+    active_panel_ids: pick('active_panel_ids'),
+    acmg_classifications: pick('acmg_classifications'),
+    tag_ids: pick('tag_ids'),
+    starred_only: pick('starred_only'),
+    has_comment: pick('has_comment'),
+    search_query: pick('search_query')
   }
 }
 
@@ -180,7 +193,14 @@ async function openTabular(
     )) as AsyncIterable<Row>
   const { rows, release } = await primedRows(source)
   const counted = countRows(rows, progress)
-  const columns = request.kind === 'variants' ? EXPORT_COLUMNS : COHORT_EXPORT_COLUMNS
+  const columns =
+    request.kind === 'variants'
+      ? getExportColumns(
+          typeof request.filters.variant_type === 'string'
+            ? request.filters.variant_type
+            : undefined
+        )
+      : COHORT_EXPORT_COLUMNS
   const fileName = artifactFileName(request)
   const auditKey = `export:${request.kind}`
 

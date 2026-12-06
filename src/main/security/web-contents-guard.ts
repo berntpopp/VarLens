@@ -48,7 +48,8 @@ export function guardWebContents(
   contents.on('will-navigate', enforceNavigationPolicy)
   contents.on('will-redirect', enforceNavigationPolicy)
 
-  contents.on('will-attach-webview', (_event, webPreferences) => {
+  contents.on('will-attach-webview', (event, webPreferences) => {
+    event.preventDefault()
     delete webPreferences.preload
     webPreferences.nodeIntegration = false
     webPreferences.contextIsolation = true

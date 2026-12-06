@@ -1,5 +1,6 @@
 import { ipcMain as rawIpcMain } from 'electron'
 import { gateIpcMainOnDatabaseStartup } from '../database/startup-gate'
+import { gateIpcMainOnDesktopAuth } from './desktop-auth-gate'
 import { mainLogger } from '../services/MainLogger'
 import type { HandlerDependencies } from './types'
 import { getDatabaseService, getDatabaseManager } from '../database'
@@ -56,8 +57,13 @@ import { registerUpdaterHandlers } from './handlers/updater'
  */
 export function registerIpcHandlers(): void {
   // Handlers are registered before the default database is opened (the
-  // window is shown first); every invoke waits for the startup gate.
-  const ipcMain = gateIpcMainOnDatabaseStartup(rawIpcMain)
+  // window is shown first); every invoke waits for the startup gate and, when
+  // local accounts are enabled, enforces authentication, RBAC, and actor context.
+  const ipcMain = gateIpcMainOnDesktopAuth(
+    gateIpcMainOnDatabaseStartup(rawIpcMain),
+    getDatabaseManager,
+    getDatabaseService
+  )
 
   setActiveSessionResolver(() => {
     try {
@@ -86,7 +92,7 @@ export function registerIpcHandlers(): void {
   registerCasesDomain(ipcMain)
   registerCohortDomain(ipcMain)
   registerDatabaseDomain(ipcMain)
-  registerDebugHandlers()
+  registerDebugHandlers(ipcMain)
   registerExportDomain(ipcMain)
   registerFilterPresetsDomain(ipcMain)
   registerGeneListsDomain(ipcMain)
@@ -95,7 +101,7 @@ export function registerIpcHandlers(): void {
   registerHpoDomain(ipcMain)
   registerHpoDataDomain(ipcMain)
   registerImportDomain(ipcMain)
-  registerJobsHandlers()
+  registerJobsHandlers(ipcMain)
   registerMyvariantDomain(ipcMain)
   registerPanelsDomain(ipcMain)
   registerProteinDomain(ipcMain)

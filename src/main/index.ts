@@ -38,6 +38,7 @@ import { cleanupAllZipExtractions } from './ipc/handlers/batch-import-logic'
 import { cancelActiveExport } from './ipc/handlers/export-logic'
 import { jobRunner } from './services/jobs/runner'
 import { desktopApiFetch, setApiFetch } from './services/api/http-fetch'
+import { sanitizeLogMessage } from '../shared/utils/sanitizers'
 
 if (process.env.VARLENS_APP_DATA_DIR !== undefined && process.env.VARLENS_APP_DATA_DIR !== '') {
   app.setPath('appData', process.env.VARLENS_APP_DATA_DIR)
@@ -68,18 +69,16 @@ app.disableDomainBlockingFor3DAPIs()
 // Global error handlers — surfaces crashes that would otherwise be silent on Windows
 process.on('uncaughtException', (error) => {
   mainLogger.error(`Uncaught exception: ${error.message}`, 'process')
-  // Show error dialog but do NOT exit — let the app continue for non-fatal errors
-  // (e.g., zlib errors from ZIP extraction should not kill the entire app)
-  dialog.showErrorBox(
-    'VarLens — Unexpected Error',
-    `${error.name}: ${error.message}\n\n${error.stack ?? ''}`
-  )
+  // Show sanitized error dialog (F-52e: strip credentials/secrets) and do NOT exit
+  // for non-fatal errors (e.g., zlib errors from ZIP extraction).
+  const safeDetail = sanitizeLogMessage(`${error.name}: ${error.message}`)
+  dialog.showErrorBox('VarLens — Unexpected Error', safeDetail)
 })
 
 process.on('unhandledRejection', (reason) => {
   const message = reason instanceof Error ? `${reason.name}: ${reason.message}` : String(reason)
   mainLogger.error(`Unhandled rejection: ${message}`, 'process')
-  dialog.showErrorBox('VarLens — Unhandled Error', message)
+  dialog.showErrorBox('VarLens — Unhandled Error', sanitizeLogMessage(message))
 })
 
 function getAppIcon(): Electron.NativeImage {
@@ -291,6 +290,17 @@ if (gotTheLock !== true) {
     }
     session.defaultSession.webRequest.onHeadersReceived(
       createContentSecurityPolicyHeaderHandler(isAppDocumentUrl)
+    )
+
+    // F-21: Fail-closed browser permission handlers (deny camera, mic, geolocation,
+    // notifications, etc.; only clipboard-sanitized-write is needed by the UI).
+    const isAllowedPermission = (permission: string): boolean =>
+      permission === 'clipboard-sanitized-write'
+    session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+      callback(isAllowedPermission(permission))
+    })
+    session.defaultSession.setPermissionCheckHandler((_webContents, permission) =>
+      isAllowedPermission(permission)
     )
 
     // Global defense-in-depth for every webContents: apply the same navigation

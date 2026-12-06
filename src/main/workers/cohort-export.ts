@@ -18,7 +18,7 @@ import {
   type XlsxSheetSpec,
   type XlsxStreamResult,
   type XlsxCell
-} from '../../web/server/downloads/xlsx-stream'
+} from '../../shared/export/xlsx-stream'
 
 export const COHORT_EXPORT_HARD_LIMIT = 100_000
 const PROGRESS_EVERY_ROWS = 1_000
@@ -45,13 +45,6 @@ export const COHORT_EXPORT_COLUMNS: readonly ExportColumn[] = [
   { key: 'transcript', header: 'Transcript' },
   ...COHORT_ANNOTATION_EXPORT_COLUMNS
 ]
-
-function formatCohortCell(key: string, value: unknown): XlsxCell {
-  if (key === 'cohort_frequency' && typeof value === 'number') {
-    return `${(value * 100).toFixed(1)}%`
-  }
-  return formatCellValue(key, value) as XlsxCell
-}
 
 function buildCohortMetadata(
   params: CohortSearchParams,
@@ -153,7 +146,9 @@ export async function runCohortExport(
               `${variant.chr}:${variant.pos}:${variant.ref}:${variant.alt}:${variant.genome_build}`
             const ann = annotations.get(key)
             const row: Record<string, unknown> = { ...variant, ...ann }
-            yield COHORT_EXPORT_COLUMNS.map((col) => formatCohortCell(col.key, row[col.key]))
+            yield COHORT_EXPORT_COLUMNS.map(
+              (col) => formatCellValue(col.key, row[col.key]) as XlsxCell
+            )
             yieldedRows += 1
             if (yieldedRows % PROGRESS_EVERY_ROWS === 0) {
               onProgress(yieldedRows, 0)

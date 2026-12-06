@@ -5,6 +5,7 @@ import {
 } from '../../shared/acmg/acmg-evidence'
 import { globalAnnotationEntityKey } from '../../shared/audit/annotation-entity-key'
 import { InvalidParametersError } from '../ipc/errors'
+import { auditActorName } from '../security/request-context'
 import type { AuditAppendParams } from './audit-log-types'
 
 /** The override reason saved with a class (#567), for its history entry. */
@@ -52,7 +53,7 @@ export function globalAnnotationAuditEntries(
         acmg_classification: updates.acmg_classification ?? null,
         ...overrideReasonOf(updates.acmg_evidence)
       }),
-      user_name: updates.user_name ?? null
+      user_name: auditActorName(updates.user_name)
     })
   }
   if ('acmg_evidence' in updates) {
@@ -65,7 +66,7 @@ export function globalAnnotationAuditEntries(
           ? null
           : JSON.stringify({ acmg_evidence: oldAnnotation.acmg_evidence }),
       new_value: JSON.stringify({ acmg_evidence: updates.acmg_evidence ?? null }),
-      user_name: updates.user_name ?? null
+      user_name: auditActorName(updates.user_name)
     })
   }
   if (updates.starred !== undefined) {
@@ -76,7 +77,7 @@ export function globalAnnotationAuditEntries(
       entity_key: entityKey,
       old_value: oldAnnotation === null ? null : JSON.stringify({ starred: oldAnnotation.starred }),
       new_value: JSON.stringify({ starred: starred ? 1 : 0 }),
-      user_name: updates.user_name ?? null
+      user_name: auditActorName(updates.user_name)
     })
   }
   return entries
@@ -111,7 +112,7 @@ export function perCaseAnnotationAuditEntries(
       entity_key: `case:${caseId}:variant:${variantId}`,
       old_value: null,
       new_value: JSON.stringify({ tag_id: updates.tag_id }),
-      user_name: updates.user_name ?? null
+      user_name: auditActorName(updates.user_name)
     })
   }
 

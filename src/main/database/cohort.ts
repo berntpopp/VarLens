@@ -290,7 +290,7 @@ export class CohortService {
         cvs.cdna,
         cvs.aa_change,
         cvs.carrier_count,
-        ${totalCases} AS total_cases,
+        COALESCE(bt.total, 0) AS total_cases,
         ${COHORT_FREQUENCY_SQL} AS cohort_frequency,
         cvs.het_count,
         cvs.hom_count,
@@ -504,82 +504,70 @@ export class CohortService {
     }
 
     const DISTINCT_THRESHOLD = 50
+    const DISTINCT_CAP = DISTINCT_THRESHOLD + 1
     // The frequency is derived, so the metadata reads through the build totals; the
     // phenotype score is a per-row probe of carriers, too slow to aggregate over the summary.
     const entries = Object.entries(SORTABLE_COLUMNS)
       .filter(([key]) => key !== PHENOTYPE_SCORE_KEY)
       .map(([key, sqlCol]): [string, string] => [key, cohortSortExpression(key, sqlCol)])
 
-    // Single-pass aggregate: compute COUNT(DISTINCT), MIN, MAX for all columns at once
-    const selectParts = entries.map(([key, sqlCol]) => {
-      const parts = [`COUNT(DISTINCT ${sqlCol}) AS cnt_${key}`]
-      if (NUMERIC_COLUMNS.has(key)) {
-        parts.push(`MIN(${sqlCol}) AS min_${key}`)
-        parts.push(`MAX(${sqlCol}) AS max_${key}`)
+    const colCount = entries.length
+    const isNumericFlags = entries.map(([key]) => NUMERIC_COLUMNS.has(key))
+    const distinctSets: Set<string>[] = entries.map(() => new Set<string>())
+    const overflowed = new Uint8Array(colCount)
+    const mins: (number | undefined)[] = new Array<number | undefined>(colCount).fill(undefined)
+    const maxs: (number | undefined)[] = new Array<number | undefined>(colCount).fill(undefined)
+
+    // Single streaming pass over cohort_variant_summary (F-24): eliminates 18
+    // SQLite COUNT(DISTINCT) B-tree sorters + N-way UNION ALL rescans, with O(51)
+    // bounded memory per column via early distinct capping.
+    const selectList = entries.map(([, sqlCol]) => sqlCol).join(', ')
+    const stmt = this.db
+      .prepare(`SELECT ${selectList} FROM ${COHORT_SUMMARY_WITH_FREQUENCY_FROM}`)
+      .raw(true)
+    for (const row of stmt.iterate() as IterableIterator<unknown[]>) {
+      for (let i = 0; i < colCount; i++) {
+        const val = row[i]
+        if (val === null || val === undefined) continue
+        if (overflowed[i] === 0) {
+          const set = distinctSets[i]
+          set.add(String(val))
+          if (set.size >= DISTINCT_CAP) {
+            overflowed[i] = 1
+          }
+        }
+        if (isNumericFlags[i]) {
+          const num = typeof val === 'number' ? val : Number(val)
+          if (Number.isFinite(num)) {
+            const curMin = mins[i]
+            const curMax = maxs[i]
+            if (curMin === undefined || num < curMin) mins[i] = num
+            if (curMax === undefined || num > curMax) maxs[i] = num
+          }
+        }
       }
-      return parts.join(', ')
-    })
-    const aggRow = this.db
-      .prepare(`SELECT ${selectParts.join(', ')} FROM ${COHORT_SUMMARY_WITH_FREQUENCY_FROM}`)
-      .get() as Record<string, number | null>
+    }
 
-    // Build metadata from aggregate results
-    const meta: ColumnFilterMeta[] = []
-    // Collect low-cardinality columns for UNION ALL distinct-value fetch
-    const lowCardColumns: Array<{ key: string; sqlCol: string }> = []
-
-    for (const [key, sqlCol] of entries) {
-      const isNumeric = NUMERIC_COLUMNS.has(key)
-      // Capped above the low-cardinality limit, as on PostgreSQL.
-      const distinctCount = capCohortDistinctCount((aggRow[`cnt_${key}`] as number) ?? 0)
-
+    const meta: ColumnFilterMeta[] = new Array<ColumnFilterMeta>(colCount)
+    for (let i = 0; i < colCount; i++) {
+      const [key] = entries[i]
+      const isNumeric = isNumericFlags[i]
+      const distinctCount = capCohortDistinctCount(
+        overflowed[i] === 1 ? DISTINCT_CAP : distinctSets[i].size
+      )
       const entry: ColumnFilterMeta = {
         key,
         dataType: isNumeric ? 'numeric' : 'text',
         distinctCount
       }
-
       if (isNumeric) {
-        entry.min = (aggRow[`min_${key}`] as number | null) ?? undefined
-        entry.max = (aggRow[`max_${key}`] as number | null) ?? undefined
+        entry.min = mins[i]
+        entry.max = maxs[i]
       }
-
       if (distinctCount > 0 && distinctCount <= DISTINCT_THRESHOLD) {
-        lowCardColumns.push({ key, sqlCol })
+        entry.distinctValues = offeredFilterValues(key, Array.from(distinctSets[i]).sort())
       }
-
-      meta.push(entry)
-    }
-
-    // Single UNION ALL query for all low-cardinality distinct values
-    if (lowCardColumns.length > 0) {
-      const unionParts = lowCardColumns.map(
-        ({ key, sqlCol }) =>
-          `SELECT '${key}' AS col_key, CAST(${sqlCol} AS TEXT) AS val FROM ${COHORT_SUMMARY_WITH_FREQUENCY_FROM} WHERE ${sqlCol} IS NOT NULL GROUP BY ${sqlCol}`
-      )
-      const rows = this.db.prepare(unionParts.join(' UNION ALL ')).all() as Array<{
-        col_key: string
-        val: string
-      }>
-
-      // Group distinct values by column key
-      const valuesByKey = new Map<string, string[]>()
-      for (const row of rows) {
-        let arr = valuesByKey.get(row.col_key)
-        if (arr === undefined) {
-          arr = []
-          valuesByKey.set(row.col_key, arr)
-        }
-        arr.push(row.val)
-      }
-
-      // Attach to metadata entries
-      for (const entry of meta) {
-        const values = valuesByKey.get(entry.key)
-        if (values !== undefined) {
-          entry.distinctValues = offeredFilterValues(entry.key, values.sort())
-        }
-      }
+      meta[i] = entry
     }
 
     this._columnMetaCache = meta

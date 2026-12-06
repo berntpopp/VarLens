@@ -357,11 +357,16 @@ function clearEntries(): void {
   triggerRef(annotationCache)
 }
 
-/** Get current database path safely (returns null if Pinia not available). */
+/**
+ * Get current database identity safely (returns null if Pinia not available).
+ * Includes `revision` so switching PostgreSQL profiles or recreating a DB at the
+ * same path always invalidates cached annotations (F-42).
+ */
 export function getCurrentDbPath(): string | null {
   try {
     const db = useDatabaseStore()
-    return db.currentPath
+    if (db.revision === 0 && db.currentPath === null) return null
+    return `${db.revision}:${db.currentPath ?? ''}`
   } catch {
     return null
   }

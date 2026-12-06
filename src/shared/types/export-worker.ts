@@ -44,6 +44,7 @@ export type ExportVariantsStartMessage = {
 
 /** Summary of active filters for the Excel metadata sheet */
 export interface ExportFilterSummary {
+  variant_type?: string
   gene_symbol?: string
   consequences?: string[]
   funcs?: string[]
@@ -51,6 +52,14 @@ export interface ExportFilterSummary {
   gnomad_af_max?: number
   carrier_count_max?: number
   cadd_min?: number
+  max_internal_af?: number
+  inheritance_modes?: string[]
+  active_panel_ids?: number[]
+  starred_only?: boolean
+  has_comment?: boolean
+  acmg_classifications?: string[]
+  tag_ids?: number[]
+  search_query?: string
 }
 
 /** Worker → main thread */

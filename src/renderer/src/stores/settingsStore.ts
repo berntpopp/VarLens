@@ -15,9 +15,47 @@ import {
 } from '../utils/theme-preference'
 import {
   DEFAULT_IMPORT_FIELD_PROFILE,
+  IMPORT_FIELD_PROFILE_LIMITS,
   type ImportFieldProfile
 } from '../../../shared/config/import-fields.config'
-import { ImportFieldProfileSchema } from '../../../shared/ipc/domains/import-schemas'
+
+const KEEP_UNKNOWN_VALUES = new Set(['all', 'selected', 'none'])
+
+/**
+ * Lightweight structural validator matching `ImportFieldProfileSchema` so
+ * `settingsStore` does not drag Zod into the eager renderer entry bundle (F-40).
+ */
+function isValidImportFieldProfile(value: unknown): value is ImportFieldProfile {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  const record = value as Record<string, unknown>
+  const topKeys = Object.keys(record)
+  if (topKeys.length !== 2 || !('keepUnknown' in record) || !('fields' in record)) return false
+  if (typeof record.keepUnknown !== 'string' || !KEEP_UNKNOWN_VALUES.has(record.keepUnknown)) {
+    return false
+  }
+  const fields = record.fields
+  if (fields === null || typeof fields !== 'object' || Array.isArray(fields)) return false
+  const entries = Object.entries(fields as Record<string, unknown>)
+  if (entries.length > IMPORT_FIELD_PROFILE_LIMITS.maxFields) return false
+  for (const [name, choice] of entries) {
+    if (name.length === 0 || name.length > IMPORT_FIELD_PROFILE_LIMITS.maxNameChars) return false
+    if (choice === null || typeof choice !== 'object' || Array.isArray(choice)) return false
+    const c = choice as Record<string, unknown>
+    const choiceKeys = Object.keys(c)
+    if (typeof c.keep !== 'boolean') return false
+    if (choiceKeys.length === 1) continue
+    if (
+      choiceKeys.length === 2 &&
+      'key' in c &&
+      (c.key === undefined ||
+        (typeof c.key === 'string' && c.key.length >= 1 && c.key.length <= 64))
+    ) {
+      continue
+    }
+    return false
+  }
+  return true
+}
 
 const STORAGE_KEY = SETTINGS_STORAGE_KEY
 
@@ -87,7 +125,7 @@ function load(): PersistedSettings {
       if (!isThemePreference(merged.themePreference)) {
         merged.themePreference = DEFAULT_THEME_PREFERENCE
       }
-      if (!ImportFieldProfileSchema.safeParse(merged.importFieldProfile).success) {
+      if (!isValidImportFieldProfile(merged.importFieldProfile)) {
         merged.importFieldProfile = DEFAULT_IMPORT_FIELD_PROFILE
       }
       if (typeof merged.reopenLastDatabase !== 'boolean') merged.reopenLastDatabase = false

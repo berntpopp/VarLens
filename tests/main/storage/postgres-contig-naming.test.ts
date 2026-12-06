@@ -261,10 +261,16 @@ describe.skipIf(!RUN)('migration 0030 + chromosome-name job (PostgreSQL)', () =>
   it('listBuildReviews reports a job that keeps failing', async () => {
     await seed()
     await migrate()
-    const broken = { connect: async () => Promise.reject(new Error('database gone')) }
+    const broken = {
+      query: pool.query.bind(pool),
+      connect: async () => Promise.reject(new Error('database gone'))
+    }
     scheduleContigNaming({ pool: broken as never, schema })
-    await awaitContigNaming(schema)
-    const listed = await new PostgresBuildReviewRepository(pool, schema).listBuildReviews()
+    await awaitContigNaming(schema, broken)
+    const listed = await new PostgresBuildReviewRepository(
+      broken as never,
+      schema
+    ).listBuildReviews()
     expect(listed).toMatchObject({ renameInProgress: true, renameFailed: true })
   }, 60_000)
 

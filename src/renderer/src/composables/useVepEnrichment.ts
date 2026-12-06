@@ -123,8 +123,15 @@ export function useVepEnrichment() {
   }
 
   /** Annotate a variant with every enabled provider; resolves when all are done. */
-  async function fetchVep(chr: string, pos: number, ref: string, alt: string): Promise<void> {
-    const target = { chr, pos, ref, alt }
+  async function fetchVep(
+    chr: string,
+    pos: number,
+    ref: string,
+    alt: string,
+    genomeBuild?: string
+  ): Promise<void> {
+    const target: EnrichmentTarget =
+      genomeBuild !== undefined ? { chr, pos, ref, alt, genomeBuild } : { chr, pos, ref, alt }
     requested.value = target
     await nextTick()
     if (requested.value !== target) return

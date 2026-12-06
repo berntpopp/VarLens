@@ -27,6 +27,7 @@ import type {
 import { gtDosageSql } from '../../../shared/sql/genotype-dosage'
 import { autosomeSql, chrRankSql } from '../../../shared/sql/chromosome-order'
 import { quoteIdentifier } from './identifiers'
+import { carrierRanks } from './cohort-summary-representative-sql'
 import { streamLongQuery } from './long-running-client'
 
 type Queryable = Pick<Pool, 'query'> & Partial<Pick<Pool, 'connect'>>
@@ -45,9 +46,9 @@ export function toPostgresFragment(
 ): { sql: string; next: number } {
   let index = firstIndex
   // Cast LHS to ::text so ILIKE and empty-string null checks work on integer/float
-  // columns (e.g. sv.sv_is_precise, cadd) as well as text columns.
+  // columns and function expressions (e.g. ABS(v.sv_length), sv.sv_is_precise, cadd).
   let out = sql.replace(
-    /(\b[a-zA-Z_][a-zA-Z0-9_.]*)\s+LIKE \? ESCAPE '\\' COLLATE NOCASE/g,
+    /(\b[a-zA-Z_][a-zA-Z0-9_.]*(?:\([^)]*\))?)\s+LIKE \? ESCAPE '\\' COLLATE NOCASE/g,
     "$1::text ILIKE ? ESCAPE '\\'"
   )
   out = out.replace(/ LIKE \? COLLATE NOCASE/g, ' ILIKE ?')
@@ -156,7 +157,13 @@ export class PostgresAssociationDataBuilder {
       gene_list: filters.gene_list,
       column_filters: filters.column_filters
     }
-    const base = buildBaseWhere(baseInput, { baseAlias: 'v', scope: 'cohort-burden' })
+    const tbl = (table: string): string => `${this.schemaName}."${table}"`
+    const base = buildBaseWhere(baseInput, {
+      baseAlias: 'v',
+      scope: 'cohort-burden',
+      dialect: 'postgres',
+      severityRanks: carrierRanks('v', tbl)
+    })
     const ext = buildExtensionJoinClauses(filters.column_filters ?? {}, 'v')
 
     const params: unknown[] = [allIds]

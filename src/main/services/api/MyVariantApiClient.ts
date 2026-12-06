@@ -11,11 +11,63 @@
 
 import Bottleneck from 'bottleneck'
 import { bareContig } from '../../../shared/utils/contig'
+import { canonicalGenomeBuildId } from '../../../shared/config/genome-builds.config'
 import { z } from 'zod'
 import { ApiCache } from './ApiCache'
 import { mainLogger } from '../MainLogger'
 import { API_CONFIG } from '../../../shared/config'
 import { apiFetch } from './http-fetch'
+
+export function resolveMyVariantAssembly(genomeBuild?: string): 'hg38' | 'hg19' {
+  if (genomeBuild !== undefined && canonicalGenomeBuildId(genomeBuild) === 'GRCh37') {
+    return 'hg19'
+  }
+  return 'hg38'
+}
+
+/**
+ * Format a VCF-style genomic variant as a myvariant.info HGVS identifier
+ * (`chr17:g.43092919G>A`, `del`, `ins`, `delins`, `chrM`).
+ */
+export function buildMyVariantHgvs(chr: string, pos: number, ref: string, alt: string): string {
+  const bare = bareContig(chr)
+  const mvChr = bare === 'MT' ? 'M' : bare
+  let refBases = ref.toUpperCase()
+  let altBases = alt.toUpperCase()
+
+  if (refBases.length === 1 && altBases.length === 1) {
+    return `chr${mvChr}:g.${pos}${refBases}>${altBases}`
+  }
+
+  let start = pos
+  while (refBases.length > 0 && altBases.length > 0 && refBases[0] === altBases[0]) {
+    refBases = refBases.slice(1)
+    altBases = altBases.slice(1)
+    start++
+  }
+  while (
+    refBases.length > 0 &&
+    altBases.length > 0 &&
+    refBases[refBases.length - 1] === altBases[altBases.length - 1]
+  ) {
+    refBases = refBases.slice(0, -1)
+    altBases = altBases.slice(0, -1)
+  }
+
+  if (altBases.length === 0 && refBases.length > 0) {
+    const end = start + refBases.length - 1
+    return start === end ? `chr${mvChr}:g.${start}del` : `chr${mvChr}:g.${start}_${end}del`
+  }
+  if (refBases.length === 0 && altBases.length > 0) {
+    return `chr${mvChr}:g.${start - 1}_${start}ins${altBases}`
+  }
+  if (refBases.length === 1 && altBases.length === 1) {
+    return `chr${mvChr}:g.${start}${refBases}>${altBases}`
+  }
+  const end = start + refBases.length - 1
+  const range = start === end ? `${start}` : `${start}_${end}`
+  return `chr${mvChr}:g.${range}delins${altBases}`
+}
 
 /**
  * Zod schema for myvariant.info dbnsfp response
@@ -127,11 +179,7 @@ export class MyVariantApiClient {
     alt: string,
     assembly: 'hg38' | 'hg19' = 'hg38'
   ): Promise<MyVariantResult> {
-    const normalizedChr = bareContig(chr)
-
-    // Generate HGVS notation for myvariant.info
-    // Format: chr17:g.43092919G>A
-    const hgvs = `chr${normalizedChr}:g.${pos}${ref}>${alt}`
+    const hgvs = buildMyVariantHgvs(chr, pos, ref, alt)
     const cacheKey = `myvariant:${assembly}:${hgvs}`
 
     // Check cache first
@@ -215,29 +263,37 @@ export class MyVariantApiClient {
   extractScores(data: MyVariantResponse): MyVariantScores {
     const dbnsfp = data.dbnsfp
 
-    // Helper to get first value from number or array
     const getFirst = (val: number | number[] | undefined): number | null => {
       if (val === undefined) return null
-      return Array.isArray(val) ? val[0] : val
+      if (Array.isArray(val)) return val.length > 0 ? val[0] : null
+      return val
+    }
+
+    const getMin = (val: number | number[] | undefined): number | null => {
+      if (val === undefined) return null
+      if (Array.isArray(val)) return val.length > 0 ? Math.min(...val) : null
+      return val
     }
 
     // Helper to get max value from number or array (for scores where higher = worse)
     const getMax = (val: number | number[] | undefined): number | null => {
       if (val === undefined) return null
-      return Array.isArray(val) ? Math.max(...val) : val
+      if (Array.isArray(val)) return val.length > 0 ? Math.max(...val) : null
+      return val
     }
 
     // Helper for string predictions
     const getFirstStr = (val: string | string[] | undefined): string | null => {
       if (val === undefined) return null
-      return Array.isArray(val) ? val[0] : val
+      if (Array.isArray(val)) return val.length > 0 ? val[0] : null
+      return val
     }
 
     return {
       revel_score: getFirst(dbnsfp?.revel?.score),
       cadd_phred: dbnsfp?.cadd?.phred ?? null,
       // SIFT: lower is worse, so take min
-      sift_score: getFirst(dbnsfp?.sift?.score),
+      sift_score: getMin(dbnsfp?.sift?.score),
       sift_pred: getFirstStr(dbnsfp?.sift?.pred),
       // PolyPhen: higher is worse, so take max
       polyphen_score: getMax(dbnsfp?.polyphen2?.hdiv?.score),

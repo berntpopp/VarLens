@@ -7,7 +7,7 @@
  */
 
 import { app, dialog, safeStorage, shell } from 'electron'
-import { mkdir, readFile, writeFile } from 'fs/promises'
+import { chmod, mkdir, readFile, writeFile } from 'fs/promises'
 import { dirname, join } from 'path'
 import { wrapHandler } from '../errorHandler'
 import { InvalidParametersError } from '../errors'
@@ -66,58 +66,68 @@ interface EncryptedSecretFile {
   secrets?: Record<string, string>
 }
 
+async function readSecretFile(secretPath: string): Promise<{ secrets: Record<string, string> }> {
+  try {
+    const raw = await readFile(secretPath, 'utf8')
+    const parsed = JSON.parse(raw) as EncryptedSecretFile
+    return {
+      secrets:
+        parsed.secrets !== undefined && typeof parsed.secrets === 'object' ? parsed.secrets : {}
+    }
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+      return { secrets: {} }
+    }
+    throw error
+  }
+}
+
+async function writeSecretFile(
+  secretPath: string,
+  data: { secrets: Record<string, string> }
+): Promise<void> {
+  await mkdir(dirname(secretPath), { recursive: true })
+  await writeFile(secretPath, JSON.stringify(data, null, 2), { encoding: 'utf8', mode: 0o600 })
+  await chmod(secretPath, 0o600).catch(() => undefined)
+}
+
 class ElectronSafeStorageSecretStore implements SecretStore {
   constructor(private readonly secretPath: string) {}
 
-  async set(key: string, value: string): Promise<void> {
+  private assertSecureBackend(): void {
     if (!safeStorage.isEncryptionAvailable()) {
       throw new Error('Secure credential storage is not available on this system')
     }
+    const backend =
+      typeof safeStorage.getSelectedStorageBackend === 'function'
+        ? safeStorage.getSelectedStorageBackend()
+        : undefined
+    if (backend === 'basic_text') {
+      throw new Error(
+        'Secure credential storage is not available on this system (OS keyring unavailable; refusing plaintext fallback)'
+      )
+    }
+  }
 
-    const data = await this.readSecrets()
+  async set(key: string, value: string): Promise<void> {
+    this.assertSecureBackend()
+    const data = await readSecretFile(this.secretPath)
     data.secrets[key] = safeStorage.encryptString(value).toString('base64')
-    await this.writeSecrets(data)
+    await writeSecretFile(this.secretPath, data)
   }
 
   async get(key: string): Promise<string | null> {
-    const data = await this.readSecrets()
+    const data = await readSecretFile(this.secretPath)
     const encrypted = data.secrets[key]
-    if (encrypted === undefined) {
-      return null
-    }
-
-    if (!safeStorage.isEncryptionAvailable()) {
-      throw new Error('Secure credential storage is not available on this system')
-    }
-
+    if (encrypted === undefined) return null
+    this.assertSecureBackend()
     return safeStorage.decryptString(Buffer.from(encrypted, 'base64'))
   }
 
   async delete(key: string): Promise<void> {
-    const data = await this.readSecrets()
+    const data = await readSecretFile(this.secretPath)
     delete data.secrets[key]
-    await this.writeSecrets(data)
-  }
-
-  private async readSecrets(): Promise<{ secrets: Record<string, string> }> {
-    try {
-      const raw = await readFile(this.secretPath, 'utf8')
-      const parsed = JSON.parse(raw) as EncryptedSecretFile
-      return {
-        secrets:
-          parsed.secrets !== undefined && typeof parsed.secrets === 'object' ? parsed.secrets : {}
-      }
-    } catch (error) {
-      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-        return { secrets: {} }
-      }
-      throw error
-    }
-  }
-
-  private async writeSecrets(data: { secrets: Record<string, string> }): Promise<void> {
-    await mkdir(dirname(this.secretPath), { recursive: true })
-    await writeFile(this.secretPath, JSON.stringify(data, null, 2), 'utf8')
+    await writeSecretFile(this.secretPath, data)
   }
 }
 
@@ -125,41 +135,20 @@ class InsecureLocalPostgresSecretStore implements SecretStore {
   constructor(private readonly secretPath: string) {}
 
   async set(key: string, value: string): Promise<void> {
-    const data = await this.readSecrets()
+    const data = await readSecretFile(this.secretPath)
     data.secrets[key] = value
-    await this.writeSecrets(data)
+    await writeSecretFile(this.secretPath, data)
   }
 
   async get(key: string): Promise<string | null> {
-    const data = await this.readSecrets()
+    const data = await readSecretFile(this.secretPath)
     return data.secrets[key] ?? null
   }
 
   async delete(key: string): Promise<void> {
-    const data = await this.readSecrets()
+    const data = await readSecretFile(this.secretPath)
     delete data.secrets[key]
-    await this.writeSecrets(data)
-  }
-
-  private async readSecrets(): Promise<{ secrets: Record<string, string> }> {
-    try {
-      const raw = await readFile(this.secretPath, 'utf8')
-      const parsed = JSON.parse(raw) as EncryptedSecretFile
-      return {
-        secrets:
-          parsed.secrets !== undefined && typeof parsed.secrets === 'object' ? parsed.secrets : {}
-      }
-    } catch (error) {
-      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-        return { secrets: {} }
-      }
-      throw error
-    }
-  }
-
-  private async writeSecrets(data: { secrets: Record<string, string> }): Promise<void> {
-    await mkdir(dirname(this.secretPath), { recursive: true })
-    await writeFile(this.secretPath, JSON.stringify(data, null, 2), 'utf8')
+    await writeSecretFile(this.secretPath, data)
   }
 }
 

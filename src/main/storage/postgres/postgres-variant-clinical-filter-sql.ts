@@ -185,9 +185,13 @@ function addInheritanceFilters(
   if (modes.includes('x_hemizygous')) {
     conditions.push(xHemizygousSql('v', `${schemaName}."case_metadata"`))
   }
-  if (modes.includes('candidate_compound_het')) {
+  const qualifyingRowsSql = (): string => {
     const columns = QUALIFYING_ROW_COLUMNS.map((column) => `v.${column}`).join(', ')
-    conditions.push(candidateCompoundHetSql('v', `(SELECT ${columns} ${fromAndWhereSql()})`))
+    return `(SELECT ${columns} ${fromAndWhereSql()})`
+  }
+
+  if (modes.includes('candidate_compound_het')) {
+    conditions.push(candidateCompoundHetSql('v', qualifyingRowsSql()))
   }
 
   // Bound only when a trio mode reads them: PostgreSQL rejects a parameter
@@ -203,7 +207,8 @@ function addInheritanceFilters(
       schemaName,
       addParam,
       caseParam,
-      groupParam
+      groupParam,
+      qualifyingRowsSql
     )
   } else if (wantsTrio) {
     conditions.push('FALSE')
@@ -221,7 +226,8 @@ function addTrioInheritanceFilters(
   schemaName: string,
   addParam: (value: unknown) => string,
   caseParam: string,
-  groupParam: string
+  groupParam: string,
+  qualifyingRowsSql: () => string
 ): void {
   const trio: TrioSqlContext = {
     variants: `${schemaName}."variants"`,
@@ -247,7 +253,7 @@ function addTrioInheritanceFilters(
   }
   if (modes.includes('autosomal_recessive')) conditions.push(autosomalRecessiveSql(trio, 'v'))
   if (modes.includes('compound_het')) {
-    conditions.push(`(v.id IN (${compoundHetPairIdsSql(trio)}))`)
+    conditions.push(`(v.id IN (${compoundHetPairIdsSql(trio, qualifyingRowsSql())}))`)
   }
   if (modes.includes('autosomal_dominant')) conditions.push(autosomalDominantSql(trio, 'v'))
   if (modes.includes('x_recessive')) conditions.push(xRecessiveSql(trio, 'v'))

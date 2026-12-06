@@ -9,6 +9,11 @@ import {
   type AuthWriteOp,
   type AuthWriteResult
 } from '../../services/auth/auth-writes'
+import {
+  currentRequestActor,
+  runWithRequestContext,
+  type RequestActor
+} from '../../security/request-context'
 
 export interface SqliteWriteExecutorOptions {
   /**
@@ -56,7 +61,10 @@ export class SqliteWriteExecutor implements StorageWriteExecutor {
   }
 
   execute(task: StorageWriteTask): Promise<unknown> {
-    return this.enqueue(() => this.executeTask(task))
+    // Capture authenticated actor synchronously before promise-queueing or crossing
+    // into `write-worker.ts`, where AsyncLocalStorage does not propagate (F-14).
+    const actor = currentRequestActor()
+    return this.enqueue(() => this.executeTask(task, actor))
   }
 
   /** Desktop auth writes (login bookkeeping, user admin) on the same FIFO writer. */
@@ -96,8 +104,13 @@ export class SqliteWriteExecutor implements StorageWriteExecutor {
     await this.worker?.close()
   }
 
-  private executeTask(task: StorageWriteTask): Promise<unknown> {
-    if (this.worker !== null) return this.worker.run(task)
+  private executeTask(task: StorageWriteTask, actor?: RequestActor): Promise<unknown> {
+    if (this.worker !== null) return this.worker.run(task, actor)
+    if (actor !== undefined) {
+      return runWithRequestContext({ actor, runtime: 'desktop' }, () =>
+        executeSqliteWriteTask(this.databaseService, task)
+      )
+    }
     return executeSqliteWriteTask(this.databaseService, task)
   }
 }

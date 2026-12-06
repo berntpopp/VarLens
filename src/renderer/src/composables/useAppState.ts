@@ -10,9 +10,12 @@
  * - In child components: call `useAppState()` which injects from the provider
  */
 import { invalidateServerData } from '../queries/invalidation'
+import { clearAnnotationCache } from './annotation-cache'
 import { _resetPanelManagerState } from './usePanelManager'
 import { resetAnalysisGroupsState } from './useAnalysisGroups'
 import { resetActivePresets } from './useFilterPresetStore'
+import { clearPhenotypeExplanations } from '../components/variant-table/usePhenotypeColumn'
+import { useAuthStore } from '../stores/authStore'
 import { ref, shallowRef, computed, inject, toRaw } from 'vue'
 import type { Ref, ComputedRef, InjectionKey } from 'vue'
 import type { VariantFilter, Variant } from '../../../shared/types/api'
@@ -307,6 +310,17 @@ export function createAppState(): AppStateReturn {
    */
   function resetForDatabaseSwitch(options: { keepView?: boolean } = {}): void {
     closePanelWithoutAsking()
+    clearAnnotationCache()
+    clearPhenotypeExplanations()
+    // Initial startup path discovery (`keepView: true`) must not wipe an
+    // active web session's `authStore` populated concurrently by AccountMenu.
+    if (options.keepView !== true) {
+      try {
+        useAuthStore().reset()
+      } catch {
+        // Pinia may be inactive in isolated unit tests.
+      }
+    }
     _resetPanelManagerState()
     resetAnalysisGroupsState()
     resetActivePresets()

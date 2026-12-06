@@ -63,7 +63,7 @@ export class VariantFilterBuilder {
    */
   build(filter: VariantFilter, options?: VariantFilterBuildOptions): VariantQueryBuilder {
     assertValidColumnFilterValues(filter.column_filters) // shared with Postgres (#447)
-    let query = createBaseVariantQuery(this.kysely, filter)
+    let query = createBaseVariantQuery(this.kysely, filter, options?.includeInternalAf ?? true)
 
     query = applyVariantTypeFilter(query, filter)
     query = applyVariantTypeProjectionJoin(query, filter)

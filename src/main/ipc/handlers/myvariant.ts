@@ -1,11 +1,14 @@
 import { wrapHandler } from '../errorHandler'
 import type { HandlerDependencies } from '../types'
-import { MyVariantApiClient } from '../../services/api/MyVariantApiClient'
+import {
+  MyVariantApiClient,
+  buildMyVariantHgvs,
+  resolveMyVariantAssembly
+} from '../../services/api/MyVariantApiClient'
 import { ApiCache } from '../../services/api/ApiCache'
 import { networkStatus } from '../../services/network/NetworkStatus'
 import { VariantCoordsSchema } from '../../../shared/types/ipc-schemas'
 import { mainLogger } from '../../services/MainLogger'
-import { bareContig } from '../../../shared/utils/contig'
 
 /**
  * MyVariant.info IPC handlers
@@ -31,10 +34,17 @@ export function registerMyVariantHandlers({ ipcMain, getDb }: HandlerDependencie
    */
   ipcMain.handle(
     'myvariant:fetch',
-    async (_event, chr: unknown, pos: unknown, ref: unknown, alt: unknown) => {
+    async (
+      _event,
+      chr: unknown,
+      pos: unknown,
+      ref: unknown,
+      alt: unknown,
+      genomeBuild?: unknown
+    ) => {
       return wrapHandler(async () => {
         // ANTI-07: Runtime validation at IPC boundary
-        const validated = VariantCoordsSchema.safeParse({ chr, pos, ref, alt })
+        const validated = VariantCoordsSchema.safeParse({ chr, pos, ref, alt, genomeBuild })
         if (!validated.success) {
           mainLogger.error(
             `Invalid myvariant:fetch params: ${validated.error.message}`,
@@ -44,13 +54,18 @@ export function registerMyVariantHandlers({ ipcMain, getDb }: HandlerDependencie
         }
 
         const client = getMyVariantClient()
+        const assembly = resolveMyVariantAssembly(validated.data.genomeBuild)
         const isOnline = networkStatus.getStatus()
 
         // If offline, try to get cached data
         if (!isOnline) {
-          const normalizedChr = bareContig(validated.data.chr)
-          const hgvs = `chr${normalizedChr}:g.${validated.data.pos}${validated.data.ref}>${validated.data.alt}`
-          const cacheKey = `myvariant:hg38:${hgvs}`
+          const hgvs = buildMyVariantHgvs(
+            validated.data.chr,
+            validated.data.pos,
+            validated.data.ref,
+            validated.data.alt
+          )
+          const cacheKey = `myvariant:${assembly}:${hgvs}`
           const cached = client.getCached(cacheKey)
 
           if (cached) {
@@ -77,7 +92,7 @@ export function registerMyVariantHandlers({ ipcMain, getDb }: HandlerDependencie
           validated.data.pos,
           validated.data.ref,
           validated.data.alt,
-          'hg38'
+          assembly
         )
       })
     }

@@ -224,9 +224,9 @@ describe('VcfMapper', () => {
     expect(results).toHaveLength(1)
     expect(results[0].alt).toBe('T')
     expect(results[0].ad_ref).toBe(10)
-    // Must be ALT#2's own depth (7), not ALT#1's depth (3) reused via a hardcoded index.
+    // Must be ALT#2's own depth (7), not ALT#1's depth (3); AB uses total site AD (10+3+7=20).
     expect(results[0].ad_alt).toBe(7)
-    expect(results[0].ab).toBeCloseTo(7 / 17, 4)
+    expect(results[0].ab).toBeCloseTo(7 / 20, 4)
   })
 
   it('does not derive allele depths from an explicitly non-allelic AD vector', () => {

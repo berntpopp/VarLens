@@ -72,16 +72,37 @@ export type InterProResponse = z.infer<typeof InterProResponseSchema>
 
 // ── AlphaFold DB API ──────────────────────────────────────────────
 
+const ALPHAFOLD_ALLOWED_HOSTS = new Set([
+  'alphafold.ebi.ac.uk',
+  'files.rcsb.org',
+  'models.rcsb.org'
+])
+
+const AlphaFoldHttpsUrlSchema = z
+  .string()
+  .url()
+  .refine(
+    (value) => {
+      try {
+        const parsed = new URL(value)
+        return parsed.protocol === 'https:' && ALPHAFOLD_ALLOWED_HOSTS.has(parsed.hostname)
+      } catch {
+        return false
+      }
+    },
+    { message: 'AlphaFold URL must use https on an allowed EBI/RCSB host' }
+  )
+
 export const AlphaFoldPredictionSchema = z.object({
   entryId: z.string(),
   uniprotAccession: z.string().optional(),
   uniprotId: z.string().optional(),
   uniprotDescription: z.string().optional(),
-  modelUrl: z.string().url().optional(),
-  cifUrl: z.string().url().optional(),
-  bcifUrl: z.string().url().optional(),
-  pdbUrl: z.string().url().optional(),
-  paeImageUrl: z.string().url().optional(),
+  modelUrl: AlphaFoldHttpsUrlSchema.optional(),
+  cifUrl: AlphaFoldHttpsUrlSchema.optional(),
+  bcifUrl: AlphaFoldHttpsUrlSchema.optional(),
+  pdbUrl: AlphaFoldHttpsUrlSchema.optional(),
+  paeImageUrl: AlphaFoldHttpsUrlSchema.optional(),
   modelCreatedDate: z.string().optional(),
   latestVersion: z.number().optional()
 })

@@ -105,13 +105,31 @@ export async function runSeverityRankBackfillBatch(
 
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
-async function runUntilDone(scope: ScopedPool): Promise<void> {
+interface PoolBackfillState {
+  running: Map<string, Promise<void>>
+  completed: Set<string>
+  failures: Map<string, { count: number; retryAt: number }>
+}
+
+const stateByPool = new WeakMap<object, PoolBackfillState>()
+const activeBySchema = new Map<string, Set<Promise<void>>>()
+
+function poolState(pool: object): PoolBackfillState {
+  let state = stateByPool.get(pool)
+  if (state === undefined) {
+    state = { running: new Map(), completed: new Set(), failures: new Map() }
+    stateByPool.set(pool, state)
+  }
+  return state
+}
+
+async function runUntilDone(scope: ScopedPool, state: PoolBackfillState): Promise<void> {
   for (;;) {
     const progress = await runSeverityRankBackfillBatch(scope)
     // Another process is on it: it will finish, or this one tries again later.
     if (progress === null) return
     if (progress.done) {
-      completed.add(scope.schema)
+      state.completed.add(scope.schema)
       mainLogger.info(`Severity rank backfill of ${scope.schema} is complete`, 'cohort')
       return
     }
@@ -119,28 +137,30 @@ async function runUntilDone(scope: ScopedPool): Promise<void> {
   }
 }
 
-const running = new Map<string, Promise<void>>()
-const completed = new Set<string>()
-const failures = new Map<string, { count: number; retryAt: number }>()
-
 /**
- * Start the backfill of a schema in the background unless it is running,
+ * Start the backfill of a pool + schema in the background unless it is running,
  * known to be complete, or backing off after a failure. Cheap to call on
  * every cohort read.
  */
 export function scheduleSeverityRankBackfill(scope: ScopedPool): void {
-  if (completed.has(scope.schema) || running.has(scope.schema)) return
-  const failed = failures.get(scope.schema)
+  const state = poolState(scope.pool)
+  if (state.completed.has(scope.schema) || state.running.has(scope.schema)) return
+  const failed = state.failures.get(scope.schema)
   if (failed !== undefined && Date.now() < failed.retryAt) return
 
-  const task = runUntilDone(scope)
+  let active = activeBySchema.get(scope.schema)
+  if (active === undefined) {
+    active = new Set()
+    activeBySchema.set(scope.schema, active)
+  }
+  const task = runUntilDone(scope, state)
     .then(() => {
-      failures.delete(scope.schema)
+      state.failures.delete(scope.schema)
     })
     .catch((error: unknown) => {
-      const count = (failures.get(scope.schema)?.count ?? 0) + 1
+      const count = (state.failures.get(scope.schema)?.count ?? 0) + 1
       const wait = Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** (count - 1))
-      failures.set(scope.schema, { count, retryAt: Date.now() + wait })
+      state.failures.set(scope.schema, { count, retryAt: Date.now() + wait })
       const message = error instanceof Error ? error.message : String(error)
       mainLogger.error(
         `Severity rank backfill of ${scope.schema} failed (attempt ${count}): ${message}. ` +
@@ -149,12 +169,20 @@ export function scheduleSeverityRankBackfill(scope: ScopedPool): void {
       )
     })
     .finally(() => {
-      running.delete(scope.schema)
+      state.running.delete(scope.schema)
+      active.delete(task)
+      if (active.size === 0) activeBySchema.delete(scope.schema)
     })
-  running.set(scope.schema, task)
+  state.running.set(scope.schema, task)
+  active.add(task)
 }
 
-/** Test-only: await the in-flight backfill of a schema. */
-export async function awaitSeverityRankBackfill(schema: string): Promise<void> {
-  await running.get(schema)
+/** Test-only: await the in-flight backfill of a schema (optionally scoped to a pool). */
+export async function awaitSeverityRankBackfill(schema: string, pool?: object): Promise<void> {
+  if (pool !== undefined) {
+    await poolState(pool).running.get(schema)
+    return
+  }
+  const tasks = activeBySchema.get(schema)
+  if (tasks !== undefined) await Promise.all([...tasks])
 }

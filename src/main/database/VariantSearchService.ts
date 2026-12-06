@@ -8,6 +8,7 @@ import { tokenize, parse } from '../../shared/utils/boolean-search'
 import {
   classifySearchAst,
   composeSearchClauses,
+  escapeLikePattern,
   type SearchClause
 } from './search/search-clause-emitter'
 import { EXTENSION_FTS_TABLES } from './variant-extension-registry'
@@ -70,9 +71,7 @@ export class VariantSearchService {
    * `variants_fts` plus every extension FTS table.
    */
   applySingleSearchToken(query: VariantQueryBuilder, token: string): VariantQueryBuilder {
-    const clause: SearchClause = /^[cp]\./.test(token)
-      ? { type: 'hgvs', term: token }
-      : { type: 'fts', term: token }
+    const clause = classifySearchAst({ type: 'term', value: token })
     return this.applyComposedSearchClause(query, clause)
   }
 
@@ -134,7 +133,7 @@ export class VariantSearchService {
       .select('gene_symbol')
       .distinct()
       .where('case_id', '=', caseId)
-      .where('gene_symbol', 'like', `${query}%`)
+      .where(sql<boolean>`gene_symbol LIKE ${`${escapeLikePattern(query)}%`} ESCAPE '\\'`)
       .where('gene_symbol', 'is not', null)
       .orderBy('gene_symbol')
       .limit(limit)
