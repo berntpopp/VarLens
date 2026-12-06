@@ -20,8 +20,17 @@ export function variantIdentitySql(alias: string): string {
   return `${alias}.chr || ':' || CAST(${alias}.pos AS TEXT) || ':' || ${alias}.ref || ':' || ${alias}.alt`
 }
 
-/** Columns a qualifying-rows subquery must expose to {@link candidateCompoundHetSql}. */
-export const QUALIFYING_ROW_COLUMNS = ['gene_symbol', 'gt_num', 'chr', 'pos', 'ref', 'alt'] as const
+/** Columns a qualifying-rows subquery must expose to compound-het helpers. */
+export const QUALIFYING_ROW_COLUMNS = [
+  'id',
+  'case_id',
+  'gene_symbol',
+  'gt_num',
+  'chr',
+  'pos',
+  'ref',
+  'alt'
+] as const
 
 /**
  * Row `row` is het and its gene has at least two distinct het variants among
@@ -154,9 +163,14 @@ export function deNovoSql(
           )`
 }
 
+/** Row `row` is on an autosome or within a pseudoautosomal region (PAR1/PAR2) of chrX. */
+function autosomalOrParXSql(row: string, cases: string): string {
+  return `(${chrRankSql(`${row}.chr`)} NOT IN (${NON_AUTOSOME_RANKS}) OR (${row}.chr IN ('X', 'chrX') AND NOT ${nonParXSql(row, cases)}))`
+}
+
 /**
- * Row `row` is an autosomal homozygous call of the proband and every parent of
- * the group is a het carrier of it (issue #518).
+ * Row `row` is an autosomal (or PAR chrX) homozygous call of the proband and
+ * every parent of the group is a het carrier of it (issue #518).
  *
  * Each parent is read once, by its resolved call (the highest dosage of its
  * rows, as everywhere: gtCallKeySql). Het passes. Reference, homozygous or
@@ -169,7 +183,7 @@ export function autosomalRecessiveSql(ctx: TrioSqlContext, row: string): string 
   return `(
           ${row}.gt_num IN ${HOM_GT_SQL}
           AND ${row}.case_id = ${ctx.caseParam}
-          AND ${chrRankSql(`${row}.chr`)} NOT IN (${NON_AUTOSOME_RANKS})
+          AND ${autosomalOrParXSql(row, ctx.cases)}
           AND NOT EXISTS (
             SELECT 1 FROM ${ctx.members} agm
             WHERE agm.group_id = ${ctx.groupParam} AND agm.role IN ('father', 'mother')
@@ -189,7 +203,7 @@ export function autosomalDominantSql(ctx: TrioSqlContext, row: string): string {
   return `(
           ${row}.gt_num IN ${HET_GT_SQL}
           AND ${row}.case_id = ${ctx.caseParam}
-          AND (${chrRankSql(`${row}.chr`)} NOT IN (${NON_AUTOSOME_RANKS}) OR (${row}.chr IN ('X', 'chrX') AND NOT ${nonParXSql(row, ctx.cases)}))
+          AND ${autosomalOrParXSql(row, ctx.cases)}
           AND EXISTS (
             SELECT 1 FROM ${ctx.members} agm
             WHERE agm.group_id = ${ctx.groupParam}
@@ -305,11 +319,12 @@ export function xHemizygousSql(row: string, caseMetadata: string, maleOnly = fal
  * and uncovered sites are not stored), and a de novo variant in trans with an
  * inherited one is not found.
  */
-export function compoundHetPairIdsSql(ctx: TrioSqlContext): string {
+export function compoundHetPairIdsSql(ctx: TrioSqlContext, qualifyingRows?: string): string {
   const carries = (role: 'father' | 'mother'): string =>
     parentRowSql(ctx, role, `par.gt_num IN ${ALT_GT_SQL}`)
   const notReference = (role: 'father' | 'mother'): string =>
     parentRowSql(ctx, role, notReferenceGtSql('par.gt_num'))
+  const source = qualifyingRows ?? ctx.variants
   return `SELECT o.id FROM (
       SELECT t.id, t.origin,
         MIN(t.origin) OVER (PARTITION BY t.gene_symbol) AS first_origin,
@@ -320,7 +335,7 @@ export function compoundHetPairIdsSql(ctx: TrioSqlContext): string {
             WHEN ${carries('father')} AND NOT ${notReference('mother')} THEN 'father'
             WHEN ${carries('mother')} AND NOT ${notReference('father')} THEN 'mother'
           END AS origin
-        FROM ${ctx.variants} p
+        FROM ${source} p
         WHERE p.case_id = ${ctx.caseParam}
           AND p.gt_num IN ${HET_GT_SQL}
           AND p.gene_symbol IS NOT NULL

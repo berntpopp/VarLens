@@ -38,7 +38,7 @@ describe('severityFilterSql', () => {
 
   it('negates without selecting rows that have no value', () => {
     expect(severityFilterSql('clinvar', ['Benign'], target(), true)).toBe(
-      '(v.clinvar IS NOT NULL AND NOT (v.clinvar_rank IN (3, 2) OR v.clinvar IN ($1)))'
+      '(v.clinvar IS NOT NULL AND NOT ((v.clinvar_rank IS NOT NULL AND v.clinvar_rank IN (3, 2)) OR v.clinvar IN ($1)))'
     )
   })
 

@@ -16,6 +16,7 @@ import { booleanSearchSql } from '../../../shared/utils/boolean-search'
 import type { Pool } from 'pg'
 
 import { BASE_SORTABLE_COLUMNS } from '../../database/VariantFilterBuilder'
+import { escapeLikePattern } from '../../database/search/search-clause-emitter'
 import { EXTENSION_SORTABLE_DOTTED_KEYS } from '../../../shared/types/variant-extension-registry-data'
 import type {
   PaginatedResult,
@@ -196,7 +197,7 @@ export function buildPostgresVariantQueryParts(
   }
 
   if (filter.gene_symbol !== undefined && filter.gene_symbol !== '') {
-    addWhere(`v.gene_symbol ILIKE ${addParam(`%${filter.gene_symbol}%`)}`)
+    addWhere(`v.gene_symbol ILIKE ${addParam(`%${escapeLikePattern(filter.gene_symbol)}%`)} ESCAPE '\\'`)
   }
 
   const ranks = carrierRanks('v', (table) => `${schemaName}."${table}"`)
@@ -369,9 +370,9 @@ export class PostgresVariantReadRepository {
 
   async getGeneSymbols(caseId: number, query: string, limit: number): Promise<string[]> {
     const result = await runNamed<{ gene_symbol: string }>(this.pool as Pool, {
-      name: 'variants:gene_symbols:v1',
-      text: `SELECT DISTINCT gene_symbol FROM ${this.schemaName}."variants" WHERE case_id = $1 AND gene_symbol IS NOT NULL AND gene_symbol ILIKE $2 ORDER BY gene_symbol LIMIT $3`,
-      values: [caseId, `${query}%`, limit],
+      name: 'variants:gene_symbols:v2',
+      text: `SELECT DISTINCT gene_symbol FROM ${this.schemaName}."variants" WHERE case_id = $1 AND gene_symbol IS NOT NULL AND gene_symbol ILIKE $2 ESCAPE '\\' ORDER BY gene_symbol LIMIT $3`,
+      values: [caseId, `${escapeLikePattern(query)}%`, limit],
       schema: this.schema
     })
     return result.rows.map((row) => row.gene_symbol)

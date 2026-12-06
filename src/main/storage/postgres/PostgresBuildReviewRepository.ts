@@ -54,7 +54,7 @@ export class PostgresBuildReviewRepository {
         reason: r.reason
       })),
       renameInProgress: pending.rows.length > 0,
-      renameFailed: contigNamingFailed(this.schema)
+      renameFailed: contigNamingFailed(this.schema, this.pool)
     }
   }
 

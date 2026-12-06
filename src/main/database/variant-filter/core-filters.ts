@@ -1,4 +1,5 @@
 import { whereSeverity } from './severity-filter'
+import { escapeLikePattern } from '../search/search-clause-emitter'
 import { contigQueryNames, intervalsForAllSpellings } from '../../../shared/utils/contig'
 import { sql, type Kysely } from 'kysely'
 import type { VarlensDatabase } from '../../../shared/types/database-schema'
@@ -14,7 +15,9 @@ export function applyAnnotationValueFilters(
   return (
     query
       .$if(filter.gene_symbol !== undefined && filter.gene_symbol !== '', (qb) =>
-        qb.where('gene_symbol', 'like', `%${filter.gene_symbol}%`)
+        qb.where(
+          sql<boolean>`variants.gene_symbol LIKE ${`%${escapeLikePattern(filter.gene_symbol!)}%`} ESCAPE '\\'`
+        )
       )
       // consequence vs consequences — mutually exclusive
       .$if((filter.consequences?.length ?? 0) > 0, (qb) =>
