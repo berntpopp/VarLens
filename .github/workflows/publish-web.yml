@@ -80,7 +80,7 @@ jobs:
     needs: web-ci
     if: |
       (
-        github.event_name == 'workflow_dispatch'
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
         || startsWith(github.event.release.tag_name, 'web-')
       )
       && (
@@ -175,6 +175,9 @@ jobs:
         id: scanned
         run: echo "image_id=$(docker image inspect --format '{{.Id}}' "$SCAN_TAG")" >> "$GITHUB_OUTPUT"
 
+      - name: Smoke-test loaded image before push
+        run: node scripts/ci/containers.mjs smoke "$SCAN_TAG"
+
       - name: Trivy gate — CRITICAL only (fails before push)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # aquasecurity/trivy-action@v0.36.0
         with:
@@ -237,22 +240,26 @@ jobs:
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
       - name: Summarise digest
+        env:
+          IMAGE_DIGEST: ${{ steps.push.outputs.digest }}
+          IMAGE_REPOSITORY: ${{ steps.source.outputs.image_repository }}
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
         run: |
           {
             echo "## Published image"
             echo ""
-            echo "**Digest:** \`${{ steps.push.outputs.digest }}\`"
+            printf "**Digest:** \`%s\`\n" "$IMAGE_DIGEST"
             echo ""
-            echo "**Repository:** \`${{ steps.source.outputs.image_repository }}\`"
+            printf "**Repository:** \`%s\`\n" "$IMAGE_REPOSITORY"
             echo ""
             echo "**Tags:**"
-            echo "${{ steps.meta.outputs.tags }}" | sed 's/^/- `/' | sed 's/$/`/'
+            printf '%s\n' "$IMAGE_TAGS" | sed 's/^/- `/' | sed 's/$/`/'
             echo ""
             echo "Pin in the deploy repo:"
             echo ""
-            echo "\`\`\`yaml"
-            echo "image: ${{ steps.source.outputs.image_repository }}@${{ steps.push.outputs.digest }}"
-            echo "\`\`\`"
+            echo '```yaml'
+            printf 'image: %s@%s\n' "$IMAGE_REPOSITORY" "$IMAGE_DIGEST"
+            echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
   dispatch-platform-release:
@@ -261,7 +268,7 @@ jobs:
     if: |
       github.repository == 'robspan/VarLens-upstream-fork'
       && (
-        github.event_name == 'workflow_dispatch'
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
         || (
           github.event_name == 'release'
           && github.event.action == 'published'
@@ -366,11 +373,13 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Explain desktop release skip
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           {
             echo "## Web publish skipped"
             echo ""
-            echo "Release tag \`${{ github.event.release.tag_name }}\` is not a web release tag."
+            printf "Release tag \`%s\` is not a web release tag.\n" "$RELEASE_TAG"
             echo ""
             echo "Use a \`web-\` prefix, for example \`web-v0.68.1\`, when this"
             echo "release should build and deploy the web image. Desktop releases"

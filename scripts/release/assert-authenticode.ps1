@@ -34,6 +34,10 @@ foreach ($row in $rows) {
   Write-Host "$label - $($signature.Status) - $subject"
   if ($signature.Status -eq 'NotSigned') {
     $failures += "$label has no Authenticode signature"
+  } elseif ($signature.Status -eq 'HashMismatch') {
+    $failures += "$label has a tampered/invalid Authenticode hash (HashMismatch)"
+  } elseif ($signature.Status -eq 'NotTrusted' -and -not $Rehearsal) {
+    $failures += "$label is signed by an untrusted certificate (NotTrusted)"
   } elseif (-not $Rehearsal -and $subject -match 'signing rehearsal') {
     $failures += "$label is signed by the rehearsal certificate"
   }

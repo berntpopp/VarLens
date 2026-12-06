@@ -47,7 +47,14 @@ jobs:
             echo "::error::build_run_id must be a numeric run id"
             exit 1
           fi
-          SHA=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${BUILD_RUN_ID}" --jq '.head_sha')
+          RUN_META=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${BUILD_RUN_ID}")
+          RUN_NAME=$(printf '%s' "$RUN_META" | jq -r '.name // ""')
+          RUN_EVENT=$(printf '%s' "$RUN_META" | jq -r '.event // ""')
+          if [ "$RUN_NAME" != "Build" ] || { [ "$RUN_EVENT" != "push" ] && [ "$RUN_EVENT" != "workflow_dispatch" ]; }; then
+            echo "::error::build_run_id ${BUILD_RUN_ID} must be a push/workflow_dispatch Build run (got name='${RUN_NAME}', event='${RUN_EVENT}')"
+            exit 1
+          fi
+          SHA=$(printf '%s' "$RUN_META" | jq -r '.head_sha // ""')
           if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::could not resolve the commit of run ${BUILD_RUN_ID}"
             exit 1

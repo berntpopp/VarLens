@@ -42,7 +42,11 @@ jobs:
             echo "::error::The tag was moved after this workflow started. Refusing to publish a mismatched release."
             exit 1
           fi
-          echo "Tag ${GITHUB_REF_NAME} resolves to $GITHUB_SHA"
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Tagged commit $GITHUB_SHA is not an ancestor of origin/main. Refusing to release an unmerged commit."
+            exit 1
+          fi
+          echo "Tag ${GITHUB_REF_NAME} resolves to $GITHUB_SHA on origin/main"
 
       - name: Assert tag matches package.json version
         run: |
@@ -215,11 +219,12 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Verify promoted artifacts
+        env:
+          RELEASE_VERSION: ${{ needs.create-release.outputs.version }}
         run: |
           set -euo pipefail
-          V="${{ needs.create-release.outputs.version }}"
-          node scripts/release/verify-promoted-artifacts.mjs promoted/linux linux "$V" "$GITHUB_SHA"
-          node scripts/release/verify-promoted-artifacts.mjs promoted/mac   mac   "$V" "$GITHUB_SHA"
+          node scripts/release/verify-promoted-artifacts.mjs promoted/linux linux "$RELEASE_VERSION" "$GITHUB_SHA"
+          node scripts/release/verify-promoted-artifacts.mjs promoted/mac   mac   "$RELEASE_VERSION" "$GITHUB_SHA"
 
       - name: Verify auto-update metadata
         run: |

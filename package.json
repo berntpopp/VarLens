@@ -112,7 +112,8 @@
     "vue-router": "^5.4.0",
     "vue-tsc": "^3.3.13",
     "vuedraggable": "^4.1.0",
-    "vuetify": "^4.2.6"
+    "vuetify": "^4.2.6",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "build": {
     "appId": "com.varlens.app",
@@ -246,7 +247,6 @@
     "pg-query-stream": "^4.17.1",
     "piscina": "^5.3.2",
     "stream-json": "^3.7.0",
-    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "zod": "^4.6.7"
   },
   "overrides": {
