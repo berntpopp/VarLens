@@ -219,6 +219,7 @@ export class FieldMapper extends Transform {
         mapped,
         leftAlignAlleles(mapped.pos, mapped.ref, mapped.alt, this.referenceLookup?.(mapped.chr))
       )
+      mapped.variant_type ??= mapped.ref.length === 1 && mapped.alt.length === 1 ? 'snv' : 'indel'
       const output: MappedVariantWithTranscripts = mapped
       if (transcripts.length > 0) {
         output._transcripts = transcripts

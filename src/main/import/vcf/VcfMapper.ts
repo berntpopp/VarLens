@@ -15,7 +15,7 @@ import type {
 import { effectiveAdNumber, splitAlleleForSample } from './vcf-allele-splitter'
 import { parseAnnotationsForAlleles } from './vcf-annotation-parser'
 import { isVepClinSigAlleleSpecific, normalizeVepClinSig } from './vep-clin-sig'
-import { parseGenotype } from './vcf-genotype-parser'
+import { parseGenotype, sumAdVector } from './vcf-genotype-parser'
 import { applyInfoFieldRegistry } from './info-field-registry'
 import { detectVariantType } from './variant-type-detector'
 import { extractSvFields, extractCnvFields, extractStrFields } from './extension-parsers'
@@ -128,6 +128,12 @@ export function mapVcfRecord(
     record.alt
   )
 
+  const rawAdIdx = record.format.indexOf('AD')
+  const rawAdStr = rawAdIdx >= 0 ? selectedValues[rawAdIdx] : undefined
+  const adNum = effectiveAdNumber(header.formatDefs.get('AD')?.number, rawAdStr, record.alt.length)
+  const fullAdTotal =
+    record.alt.length > 1 && (adNum === 'A' || adNum === 'R') ? sumAdVector(rawAdStr) : null
+
   for (let targetIndex = 0; targetIndex < targetAltIndexes.length; targetIndex++) {
     const altIdx = targetAltIndexes[targetIndex]
     // Build only the one selected sample/ALT view that will be mapped.
@@ -136,16 +142,7 @@ export function mapVcfRecord(
     if (sampleValues === undefined) continue
 
     // Parse full genotype data (with altAlleleIndex=1 since already split)
-    const genotype = parseGenotype(
-      sampleValues,
-      rec.format,
-      1,
-      effectiveAdNumber(
-        header.formatDefs.get('AD')?.number,
-        selectedValues[record.format.indexOf('AD')],
-        record.alt.length
-      )
-    )
+    const genotype = parseGenotype(sampleValues, rec.format, 1, adNum, fullAdTotal)
 
     // Step 3: Select the pre-grouped annotation result for this ALT.
     const altAllele = rec.alt[0]

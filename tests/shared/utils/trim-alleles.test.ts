@@ -74,8 +74,9 @@ describe('trimAlleles (#587)', () => {
     }
   )
 
-  it('compares exactly, so case differences are not trimmed', () => {
-    expect(trimAlleles(100, 'ATT', 'Att')).toEqual({ pos: 101, ref: 'TT', alt: 'tt' })
+  it('normalizes soft-masked lowercase bases before trimming (F-35)', () => {
+    expect(trimAlleles(100, 'ATT', 'Att')).toEqual({ pos: 100, ref: 'A', alt: 'A' })
+    expect(trimAlleles(100, 'atg', 'aG')).toEqual({ pos: 100, ref: 'AT', alt: 'A' })
   })
 
   it('gives both spellings of one deletion the same identity', () => {

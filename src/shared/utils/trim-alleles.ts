@@ -33,27 +33,29 @@ function isSymbolic(allele: string): boolean {
 
 export function trimAlleles(pos: number, ref: string, alt: string): TrimmedAlleles {
   if (isSymbolic(alt) || isSymbolic(ref)) return { pos, ref, alt }
+  const upperRef = ref.toUpperCase()
+  const upperAlt = alt.toUpperCase()
   let end = 0
   while (
-    ref.length - end > 1 &&
-    alt.length - end > 1 &&
-    ref[ref.length - 1 - end] === alt[alt.length - 1 - end]
+    upperRef.length - end > 1 &&
+    upperAlt.length - end > 1 &&
+    upperRef[upperRef.length - 1 - end] === upperAlt[upperAlt.length - 1 - end]
   ) {
     end++
   }
   let start = 0
   while (
-    ref.length - end - start > 1 &&
-    alt.length - end - start > 1 &&
-    ref[start] === alt[start]
+    upperRef.length - end - start > 1 &&
+    upperAlt.length - end - start > 1 &&
+    upperRef[start] === upperAlt[start]
   ) {
     start++
   }
-  if (start === 0 && end === 0) return { pos, ref, alt }
+  if (start === 0 && end === 0) return { pos, ref: upperRef, alt: upperAlt }
   return {
     pos: pos + start,
-    ref: ref.slice(start, ref.length - end),
-    alt: alt.slice(start, alt.length - end)
+    ref: upperRef.slice(start, upperRef.length - end),
+    alt: upperAlt.slice(start, upperAlt.length - end)
   }
 }
 

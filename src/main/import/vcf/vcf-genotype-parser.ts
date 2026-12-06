@@ -22,7 +22,8 @@ export function parseGenotype(
   sampleValues: string[],
   formatFields: string[],
   altAlleleIndex: number = 1,
-  adNumber: string = 'R'
+  adNumber: string = 'R',
+  adTotal?: number | null
 ): GenotypeData {
   // Linear scan over FORMAT fields (typically 4-8 elements) avoids allocating a Map per variant
   let gtIdx: number | undefined
@@ -84,16 +85,33 @@ export function parseGenotype(
     }
   }
 
-  // Compute allele balance
+  // Compute allele balance against full unsplit site AD total on multiallelic sites when provided
   let ab: number | null = null
   if (adRef !== null && adAlt !== null) {
-    const total = adRef + adAlt
+    const total = adTotal !== undefined && adTotal !== null && adTotal > 0 ? adTotal : adRef + adAlt
     if (total > 0) {
       ab = adAlt / total
     }
   }
 
   return { gt, gq, dp, adRef, adAlt, ab, ps }
+}
+
+/** Sum all numeric entries of a VCF FORMAT AD vector (ref + all alt alleles). */
+export function sumAdVector(adStr: string | undefined): number | null {
+  if (adStr === undefined || adStr === '.' || adStr === '') return null
+  const parts = splitBounded(adStr, ',', MAX_VCF_ALT_ALLELES + 1)
+  if (parts === null || parts.length < 2) return null
+  let sum = 0
+  let count = 0
+  for (const part of parts) {
+    const n = parseNonNegativeInteger(part)
+    if (n !== null) {
+      sum += n
+      count++
+    }
+  }
+  return count >= 2 ? sum : null
 }
 
 /**

@@ -49,6 +49,11 @@ export interface StrExtensionRow {
   confidence_interval: string | null
 }
 
+function parseStringOrNull(val: string | undefined): string | null {
+  if (val === undefined || val === '' || val === '.') return null
+  return val
+}
+
 function parseIntOrNull(val: string | undefined): number | null {
   if (val === undefined || val === '' || val === '.') return null
   const n = parseInt(val, 10)
@@ -90,8 +95,8 @@ export function extractSvFields(
     ciend_left: ciendL,
     ciend_right: ciendR,
     support: parseIntOrNull(info.get('SUPPORT')),
-    coverage: info.get('COVERAGE') ?? null,
-    strand: info.get('STRAND') ?? null,
+    coverage: parseStringOrNull(info.get('COVERAGE')),
+    strand: parseStringOrNull(info.get('STRAND')),
     stdev_len: parseFloatOrNull(info.get('STDEV_LEN')),
     stdev_pos: parseFloatOrNull(info.get('STDEV_POS')),
     vaf: parseFloatOrNull(info.get('VAF')),
@@ -105,8 +110,8 @@ export function extractSvFields(
       srParts !== undefined && srParts !== null && srParts.length >= 2
         ? parseIntOrNull(srParts[1])
         : null,
-    event_id: info.get('EVENT') ?? null,
-    mate_id: info.get('MATEID') ?? null
+    event_id: parseStringOrNull(info.get('EVENT')),
+    mate_id: parseStringOrNull(info.get('MATEID'))
   }
 }
 
@@ -142,22 +147,22 @@ export function extractStrFields(
   formatRaw: Map<string, string>
 ): StrExtensionRow {
   return {
-    repeat_id: info.get('REPID') ?? null,
-    variant_catalog_id: info.get('VARID') ?? null,
-    repeat_unit: info.get('RU') ?? null,
-    display_repeat_unit: info.get('DisplayRU') ?? null,
+    repeat_id: parseStringOrNull(info.get('REPID')),
+    variant_catalog_id: parseStringOrNull(info.get('VARID')),
+    repeat_unit: parseStringOrNull(info.get('RU')),
+    display_repeat_unit: parseStringOrNull(info.get('DisplayRU')),
     ref_copies: parseFloatOrNull(info.get('REF')),
-    alt_copies: formatRaw.get('REPCN') ?? null,
+    alt_copies: parseStringOrNull(formatRaw.get('REPCN')),
     repeat_length: parseIntOrNull(info.get('RL')),
-    str_status: info.get('STR_STATUS') ?? null,
+    str_status: parseStringOrNull(info.get('STR_STATUS')),
     normal_max: parseIntOrNull(info.get('STR_NORMAL_MAX')),
     pathologic_min: parseIntOrNull(info.get('STR_PATHOLOGIC_MIN')),
-    disease: info.get('Disease') ?? null,
-    inheritance_mode: info.get('InheritanceMode') ?? null,
-    source_display: info.get('SourceDisplay') ?? null,
-    rank_score: info.get('RankScore') ?? null,
+    disease: parseStringOrNull(info.get('Disease')),
+    inheritance_mode: parseStringOrNull(info.get('InheritanceMode')),
+    source_display: parseStringOrNull(info.get('SourceDisplay')),
+    rank_score: parseStringOrNull(info.get('RankScore')),
     locus_coverage: parseFloatOrNull(formatRaw.get('LC')),
-    support_type: formatRaw.get('SO') ?? null,
-    confidence_interval: formatRaw.get('REPCI') ?? null
+    support_type: parseStringOrNull(formatRaw.get('SO')),
+    confidence_interval: parseStringOrNull(formatRaw.get('REPCI'))
   }
 }
