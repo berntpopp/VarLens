@@ -62,3 +62,9 @@ export function __resetAllowlistForTests(): void {
   dialogAllowedPaths.clear()
   trustedImportPathEnrollmentTokens.clear()
 }
+
+/** Forget every enrolled import path and enrollment token (desktop sign-in lock, #295). */
+export function clearAllowedImportPaths(): void {
+  dialogAllowedPaths.clear()
+  trustedImportPathEnrollmentTokens.clear()
+}

@@ -96,3 +96,8 @@ function resolvesThroughSymlink(filePath: string): boolean {
 export function __resetDatabasePathAllowlistForTests(): void {
   dialogAllowedDatabasePaths.clear()
 }
+
+/** Forget every enrolled database path (desktop sign-in lock, #295). */
+export function clearAllowedDatabasePaths(): void {
+  dialogAllowedDatabasePaths.clear()
+}

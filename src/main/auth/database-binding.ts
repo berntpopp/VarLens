@@ -10,6 +10,8 @@
  *   computer account alone could unlock (plaintext, or a key wrapped by the
  *   OS credential store) is refused before the file is touched.
  * - Server workspaces stay closed; the binding covers local databases.
+ * - Databases with local accounts stay closed: platform mode refuses their
+ *   sign-in, so the local accounts' gate would refuse every call there.
  */
 import { ErrorCode } from '../../shared/types/errors'
 import { AppError, ForbiddenError } from '../ipc/errors'
@@ -58,6 +60,11 @@ export function platformOpenGuard(deps: OpenGuardDependencies): OpenGuard {
       }
       const identity = signedIn()
       const auth = session.getDatabaseService().auth
+      if (auth.isAccountsEnabled()) {
+        throw refuse(
+          'This database uses local accounts, which are switched off while this VarLens signs in through your organisation.'
+        )
+      }
       if (auth.platformIdentity() === undefined) await auth.bindPlatformIdentity(identity)
       // Read back: a binding that already existed is never overwritten.
       if (auth.platformIdentity() !== identity) {
