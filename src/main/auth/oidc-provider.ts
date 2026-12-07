@@ -29,13 +29,23 @@ function endpoint(value: unknown, name: string, issuer: URL): string {
   return url.toString()
 }
 
-async function getJson(fetch: Fetch, url: string): Promise<Record<string, unknown>> {
+/** The request timeout, ended earlier when `cancel` aborts (a cancelled sign-in). */
+function requestSignal(cancel: AbortSignal | undefined): AbortSignal {
+  const timeout = AbortSignal.timeout(TIMEOUT_MS)
+  return cancel === undefined ? timeout : AbortSignal.any([timeout, cancel])
+}
+
+async function getJson(
+  fetch: Fetch,
+  url: string,
+  cancel?: AbortSignal
+): Promise<Record<string, unknown>> {
   // No redirects: every endpoint stays the one discovery named.
   const response = await fetch(url, {
     headers: { accept: 'application/json' },
     redirect: 'error',
     cache: 'no-store',
-    signal: AbortSignal.timeout(TIMEOUT_MS)
+    signal: requestSignal(cancel)
   })
   if (!response.ok) throw new Error(`${new URL(url).pathname} answered ${response.status}`)
   const body = (await response.json()) as unknown
@@ -47,12 +57,14 @@ async function getJson(fetch: Fetch, url: string): Promise<Record<string, unknow
 
 export async function loadProviderMetadata(
   fetch: Fetch,
-  issuer: string
+  issuer: string,
+  cancel?: AbortSignal
 ): Promise<ProviderMetadata> {
   const issuerUrl = new URL(issuer)
   const discovery = await getJson(
     fetch,
-    `${issuer.replace(/\/+$/, '')}/.well-known/openid-configuration`
+    `${issuer.replace(/\/+$/, '')}/.well-known/openid-configuration`,
+    cancel
   )
   if (discovery.issuer !== issuer) throw new Error('discovery names another issuer')
   const authorizationEndpoint = endpoint(
@@ -62,7 +74,7 @@ export async function loadProviderMetadata(
   )
   const tokenEndpoint = endpoint(discovery.token_endpoint, 'token_endpoint', issuerUrl)
   const jwksUri = endpoint(discovery.jwks_uri, 'jwks_uri', issuerUrl)
-  const keySet = await getJson(fetch, jwksUri)
+  const keySet = await getJson(fetch, jwksUri, cancel)
   if (!Array.isArray(keySet.keys)) throw new Error('the key set has no keys')
   return { authorizationEndpoint, tokenEndpoint, jwks: keySet.keys as Jwk[] }
 }
@@ -71,7 +83,8 @@ export async function loadProviderMetadata(
 export async function exchangeCode(
   fetch: Fetch,
   tokenEndpoint: string,
-  params: { code: string; redirectUri: string; clientId: string; codeVerifier: string }
+  params: { code: string; redirectUri: string; clientId: string; codeVerifier: string },
+  cancel?: AbortSignal
 ): Promise<{ idToken: string; accessToken: string }> {
   const response = await fetch(tokenEndpoint, {
     method: 'POST',
@@ -85,7 +98,7 @@ export async function exchangeCode(
     }).toString(),
     redirect: 'error',
     cache: 'no-store',
-    signal: AbortSignal.timeout(TIMEOUT_MS)
+    signal: requestSignal(cancel)
   })
   if (!response.ok) throw new Error(`the token endpoint answered ${response.status}`)
   const body = (await response.json()) as Record<string, unknown>

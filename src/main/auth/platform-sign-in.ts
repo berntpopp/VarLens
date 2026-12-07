@@ -83,6 +83,8 @@ function logSafe(error: unknown): string {
 export class PlatformSignIn {
   private running = false
   private cancelled = false
+  /** Aborts the discovery, key set and token requests of a cancelled sign-in at once. */
+  private abort: AbortController | undefined
   private listener: LoopbackListener | undefined
 
   constructor(private readonly deps: SignInDependencies) {}
@@ -94,6 +96,7 @@ export class PlatformSignIn {
   cancel(): void {
     if (!this.running) return
     this.cancelled = true
+    this.abort?.abort()
     this.listener?.close()
   }
 
@@ -106,21 +109,25 @@ export class PlatformSignIn {
     }
     this.running = true
     this.cancelled = false
+    this.abort = new AbortController()
     try {
       return await this.signIn()
     } finally {
       this.listener?.close()
       this.listener = undefined
+      this.abort = undefined
       this.running = false
     }
   }
 
   private async signIn(): Promise<DesktopSignInResult> {
     const { config, fetch } = this.deps
+    const cancel = this.abort?.signal
     let metadata
     try {
-      metadata = await loadProviderMetadata(fetch, config.issuer)
+      metadata = await loadProviderMetadata(fetch, config.issuer, cancel)
     } catch (error) {
+      if (this.cancelled) return { outcome: 'cancelled' }
       this.deps.log('warn', `Desktop sign-in: identity provider unavailable: ${message(error)}`)
       return { outcome: 'failed', message: unreachableMessage(error) }
     }
@@ -163,14 +170,20 @@ export class PlatformSignIn {
       return { outcome: 'failed', message: 'The sign-in was not completed. Start it again.' }
     }
     try {
-      const tokens = await exchangeCode(fetch, metadata.tokenEndpoint, {
-        code: callback.code,
-        redirectUri: listener.redirectUri,
-        clientId: config.clientId,
-        codeVerifier: verifier
-      })
+      const tokens = await exchangeCode(
+        fetch,
+        metadata.tokenEndpoint,
+        {
+          code: callback.code,
+          redirectUri: listener.redirectUri,
+          clientId: config.clientId,
+          codeVerifier: verifier
+        },
+        cancel
+      )
       return await this.verify(tokens, nonce, metadata.jwks)
     } catch (error) {
+      if (this.cancelled) return { outcome: 'cancelled' }
       this.deps.log('warn', `Desktop sign-in failed: ${logSafe(error)}`)
       return { outcome: 'failed', message: 'The sign-in could not be checked. Start it again.' }
     }

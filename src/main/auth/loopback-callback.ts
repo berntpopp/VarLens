@@ -65,17 +65,18 @@ export async function openLoopbackListener(
     }
     const error = url.searchParams.get('error')
     const code = url.searchParams.get('code')
-    if (error !== null || code === null) {
-      page(response, 200, 'The sign-in did not complete. Return to VarLens.')
-      settle?.resolve({ error: error ?? 'no_code' })
-    } else {
-      page(
-        response,
-        200,
-        'VarLens received your sign-in. You can close this tab and return to VarLens.'
-      )
-      settle?.resolve({ code })
-    }
+    // Settle only once the page is handed to the socket: settling closes every
+    // connection, which would otherwise reset the browser before it got the page.
+    const outcome: CallbackResult =
+      error !== null || code === null ? { error: error ?? 'no_code' } : { code }
+    response.once('finish', () => settle?.resolve(outcome))
+    page(
+      response,
+      200,
+      outcome.code !== undefined
+        ? 'VarLens received your sign-in. You can close this tab and return to VarLens.'
+        : 'The sign-in did not complete. Return to VarLens.'
+    )
   })
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)

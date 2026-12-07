@@ -31,7 +31,21 @@ describe('loopback callback listener', () => {
       const good = await fetch(`${listener.redirectUri}?code=the-code&state=the-state`)
       expect(good.headers.get('cache-control')).toBe('no-store')
       expect(good.headers.get('content-security-policy')).toContain("default-src 'none'")
+      // The whole page reaches the browser although settling closes the listener.
+      expect(await good.text()).toContain('VarLens received your sign-in')
       await expect(listener.result).resolves.toEqual({ code: 'the-code' })
+    } finally {
+      listener.close()
+    }
+  })
+
+  it('delivers the page for a refused sign-in before it settles', async () => {
+    const listener = await openLoopbackListener('the-state', 5_000)
+    try {
+      const answer = await fetch(`${listener.redirectUri}?error=access_denied&state=the-state`)
+      expect(answer.status).toBe(200)
+      expect(await answer.text()).toContain('The sign-in did not complete')
+      await expect(listener.result).resolves.toEqual({ error: 'access_denied' })
     } finally {
       listener.close()
     }
