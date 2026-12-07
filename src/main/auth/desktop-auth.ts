@@ -82,6 +82,8 @@ export class DesktopAuth {
   private sessionLock: SessionLock | undefined
   /** The close that follows a lock; the next session waits for it. */
   private pendingClose: Promise<void> = Promise.resolve()
+  /** Work that waits for the first session, such as the auto-updater. */
+  private firstSession: Array<() => void> | undefined = []
   private readonly guard: OpenGuard
 
   constructor(
@@ -111,6 +113,16 @@ export class DesktopAuth {
   /** Startup: the manager starts without a database, every later open passes the guard. */
   startWithoutData(): void {
     this.manager()
+  }
+
+  /**
+   * Run `start` once somebody has signed in: now if a session is open, else
+   * after the first sign-in. A refused config file never gets a session, so
+   * `start` never runs there.
+   */
+  afterFirstSignIn(start: () => void): void {
+    if (this.firstSession === undefined) start()
+    else this.firstSession.push(start)
   }
 
   async signIn(): Promise<DesktopSignInResult> {
@@ -158,6 +170,15 @@ export class DesktopAuth {
     // The locks run before the gate opens, so no session is ever without them.
     this.sessionLock.start(signedInAt)
     this.provider.unlock({ subject, signedInAt })
+    const waiting = this.firstSession ?? []
+    this.firstSession = undefined
+    for (const start of waiting) {
+      try {
+        start()
+      } catch (error) {
+        this.deps.log('warn', `Starting work after the first sign-in failed: ${message(error)}`)
+      }
+    }
     // With requirePassphrase the default database (an OS-unlocked key) stays
     // closed; the user opens a passphrase-protected one.
     if (!config.requirePassphrase) {
@@ -244,9 +265,12 @@ function electronLockSignals(): LockSignals {
     onOsLock: (listener) => {
       powerMonitor.on('lock-screen', listener)
       powerMonitor.on('suspend', listener)
+      // macOS Fast User Switching hands the screen to another user without a lock.
+      if (process.platform === 'darwin') powerMonitor.on('user-did-resign-active', listener)
       return () => {
         powerMonitor.off('lock-screen', listener)
         powerMonitor.off('suspend', listener)
+        powerMonitor.off('user-did-resign-active', listener)
       }
     }
   }

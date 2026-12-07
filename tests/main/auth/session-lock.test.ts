@@ -64,6 +64,22 @@ describe('session lock', () => {
     expect(second.lock).toHaveBeenCalledWith('screen lock')
   })
 
+  it('keeps the maximum session when the OS cannot report idle state or time', () => {
+    const { sig, lock, sessionLock, advance } = setup()
+    sig.idleState = () => {
+      throw new Error('powerMonitor unavailable')
+    }
+    sig.idleSeconds = () => {
+      throw new Error('powerMonitor unavailable')
+    }
+    advance(60_000)
+    expect(() => sessionLock.check()).not.toThrow()
+    expect(lock).not.toHaveBeenCalled()
+    advance(480 * 60_000)
+    sessionLock.check()
+    expect(lock).toHaveBeenCalledWith('maximum session')
+  })
+
   it('does nothing once stopped', () => {
     const { sig, lock, sessionLock } = setup()
     sessionLock.stop()

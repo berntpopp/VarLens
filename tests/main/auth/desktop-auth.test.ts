@@ -188,6 +188,22 @@ describe('a desktop session', () => {
     expect(deps.reloadWindows).toHaveBeenCalledTimes(2)
   })
 
+  it('starts work such as the updater only after the first sign-in, and once', async () => {
+    const { deps } = fakes()
+    const auth = installDesktopAuth(sourceWith(PLATFORM), deps)!
+    const updater = vi.fn()
+    auth.afterFirstSignIn(updater)
+    expect(updater).not.toHaveBeenCalled()
+    await auth.startSession('subject-1')
+    expect(updater).toHaveBeenCalledOnce()
+    await auth.lock('user')
+    await auth.startSession('subject-2')
+    expect(updater).toHaveBeenCalledOnce()
+    const later = vi.fn()
+    auth.afterFirstSignIn(later)
+    expect(later).toHaveBeenCalledOnce()
+  })
+
   it('clears what the session left once its data is closed', async () => {
     const { deps, manager } = fakes()
     const order: string[] = []

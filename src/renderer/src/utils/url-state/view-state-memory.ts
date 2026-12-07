@@ -79,3 +79,16 @@ export function saveViewState(key: string, snapshot: ViewStateSnapshot): void {
   }
   writeAll(all)
 }
+
+/**
+ * Forget every remembered view. The desktop platform sign-in (#295) calls it
+ * whenever the sign-in screen shows, so the next account on this computer
+ * sees none of the last one's active cases, filters or searches.
+ */
+export function clearViewState(): void {
+  try {
+    localStorage.removeItem(VIEW_STATE_MEMORY.storageKey)
+  } catch (e) {
+    logService.warn('Clearing view state failed: ' + formatError(e), 'view-state-memory')
+  }
+}

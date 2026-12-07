@@ -241,6 +241,31 @@ describe('desktop platform sign-in', () => {
     expect(opened).toEqual([])
   })
 
+  it('aborts a hanging provider request at once when cancelled', async () => {
+    const seen: AbortSignal[] = []
+    const hanging = new PlatformSignIn({
+      config: CONFIG,
+      fetch: (_url, init) => {
+        const signal = init?.signal as AbortSignal
+        seen.push(signal)
+        return new Promise((_, reject) =>
+          signal.addEventListener('abort', () => reject(signal.reason))
+        )
+      },
+      openBrowser: async () => undefined,
+      onSignedIn: async () => undefined,
+      log: () => undefined,
+      timeoutMs: 2_000
+    })
+    const run = hanging.run()
+    await vi.waitFor(() => expect(seen).toHaveLength(1))
+    const started = Date.now()
+    hanging.cancel()
+    await expect(run).resolves.toEqual({ outcome: 'cancelled' })
+    expect(Date.now() - started).toBeLessThan(1_000)
+    expect(seen[0].aborted).toBe(true)
+  })
+
   it('logs why it asks for another sign-in, and no raw provider error', async () => {
     const enrolled = setup({ idClaims: { amr: ['pwd'] } })
     await enrolled.signIn.run()

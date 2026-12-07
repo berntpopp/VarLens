@@ -51,15 +51,30 @@ export class SessionLock {
     this.unsubscribe = undefined
   }
 
-  /** One check; the timer calls it, tests call it directly. */
+  /**
+   * One check; the timer calls it, tests call it directly. When the OS cannot
+   * report idle state or time, the maximum session still applies and the next
+   * check asks again.
+   */
   check(): void {
     const now = this.deps.now?.() ?? Date.now()
     if (now - this.signedInAt >= this.deps.maxSessionMinutes * 60_000) {
       this.trigger('maximum session')
-    } else if (this.deps.signals.idleState() === 'locked') {
+    } else if (this.ask(() => this.deps.signals.idleState()) === 'locked') {
       this.trigger('screen lock')
-    } else if (this.deps.signals.idleSeconds() >= this.deps.idleLockMinutes * 60) {
+    } else if (
+      (this.ask(() => this.deps.signals.idleSeconds()) ?? 0) >=
+      this.deps.idleLockMinutes * 60
+    ) {
       this.trigger('inactivity')
+    }
+  }
+
+  private ask<T>(signal: () => T): T | undefined {
+    try {
+      return signal()
+    } catch {
+      return undefined
     }
   }
 
