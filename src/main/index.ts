@@ -352,10 +352,16 @@ if (gotTheLock !== true) {
       }
     })
 
-    // Deferred by 5s to avoid competing with startup data loading and rendering
+    // Deferred by 5s to avoid competing with startup data loading and rendering.
+    // Under desktop platform sign-in (#295) nothing reaches out before somebody
+    // has signed in: the updater then starts after the first sign-in.
     setTimeout(() => {
-      initAutoUpdater()
-      scheduleUpdateChecks()
+      const startUpdates = (): void => {
+        initAutoUpdater()
+        scheduleUpdateChecks()
+      }
+      if (desktopAuth === undefined) startUpdates()
+      else desktopAuth.afterFirstSignIn(startUpdates)
     }, 5000)
 
     app.on('activate', function () {

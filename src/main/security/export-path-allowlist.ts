@@ -18,3 +18,8 @@ export function isAllowedExportRevealPath(filePath: string): boolean {
 export function __resetExportPathAllowlistForTests(): void {
   exportRevealPaths.clear()
 }
+
+/** Forget every export path the user may reveal (desktop sign-in lock, #295). */
+export function clearAllowedExportRevealPaths(): void {
+  exportRevealPaths.clear()
+}

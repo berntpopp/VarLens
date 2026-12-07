@@ -36,7 +36,9 @@ export const passThroughProvider: AccessProvider = {
 export const CHANNELS_WITHOUT_SESSION: ReadonlySet<string> = new Set([
   'system:capabilities',
   'system:version',
-  'auth:desktopStatus'
+  'auth:desktopStatus',
+  'auth:desktopSignIn',
+  'auth:desktopCancelSignIn'
 ])
 
 /**
@@ -58,6 +60,27 @@ export const LOCAL_ACCOUNT_CHANNELS: readonly string[] = [
   'auth:changePassword'
 ]
 
+/**
+ * The channels that connect to a server workspace. Platform mode refuses them
+ * before any connection: the sign-in cannot bind server data to an account.
+ */
+export const SERVER_WORKSPACE_CHANNELS: readonly string[] = [
+  'database:postgresProfilesList',
+  'database:postgresProfileSave',
+  'database:postgresProfileRemove',
+  'database:postgresProfileTest',
+  'database:postgresProfileOpen',
+  'database:postgresDiagnostics'
+]
+
+/**
+ * Channels that act on database files without opening them, so the binding of
+ * a database to its account never gets a say. The recent list is shared by
+ * every account on this computer: deleting from it could destroy another
+ * account's database, key and recovery file.
+ */
+export const DATABASE_FILE_CHANNELS: readonly string[] = ['database:deleteFile']
+
 /** What platform mode refuses, signed in or not, and why. */
 const PLATFORM_MODE_REFUSALS: ReadonlyMap<string, string> = new Map([
   ...LOCAL_ACCOUNT_CHANNELS.map(
@@ -65,6 +88,20 @@ const PLATFORM_MODE_REFUSALS: ReadonlyMap<string, string> = new Map([
       [
         channel,
         'This VarLens signs in through your organisation; local accounts are switched off.'
+      ] as const
+  ),
+  ...SERVER_WORKSPACE_CHANNELS.map(
+    (channel) =>
+      [
+        channel,
+        'Server workspaces cannot be opened while this VarLens signs in through your organisation.'
+      ] as const
+  ),
+  ...DATABASE_FILE_CHANNELS.map(
+    (channel) =>
+      [
+        channel,
+        'Database files cannot be deleted here while this VarLens signs in through your organisation.'
       ] as const
   )
 ])

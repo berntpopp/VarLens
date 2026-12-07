@@ -70,7 +70,7 @@
                 <v-tooltip activator="parent" location="top">Remove from list</v-tooltip>
               </v-btn>
               <v-btn
-                v-if="db.path !== databaseStore.currentPath"
+                v-if="db.path !== databaseStore.currentPath && !isPlatformSignIn"
                 aria-label="Delete file from disk"
                 icon
                 size="x-small"
@@ -92,11 +92,12 @@
         >
       </v-list-item>
 
-      <v-divider />
-
-      <!-- PostgreSQL profiles section -->
-      <v-list-subheader>PostgreSQL Workspaces</v-list-subheader>
-      <template v-if="databaseStore.postgresProfiles.length > 0">
+      <!-- PostgreSQL profiles section; platform sign-in refuses server workspaces -->
+      <template v-if="!isPlatformSignIn">
+        <v-divider />
+        <v-list-subheader>PostgreSQL Workspaces</v-list-subheader>
+      </template>
+      <template v-if="!isPlatformSignIn && databaseStore.postgresProfiles.length > 0">
         <v-list-item v-for="profile in databaseStore.postgresProfiles" :key="profile.id">
           <template #prepend>
             <v-icon :icon="mdiDatabaseCog" />
@@ -146,7 +147,7 @@
           </template>
         </v-list-item>
       </template>
-      <v-list-item v-else disabled>
+      <v-list-item v-else-if="!isPlatformSignIn" disabled>
         <v-list-item-title class="text-body-small text-disabled"
           >No PostgreSQL workspaces</v-list-item-title
         >
@@ -169,7 +170,7 @@
         <v-list-item-title>New...</v-list-item-title>
       </v-list-item>
 
-      <v-list-item @click="handleAddPostgresProfile">
+      <v-list-item v-if="!isPlatformSignIn" @click="handleAddPostgresProfile">
         <template #prepend>
           <v-icon :icon="mdiPlus" />
         </template>
@@ -269,10 +270,11 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useDatabaseStore } from '../stores/databaseStore'
 import { useApiService } from '../composables/useApiService'
 import { useCapabilityStore } from '../stores/capabilityStore'
+import { useDesktopAuthStore } from '../stores/desktopAuthStore'
 import PasswordDialog from './PasswordDialog.vue'
 import CreateDatabaseDialog from './CreateDatabaseDialog.vue'
 import ChangePasswordDialog from './ChangePasswordDialog.vue'
@@ -303,6 +305,10 @@ const databaseStore = useDatabaseStore()
 const { api } = useApiService()
 // Hosted (web) workspace: one server database, no local files to pick or manage.
 const isHostedWorkspace = !useCapabilityStore().canUse('localDatabaseFiles')
+// Desktop platform sign-in (#295): the main process refuses server workspaces
+// and deleting database files, which the recent list shares across accounts.
+const isPlatformSignIn = computed(() => useDesktopAuthStore().status.mode === 'platform')
+const usesServerWorkspaces = computed(() => !isHostedWorkspace && !isPlatformSignIn.value)
 
 // Component refs
 const passwordDialogRef = ref<InstanceType<typeof PasswordDialog> | null>(null)
@@ -328,7 +334,7 @@ const emit = defineEmits<{
 }>()
 
 onMounted(() => {
-  if (!isHostedWorkspace) {
+  if (usesServerWorkspaces.value) {
     void fetchPostgresProfiles()
   }
 })
@@ -418,14 +424,15 @@ async function handlePasswordSubmit(
     return { success: false, error: 'No pending path' }
   }
 
-  const result = await databaseStore.openDatabase(pendingOpenPath.value, password)
-
-  if (result.success) {
+  try {
+    const result = await databaseStore.openDatabase(pendingOpenPath.value, password)
+    if (!result.success) return { success: false, error: result.error }
     pendingOpenPath.value = null
     emit('database-switched')
     return { success: true }
-  } else {
-    return { success: false, error: result.error }
+  } catch (error) {
+    // A refusal (platform sign-in binding) arrives as a thrown IPC error.
+    return { success: false, error: formatError(error) }
   }
 }
 
@@ -438,7 +445,7 @@ function handlePasswordChanged(): void {
 }
 
 async function handleMenuToggle(isOpen: boolean): Promise<void> {
-  if (isOpen && !isHostedWorkspace) {
+  if (isOpen && usesServerWorkspaces.value) {
     await fetchPostgresProfiles()
   }
 }

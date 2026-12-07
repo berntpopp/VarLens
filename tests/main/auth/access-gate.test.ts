@@ -3,6 +3,8 @@ import type { IpcMain } from 'electron'
 import {
   CHANNELS_WITHOUT_SESSION,
   LOCAL_ACCOUNT_CHANNELS,
+  SERVER_WORKSPACE_CHANNELS,
+  DATABASE_FILE_CHANNELS,
   gateIpcMainOnAccess,
   getAccessGate,
   passThroughProvider,
@@ -33,10 +35,14 @@ function capture(): {
 describe('access gate', () => {
   beforeEach(() => setAccessProvider(passThroughProvider))
 
-  it('refuses the local accounts in platform mode, signed in or not', () => {
+  it('refuses local accounts, server workspaces and file deletion in platform mode, signed in or not', () => {
     for (const unlocked of [false, true]) {
       setAccessProvider(provider(unlocked))
-      for (const channel of LOCAL_ACCOUNT_CHANNELS) {
+      for (const channel of [
+        ...LOCAL_ACCOUNT_CHANNELS,
+        ...SERVER_WORKSPACE_CHANNELS,
+        ...DATABASE_FILE_CHANNELS
+      ]) {
         let error: unknown
         try {
           getAccessGate().assertAllowed(channel)
@@ -56,8 +62,24 @@ describe('access gate', () => {
     expect(channels.sort()).toEqual([...LOCAL_ACCOUNT_CHANNELS].sort())
   })
 
+  it('refuses every postgres profile channel and the database file deletion', () => {
+    expect([...SERVER_WORKSPACE_CHANNELS].sort()).toEqual([
+      'database:postgresDiagnostics',
+      'database:postgresProfileOpen',
+      'database:postgresProfileRemove',
+      'database:postgresProfileSave',
+      'database:postgresProfileTest',
+      'database:postgresProfilesList'
+    ])
+    expect(DATABASE_FILE_CHANNELS).toEqual(['database:deleteFile'])
+  })
+
   it('leaves the local accounts alone without a sign-in mode', () => {
-    for (const channel of LOCAL_ACCOUNT_CHANNELS) {
+    for (const channel of [
+      ...LOCAL_ACCOUNT_CHANNELS,
+      ...SERVER_WORKSPACE_CHANNELS,
+      ...DATABASE_FILE_CHANNELS
+    ]) {
       expect(() => getAccessGate().assertAllowed(channel)).not.toThrow()
     }
   })
@@ -101,7 +123,9 @@ describe('access gate', () => {
 
   it('keeps the allowlist free of data channels', () => {
     for (const channel of CHANNELS_WITHOUT_SESSION) {
-      expect(channel).toMatch(/^(system:(capabilities|version)|auth:desktopStatus)$/)
+      expect(channel).toMatch(
+        /^(system:(capabilities|version)|auth:desktop(Status|SignIn|CancelSignIn))$/
+      )
     }
   })
 })

@@ -2,7 +2,7 @@
 
 **Status:** In progress.
 **Scope:** Electron main process and the renderer's boot. Web and the hosted server are unchanged.
-**Relates to:** #295. On 2026-10-08 the upstream owner agreed to the desktop platform sign-in, on condition that without the admin config file the desktop behaves exactly as today, and asked for `platform-jwt` to move to `src/shared/` first and for small PRs. User-facing setup: `docs/guide/desktop-sign-in.md` (PR 3).
+**Relates to:** #295. On 2026-10-08 the upstream owner agreed to the desktop platform sign-in, on condition that without the admin config file the desktop behaves exactly as today, and asked for `platform-jwt` to move to `src/shared/` first and for small PRs. User-facing setup: `docs/guide/desktop-sign-in.md`.
 
 ## Setups
 
@@ -37,7 +37,7 @@ Everything the sign-in does lives in new modules (`src/main/auth/`, `src/main/ip
 
 This section describes the state after PR 3. PR 2 brings the mode, the gate with `system:capabilities`, `system:version` and `auth:desktopStatus` as the only channels without a session and the local accounts refused, the admin config file and the sign-in screen; PR 3 adds the sign-in channels, the refusal of server workspaces and of the Postgres backend, and everything from signing in on.
 
-**Mode and gate.** The admin config file is read once at startup (`installDesktopAuth`, `src/main/auth/desktop-auth.ts`). No file: nothing is installed and the gate keeps its pass-through provider, so the default desktop runs the same code path as a sign-in mode. In platform mode `gateIpcMainOnAccess` (`src/main/auth/access-gate.ts`) asks the provider on every call: while nobody is signed in only `CHANNELS_WITHOUT_SESSION` answers (`system:capabilities`, `system:version`, `auth:desktopStatus`, `auth:desktopSignIn`, `auth:desktopCancelSignIn`); every other channel gets `UNAUTHENTICATED` without its handler running. Signed in or not, platform mode refuses the eleven local-account channels and the two channels that connect to a server workspace with `FORBIDDEN`. On the gated object `handleOnce`, `on`, `once` and the other listener registrations throw. Besides the entry's `perf:interactive` milestone only `src/main/ipc/index.ts` holds the raw `ipcMain`, and `jobs.ts`/`debug.ts` only as the default value of their parameter.
+**Mode and gate.** The admin config file is read once at startup (`installDesktopAuth`, `src/main/auth/desktop-auth.ts`). No file: nothing is installed and the gate keeps its pass-through provider, so the default desktop runs the same code path as a sign-in mode. In platform mode `gateIpcMainOnAccess` (`src/main/auth/access-gate.ts`) asks the provider on every call: while nobody is signed in only `CHANNELS_WITHOUT_SESSION` answers (`system:capabilities`, `system:version`, `auth:desktopStatus`, `auth:desktopSignIn`, `auth:desktopCancelSignIn`); every other channel gets `UNAUTHENTICATED` without its handler running. Signed in or not, platform mode refuses the eleven local-account channels, the six server-workspace (PostgreSQL profile) channels and `database:deleteFile`, whose recent list every account on the computer shares, with `FORBIDDEN`. On the gated object `handleOnce`, `on`, `once` and the other listener registrations throw. Besides the entry's `perf:interactive` milestone only `src/main/ipc/index.ts` holds the raw `ipcMain`, and `jobs.ts`/`debug.ts` only as the default value of their parameter.
 
 **The admin config file.**
 
@@ -51,7 +51,7 @@ It holds `mode: "platform"`, `issuer`, `clientId`, `audience`, `requiredAcr`, `r
 
 **Signing in** (`platform-sign-in.ts`, `oidc-provider.ts`, `loopback-callback.ts`). RFC 8252 through the system browser: discovery and keys fetched fresh, a one-shot listener on `127.0.0.1` that answers only the expected `state`, code flow with PKCE S256, `nonce`, `acr_values`, `prompt=login`, `max_age=600`. Both tokens are checked with `platform-jwt`: the ID token for client, nonce, acr, every amr and a fresh `auth_time`; the access token for the audience, `azp`, the same subject and the access claim. No token is kept. Outcomes: `signed-in` (the session opens, the default database opens unless `requirePassphrase`, the window reloads into the app), `enrolled` (the first sign-in only set the authenticator up), `no-access`, `cancelled`, `failed`. The log says what happened, never who. A TLS failure is named as such.
 
-**Binding** (`database-binding.ts`). The guard binds a database to the first identity that opens it while signed in (issuer and subject) and refuses every other one with `FORBIDDEN`; a refused switch restores the previous database, a refused open leaves none, and the refused session is closed with its key dropped. The binding is read after the schema checks, so a refused database may have been migrated, but never becomes current. Nobody signed in refuses everything. A server-workspace session is refused before it becomes current. The guard is installed on the manager whenever `DesktopAuth` touches it, starting with the startup that opens nothing.
+**Binding** (`database-binding.ts`). The guard binds a database to the first identity that opens it while signed in (issuer and subject) and refuses every other one with `FORBIDDEN`; a refused switch restores the previous database, a refused open leaves none, and the refused session is closed with its key dropped. The binding is read after the schema checks, so a refused database may have been migrated, but never becomes current. Nobody signed in refuses everything. A server-workspace session, and a database with local accounts (platform mode refuses their sign-in, so the local accounts' gate would refuse every call), are refused before they become current or bound. The guard is installed on the manager whenever `DesktopAuth` touches it, starting with the startup that opens nothing.
 
 **Lock** (`session-lock.ts`, `DesktopAuth.lock`). After `idleLockMinutes` without input, after `maxSessionMinutes`, on screen lock and suspend, on the idle state `locked`, and by the toolbar button. The provider locks first, so the gate refuses at once; running jobs are cancelled; the window reloads into the sign-in screen; `DatabaseManager.lock()` is retried every second until no job or background worker runs, then closes and drops the key; finished jobs are forgotten. The next sign-in waits up to five seconds for that close and otherwise fails with a message, rather than hang or hand the next account the last one's data; work that never ends keeps the data closed behind the gate.
 
@@ -71,7 +71,7 @@ The tests of all three PRs; each arrives with its PR.
 
 | Level | What | Where |
 |---|---|---|
-| L5 E2E | built app, windows hidden: startup smoke, interaction gates, the sign-in screen and refusals; opt-in against a real Keycloak: enrolment, sign-in, lock, a second account kept off the first one's database, an account outside the group refused |
+| L5 E2E | built app, windows hidden: startup smoke, interaction gates, the sign-in screen and refusals; opt-in against a real Keycloak: enrolment, sign-in, lock, a second account kept off the first one's database, an account outside the group refused | `tests/e2e/desktop-sign-in.e2e.ts`, `tests/e2e/desktop-sign-in-keycloak.e2e.ts` |
 | L4 Artifacts | `out/` hashed file by file against `main` | evidence run |
 | L3 Suite | full Vitest run on `main` and the branch, compared test by test | evidence run |
 | L2 Integration | every channel the real `registerIpcHandlers` registers is refused while locked except the allowlist, and every channel, `jobs`/`debug` included, waits until the database opens; binding, passphrase-only and lock against a real `DatabaseManager` and `DbKeyStore`; open failures wrapped without a guard as before; the key-wrap switch on the real instance | `tests/main/ipc/ipc-access.test.ts`, `tests/main/auth/desktop-data-binding.test.ts`, `tests/main/auth/database-manager-guard.test.ts`, `tests/main/auth/os-key-wrap.test.ts` |
@@ -82,13 +82,13 @@ The tests of all three PRs; each arrives with its PR.
 
 Recorded on 2026-10-24 on macOS (arm64), Node 24.15.0, Electron 43, against `main` at `779a6d25` (v0.91.0), with Electron windows hidden (`VARLENS_E2E_HIDE_WINDOW=1`).
 
-| | PR 1 | PR 2 |
-|---|---|---|
-| L3 Vitest, `main` and `renderer` projects, compared test by test with `main` | no test changes status | no test changes status; 66 new tests pass |
-| L4 `out/`, SHA-256 per file; differing files compared with chunk hashes masked | identical: 55 of 55 files in `out/main`, 1 of 1 in `out/preload`, 114 of 114 in `out/renderer` | `out/main`: only `index.js` carries changed code, 8 shared chunks are only renamed. `out/preload`: the new method. `out/renderer`: new lazy chunks `SignInApp` and `VContainer`; the other chunks differ only in the minified aliases of the names they import from the shared index chunk |
-| L5 E2E | | startup smoke, the four interaction gates, the sign-in screen and its refusals: pass |
+| | PR 1 | PR 2 | PR 3 |
+|---|---|---|---|
+| L3 Vitest, `main` and `renderer` projects, compared test by test with `main` | no test changes status | no test changes status; 66 new tests pass | no test changes status; 136 new tests pass (six `DbPool` tests skip in a checkout without a built `out/`, on `main` too) |
+| L4 `out/`, SHA-256 per file; differing files compared with chunk hashes masked | identical: 55 of 55 files in `out/main`, 1 of 1 in `out/preload`, 114 of 114 in `out/renderer` | `out/main`: only `index.js` carries changed code, 8 shared chunks are only renamed. `out/preload`: the new method. `out/renderer`: new lazy chunks `SignInApp` and `VContainer`; the other chunks differ only in the minified aliases of the names they import from the shared index chunk | as PR 2; in `out/main` also the shared chunk with the auth write operations (the write worker runs `bindPlatformIdentity` too) and one chunk whose `require` lines of Node built-ins change order and gain `http` |
+| L5 E2E | | startup smoke, the four interaction gates, the sign-in screen and its refusals: pass | as PR 2, and the Keycloak flow against a local Keycloak: pass |
 
-`make lint-check`, `make format-check`, `make typecheck` and `make agent-check` pass on PR 2; `make web-gate-static` gives 1131 passed and 1 expected failure, as recorded for `main`.
+`make lint-check`, `make format-check`, `make typecheck` and `make agent-check` pass on PR 2 and PR 3; `make web-gate-static` gives 1131 passed and 1 expected failure on both, as recorded for `main`.
 
 ## Not covered yet
 

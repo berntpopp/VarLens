@@ -7,6 +7,7 @@ import * as directives from 'vuetify/directives'
 
 import DatabasePicker from '../../../src/renderer/src/components/DatabasePicker.vue'
 import { useDatabaseStore } from '../../../src/renderer/src/stores/databaseStore'
+import { useDesktopAuthStore } from '../../../src/renderer/src/stores/desktopAuthStore'
 import type { PostgresConnectionProfilePublic } from '../../../src/shared/types/postgres-profile'
 import { DATABASE_CONFIG } from '../../../src/shared/config'
 import { createMockApi, type MockApi } from '../../utils/mock-api'
@@ -225,6 +226,31 @@ describe('DatabasePicker', () => {
     expect(menuText).not.toContain('Open...')
     expect(menuText).not.toContain('New...')
     expect(menuText).not.toContain('Add PostgreSQL...')
+    expect(mockApi.database.postgresProfilesList).not.toHaveBeenCalled()
+  })
+
+  it('hides server workspaces and file deletion under desktop platform sign-in', async () => {
+    useDesktopAuthStore().status = {
+      mode: 'platform',
+      state: 'signed-in',
+      issuer: 'https://idp.example.org/realms/varlens'
+    }
+    const store = useDatabaseStore()
+    store.currentPath = '/tmp/open.sqlite'
+    store.recentDatabases = [{ path: '/tmp/case.sqlite', name: 'case.sqlite', lastOpened: 1 }]
+    store.postgresProfiles = [POSTGRES_PROFILE]
+
+    mountPicker()
+    await openPickerMenu()
+
+    const menuText = document.body.textContent ?? ''
+    expect(menuText).toContain('case.sqlite')
+    expect(menuText).toContain('Open...')
+    expect(menuText).not.toContain('PostgreSQL Workspaces')
+    expect(menuText).not.toContain('Lab PostgreSQL')
+    expect(menuText).not.toContain('Add PostgreSQL...')
+    expect(document.body.querySelector('button[aria-label="Delete file from disk"]')).toBeNull()
+    expect(document.body.querySelector('button[aria-label="Remove from list"]')).not.toBeNull()
     expect(mockApi.database.postgresProfilesList).not.toHaveBeenCalled()
   })
 
