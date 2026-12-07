@@ -89,6 +89,7 @@ function fakes() {
     openBrowser: vi.fn(async () => undefined),
     osUnlockable: () => false,
     setOsKeyWrapAllowed: vi.fn(),
+    clearSessionState: vi.fn(),
     log: vi.fn(),
     waitForWork: async () => undefined
   }
@@ -185,6 +186,29 @@ describe('a desktop session', () => {
     // Locking a locked session changes nothing.
     await auth.lock('user')
     expect(deps.reloadWindows).toHaveBeenCalledTimes(2)
+  })
+
+  it('clears what the session left once its data is closed', async () => {
+    const { deps, manager } = fakes()
+    const order: string[] = []
+    manager.lock.mockImplementation(async () => {
+      order.push('data closed')
+      return true
+    })
+    vi.mocked(deps.clearSessionState).mockImplementation(() => order.push('session cleared'))
+    const auth = installDesktopAuth(sourceWith(PLATFORM), deps)!
+    await auth.startSession('subject-1')
+    await auth.lock('user')
+    expect(order).toEqual(['data closed', 'session cleared'])
+  })
+
+  it('still clears the session when closing the data fails', async () => {
+    const { deps, manager } = fakes()
+    manager.lock.mockRejectedValueOnce(new Error('disk gone'))
+    const auth = installDesktopAuth(sourceWith(PLATFORM), deps)!
+    await auth.startSession('subject-1')
+    await auth.lock('user')
+    expect(deps.clearSessionState).toHaveBeenCalledOnce()
   })
 
   it('waits for running work before it closes the data', async () => {

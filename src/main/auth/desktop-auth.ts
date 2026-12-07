@@ -33,6 +33,7 @@ import type { Fetch } from './oidc-provider'
 import { PlatformAccessProvider } from './platform-access-provider'
 import { PlatformSignIn } from './platform-sign-in'
 import { SessionLock, type LockReason, type LockSignals } from './session-lock'
+import { clearSessionState } from './session-state'
 
 export interface DesktopAuthDependencies {
   /** The database manager; created without a database when there is none yet. */
@@ -50,6 +51,11 @@ export interface DesktopAuthDependencies {
   osUnlockable(key: string): boolean
   setOsKeyWrapAllowed(allowed: boolean): void
   log(level: 'info' | 'warn' | 'error', message: string): void
+  /**
+   * Clear what the session left besides its database: ZIP extractions, the
+   * enrolled import, database and export paths, and the user's link domains.
+   */
+  clearSessionState(): void
   /** How long a lock waits before it looks again for running work. */
   waitForWork?(): Promise<void>
   /** How long a new session waits for the last one's close (default 5 s). */
@@ -218,9 +224,15 @@ export class DesktopAuth {
     } catch (error) {
       this.deps.log('error', `Closing the data after a lock failed: ${message(error)}`)
     } finally {
-      // Finished jobs name this account's files, which the next account on
-      // this computer must not see.
+      // Finished jobs name this account's files, and the extractions, enrolled
+      // paths and link domains are this account's too: the next account on
+      // this computer must see none of them.
       this.deps.jobs.pruneTerminalJobs(0)
+      try {
+        this.deps.clearSessionState()
+      } catch (error) {
+        this.deps.log('error', `Clearing the session state after a lock failed: ${message(error)}`)
+      }
     }
   }
 }
@@ -286,6 +298,7 @@ function electronDependencies(): DesktopAuthDependencies {
     openBrowser,
     osUnlockable: (key) => getDbKeyStore().findManagedKeyIdForDek(key) !== null,
     setOsKeyWrapAllowed,
+    clearSessionState,
     log: (level, text) => mainLogger[level](text, 'auth')
   }
 }

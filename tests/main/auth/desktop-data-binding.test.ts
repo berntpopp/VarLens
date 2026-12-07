@@ -5,7 +5,8 @@
  * drops the key.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync } from 'fs'
+import { existsSync, mkdtempSync, rmSync } from 'fs'
+import type { IpcMain } from 'electron'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { DbKeyStore, type SafeStorageLike } from '../../../src/main/database/db-key-store'
@@ -14,10 +15,15 @@ import { ForbiddenError } from '../../../src/main/ipc/errors'
 import { trackDatabaseWorker } from '../../../src/main/services/jobs/database-activity'
 import { DatabaseManager } from '../../../src/main/services/DatabaseManager'
 import { RecentDatabasesService } from '../../../src/main/services/RecentDatabasesService'
-import { createDatabase } from '../../../src/main/ipc/handlers/database-logic'
+import { createDatabase, deleteDbFile } from '../../../src/main/ipc/handlers/database-logic'
+import {
+  gateIpcMainOnAccess,
+  passThroughProvider,
+  setAccessProvider
+} from '../../../src/main/auth/access-gate'
 import { migrateCurrentToEncrypted } from '../../../src/main/ipc/handlers/database-migration-logic'
 import { platformIdentity, platformOpenGuard } from '../../../src/main/auth/database-binding'
-import { ErrorCode } from '../../../src/shared/types/errors'
+import { ErrorCode, isIpcError } from '../../../src/shared/types/errors'
 import type { StorageSession } from '../../../src/main/storage/session'
 import { SqliteStorageSession } from '../../../src/main/storage/sqlite/SqliteStorageSession'
 
@@ -66,6 +72,7 @@ describe('desktop sign-in data rules', () => {
   })
 
   afterEach(async () => {
+    setAccessProvider(passThroughProvider)
     keyring.osWrap = true
     await manager.close()
     rmSync(dir, { recursive: true, force: true })
@@ -98,6 +105,56 @@ describe('desktop sign-in data rules', () => {
     subject = 'subject-a'
     await manager.open(path, key.dek)
     expect(manager.getCurrentPath()).toBe(path)
+  })
+
+  it('refuses a database with local accounts and leaves it unbound', async () => {
+    const path = join(dir, 'accounts.db')
+    expect((await createDatabase({ path }, () => manager, keyStore)).success).toBe(true)
+    await manager.getCurrent().auth.createFirstUser('admin', 'Admin', 'a-long-passphrase')
+    await manager.close()
+
+    guard()
+    const key = keyStore.resolveKeyForPath(path)
+    if (!key.ok) throw new Error('expected a managed key')
+    await expect(manager.open(path, key.dek)).rejects.toMatchObject({
+      code: ErrorCode.FORBIDDEN,
+      userMessage: expect.stringMatching(/local accounts/)
+    })
+    expect(manager.getCurrentPath()).toBeNull()
+
+    // Opened without the sign-in, it carries no binding.
+    const plain = new DatabaseManager(recent)
+    await plain.open(path, key.dek)
+    expect(plain.getCurrent().auth.platformIdentity()).toBeUndefined()
+    await plain.close()
+  })
+
+  it("keeps another account's database, key and recent entry from a delete", async () => {
+    guard()
+    const path = join(dir, 'a.db')
+    expect((await createDatabase({ path }, () => manager, keyStore)).success).toBe(true)
+    await manager.close()
+
+    // Account B signs in on the same computer and sees A's file in the shared recent list.
+    subject = 'subject-b'
+    setAccessProvider({ mode: 'platform', isUnlocked: () => true })
+    expect(recent.getRecent().map((entry) => entry.path)).toContain(path)
+    const handlers = new Map<string, (...args: unknown[]) => unknown>()
+    const raw = {
+      handle: (channel: string, listener: (...args: unknown[]) => unknown) =>
+        handlers.set(channel, listener)
+    } as unknown as IpcMain
+    const deleteFile = vi.fn((_event: unknown, target: string) =>
+      deleteDbFile(target, () => manager, keyStore)
+    )
+    gateIpcMainOnAccess(raw).handle('database:deleteFile', deleteFile)
+
+    const result = await handlers.get('database:deleteFile')!({ sender: {} }, path)
+    expect(isIpcError(result)).toBe(true)
+    expect((result as { code: string }).code).toBe(ErrorCode.FORBIDDEN)
+    expect(deleteFile).not.toHaveBeenCalled()
+    expect(existsSync(path)).toBe(true)
+    expect(keyStore.resolveKeyForPath(path).ok).toBe(true)
   })
 
   it('restores the previous database when a switch is refused', async () => {

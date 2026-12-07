@@ -47,6 +47,7 @@ import {
   CHANNELS_WITHOUT_SESSION,
   LOCAL_ACCOUNT_CHANNELS,
   SERVER_WORKSPACE_CHANNELS,
+  DATABASE_FILE_CHANNELS,
   passThroughProvider,
   setAccessProvider
 } from '../../../src/main/auth/access-gate'
@@ -91,7 +92,7 @@ describe('IPC registration behind the access gate', () => {
     expect(answered).toEqual([])
     // Platform mode refuses these even signed in, and they all exist.
     expect(forbidden.sort()).toEqual(
-      [...LOCAL_ACCOUNT_CHANNELS, ...SERVER_WORKSPACE_CHANNELS].sort()
+      [...LOCAL_ACCOUNT_CHANNELS, ...SERVER_WORKSPACE_CHANNELS, ...DATABASE_FILE_CHANNELS].sort()
     )
     for (const channel of CHANNELS_WITHOUT_SESSION) expect(registered.has(channel)).toBe(true)
   })
