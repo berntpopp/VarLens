@@ -1,4 +1,5 @@
 import { ipcMain as rawIpcMain } from 'electron'
+import { gateIpcMainOnAccess } from '../auth/access-gate'
 import { gateIpcMainOnDatabaseStartup } from '../database/startup-gate'
 import { gateIpcMainOnDesktopAuth } from './desktop-auth-gate'
 import { mainLogger } from '../services/MainLogger'
@@ -57,10 +58,11 @@ import { registerUpdaterHandlers } from './handlers/updater'
  */
 export function registerIpcHandlers(): void {
   // Handlers are registered before the default database is opened (the
-  // window is shown first); every invoke waits for the startup gate and, when
-  // local accounts are enabled, enforces authentication, RBAC, and actor context.
+  // window is shown first); every invoke waits for the startup gate, asks the
+  // access gate (desktop sign-in, #295) and, when local accounts are enabled,
+  // enforces authentication, RBAC, and actor context.
   const ipcMain = gateIpcMainOnDesktopAuth(
-    gateIpcMainOnDatabaseStartup(rawIpcMain),
+    gateIpcMainOnAccess(gateIpcMainOnDatabaseStartup(rawIpcMain)),
     getDatabaseManager,
     getDatabaseService
   )
