@@ -4,7 +4,7 @@
  * call that checks and reads the file through the same open handle.
  */
 import { spawnSync } from 'child_process'
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'fs'
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync } from 'fs'
 import { win32 } from 'path'
 import { app } from 'electron'
 import {
@@ -99,15 +99,33 @@ export function parseWindowsRead(result: {
   }
 }
 
+/** Where Windows lives on a standard install; nothing a user sets can move it. */
+const FIXED_SYSTEM_ROOT = 'C:\\Windows'
+
+function powershellUnder(systemRoot: string): string {
+  return win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+}
+
+/**
+ * The Windows PowerShell that checks the config file, and the SystemRoot its
+ * child process gets. `SystemRoot` in the environment is the user's to set, so
+ * a user could point it at a folder of their own with a fake powershell.exe that
+ * vouches for any file. The fixed `C:\Windows` therefore wins whenever it holds
+ * Windows PowerShell; the environment is asked only on an install whose Windows
+ * folder is elsewhere.
+ */
+export function resolveWindowsPowerShell(
+  env: NodeJS.ProcessEnv,
+  exists: (path: string) => boolean
+): { powershell: string; systemRoot: string } {
+  const fixed = powershellUnder(FIXED_SYSTEM_ROOT)
+  if (exists(fixed)) return { powershell: fixed, systemRoot: FIXED_SYSTEM_ROOT }
+  const systemRoot = env.SystemRoot ?? FIXED_SYSTEM_ROOT
+  return { powershell: powershellUnder(systemRoot), systemRoot }
+}
+
 function windowsRead(path: string): WindowsConfigRead {
-  const systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
-  const powershell = win32.join(
-    systemRoot,
-    'System32',
-    'WindowsPowerShell',
-    'v1.0',
-    'powershell.exe'
-  )
+  const { powershell, systemRoot } = resolveWindowsPowerShell(process.env, existsSync)
   const result = spawnSync(
     powershell,
     ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_READ_SCRIPT],
