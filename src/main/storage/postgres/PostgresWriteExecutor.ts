@@ -77,6 +77,7 @@ export class PostgresWriteExecutor implements StorageWriteExecutor {
       panels: Pick<
         PostgresPanelsRepository,
         | 'createPanel'
+        | 'createPanelWithGenes'
         | 'updatePanel'
         | 'deletePanel'
         | 'duplicatePanel'
@@ -263,6 +264,9 @@ export class PostgresWriteExecutor implements StorageWriteExecutor {
 
       case 'panels:create':
         return await this.workflow.panels.createPanel(task.params[0])
+
+      case 'panels:createWithGenes':
+        return await this.workflow.panels.createPanelWithGenes(...task.params)
 
       case 'panels:update':
         return await this.workflow.panels.updatePanel(task.params[0], task.params[1])

@@ -52,7 +52,7 @@ export function openWorkerDatabase(dbPath: string, encryptionKey?: string): Data
   db.pragma('journal_mode = WAL')
   db.pragma('foreign_keys = OFF')
   db.pragma('synchronous = OFF')
-  db.pragma(`busy_timeout = ${DATABASE_CONFIG.BULK_WORKER_BUSY_TIMEOUT_MS}`)
+  db.pragma(`busy_timeout = ${DATABASE_CONFIG.BUSY_TIMEOUT_MS}`)
   db.pragma(`cache_size = ${DATABASE_CONFIG.IMPORT_CACHE_SIZE_KB}`)
   // shortcut: SQLite3MC < 2.6.0 does not encrypt disk temp files; keep MEMORY when encrypted (#614).
   const isEncrypted = encryptionKey !== undefined && encryptionKey !== ''

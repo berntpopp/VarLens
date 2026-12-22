@@ -247,6 +247,9 @@ export async function executeSqliteWriteTask(
     case 'panels:create':
       return repos.panels.createPanel(task.params[0])
 
+    case 'panels:createWithGenes':
+      return repos.panels.createPanelWithGenes(...task.params)
+
     case 'panels:update':
       return repos.panels.updatePanel(task.params[0], task.params[1])
 

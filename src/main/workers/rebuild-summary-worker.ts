@@ -10,6 +10,7 @@ import type { Database as DatabaseType } from 'better-sqlite3-multiple-ciphers'
 import { DATABASE_CONFIG } from '../../shared/config'
 import { assertNotHexLiteralKey } from '../database/sqlcipher-key-guard'
 import { repairInterruptedImportSession } from './import-finalization'
+import { runWithWriteLock } from './write-lock'
 import {
   REBUILD_VARIANT_SUMMARY_SQL,
   UPDATE_PER_CASE_ANNOTATION_FLAGS_SQL,
@@ -80,7 +81,7 @@ function emitPhase(phase: RebuildPhase): void {
   port.postMessage(response)
 }
 
-port.on('message', (msg: RebuildWorkerRequest) => {
+port.on('message', async (msg: RebuildWorkerRequest) => {
   let db: DatabaseType | null = null
   try {
     if (msg.encryptionKey !== undefined && msg.encryptionKey !== '') {
@@ -97,7 +98,7 @@ port.on('message', (msg: RebuildWorkerRequest) => {
     db.pragma('journal_mode = WAL')
     db.pragma('foreign_keys = ON')
     db.pragma('synchronous = NORMAL')
-    db.pragma(`busy_timeout = ${DATABASE_CONFIG.BULK_WORKER_BUSY_TIMEOUT_MS}`)
+    db.pragma(`busy_timeout = ${DATABASE_CONFIG.BUSY_TIMEOUT_MS}`)
     db.pragma(`cache_size = ${DATABASE_CONFIG.CACHE_SIZE_KB}`)
     const isEncrypted = msg.encryptionKey !== undefined && msg.encryptionKey !== ''
     db.pragma(isEncrypted ? 'temp_store = MEMORY' : 'temp_store = DEFAULT')
@@ -105,26 +106,27 @@ port.on('message', (msg: RebuildWorkerRequest) => {
     db.pragma(`analysis_limit = ${DATABASE_CONFIG.ANALYSIS_LIMIT}`)
 
     // Before the rebuild: it clears the marker this keys off.
-    repairInterruptedImportSession(db)
+    const workerDb = db
+    await runWithWriteLock(workerDb, () => repairInterruptedImportSession(workerDb))
 
-    db.transaction(() => {
+    await runWithWriteLock(workerDb, () => {
       // Phase 1/3 — largest phase, the big INSERT-SELECT rebuilding the
       // per-variant cohort summary table. Typically 60-80 % of rebuild time.
       emitPhase('variant_summary')
-      db!.exec(REBUILD_VARIANT_SUMMARY_SQL)
+      workerDb.exec(REBUILD_VARIANT_SUMMARY_SQL)
       // Part of the same phase: fold per-case stars/comments/ACMG calls into
       // the flags, as CohortSummaryService.rebuild() does.
-      db!.exec(UPDATE_PER_CASE_ANNOTATION_FLAGS_SQL)
+      workerDb.exec(UPDATE_PER_CASE_ANNOTATION_FLAGS_SQL)
 
       // Phase 2/3 — smaller INSERT-SELECT rebuilding the gene-level burden
       // summary table. Typically ~20 % of rebuild time.
       emitPhase('gene_burden')
-      db!.exec(REBUILD_GENE_BURDEN_SQL)
+      workerDb.exec(REBUILD_GENE_BURDEN_SQL)
 
       // UPDATE_META_SQL is a handful of UPDATEs and runs in single-digit
       // milliseconds — not worth a phase entry.
-      db!.exec(UPDATE_META_SQL)
-    })()
+      workerDb.exec(UPDATE_META_SQL)
+    })
 
     // Phase 3/3 — ANALYZE on both summary tables. Runs outside the
     // transaction so it can release locks sooner. Combined into one phase

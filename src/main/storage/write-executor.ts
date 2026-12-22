@@ -107,6 +107,10 @@ export type StorageWriteTask =
   | { type: 'case-metrics:delete'; params: [caseId: number, metricId: number] }
   | { type: 'panels:create'; params: [input: CreatePanelInput] }
   | {
+      type: 'panels:createWithGenes'
+      params: [input: CreatePanelInput, genes: Array<{ hgncId: string; symbol: string }>]
+    }
+  | {
       type: 'panels:update'
       params: [
         panelId: number,

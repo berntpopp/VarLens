@@ -55,6 +55,10 @@ export function createJsonArrayStream(
       : compose(parser.asStream(PARSER_OPTIONS), pick.asStream({ filter }))
   const elements = streamArray.asStream()
   const output = mapper === undefined ? elements : compose(elements, mapper)
+  // A consumer that stops early (a cancel) after the file was read to its end
+  // aborts these stages when compose no longer listens to them: uncaught, that
+  // error would end the worker. Real errors reach the consumer through compose.
+  for (const stage of [mapper, output]) stage?.on('error', () => undefined)
   return compose(createDecompressedStream(filePath), tokens, budget, output)
 }
 

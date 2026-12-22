@@ -44,7 +44,10 @@ describe('shipped evidence ruleset on VEP / SnpEff consequences', () => {
     ['inframe_deletion', 'inframe_indel', 'inframe'],
     ['inframe_insertion&splice_region_variant', 'inframe_indel', 'inframe'],
     ['conservative_inframe_deletion', 'inframe_indel', 'inframe'],
-    ['splice_region_variant&synonymous_variant', 'splice_region_variant', 'splice_region']
+    ['splice_region_variant&synonymous_variant', 'splice_region_variant', 'splice_region'],
+    // Joined by older versions when the user switched a transcript.
+    ['stop_gained, splice_region_variant', 'stop_gained', 'lof'],
+    ['splice_region_variant, missense_variant', 'missense_variant', 'missense']
   ])('%s scores as %s', (vep, single, rule) => {
     expect(effect(vep)).toEqual({ score: effect(single).score, rule })
   })

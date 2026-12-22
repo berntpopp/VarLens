@@ -66,6 +66,14 @@ describe('compileRule — semantics', () => {
     expect(match(`func:=:"${compound}"`, compound)).toBe(true)
   })
 
+  it('func = reads the joined text of older transcript switches the same way', () => {
+    const match = (rule: string): boolean =>
+      pred(rule)(row({ func: 'splice_region_variant, stop_gained' }))
+    expect(match('func:=:stop_gained')).toBe(true)
+    expect(match('func:!=:stop_gained')).toBe(false)
+    expect(match('func:=:splice_region_variant')).toBe(false)
+  })
+
   it('func = inframe_indel also means the in-frame terms of VEP and SnpEff', () => {
     for (const func of [
       'inframe_indel',

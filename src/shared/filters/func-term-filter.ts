@@ -12,8 +12,9 @@
  * One builder for every sink on both backends. Pure SQL text.
  */
 
-const TERM_SEPARATOR = '&'
-const LEGACY_SEPARATOR = ', '
+import { FUNC_TERM_SEPARATORS } from '../config/consequence-severity.config'
+
+const [TERM_SEPARATOR, LEGACY_SEPARATOR] = FUNC_TERM_SEPARATORS
 
 export interface FuncTermFilterTarget {
   /** Whitelisted SQL reference to the `func` column. */

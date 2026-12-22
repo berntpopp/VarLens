@@ -50,6 +50,18 @@ export class PanelRepository extends BaseRepository {
     ) as PanelRow
   }
 
+  /** Both or neither: an empty panel left behind would restrict nothing once activated. */
+  createPanelWithGenes(
+    input: CreatePanelInput,
+    genes: Array<{ hgncId: string; symbol: string }>
+  ): PanelRow {
+    return this.runTransaction(() => {
+      const panel = this.createPanel(input)
+      this.setGenes(panel.id, genes)
+      return panel
+    })
+  }
+
   listPanels(): PanelWithCount[] {
     return this.execAll<PanelWithCount>(
       this.kysely

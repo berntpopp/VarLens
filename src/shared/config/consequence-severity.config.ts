@@ -3,7 +3,21 @@
  *
  * VEP and SnpEff write every consequence of one transcript, joined with `&`
  * (`stop_gained&splice_region_variant`), and the import keeps that text.
+ * Transcripts switched by older versions joined them with `, `.
  */
+import { VEP_CONSEQUENCE_SEPARATOR } from './vep.config'
+
+/** What joins the terms of one stored `func` value: today's separator, then the legacy one. */
+export const FUNC_TERM_SEPARATORS = [VEP_CONSEQUENCE_SEPARATOR, ', '] as const
+
+/** The terms of a stored `func` value, as the SQL filter (func-term-filter.ts) reads them. */
+export function splitFuncTerms(func: string): string[] {
+  const [separator, legacy] = FUNC_TERM_SEPARATORS
+  return func
+    .split(separator)
+    .flatMap((part) => part.split(legacy))
+    .filter((term) => term !== '')
+}
 
 /**
  * Most severe first: Ensembl's order
@@ -50,8 +64,9 @@ const rank = (term: string): number => RANK.get(term) ?? CONSEQUENCE_TERMS.lengt
 
 /** The most severe term of a stored `func` value; terms outside the list rank last, ties keep the first. */
 export function mostSevereConsequence(func: string): string {
-  if (!func.includes('&')) return func
-  return func.split('&').reduce((best, term) => (rank(term) < rank(best) ? term : best))
+  const terms = splitFuncTerms(func)
+  if (terms.length < 2) return terms[0] ?? func
+  return terms.reduce((best, term) => (rank(term) < rank(best) ? term : best))
 }
 
 /** What VEP and SnpEff call the `inframe_indel` of varvis (Jannovar) annotations. */

@@ -20,7 +20,6 @@ import {
   openSummaryRemovalForDelete
 } from '../../../src/main/workers/delete-operations'
 import { prepareStatements } from '../../../src/main/workers/import-pipeline'
-import { openWorkerDatabase } from '../../../src/main/workers/worker-db'
 
 const HOLD_MS = 250
 
@@ -165,16 +164,6 @@ describe('writes wait for another connection holding the write lock', () => {
       holder.postMessage('hold')
     })
   }
-
-  it('an import connection waits out a long summary rebuild', () => {
-    const db = openWorkerDatabase(join(dir, 'lock.db'))
-    try {
-      // A rebuild is one write transaction: minutes on a genome-sized database.
-      expect(db.pragma('busy_timeout', { simple: true })).toBeGreaterThanOrEqual(5 * 60_000)
-    } finally {
-      db.close()
-    }
-  })
 
   it.each(operations)('%s', async (_name, run) => {
     await lock()

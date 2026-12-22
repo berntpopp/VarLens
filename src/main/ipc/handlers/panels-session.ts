@@ -5,6 +5,7 @@ import type { GeneReferenceDb } from '../../database/GeneReferenceDb'
 import type { PanelAppClient, PanelAppPanel } from '../../services/api/PanelAppClient'
 import type { StringDbClient } from '../../services/api/StringDbClient'
 import type { StorageSession } from '../../storage/session'
+import { InvalidParametersError } from '../errors'
 import type { CreatePanelInput, PanelGeneRow, PanelRow } from '../../../shared/types/panels'
 import type { PanelAppImportSchema } from '../../../shared/types/ipc-schemas'
 
@@ -47,20 +48,18 @@ function resolveValidatedGenes(validationResults: ValidationResult[]): ResolvedG
   return resolved
 }
 
+/** `noGenesMessage` tells the user why there is nothing to save: an active empty panel filters nothing. */
 async function createPanelWithGenes(
   session: StorageSession,
   input: CreatePanelInput,
-  genes: ResolvedGene[]
+  genes: ResolvedGene[],
+  noGenesMessage: string
 ): Promise<PanelRow & { genes: PanelGeneRow[] }> {
+  if (genes.length === 0) throw new InvalidParametersError(noGenesMessage, noGenesMessage)
+
   const createdPanel = (await session
     .getWriteExecutor()
-    .execute({ type: 'panels:create', params: [input] })) as PanelRow
-
-  if (genes.length > 0) {
-    await session
-      .getWriteExecutor()
-      .execute({ type: 'panels:setGenes', params: [createdPanel.id, genes] })
-  }
+    .execute({ type: 'panels:createWithGenes', params: [input, genes] })) as PanelRow
 
   const panelGenes = (await session
     .getReadExecutor()
@@ -106,7 +105,10 @@ export async function importPanelAppForSession(
         panel_version: panel.version
       }
     },
-    resolvedGenes
+    resolvedGenes,
+    filteredGenes.length === 0
+      ? 'No gene of this panel matches the selected confidence level. No panel was created.'
+      : 'None of the panel genes matches an HGNC gene symbol. No panel was created.'
   )
 }
 
@@ -145,7 +147,8 @@ export async function generateStringDbForSession(
         partners_found: partners.length
       }
     },
-    resolvedGenes
+    resolvedGenes,
+    'None of the network genes matches an HGNC gene symbol. No panel was created.'
   )
 }
 

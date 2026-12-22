@@ -1,5 +1,5 @@
 /** Input helpers of the gene burden configuration panel. */
-import { VEP_CONSEQUENCE_SEPARATOR } from '../../../shared/config/vep.config'
+import { splitFuncTerms } from '../../../shared/config/consequence-severity.config'
 
 /**
  * Consequence terms VEP and SnpEff can write that the filter groups do not name. Offered when
@@ -31,15 +31,13 @@ const FURTHER_CONSEQUENCE_TERMS: readonly string[] = [
 ]
 
 /**
- * The consequence terms to offer for a filter on `func`. A stored value can join several terms
- * with `&`; the filter matches each term, so the terms are offered, not their combinations.
+ * The consequence terms to offer for a filter on `func`. A stored value can join several
+ * terms; the filter matches each term, so the terms are offered, not their combinations.
  * `storedValues` is undefined when the metadata has no list.
  */
 export function consequenceTerms(storedValues: readonly string[] | undefined): string[] {
   if (storedValues === undefined) return [...FURTHER_CONSEQUENCE_TERMS]
-  return [...new Set(storedValues.flatMap((value) => value.split(VEP_CONSEQUENCE_SEPARATOR)))]
-    .filter((term) => term !== '')
-    .sort()
+  return [...new Set(storedValues.flatMap(splitFuncTerms))].sort()
 }
 
 /** Gene symbols of a pasted list, as typed (`C9orf72`), each once regardless of case. */

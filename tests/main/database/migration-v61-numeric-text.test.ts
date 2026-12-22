@@ -1,14 +1,16 @@
 /**
- * Migration v61: '' and '.' that columnar JSON imports stored as text in
- * number columns become NULL, so range filters treat them as missing.
+ * Migration v61: text that columnar JSON imports stored in number columns
+ * becomes the number it stands for or NULL, so range filters read it.
  */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DatabaseService } from '../../../src/main/database'
 import { LATEST_SQLITE_SCHEMA_VERSION } from '../../../src/main/database/migrations'
 import { migrateNumericText } from '../../../src/main/database/numeric-text-migration'
+import { mainLogger } from '../../../src/main/services/MainLogger'
+import { readInfoValue } from '../../../src/shared/filters/info-value'
 import { VARIANT_EDIT_STAMP_KEY } from '../../../src/shared/sql/cohort-summary-rebuild'
 
 interface Cells {
@@ -142,6 +144,82 @@ describe.each([
     expect(() =>
       db.database.exec("INSERT INTO variants_fts(variants_fts, rank) VALUES ('integrity-check', 1)")
     ).not.toThrow()
+  })
+
+  describe('text that is more than a missing value', () => {
+    /** column, stored text, number after the migration, original text kept */
+    const REPAIRS: Array<[column: string, text: string, value: number | null, kept: boolean]> = [
+      ['gnomad_af', '0.01&0.01', 0.01, false],
+      ['gnomad_af', '.&0.02', 0.02, false],
+      // The highest may belong to another allele: it would hide a rare variant.
+      ['gnomad_af', '0.3&0.0001', null, true],
+      ['gnomad_af', '0,01', 0.01, false],
+      ['gnomad_af', '0,01,0,02', null, true],
+      ['gnomad_af', '0,01&0,02', null, true],
+      ['gnomad_af', '<0.0001', null, true],
+      ['gnomad_af', ' ', null, false],
+      ['gnomad_af', '.&.', null, false],
+      ['cadd', '23.1&24.5', 24.5, true],
+      ['cadd', '24,5', 24.5, false],
+      ['cadd', 'n/a', null, true],
+      ['qual', '10&.&30', 30, true],
+      ['hpo_sim_score', '0.2&0.7', 0.7, true]
+    ]
+    const add = (column: string, text: string, info: string | null): number => {
+      insert(cases[0], 900, { af: null, cadd: null })
+      const id = db.db.prepare('SELECT MAX(id) FROM variants').pluck().get() as number
+      db.db
+        .prepare(`UPDATE variants SET ${column} = ?, info_json = ? WHERE id = ?`)
+        .run(text, info, id)
+      return id
+    }
+    const row = (column: string, id: number): unknown =>
+      db.db
+        .prepare(`SELECT ${column} AS value, info_json AS info FROM variants WHERE id = ?`)
+        .get(id)
+
+    it.each(REPAIRS)('%s %j becomes %j', (column, text, value, kept) => {
+      const bare = add(column, text, null)
+      const annotated = add(column, text, '{"REVEL":"0.9"}')
+      const broken = add(column, text, 'no json')
+      migrate()
+
+      const original = kept ? { [`${column}_original_text`]: text } : {}
+      expect(row(column, bare)).toEqual({ value, info: kept ? JSON.stringify(original) : null })
+      const { info } = row(column, annotated) as { info: string }
+      expect(JSON.parse(info)).toEqual({ REVEL: '0.9', ...original })
+      expect(readInfoValue(info, 'REVEL').num).toBe(0.9)
+      expect(row(column, broken)).toEqual({ value, info: 'no json' })
+    })
+
+    it('shows a rare variant that a joined frequency hid, and finds the kept text', () => {
+      const id = add('gnomad_af', '0.3&0.0001', null)
+      expect(positions({ gnomad_af_max: 0.01 })).not.toContain(900)
+      migrate()
+      expect(positions({ gnomad_af_max: 0.01 })).toContain(900)
+      const kept = { 'info.gnomad_af_original_text': { operator: 'like', value: '0.3' } }
+      expect(positions({ column_filters: kept })).toEqual([900])
+      expect(
+        db.variants.getVariants({ case_id: cases[0] }, 50, 0).data.find((v) => v.id === id)
+      ).toMatchObject({ info_json: '{"gnomad_af_original_text":"0.3&0.0001"}' })
+    })
+
+    it('logs one line with counts and no values', () => {
+      add('gnomad_af', '0.3&0.0001', null)
+      add('gnomad_af', '0,0123', null)
+      const warn = vi.spyOn(mainLogger, 'warn').mockImplementation(() => undefined)
+      try {
+        migrateNumericText(db.db)
+        migrateNumericText(db.db)
+        expect(warn).toHaveBeenCalledTimes(1)
+        const line = warn.mock.calls[0][0]
+        expect(line).toContain('variants.gnomad_af 2 missing, 1 converted, 1 not convertible')
+        expect(line).toContain('variant_transcripts.hpo_sim_score 1 missing')
+        expect(line).not.toMatch(/0[.,]3|0123/)
+      } finally {
+        warn.mockRestore()
+      }
+    })
   })
 
   it('writes nothing when there is nothing to repair', () => {
