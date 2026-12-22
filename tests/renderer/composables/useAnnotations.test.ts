@@ -755,7 +755,7 @@ describe('stale-request guard (annotation generation)', () => {
     expect(isLoadSeqStale('caseVar:1:100', 0)).toBe(false)
   })
 
-  it('bounds write versions on 20,000 mutations and cleans up unloaded variant state after eviction + failed save', async () => {
+  it('bounds write versions past the cache size and cleans up unloaded variant state after eviction + failed save', async () => {
     const { createPinia, setActivePinia } = await import('pinia')
     setActivePinia(createPinia())
     window.api.annotations.upsertPerCase = vi
@@ -773,7 +773,9 @@ describe('stale-request guard (annotation generation)', () => {
       }))
     const [result, appInstance] = withSetup(() => useAnnotations({ genomeBuild: 'GRCh38' }))
     app = appInstance
-    for (let i = 1; i <= 20_000; i++) {
+    // Everything is capped at MAX_CACHE_SIZE entries, so a few hundred more show the
+    // bound. Each eviction scans the write-version maps (~1 ms), hence no larger number.
+    for (let i = 1; i <= MAX_CACHE_SIZE + 500; i++) {
       await result.toggleStar(1, i, 'chr1', i, 'A', 'T')
     }
     expect(annotationCache.value.size).toBeLessThanOrEqual(MAX_CACHE_SIZE)
@@ -791,5 +793,5 @@ describe('stale-request guard (annotation generation)', () => {
     expect(perCaseByVariantId.has('1:999999')).toBe(false)
     expect(getCaseVariantVersion(1, 999_999)).toBe(0)
     expect(getWriteVersion('chr9:999999:A:T', perCaseVersionSlot(1, 999_999, 'star'))).toBe(0)
-  }, 30_000)
+  }, 20_000)
 })
