@@ -69,6 +69,23 @@ export function isInPAR(chr: string, pos: number, build: string): boolean {
 }
 
 /**
+ * Check if an interval (1-based, inclusive) counts as pseudoautosomal: at least
+ * half of its bases lie in a PAR. An event that crosses the boundary has one
+ * copy number for both parts, so the larger part decides which copy number is
+ * normal for it.
+ */
+export function isMostlyInPAR(chr: string, start: number, end: number, build: string): boolean {
+  const normalized = normalizeContigName(chr)
+  if (normalized !== 'X' && normalized !== 'Y') return false
+  const last = Math.max(start, end)
+  const inside = (PAR_REGIONS[build]?.[normalized] ?? []).reduce(
+    (sum, r) => sum + Math.max(0, Math.min(last, r.end) - Math.max(start, r.start) + 1),
+    0
+  )
+  return inside * 2 >= last - start + 1
+}
+
+/**
  * Check if a chromosome is a sex chromosome (X or Y).
  */
 export function isSexChromosome(chr: string): boolean {

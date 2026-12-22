@@ -127,6 +127,8 @@ column:operator:value
 | `<` `>` `<=` `>=` | Comparisons | Numeric |
 | `~` | Contains | Text, Categorical |
 
+When a variant has several consequence terms (for example `stop_gained&splice_region_variant`), `func:=:` in the search bar matches any of them, while a rule of a [custom ranking](./shortlist.md#evidence-ranking-beta) compares only the most severe one.
+
 ### Custom VCF INFO Fields
 
 INFO fields without a dedicated column are kept with each variant and can be filtered in the single-case view as `info.<KEY>` (the key is case-sensitive, as in the VCF header):
