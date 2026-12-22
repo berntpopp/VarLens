@@ -100,6 +100,8 @@ function contract(open: () => Promise<ImportTarget>): void {
 
   it.each([
     ['1', 'gnomAD_AF=0.3', [0.3, 0.3]], // declared to describe the whole record
+    ['1', 'gnomAD_AF=0.3,0.001', [0.3, 0.001]], // declared wrongly: one per ALT all the same
+    ['1', 'gnomAD_AF=0.3,0.2,0.001', [null, null]],
     ['A', 'gnomAD_AF=0.3,0.001', [0.3, 0.001]],
     ['R', 'gnomAD_AF=0.699,0.3,0.001', [0.3, 0.001]]
   ])('reads a frequency declared Number=%s per ALT', async (number, value, expected) => {
@@ -108,6 +110,31 @@ function contract(open: () => Promise<ImportTarget>): void {
       vcf([info('gnomAD_AF', number)], `chr1 100 . A G,T 50 PASS ${value} GT 1/2`)
     )
     expect(rows.map((row) => row.gnomad_af)).toEqual(expected)
+  })
+
+  it('reads a frequency per real allele next to gVCF and spanning-deletion alleles', async () => {
+    const rows = await variantsOf(
+      'P1.vcf',
+      vcf(
+        [info('CADD_PHRED', 'A')],
+        'chr1 100 . A T,<NON_REF> 50 PASS gnomAD_AF=0.3;CADD_PHRED=21 GT 0/1',
+        'chr1 200 . A T,<*> 50 PASS gnomAD_AF=0.3 GT 0/1',
+        'chr1 300 . A *,G,T 50 PASS gnomAD_AF=0.3,0.001 GT 2/3',
+        'chr1 400 . A *,G,T 50 PASS gnomAD_AF=.,0.3,0.001 GT 2/3',
+        'chr1 500 . A *,G,T 50 PASS gnomAD_AF=0.3 GT 2/3'
+      )
+    )
+    expect(rows.map((row) => [row.pos, row.alt, row.gnomad_af])).toEqual([
+      [100, 'T', 0.3],
+      [200, 'T', 0.3],
+      [300, 'G', 0.3],
+      [300, 'T', 0.001],
+      [400, 'G', 0.3],
+      [400, 'T', 0.001],
+      [500, 'G', null],
+      [500, 'T', null]
+    ])
+    expect(rows[0].cadd).toBe(21)
   })
 
   it('takes a frequency only when its joined values agree', async () => {

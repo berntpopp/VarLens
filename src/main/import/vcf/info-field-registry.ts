@@ -13,6 +13,7 @@ import {
   type NumberKind,
   type SourceNumber
 } from '../numeric-value'
+import { isVariantAllele } from './vcf-allele-splitter'
 
 /** Fields that are handled by the annotation parser and should not go to info_json */
 const ANNOTATION_INFO_IDS = new Set(['CSQ', 'ANN'])
@@ -174,9 +175,12 @@ function valueOfAlt(
 ): string | undefined {
   if (number === 'A') return value
   if (number === 'R') return value.split(',', 2)[1] ?? ''
-  if (number === '1') return value
+  if (number === '1' && !value.includes(',')) return value
   const parts = value.split(',', alts.length + 1)
-  return parts.length === alts.length ? parts[altIdx] : undefined
+  if (parts.length === alts.length) return parts[altIdx]
+  // Not every tool counts `*` or a gVCF's `<NON_REF>`: they have no frequency.
+  const own = alts.slice(0, altIdx + 1).filter(isVariantAllele).length - 1
+  return parts.length === alts.filter(isVariantAllele).length ? parts[own] : undefined
 }
 
 /**
