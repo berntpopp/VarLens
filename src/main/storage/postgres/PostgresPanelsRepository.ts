@@ -42,13 +42,28 @@ export class PostgresPanelsRepository {
     private readonly schema: string
   ) {}
 
-  async createPanel(input: CreatePanelInput): Promise<PanelRow> {
-    return this.insertPanel(this.pool, input.name, {
+  async createPanel(
+    input: CreatePanelInput,
+    on: Pick<Pool, 'query'> = this.pool
+  ): Promise<PanelRow> {
+    return this.insertPanel(on, input.name, {
       description: input.description ?? null,
       version: input.version ?? null,
       source: input.source,
       sourceId: input.sourceId ?? null,
       sourceMetadata: input.sourceMetadata ?? null
+    })
+  }
+
+  /** Both or neither: an empty panel left behind would restrict nothing once activated. */
+  async createPanelWithGenes(
+    input: CreatePanelInput,
+    genes: Array<{ hgncId: string; symbol: string }>
+  ): Promise<PanelRow> {
+    return this.withTransaction(async (client) => {
+      const panel = await this.createPanel(input, client)
+      if (genes.length > 0) await this.insertPanelGenes(client, panel.id, genes)
+      return panel
     })
   }
 

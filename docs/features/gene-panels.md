@@ -68,7 +68,7 @@ Click **Import PanelApp** to search and import expert-curated disease gene panel
 4. Set confidence level filter: **Green only** (diagnostic grade), **Green + Amber**, or **All**
 5. Click **Import**
 
-Imported panels track their source, version, and confidence threshold.
+Imported panels track their source, version, and confidence threshold. When no gene of the panel matches the confidence level, or none is a known HGNC gene, the dialog says so and no panel is created.
 
 When PanelApp cannot be reached, the dialog says so. If only one of the two regions answers, its panels are listed together with a note on the region that failed.
 
