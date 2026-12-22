@@ -1,6 +1,11 @@
 import { describe, it, expect } from 'vitest'
 import { logisticBurdenTest } from '../../../src/main/statistics/burden'
-import type { AssociationConfig, SampleBurdenData } from '../../../src/main/statistics/types'
+import type {
+  AssociationConfig,
+  SampleBurdenData,
+  WeightScheme
+} from '../../../src/main/statistics/types'
+import lrtRef from '../../fixtures/golden/firth-lrt-reference.json'
 import {
   buildCovariateMap,
   buildGeneContingencyData,
@@ -9,7 +14,6 @@ import {
 } from '../../../src/main/statistics/contingency'
 import { computeGeneAssociation } from '../../../src/main/statistics/gene-tests'
 import { finalizeAssociationResults } from '../../../src/main/statistics/finalize'
-import { twoSidedNormalP } from '../../../src/main/statistics/logistic'
 import { computeWeight } from '../../../src/main/statistics/weights'
 
 function makeSample(group: 0 | 1, dosages: number[], mafs: number[]): SampleBurdenData {
@@ -38,7 +42,7 @@ describe('logisticBurdenTest', () => {
     expect(result.warning).toBe('ZERO_BURDEN')
   })
 
-  it('runs standard logistic regression for well-behaved data', () => {
+  it('tests a gene with carriers in both groups', () => {
     const samples: SampleBurdenData[] = []
     // Group A: higher burden
     for (let i = 0; i < 20; i++) {
@@ -49,12 +53,11 @@ describe('logisticBurdenTest', () => {
       samples.push(makeSample(0, [i % 5 === 0 ? 1 : 0, 0], [0.01, 0.02]))
     }
     const result = logisticBurdenTest(samples, 'uniform')
-    expect(result.used_firth).toBe(false)
-    expect(result.p_value).toBeDefined()
-    expect(result.beta).toBeDefined()
+    expect(result.beta).toBeGreaterThan(0)
+    expect(result.p_value).toBeLessThan(0.05)
   })
 
-  it('falls back to Firth for perfect separation', () => {
+  it('tests a gene that separates the groups', () => {
     const samples: SampleBurdenData[] = [
       makeSample(1, [2], [0.01]),
       makeSample(1, [1], [0.01]),
@@ -66,14 +69,13 @@ describe('logisticBurdenTest', () => {
       makeSample(0, [0], [0.01])
     ]
     const result = logisticBurdenTest(samples, 'uniform')
-    expect(result.used_firth).toBe(true)
-    expect(result.p_value).toBeDefined()
-    expect(result.p_value).not.toBeNull()
+    expect(result.p_value).toBeLessThan(0.05)
+    expect(result.warning).toBeUndefined()
   })
 })
 
 describe('covariates without information of their own', () => {
-  // 100 cases (20 carriers) v 100 controls (7 carriers): p = 0.0098 without covariates.
+  // 100 cases (20 carriers) v 100 controls (7 carriers).
   const cohort = (covariates: (i: number) => number[]): SampleBurdenData[] =>
     Array.from({ length: 200 }, (_, i) => ({
       ...makeSample(i < 100 ? 1 : 0, [(i < 100 ? i % 5 === 0 : i % 15 === 0) ? 1 : 0], [0.05]),
@@ -90,7 +92,8 @@ describe('covariates without information of their own', () => {
   )
 
   it('uses the fit without a constant covariate instead of losing the p-value', () => {
-    expect(without.p_value).toBeCloseTo(0.0098, 4)
+    const reference = lrtRef.find((ref) => ref.name === '20/100 v 7/100')!
+    expect(without.p_value).toBeCloseTo(reference.lrt_p_value, 9)
     // All male, all female, all of unknown sex, one age, a constant that rounds.
     for (const constant of [1, 0, 0.5, 40, 0.1]) {
       const result = logisticBurdenTest(
@@ -154,7 +157,6 @@ describe('scale of the burden score', () => {
       const samples = common(maf)
       const uniform = logisticBurdenTest(samples, 'uniform')
       const weighted = logisticBurdenTest(samples, 'beta_maf')
-      expect(weighted.used_firth).toBe(uniform.used_firth)
       expect(weighted.p_value! / uniform.p_value!).toBeCloseTo(1, 8)
       // The effect stays per unit of the burden score.
       const weight = computeWeight('beta_maf', maf, null)
@@ -164,33 +166,91 @@ describe('scale of the burden score', () => {
   )
 })
 
-describe('test behind the p-value', () => {
-  const gene = (casesWith: number, controlsWith: number): SampleBurdenData[] =>
-    Array.from({ length: 250 }, (_, i) =>
-      makeSample(i < 50 ? 1 : 0, [i < casesWith || (i >= 50 && i < 50 + controlsWith) ? 1 : 0], [0])
-    )
-
-  it('is the Wald test of a standard fit', () => {
-    const result = logisticBurdenTest(gene(8, 6), 'uniform')
-    expect(result).toMatchObject({ used_firth: false, p_value_test: 'wald' })
-    expect(result.p_value).toBeCloseTo(twoSidedNormalP(result.beta! / result.se!), 12)
-  })
-
-  it('is the penalised likelihood-ratio test when carriers occur in cases only', () => {
-    const result = logisticBurdenTest(gene(8, 0), 'uniform')
-    expect(result).toMatchObject({
-      used_firth: true,
-      p_value_test: 'penalized_likelihood_ratio',
-      warning: 'PERFECT_SEPARATION'
+describe('ranking of genes', () => {
+  const [CASES, CONTROLS] = [50, 200]
+  /** p of a gene with this many carriers; covariates by sample index. */
+  const p = (
+    casesWith: number,
+    controlsWith: number,
+    scheme: WeightScheme = 'uniform',
+    covariates: (i: number) => number[] = () => []
+  ): number => {
+    const samples = Array.from({ length: CASES + CONTROLS }, (_, i) => {
+      const group = i < CASES ? 1 : 0
+      const carrier = group === 1 ? i < casesWith : i - CASES < controlsWith
+      const maf = (casesWith + controlsWith) / (2 * (CASES + CONTROLS))
+      return {
+        ...makeSample(group, [carrier ? 1 : 0], [maf]),
+        covariate_values: covariates(i)
+      }
     })
-    expect(result.p_value! / 6.691797446188405e-7).toBeCloseTo(1, 6)
+    return logisticBurdenTest(samples, scheme).p_value!
+  }
+  const ageAndSex = (i: number): number[] => [30 + ((i * 37) % 50), (i * 7) % 3 === 0 ? 1 : 0]
+
+  // A Wald test for genes with carriers in both groups gave 8 v 1 a p of 7.1e-4, behind 4 v 0.
+  it('one control carrier does not put a strong gene behind a weak one', () => {
+    const ranked = [
+      [8, 0],
+      [8, 1],
+      [8, 2],
+      [6, 1],
+      [4, 0],
+      [3, 0]
+    ] as const
+    const pValues = ranked.map(([a, b]) => p(a, b))
+    expect(pValues).toEqual([...pValues].sort((x, y) => x - y))
+    expect(p(8, 1)).toBeLessThan(p(4, 0) / 10)
   })
 
-  it('exists for a gene with a single carrier', () => {
-    const result = logisticBurdenTest(gene(1, 0), 'beta_maf')
-    expect(result.warning).toBe('PERFECT_SEPARATION')
-    expect(result.p_value).toBeGreaterThan(0.05)
-    expect(result.p_value).toBeLessThan(1)
+  it.each([
+    ['uniform', 'uniform', undefined],
+    ['beta weights', 'beta_maf', undefined],
+    ['covariates', 'uniform', ageAndSex],
+    ['beta weights and covariates', 'beta_maf', ageAndSex]
+  ] as const)(
+    'more case carriers rank higher, more control carriers lower (%s)',
+    (_, scheme, covariates) => {
+      for (let controls = 0; controls <= 5; controls++) {
+        // From the first count that is enriched in cases.
+        for (let cases = 1 + Math.ceil((controls * CASES) / CONTROLS); cases <= 14; cases++) {
+          const here = p(cases, controls, scheme, covariates)
+          expect(p(cases + 1, controls, scheme, covariates)).toBeLessThan(here)
+          expect(p(cases + 2, controls + 1, scheme, covariates)).toBeGreaterThan(
+            p(cases + 2, controls, scheme, covariates)
+          )
+        }
+      }
+    }
+  )
+
+  it('matches the reference for private variants in cases and a shared one in controls', () => {
+    // Beta weights of 23.8 and 15.4 per carrier. The Wald test gave 5.1e-3.
+    const reference = lrtRef.find((ref) => ref.name === 'private v shared variants, beta weights')!
+    const mafs = [...Array(10).fill(1 / 500), 10 / 500] as number[]
+    const samples = Array.from({ length: 250 }, (_, i) =>
+      makeSample(
+        i < 50 ? 1 : 0,
+        mafs.map((_maf, v) => ((v < 10 ? i === v : i >= 50 && i < 60) ? 1 : 0)),
+        mafs
+      )
+    )
+    const result = logisticBurdenTest(samples, 'beta_maf')
+    expect(result.p_value! / reference.lrt_p_value).toBeCloseTo(1, 6)
+    expect(result.beta! / reference.beta).toBeCloseTo(1, 6)
+  })
+
+  it('a single carrier gives a weak p-value, not a missing one', () => {
+    expect(p(1, 0, 'beta_maf')).toBeGreaterThan(0.05)
+    expect(p(1, 0, 'beta_maf')).toBeLessThan(1)
+  })
+
+  it('a gene without carriers or with carriers only has no p-value and no estimate', () => {
+    const none = { p_value: null, beta: null, se: null, wald_ci_lower: null, wald_ci_upper: null }
+    const gene = (dosage: number): SampleBurdenData[] =>
+      Array.from({ length: 20 }, (_, i) => makeSample(i < 10 ? 1 : 0, [dosage], [0.1]))
+    expect(logisticBurdenTest(gene(0), 'uniform')).toEqual({ ...none, warning: 'ZERO_BURDEN' })
+    expect(logisticBurdenTest(gene(1), 'uniform')).toEqual({ ...none, warning: 'COLLINEAR_BURDEN' })
   })
 })
 

@@ -15,6 +15,10 @@ export const BURDEN_REFERENCE_NOTE =
   'Samples without a stored call are treated as reference. ' +
   'Use data called and filtered the same way for both groups.'
 
+/** The method behind Burden β, SE and p, shown and exported with every result. */
+export const BURDEN_METHOD_NOTE =
+  'Burden β, SE and p are from Firth logistic regression; p is the penalised likelihood-ratio test.'
+
 /** Sites left out of a gene, per reason (SiteExclusionCounts in src/main/statistics/types.ts). */
 export interface SitesExcluded {
   missing_call: number
@@ -43,11 +47,8 @@ export interface AssociationResultRow {
     p_value: number | null
     beta: number | null
     se: number | null
-    ci_lower: number | null
-    ci_upper: number | null
-    used_firth: boolean
-    /** The test behind p_value (LogisticBurdenResult in src/main/statistics/types.ts). */
-    p_value_test?: 'wald' | 'penalized_likelihood_ratio'
+    wald_ci_lower: number | null
+    wald_ci_upper: number | null
     warning?: string
   }
   q_value: number | null
@@ -78,11 +79,8 @@ export function nonAutosomalNote(count: number): string | null {
     : `${count} qualifying variants were left out because they are not on chromosomes 1-22.`
 }
 
-/** Shown at a burden p-value that is not the usual Wald test, or missing; null otherwise. */
-export function burdenNote(fit: AssociationResultRow['logistic_burden']): string | null {
-  if (fit.used_firth && fit.p_value !== null) {
-    return 'Firth-corrected fit: p from the penalised likelihood-ratio test; β and SE from the Firth fit'
-  }
+/** Why a gene has no burden p-value; null when it has one. */
+export function missingBurdenReason(fit: AssociationResultRow['logistic_burden']): string | null {
   if (fit.p_value !== null || fit.warning === undefined) return null
   return ASSOCIATION_WARNING_TEXT[fit.warning] ?? fit.warning
 }
@@ -111,11 +109,10 @@ const TSV_HEADER = [
   'Excluded_missing_call',
   'Excluded_conflicting_calls',
   'Excluded_no_called_alleles',
-  'Status',
-  'Burden_p_test'
+  'Status'
 ]
 
-/** The results as TSV. `#` comment lines first: the stated assumption, then the non-autosomal count. */
+/** The results as TSV. `#` comment lines first: the stated assumption and method, then the non-autosomal count. */
 export function buildAssociationTsv(
   results: AssociationResultRow[],
   nonAutosomalVariants = 0
@@ -137,11 +134,14 @@ export function buildAssociationTsv(
       r.sites_excluded.missing_call,
       r.sites_excluded.conflicting_calls,
       r.sites_excluded.no_called_alleles,
-      geneStatus(r),
-      r.logistic_burden.p_value_test ?? ''
+      geneStatus(r)
     ].join('\t')
   )
   const skipped = nonAutosomalNote(nonAutosomalVariants)
-  const comments = [BURDEN_REFERENCE_NOTE, ...(skipped === null ? [] : [skipped])]
+  const comments = [
+    BURDEN_REFERENCE_NOTE,
+    BURDEN_METHOD_NOTE,
+    ...(skipped === null ? [] : [skipped])
+  ]
   return [...comments.map((line) => `# ${line}`), TSV_HEADER.join('\t'), ...rows].join('\n')
 }

@@ -123,7 +123,6 @@ describe('Association analysis integration', () => {
     const brca1 = genes.find((g) => g.gene_symbol === 'BRCA1')!
     const result = logisticBurdenTest(brca1.samples, 'uniform')
 
-    // Should produce a result (may use Firth due to small sample + separation)
     expect(result.p_value).not.toBeNull()
   })
 
@@ -213,9 +212,8 @@ describe('AssociationEngine with DbPool (off-thread build)', () => {
         p_value: 0.1,
         beta: null,
         se: null,
-        ci_lower: null,
-        ci_upper: null,
-        used_firth: false
+        wald_ci_lower: null,
+        wald_ci_upper: null
       }
     }))
 
@@ -422,9 +420,8 @@ describe('AssociationEngine parallel execution', () => {
           p_value: 0.1,
           beta: null,
           se: null,
-          ci_lower: null,
-          ci_upper: null,
-          used_firth: false
+          wald_ci_lower: null,
+          wald_ci_upper: null
         }
       }
     ]

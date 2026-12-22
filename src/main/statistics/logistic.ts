@@ -2,27 +2,16 @@ import { jStat } from 'jstat'
 
 import { buildDesign, type Design } from './design'
 
-export interface LogisticResult {
+export interface FirthFit {
+  /** Log odds ratio per unit of the burden score. */
   beta: number
+  /** From the inverse Fisher information at the estimate. */
   se: number
-  /** Wald test for `logisticRegression`, penalised likelihood-ratio test for the Firth fit. */
+  /** Penalised likelihood-ratio test of beta = 0. */
   p_value: number
-  /** Wald interval of `beta`. */
-  ci_lower: number
-  ci_upper: number
-  converged: boolean
-  /** Largest standard error on the standardised scale (design.ts); large under separation. */
-  bse_max: number
-}
-
-const NOT_FITTED: LogisticResult = {
-  beta: 0,
-  se: Infinity,
-  p_value: 1,
-  ci_lower: -Infinity,
-  ci_upper: Infinity,
-  converged: false,
-  bse_max: Infinity
+  /** beta +/- 1.96 se. Not the inversion of the test: it can include 0 although p < 0.05. */
+  wald_ci_lower: number
+  wald_ci_upper: number
 }
 
 /** Column of the burden in the design matrix. */
@@ -68,52 +57,6 @@ function evaluateModel(design: Design, y: number[], beta: Float64Array): ModelSt
   if (inverted === null) return null
   const penalizedLogLik = logLik + 0.5 * inverted.logDet
   return { beta, mu, weights, covariance: inverted.inverse, penalizedLogLik }
-}
-
-function estimate(design: Design, state: ModelState, converged: boolean): LogisticResult {
-  const { p, burdenScale } = design
-  let bse_max = 0
-  for (let j = 0; j < p; j++) bse_max = Math.max(bse_max, Math.sqrt(state.covariance[j * p + j]))
-  const beta = state.beta[BURDEN] / burdenScale
-  const se = Math.sqrt(state.covariance[BURDEN * p + BURDEN]) / burdenScale
-  return {
-    beta,
-    se,
-    p_value: twoSidedNormalP(beta / se),
-    ci_lower: beta - 1.96 * se,
-    ci_upper: beta + 1.96 * se,
-    converged,
-    bse_max
-  }
-}
-
-/**
- * Standard logistic regression via IRLS.
- * Returns the coefficient for the first predictor (burden) with its Wald test.
- */
-export function logisticRegression(
-  burden: number[],
-  y: number[],
-  covariates?: number[][]
-): LogisticResult {
-  const design = buildDesign(burden, covariates)
-  if (design === null) return NOT_FITTED
-  const { X, n, p } = design
-  const maxIter = 25
-
-  let state = evaluateModel(design, y, new Float64Array(p))
-  for (let iter = 0; state !== null && iter < maxIter; iter++) {
-    const score = new Float64Array(p)
-    for (let i = 0; i < n; i++) {
-      const residual = y[i] - state.mu[i]
-      for (let j = 0; j < p; j++) score[j] += X[i * p + j] * residual
-    }
-    const step = multiply(state.covariance, score, p)
-    const next = state.beta.map((value, j) => value + step[j])
-    state = evaluateModel(design, y, next)
-    if (state !== null && maxAbs(step) < TOLERANCE) return estimate(design, state, true)
-  }
-  return state === null ? NOT_FITTED : estimate(design, state, false)
 }
 
 /**
@@ -204,30 +147,40 @@ function freeStep(
 }
 
 /**
- * Firth penalised logistic regression: finite estimates under separation and less small-sample
- * bias. The p-value is the penalised likelihood-ratio test of beta = 0. The Wald test is not
- * used here: under separation the SE grows with beta, which hides the strongest effects.
+ * Logistic regression with Firth's penalty: finite estimates also when carriers occur in one
+ * group only. Returns the first predictor (burden), or null when a fit does not converge.
+ *
+ * The p-value is the penalised likelihood-ratio test, as in R logistf. A Wald test would not
+ * do: the SE grows with beta, which hides the strongest effects.
  */
 export function firthLogisticRegression(
   burden: number[],
   y: number[],
   covariates?: number[][]
-): LogisticResult {
+): FirthFit | null {
   const design = buildDesign(burden, covariates)
-  if (design === null) return NOT_FITTED
+  if (design === null) return null
   const all = Array.from({ length: design.p }, (_, j) => j)
   const full = fitFirth(design, y, all)
-  if (full === null) return NOT_FITTED
+  if (full === null) return null
   const withoutBurden = fitFirth(
     design,
     y,
     all.filter((j) => j !== BURDEN)
   )
-  if (withoutBurden === null) return NOT_FITTED
+  if (withoutBurden === null) return null
 
+  const beta = full.beta[BURDEN] / design.burdenScale
+  const se = Math.sqrt(full.covariance[BURDEN * design.p + BURDEN]) / design.burdenScale
   const ratio = Math.max(0, 2 * (full.penalizedLogLik - withoutBurden.penalizedLogLik))
-  // Chi-square with one degree of freedom: the two-sided normal tail at its square root.
-  return { ...estimate(design, full, true), p_value: twoSidedNormalP(Math.sqrt(ratio)) }
+  return {
+    beta,
+    se,
+    // Chi-square with one degree of freedom: the two-sided normal tail at its square root.
+    p_value: twoSidedNormalP(Math.sqrt(ratio)),
+    wald_ci_lower: beta - 1.96 * se,
+    wald_ci_upper: beta + 1.96 * se
+  }
 }
 
 function maxAbs(values: Float64Array): number {
