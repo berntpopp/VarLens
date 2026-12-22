@@ -77,7 +77,11 @@ export function appendFilesInWorker(p: AppendFilesParams): Promise<AppendedFile[
         dbPath: p.db.getPath(),
         encryptionKey: p.db.getEncryptionKey(),
         throttleMs: API_CONFIG.PROGRESS_THROTTLE_MS,
-        onProgress: (msg) => p.onProgress?.(msg.fileIndex, msg.variantCount, msg.skipped),
+        onProgress: (msg) => {
+          // The session's own "finalizing" message has the file count as index.
+          if (msg.fileIndex < files.length)
+            p.onProgress?.(msg.fileIndex, msg.variantCount, msg.skipped)
+        },
         onSummaryStale: () => p.onSummaryStale?.(),
         onFileComplete: (msg) => {
           const { variantCount, skipped } = msg.result
