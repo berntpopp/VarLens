@@ -21,11 +21,9 @@ type StartMessage = Extract<MainMessage, { type: 'start' }>
 /** The indexes DROP_INDEXES removes for the session (import-index-sql.ts). */
 const SESSION_INDEXES = [
   'idx_variants_gene',
-  'idx_variants_pos',
   'idx_variants_filters',
   'idx_variants_filter_covering',
   'idx_variants_case_coords',
-  'idx_variants_gene_notnull',
   'idx_variants_case_chr_rank'
 ]
 

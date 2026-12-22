@@ -6,6 +6,7 @@
  * probes into the summary tables, so it works while the import worker has the
  * other `variants` indexes dropped.
  */
+import { VARIANT_COORD_INDEX } from './redundant-index-migration'
 import { IMPORT_SESSION_OPEN_KEY } from '../../shared/sql/cohort-summary-rebuild'
 import {
   REPRESENTATIVE_COLUMNS,
@@ -125,7 +126,7 @@ export const CAPTURE_GENE_COORDS_SQL = `
 export const COUNT_UNRESOLVED_GENE_COORDS_SQL = `
   SELECT COUNT(*) AS c FROM temp.added_case_gene_coords WHERE state = ${GENE_COORD_UNRESOLVED}`
 
-/** Needs idx_variants_chr_pos_ref_alt; the caller ensures it exists first. */
+/** Needs the coordinate index (VARIANT_COORD_INDEX); the caller checks it exists first. */
 export const RESOLVE_GENE_COORDS_SQL = `
   UPDATE temp.added_case_gene_coords SET state = CASE WHEN EXISTS (
       SELECT 1 FROM variants r JOIN cases rc ON rc.id = r.case_id AND rc.import_status = 'ready'
@@ -275,6 +276,5 @@ export const RESET_REPLACED_FLAGS_SQL = `
 
 export const HAS_PER_CASE_ANNOTATIONS_SQL = 'SELECT 1 FROM case_variant_annotations LIMIT 1'
 
-/** Bulk imports drop this index; overwrites and unresolved gene pairs need it. */
-export const ENSURE_COORD_INDEX_SQL =
-  'CREATE INDEX IF NOT EXISTS idx_variants_chr_pos_ref_alt ON variants(chr, pos, ref, alt)'
+/** Overwrites and unresolved gene pairs need it. */
+export const ENSURE_COORD_INDEX_SQL = `CREATE INDEX IF NOT EXISTS ${VARIANT_COORD_INDEX} ON variants(chr, pos, ref, alt, case_id)`

@@ -113,7 +113,6 @@ describe('Database Schema', () => {
       const indexNames = indexList.map((idx) => idx.name)
       expect(indexNames).toContain('idx_variants_case_id')
       expect(indexNames).toContain('idx_variants_gene')
-      expect(indexNames).toContain('idx_variants_pos')
       expect(indexNames).toContain('idx_variants_filters')
     })
   })

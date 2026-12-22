@@ -23,12 +23,13 @@ import { backupBeforeMigrations, migrateContigNaming } from './contig-naming-mig
 import { repairSummaryKeys } from './summary-key-repair'
 import { migrateAnnotationBuildKey } from './annotation-build-key-migration'
 import { migrateAlleleTrim } from './allele-trim-migration'
+import { dropRedundantIndexes } from './redundant-index-migration'
 import { acmgLabelCaseSql, acmgRankCaseSql } from '../../shared/config/severity.config'
 import { RECOUNT_UNIQUE_VARIANTS_SQL } from '../../shared/sql/cohort-summary-rebuild'
 import { DEFAULT_TAGS } from '../../shared/config/default-tags.config'
 
 /** Schema version a fully migrated SQLite database reports in PRAGMA user_version. */
-export const LATEST_SQLITE_SCHEMA_VERSION = 59
+export const LATEST_SQLITE_SCHEMA_VERSION = 60
 
 /**
  * Run schema migrations based on PRAGMA user_version
@@ -92,6 +93,7 @@ export const LATEST_SQLITE_SCHEMA_VERSION = 59
  * - 57: trim pre-#587 rows to minimal alleles, merging global annotations (#587; mirrors PG 0040)
  * - 58: case_hpo_terms.excluded / key, Phenopackets term status (#600; mirrors PG 0041)
  * - 59: case_phenotype_scores / case_phenotype_state, stored phenotype column (#600; mirrors PG 0042)
+ * - 60: drop six indexes that are prefixes of others (redundant-index-migration.ts)
  *
  * @param db - better-sqlite3-multiple-ciphers Database instance
  */
@@ -2209,6 +2211,12 @@ export function runMigrations(db: Database.Database): void {
       );
       PRAGMA user_version = 59;
     `)
+  }
+
+  // v60: indexes covered by a wider one, each a write per imported and deleted row.
+  if (currentVersion < 60) {
+    dropRedundantIndexes(db)
+    db.exec('PRAGMA user_version = 60')
   }
 
   // Not a version: derived summary keys that drifted on real data are restored on every open.

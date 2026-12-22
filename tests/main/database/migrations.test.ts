@@ -547,7 +547,6 @@ describe('Schema Migrations', () => {
         .prepare("SELECT name FROM sqlite_master WHERE type='index' AND name LIKE 'idx_vt_%'")
         .all() as { name: string }[]
       const indexNames = indexes.map((i) => i.name)
-      expect(indexNames).toContain('idx_vt_variant_id')
       expect(indexNames).toContain('idx_vt_selected')
       expect(indexNames).toContain('idx_vt_transcript')
       db.close()
@@ -571,17 +570,6 @@ describe('Schema Migrations', () => {
       const indexes = service.database
         .prepare(
           "SELECT name FROM sqlite_master WHERE type='index' AND name = 'idx_variants_case_coords'"
-        )
-        .all()
-      expect(indexes).toHaveLength(1)
-      service.close()
-    })
-
-    it('creates partial index on gene_symbol for gene burden', () => {
-      const service = new DatabaseService(':memory:')
-      const indexes = service.database
-        .prepare(
-          "SELECT name FROM sqlite_master WHERE type='index' AND name = 'idx_variants_gene_notnull'"
         )
         .all()
       expect(indexes).toHaveLength(1)
@@ -1025,7 +1013,6 @@ describe('Schema Migrations', () => {
         .prepare("SELECT name FROM sqlite_master WHERE type='index'")
         .all() as Array<{ name: string }>
       const names = new Set(indexes.map((i) => i.name))
-      expect(names.has('idx_variants_type')).toBe(true)
       expect(names.has('idx_variants_type_case')).toBe(true)
       expect(names.has('idx_variants_end_pos')).toBe(true)
       expect(names.has('idx_cnv_copy_number')).toBe(true)
