@@ -83,7 +83,7 @@ export class PostgresCommentsMetricsRepository {
       `
         SELECT *
         FROM ${this.table('metric_definitions')}
-        ORDER BY category, name
+        ORDER BY category COLLATE "C", name COLLATE "C"
       `,
       []
     )
@@ -126,7 +126,7 @@ export class PostgresCommentsMetricsRepository {
         FROM ${this.table('case_metrics')} cm
         INNER JOIN ${this.table('metric_definitions')} md ON md.id = cm.metric_id
         WHERE cm.case_id = $1
-        ORDER BY md.category, md.name
+        ORDER BY md.category COLLATE "C", md.name COLLATE "C"
       `,
       [caseId]
     )

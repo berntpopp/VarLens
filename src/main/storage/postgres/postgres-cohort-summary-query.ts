@@ -163,26 +163,26 @@ export interface BuildSummaryResult {
  * Sort key → direct `cvs` column. Aggregate sorts in the live builder
  * (e.g. `ORDER BY carrier_count`) become direct column sorts on `cvs`.
  * `cadd_phred` maps to the stored `cadd` column; `cohort_frequency` is the
- * read-time expression.
+ * read-time expression. Text sorts bytewise, as on SQLite.
  */
 const SUMMARY_SORT_COLUMNS: Record<string, string> = {
   chr: 'cvs.chr',
   pos: 'cvs.pos',
-  gene_symbol: 'cvs.gene_symbol',
-  cdna: 'cvs.cdna',
-  aa_change: 'cvs.aa_change',
+  gene_symbol: 'cvs.gene_symbol COLLATE "C"',
+  cdna: 'cvs.cdna COLLATE "C"',
+  aa_change: 'cvs.aa_change COLLATE "C"',
   carrier_count: 'cvs.carrier_count',
   cohort_frequency: SUMMARY_FREQUENCY_SQL,
   het_count: 'cvs.het_count',
   hom_count: 'cvs.hom_count',
-  consequence: 'cvs.consequence',
-  func: 'cvs.func',
-  clinvar: 'cvs.clinvar',
+  consequence: 'cvs.consequence COLLATE "C"',
+  func: 'cvs.func COLLATE "C"',
+  clinvar: 'cvs.clinvar COLLATE "C"',
   gnomad_af: 'cvs.gnomad_af',
   cadd_phred: 'cvs.cadd',
-  transcript: 'cvs.transcript',
+  transcript: 'cvs.transcript COLLATE "C"',
   end_pos: 'cvs.end_pos',
-  sv_type: 'cvs.sv_type',
+  sv_type: 'cvs.sv_type COLLATE "C"',
   sv_length: 'cvs.sv_length',
   phenotype_score: 'phenotype_score' // resolved with the schema in buildSummaryQueryParts
 }

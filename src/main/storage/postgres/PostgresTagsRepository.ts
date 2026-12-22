@@ -32,7 +32,7 @@ export class PostgresTagsRepository {
 
   async listTags(): Promise<Tag[]> {
     const result = await this.pool.query<TagRow>(
-      `SELECT id, name, color, created_at FROM ${this.table('tags')} ORDER BY name`,
+      `SELECT id, name, color, created_at FROM ${this.table('tags')} ORDER BY name COLLATE "C"`,
       []
     )
 
@@ -142,7 +142,7 @@ export class PostgresTagsRepository {
         FROM ${this.table('tags')} AS t
         INNER JOIN ${this.table('variant_tags')} AS vt ON t.id = vt.tag_id
         WHERE vt.case_id = $1 AND vt.variant_id = $2
-        ORDER BY t.name
+        ORDER BY t.name COLLATE "C"
       `,
       [caseId, variantId]
     )

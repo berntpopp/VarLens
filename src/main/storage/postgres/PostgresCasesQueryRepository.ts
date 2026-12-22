@@ -53,7 +53,11 @@ export class PostgresCasesQueryRepository {
     }
 
     const orderColumn =
-      sortBy === 'name' ? 'c.name' : sortBy === 'variant_count' ? 'c.variant_count' : 'c.created_at'
+      sortBy === 'name'
+        ? 'c.name COLLATE "C"'
+        : sortBy === 'variant_count'
+          ? 'c.variant_count'
+          : 'c.created_at'
     const orderDirection = sortOrder === 'asc' ? 'ASC' : 'DESC'
     const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : ''
 

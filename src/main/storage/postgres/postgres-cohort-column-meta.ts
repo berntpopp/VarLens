@@ -73,7 +73,7 @@ function exactSql(spec: CohortColumnMetaSpec, candidates: readonly string[]): st
     ranked AS (
       SELECT col_key,
              value,
-             ROW_NUMBER() OVER (PARTITION BY col_key ORDER BY value NULLS LAST) AS rn
+             ROW_NUMBER() OVER (PARTITION BY col_key ORDER BY value COLLATE "C" NULLS LAST) AS rn
              ${numeric.map((key) => `, min_${key}, max_${key}`).join('')}
       FROM grouped
     )

@@ -96,7 +96,7 @@ export class PostgresOverviewRepository {
           FROM ${this.table('cohort_groups')} cg
           LEFT JOIN ${this.table('case_cohort_links')} ccl ON cg.id = ccl.cohort_id
           GROUP BY cg.id, cg.name, cg.description, cg.created_at
-          ORDER BY cg.name
+          ORDER BY cg.name COLLATE "C"
         `
       ),
       this.pool.query<Row>(
@@ -115,7 +115,7 @@ export class PostgresOverviewRepository {
           FROM ${this.table('tags')} t
           LEFT JOIN ${this.table('variant_tags')} vt ON t.id = vt.tag_id
           GROUP BY t.id, t.name, t.color
-          ORDER BY t.name
+          ORDER BY t.name COLLATE "C"
         `
       )
     ])

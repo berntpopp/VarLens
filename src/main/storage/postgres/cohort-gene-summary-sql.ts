@@ -64,7 +64,7 @@ function casePairsCte(tbl: Tbl, includeProvisional: boolean): string {
 function rowPairsCte(tbl: Tbl): string {
   const other = (extra: string): string =>
     `EXISTS (SELECT 1 FROM ${tbl('variants')} o
-              WHERE o.case_id = t.case_id AND o.gene_symbol = t.gene_symbol
+              WHERE o.case_id = t.case_id AND o.gene_symbol COLLATE "C" = t.gene_symbol
                 AND o.id <> t.id AND ${carrierRowSql('o')}${extra})`
   return `per_pair AS (
     SELECT t.gene_symbol, t.chr, t.pos, t.ref, t.alt, 1::bigint AS row_count,

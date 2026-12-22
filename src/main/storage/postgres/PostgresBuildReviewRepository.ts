@@ -40,7 +40,7 @@ export class PostgresBuildReviewRepository {
       `SELECT r.case_id, c.name AS case_name, r.stored_build, r.suggested_build, r.reason
          FROM ${this.schemaName}."contig_build_review" r
          JOIN ${this.schemaName}."cases" c ON c.id = r.case_id
-        ORDER BY r.reason, c.name`
+        ORDER BY r.reason COLLATE "C", c.name COLLATE "C"`
     )
     const pending = await this.pool.query(
       `SELECT 1 FROM ${this.schemaName}."contig_naming_pending" LIMIT 1`

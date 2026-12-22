@@ -63,7 +63,7 @@ export class PostgresFilterPresetsRepository {
       text: `
       SELECT *
       FROM ${this.tableName()}
-      ORDER BY sort_order, name
+      ORDER BY sort_order, name COLLATE "C"
     `,
       values: [],
       schema: this.schema

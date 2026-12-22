@@ -39,7 +39,7 @@ import {
   getNumericColumnMetaLive
 } from './postgres-variant-column-meta-live'
 import { runNamed, runNamedDynamic } from './named-query'
-import { POSTGRES_VARIANT_COLUMN_DEFINITIONS } from './postgres-variant-columns'
+import { POSTGRES_VARIANT_COLUMN_DEFINITIONS, postgresSortSql } from './postgres-variant-columns'
 import type { PostgresVariantColumnDefinition } from './postgres-variant-columns'
 import { addPostgresClinicalVariantFilters } from './postgres-variant-clinical-filter-sql'
 import { PostgresPanelIntervalResolver } from './postgres-panel-interval-resolver'
@@ -66,14 +66,16 @@ import {
 
 // The column definitions' SQL: `sv_length` sorts unsigned, as displayed.
 // Includes all sortable extension columns (sv.*, cnv.*, str.*) and `filter`.
-const POSTGRES_BASE_SORT_COLUMNS: Record<string, string> = Object.fromEntries([
-  ...Object.keys(BASE_SORTABLE_COLUMNS).map((k) => [k, POSTGRES_VARIANT_COLUMN_DEFINITIONS[k].sql]),
-  ...[...EXTENSION_SORTABLE_DOTTED_KEYS]
-    .filter((k) => POSTGRES_VARIANT_COLUMN_DEFINITIONS[k] !== undefined)
-    .map((k) => [k, POSTGRES_VARIANT_COLUMN_DEFINITIONS[k].sql])
-])
+const POSTGRES_BASE_SORT_COLUMNS: Record<string, string> = Object.fromEntries(
+  [
+    ...Object.keys(BASE_SORTABLE_COLUMNS),
+    ...[...EXTENSION_SORTABLE_DOTTED_KEYS].filter(
+      (k) => POSTGRES_VARIANT_COLUMN_DEFINITIONS[k] !== undefined
+    )
+  ].map((k) => [k, postgresSortSql(POSTGRES_VARIANT_COLUMN_DEFINITIONS[k])])
+)
 POSTGRES_BASE_SORT_COLUMNS.id = 'v.id'
-POSTGRES_BASE_SORT_COLUMNS.filter = 'v.filter'
+POSTGRES_BASE_SORT_COLUMNS.filter = 'v.filter COLLATE "C"'
 POSTGRES_BASE_SORT_COLUMNS.phenotype_score = POSTGRES_VARIANT_COLUMN_DEFINITIONS.phenotype_score.sql
 
 const NUMERIC_VARIANT_FIELDS = new Set(
@@ -320,8 +322,8 @@ export class PostgresVariantReadRepository {
 
   async getGeneSymbols(caseId: number, query: string, limit: number): Promise<string[]> {
     const result = await runNamed<{ gene_symbol: string }>(this.pool as Pool, {
-      name: 'variants:gene_symbols:v2',
-      text: `SELECT DISTINCT gene_symbol FROM ${this.schemaName}."variants" WHERE case_id = $1 AND gene_symbol IS NOT NULL AND gene_symbol ILIKE $2 ESCAPE '\\' ORDER BY gene_symbol LIMIT $3`,
+      name: 'variants:gene_symbols:v3',
+      text: `SELECT DISTINCT gene_symbol COLLATE "C" AS gene_symbol FROM ${this.schemaName}."variants" WHERE case_id = $1 AND gene_symbol IS NOT NULL AND gene_symbol ILIKE $2 ESCAPE '\\' ORDER BY 1 LIMIT $3`,
       values: [caseId, `${escapeLikePattern(query)}%`, limit],
       schema: this.schema
     })
@@ -439,7 +441,7 @@ export class PostgresVariantReadRepository {
           : Promise.resolve(null),
         partnerParts !== null && phasingGenes !== null
           ? this.pool.query(
-              `SELECT v.chr, v.pos, v.ref, v.alt, v.gene_symbol, v.gt_num, v.ps ${partnerParts.fromAndWhereSql} AND v.gene_symbol = ANY($${partnerParts.params.length + 1}::text[])`,
+              `SELECT v.chr, v.pos, v.ref, v.alt, v.gene_symbol, v.gt_num, v.ps ${partnerParts.fromAndWhereSql} AND v.gene_symbol COLLATE "C" = ANY($${partnerParts.params.length + 1}::text[])`,
               [...partnerParts.params, phasingGenes]
             )
           : Promise.resolve(null)
