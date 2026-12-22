@@ -1,4 +1,5 @@
 import { activeMaxCarriers } from './maxCarriers'
+import { activeMaxGnomadAf, activeMaxInternalAf, activeMinCadd } from './thresholds'
 import type { ColumnFiltersParam } from '../../../../shared/types/column-filters'
 import type { VariantFilter } from '../../../../shared/types/api'
 import type { FilterIpcParams, FilterState } from '../../../../shared/types/filters'
@@ -41,21 +42,12 @@ export function buildFilterIpcParams(filters: FilterState): FilterIpcParams {
     params.clinvars = [...plainState.clinvars]
   }
 
-  // typeof: an emptied v-model.number field holds '' (and '' >= 0 is true)
-  if (
-    typeof plainState.maxGnomadAf === 'number' &&
-    Number.isNaN(plainState.maxGnomadAf) === false &&
-    plainState.maxGnomadAf > 0
-  ) {
-    params.gnomad_af_max = plainState.maxGnomadAf
-  }
-  if (
-    typeof plainState.minCadd === 'number' &&
-    Number.isNaN(plainState.minCadd) === false &&
-    plainState.minCadd >= 0
-  ) {
-    params.cadd_min = plainState.minCadd
-  }
+  const maxGnomadAf = activeMaxGnomadAf(plainState.maxGnomadAf)
+  if (maxGnomadAf !== null) params.gnomad_af_max = maxGnomadAf
+
+  const minCadd = activeMinCadd(plainState.minCadd)
+  if (minCadd !== null) params.cadd_min = minCadd
+
   if (
     typeof plainState.minCarriers === 'number' &&
     Number.isNaN(plainState.minCarriers) === false &&
@@ -82,13 +74,8 @@ export function buildFilterIpcParams(filters: FilterState): FilterIpcParams {
     params.panel_padding_bp = plainState.panelPaddingBp
   }
 
-  if (
-    typeof plainState.maxInternalAf === 'number' &&
-    Number.isNaN(plainState.maxInternalAf) === false &&
-    plainState.maxInternalAf > 0
-  ) {
-    params.max_internal_af = Math.min(plainState.maxInternalAf, 1)
-  }
+  const maxInternalAf = activeMaxInternalAf(plainState.maxInternalAf)
+  if (maxInternalAf !== null) params.max_internal_af = maxInternalAf
 
   const maxCarriers = activeMaxCarriers(plainState.maxCarriers)
   if (maxCarriers !== null) {

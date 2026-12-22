@@ -145,7 +145,7 @@
         <v-expansion-panel-text>
           <div class="d-flex ga-1 flex-wrap mb-2">
             <v-chip
-              v-for="preset in impactPresets"
+              v-for="preset in IMPACT_PRESETS"
               :key="preset.value"
               :color="selectedImpactPresets.includes(preset.value) ? preset.color : undefined"
               :variant="selectedImpactPresets.includes(preset.value) ? 'flat' : 'outlined'"
@@ -183,7 +183,7 @@
           <GroupedMultiSelect
             v-model="filters.funcs"
             :config="consequenceGroups"
-            :available-values="filterOptions.funcs"
+            :available-values="offeredConsequenceTerms(filterOptions.columnMeta)"
             label="Consequence"
             placeholder="Select..."
             :icon="mdiFunction"
@@ -203,7 +203,7 @@
           <GroupedMultiSelect
             v-model="filters.clinvars"
             :config="clinvarGroups"
-            :available-values="filterOptions.clinvars"
+            :available-values="offeredClinvarValues(filterOptions.columnMeta)"
             label="ClinVar"
             placeholder="Select..."
             :icon="mdiHospitalBox"
@@ -226,31 +226,7 @@
           :value-summary="frequencySummary"
         />
         <v-expansion-panel-text>
-          <div class="d-flex ga-1 flex-wrap mb-2">
-            <v-chip
-              v-for="preset in afPresets"
-              :key="preset.value"
-              :color="selectedAfPreset === preset.value ? 'primary' : undefined"
-              :variant="selectedAfPreset === preset.value ? 'flat' : 'outlined'"
-              size="small"
-              label
-              @click="selectedAfPreset = selectedAfPreset === preset.value ? null : preset.value"
-            >
-              {{ preset.label }}
-            </v-chip>
-          </div>
-          <v-text-field
-            v-model.number="filters.maxGnomadAf"
-            density="compact"
-            variant="outlined"
-            hide-details
-            type="number"
-            step="0.0001"
-            min="0"
-            max="1"
-            placeholder="Max AF (e.g. 0.01)"
-            clearable
-          />
+          <GnomadAfField v-model="filters.maxGnomadAf" />
         </v-expansion-panel-text>
       </v-expansion-panel>
 
@@ -277,32 +253,7 @@
           :value-summary="caddSummary"
         />
         <v-expansion-panel-text>
-          <div class="d-flex ga-1 flex-wrap mb-2">
-            <v-chip
-              v-for="preset in caddPresets"
-              :key="preset.value"
-              :color="selectedCaddPreset === preset.value ? 'primary' : undefined"
-              :variant="selectedCaddPreset === preset.value ? 'flat' : 'outlined'"
-              size="small"
-              label
-              @click="
-                selectedCaddPreset = selectedCaddPreset === preset.value ? null : preset.value
-              "
-            >
-              {{ preset.label }}
-            </v-chip>
-          </div>
-          <v-text-field
-            v-model.number="filters.minCadd"
-            density="compact"
-            variant="outlined"
-            hide-details
-            type="number"
-            step="1"
-            min="0"
-            placeholder="Min CADD score"
-            clearable
-          />
+          <CaddField v-model="filters.minCadd" />
         </v-expansion-panel-text>
       </v-expansion-panel>
 
@@ -591,10 +542,18 @@ import PanelFilterSection from './panels/PanelFilterSection.vue'
 import ExtensionColumnFilters from './filters/ExtensionColumnFilters.vue'
 import FilterTypeNarrowingChip from './filters/FilterTypeNarrowingChip.vue'
 import { consequenceGroups, clinvarGroups } from '../config/filterGroups'
-import { ACMG_FILTER_OPTIONS_LONG, formatAfPercent } from '../utils/filters'
-import { summarizeInternalFilters } from '../utils/filters/activeFilters'
+import {
+  ACMG_FILTER_OPTIONS_LONG,
+  IMPACT_PRESETS,
+  summarizeCadd,
+  summarizeGnomadAf,
+  summarizeInternalFilters
+} from '../utils/filters'
+import { offeredClinvarValues, offeredConsequenceTerms } from '../utils/filters/offeredValues'
 import { CARRIER_FREQUENCY_COPY } from '../config/uiCopyConfig'
+import CaddField from './filters/CaddField.vue'
 import CarrierFrequencyField from './filters/CarrierFrequencyField.vue'
+import GnomadAfField from './filters/GnomadAfField.vue'
 import { INHERITANCE_MODE_META, SOLO_MODES, TRIO_MODES } from '../../../shared/types/inheritance'
 import { useAnalysisGroups } from '../composables/useAnalysisGroups'
 import { useDebounce } from '../composables/useDebounce'
@@ -664,11 +623,6 @@ const {
   geneSymbolSuggestions,
   loadingSuggestions,
   selectedImpactPresets,
-  selectedAfPreset,
-  selectedCaddPreset,
-  afPresets,
-  caddPresets,
-  impactPresets,
   availableTags,
   activeFilterCount,
   isFilterGroupActive,
@@ -733,22 +687,11 @@ const clinvarSummary = computed(() =>
   filters.value.clinvars.length > 0 ? `${filters.value.clinvars.length} selected` : ''
 )
 
-const frequencySummary = computed(() => {
-  if (filters.value.maxGnomadAf !== null && filters.value.maxGnomadAf > 0) {
-    const pct = formatAfPercent(filters.value.maxGnomadAf)
-    return `<= ${pct}%`
-  }
-  return ''
-})
+const frequencySummary = computed(() => summarizeGnomadAf(filters.value.maxGnomadAf))
 
 const internalFrequencySummary = computed(() => summarizeInternalFilters(filters.value))
 
-const caddSummary = computed(() => {
-  if (filters.value.minCadd !== null && filters.value.minCadd >= 0) {
-    return `>= ${filters.value.minCadd}`
-  }
-  return ''
-})
+const caddSummary = computed(() => summarizeCadd(filters.value.minCadd))
 
 const tagsSummary = computed(() =>
   filters.value.tagIds.length > 0 ? `${filters.value.tagIds.length} tags` : ''

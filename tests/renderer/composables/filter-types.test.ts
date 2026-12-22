@@ -77,10 +77,11 @@ describe('buildFilterFromState', () => {
     expect(result.gnomad_af_max).toBeUndefined()
   })
 
-  it('skips zero gnomad_af', () => {
+  // 0 used to be dropped although the drawer showed it as entered.
+  it('sends a gnomad_af cap of 0: only variants gnomAD has not seen', () => {
     const state = { ...defaultState, maxGnomadAf: 0 }
     const result = buildFilterFromState(state, [])
-    expect(result.gnomad_af_max).toBeUndefined()
+    expect(result.gnomad_af_max).toBe(0)
   })
 
   it('includes valid gnomad_af', () => {

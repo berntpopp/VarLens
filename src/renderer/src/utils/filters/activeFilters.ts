@@ -1,4 +1,5 @@
 import { activeMaxCarriers, maxCarriersLabel } from './maxCarriers'
+import { activeMaxGnomadAf, activeMaxInternalAf, activeMinCadd } from './thresholds'
 /**
  * Active filters list computation
  *
@@ -29,13 +30,24 @@ export function summarizeInternalFilters(
   filters: Pick<FilterState, 'maxInternalAf' | 'maxCarriers'>
 ): string {
   const parts: string[] = []
-  if (filters.maxInternalAf !== null && filters.maxInternalAf > 0) {
-    parts.push(`<= ${formatAfPercent(filters.maxInternalAf)}%`)
-  }
+  const maxInternalAf = activeMaxInternalAf(filters.maxInternalAf)
+  if (maxInternalAf !== null) parts.push(`<= ${formatAfPercent(maxInternalAf)}%`)
 
   const maxCarriers = activeMaxCarriers(filters.maxCarriers)
   if (maxCarriers !== null) parts.push(maxCarriersLabel(maxCarriers))
   return parts.join(', ')
+}
+
+/** Collapsed summary of the gnomAD frequency panel; '' when the filter is off. */
+export function summarizeGnomadAf(value: unknown): string {
+  const af = activeMaxGnomadAf(value)
+  return af === null ? '' : `<= ${formatAfPercent(af)}%`
+}
+
+/** Collapsed summary of the CADD panel; '' when the filter is off. */
+export function summarizeCadd(value: unknown): string {
+  const cadd = activeMinCadd(value)
+  return cadd === null ? '' : `>= ${cadd}`
 }
 
 /** Human-readable labels for column filter keys */
@@ -122,9 +134,10 @@ export function buildActiveFiltersList(
     list.push({ id: 'gene', label: 'Gene', value: filters.geneSymbol })
   }
 
-  // Impact - from presets or consequences array
+  // Impact - the preset chips and the consequences array filter together
   if (impactPresets.length > 0) {
-    list.push({ id: 'impact', label: 'Impact', value: impactPresets.join(', ') })
+    const impacts = [...new Set([...impactPresets, ...filters.consequences])]
+    list.push({ id: 'impact', label: 'Impact', value: impacts.join(', ') })
   } else if (filters.consequences.length > 0) {
     list.push({ id: 'impact', label: 'Impact', value: `${filters.consequences.length} selected` })
   }
@@ -138,12 +151,13 @@ export function buildActiveFiltersList(
   }
 
   // Numeric filters - operator goes in value for cleaner chip display
-  if (filters.maxGnomadAf !== null && filters.maxGnomadAf > 0) {
-    const pct = formatAfPercent(filters.maxGnomadAf)
-    list.push({ id: 'frequency', label: 'AF', value: `<= ${pct}%` })
+  const gnomadAf = summarizeGnomadAf(filters.maxGnomadAf)
+  if (gnomadAf !== '') {
+    list.push({ id: 'frequency', label: 'AF', value: gnomadAf })
   }
-  if (filters.maxInternalAf !== null && filters.maxInternalAf > 0) {
-    const pct = formatAfPercent(filters.maxInternalAf)
+  const maxInternalAf = activeMaxInternalAf(filters.maxInternalAf)
+  if (maxInternalAf !== null) {
+    const pct = formatAfPercent(maxInternalAf)
     list.push({
       id: 'internal-frequency',
       label: CARRIER_FREQUENCY_COPY.chip,
@@ -155,8 +169,9 @@ export function buildActiveFiltersList(
   if (maxCarriers !== null) {
     list.push({ id: 'max-carriers', label: 'Seen in', value: maxCarriersLabel(maxCarriers) })
   }
-  if (filters.minCadd !== null && filters.minCadd >= 0) {
-    list.push({ id: 'cadd', label: 'CADD', value: `>= ${filters.minCadd}` })
+  const minCadd = summarizeCadd(filters.minCadd)
+  if (minCadd !== '') {
+    list.push({ id: 'cadd', label: 'CADD', value: minCadd })
   }
   if (filters.minCarriers !== null && filters.minCarriers > 0) {
     list.push({ id: 'carriers', label: 'Carriers', value: `>= ${filters.minCarriers}` })

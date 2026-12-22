@@ -51,8 +51,6 @@ function makeOptions(
     availableTags: computed<Tag[]>(() => []),
     resetPresets: vi.fn(),
     onResetSort: vi.fn(),
-    selectedAfPreset: ref<number | null>(null),
-    selectedCaddPreset: ref<number | null>(null),
     ...overrides
   }
 }
@@ -284,17 +282,15 @@ describe('useFilterComputed', () => {
       expect(result.filters.value.tagIds).toEqual([])
     })
 
-    it('clears frequency filter and resets AF preset', () => {
-      const selectedAfPreset = ref<number | null>(0.01)
+    it('clears frequency filter', () => {
       const [result, appInstance] = withSetup(() => {
         const filters = ref(makeFilters({ maxGnomadAf: 0.01 }))
-        const opts = makeOptions(filters, { selectedAfPreset })
-        return { ...useFilterComputed(opts), filters }
+        return { ...useFilterComputed(makeOptions(filters)), filters }
       })
       app = appInstance
 
       result.clearFilter('frequency')
-      expect(selectedAfPreset.value).toBeNull()
+      expect(result.filters.value.maxGnomadAf).toBeNull()
     })
 
     it('clears only the named shared field', () => {

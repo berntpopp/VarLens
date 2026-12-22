@@ -160,7 +160,7 @@ function arraysEqual(a: string[], b: string[]): boolean {
 interface DivergenceCheckOptions {
   filters: FilterFields
   presetFilterJson: Partial<FilterState>
-  /** For cohort view: the separate consequences ref value */
+  /** The impact chips, which live outside the filter state */
   consequencesValue?: string[]
 }
 
@@ -184,7 +184,8 @@ export function isPresetDiverged({
     return true
 
   if (fj.consequences !== undefined) {
-    const current = consequencesValue ?? filters.consequences
+    // The impact chips and the consequences list filter together.
+    const current = [...new Set([...(consequencesValue ?? []), ...filters.consequences])]
     if (!arraysEqual(current, fj.consequences)) return true
   }
   if (fj.funcs !== undefined && !arraysEqual(filters.funcs, fj.funcs)) return true

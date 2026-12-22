@@ -23,13 +23,6 @@ export interface FilterDrawerState {
   geneSymbolSuggestions: Ref<string[]>
   loadingSuggestions: Ref<boolean>
   selectedImpactPresets: Ref<string[]>
-  selectedAfPreset: Ref<number | null>
-  selectedCaddPreset: Ref<number | null>
-
-  // Preset constants
-  afPresets: readonly { label: string; value: number }[]
-  caddPresets: readonly { label: string; value: number }[]
-  impactPresets: readonly { label: string; value: string; color: string }[]
 
   // Tags
   availableTags: ComputedRef<Tag[]>

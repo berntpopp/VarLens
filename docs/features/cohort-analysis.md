@@ -44,4 +44,4 @@ Samples without a stored call are treated as reference. Use data called and filt
 
 ## Filtering
 
-Cohort view supports the same filtering capabilities as case view, plus additional cohort-specific filters for carrier count thresholds.
+Cohort view supports the same filters as case view, plus carrier count thresholds. The tag, annotation scope and inheritance filters are available in case view only.

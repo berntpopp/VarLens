@@ -67,14 +67,7 @@ describe('useFilterState (integration)', () => {
     expect(result.geneSymbolSuggestions).toBeDefined()
     expect(result.loadingSuggestions).toBeDefined()
     expect(result.selectedImpactPresets).toBeDefined()
-    expect(result.selectedAfPreset).toBeDefined()
-    expect(result.selectedCaddPreset).toBeDefined()
     expect(result.exporting).toBeDefined()
-
-    // Presets
-    expect(result.afPresets).toBeDefined()
-    expect(result.caddPresets).toBeDefined()
-    expect(result.impactPresets).toBeDefined()
 
     // Tags
     expect(result.availableTags).toBeDefined()
@@ -104,12 +97,7 @@ describe('useFilterState (integration)', () => {
       'geneSymbolSuggestions',
       'loadingSuggestions',
       'selectedImpactPresets',
-      'selectedAfPreset',
-      'selectedCaddPreset',
       'exporting',
-      'afPresets',
-      'caddPresets',
-      'impactPresets',
       'availableTags',
       'hasActiveFilters',
       'activeFilterCount',

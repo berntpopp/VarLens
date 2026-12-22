@@ -44,6 +44,7 @@ describe('CohortFilterBar', () => {
       { key: 'chr', title: 'Chr' }
     ],
     visibleColumns: ['gene_symbol', 'chr'],
+    columnMeta: [],
     exporting: false
   }
 

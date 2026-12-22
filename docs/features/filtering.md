@@ -35,15 +35,16 @@ Click **Filters** or press `Ctrl+Shift+F` to open the drawer. Filters are groupe
 
 - **Search** — Full-text search across all text fields
 - **Gene** — Autocomplete by gene symbol
-- **Impact** — Toggle HIGH / MODERATE / LOW impact chips
-- **Consequence** — Grouped multi-select (Truncating, Missense, Splice, etc.)
+- **Impact** — Toggle HIGH / MODERATE / LOW impact chips, or pick any stored level (such as MODIFIER) in the list below them. Both choices apply together.
+- **Consequence** — Grouped multi-select (Truncating, Missense, Splice, etc.). Terms of the open data that belong to no group are listed under **Other**. If the data has more than 50 different values, **Other** lists the known VEP and SnpEff terms instead.
 - **ClinVar** — Grouped multi-select (Pathogenic, VUS, Benign, etc.)
 
 ### Population & Scores
 
-- **Frequency** — gnomAD allele frequency threshold (presets: ≤ 1%, ≤ 0.1%, ≤ 0.01%) with custom input
+- **Frequency** — Maximum gnomAD allele frequency (presets: ≤ 1%, ≤ 0.1%, ≤ 0.01%) or your own value. The field is in **percent**: type `0.5` for 0.5%, which is `0.005` in the gnomAD AF column. `0` keeps only variants without an allele in gnomAD.
 - **CADD** — Minimum CADD Phred score (presets: ≥ 10, ≥ 15, ≥ 20, ≥ 25) with custom input
 - **Seen in at most N cases** — Keeps variants carried by at most N cases in the database (including the current case). In the cohort view, it can be combined with a minimum carrier count.
+- **Carrier frequency** — Maximum share of the cases in the database that carry the variant, in percent. `0` is not accepted, because every variant has at least one carrier.
 
 Numeric filters are **NULL-inclusive** by default: variants without annotation data (e.g., novel variants with no gnomAD entry) pass through frequency and CADD filters.
 
@@ -77,7 +78,8 @@ Each column header has a filter icon. Click it to open a type-aware filter popup
 ![Numeric per-column filter with operator and presets](/screenshots/filter-column-numeric.png)
 
 - Choose an operator (`<`, `>`, `<=`, `>=`, `=`, `!=`)
-- Enter a value or click a preset
+- Enter a value or click a preset. gnomAD AF is a fraction here, as in the column (`0.01` is 1%).
+- Clear the field and click **Apply** to remove the filter; `0` is a value
 - Toggle "Include missing values" for NULL-inclusive behavior
 - The data range in the current case is shown at the bottom
 
@@ -89,10 +91,10 @@ Each column header has a filter icon. Click it to open a type-aware filter popup
 - Check/uncheck individual values (with counts)
 - Use "Select All" / "Clear" for bulk operations
 
-### Text Columns (Gene, Transcript, cDNA)
+### Text Columns (Gene, cDNA, Protein)
 
-- Choose a match mode: Contains, Equals, Starts with, Ends with
-- Type a search term — matching values are previewed
+- Type any part of the value, in upper or lower case, and press Enter or click **Apply**
+- Columns with up to 50 different values also suggest them while you type
 
 ## DSL Search Bar
 

@@ -256,6 +256,18 @@ describe('CohortService', () => {
         expect(positions).toContain(100)
         expect(positions).toContain(200)
       })
+
+      it('applies a maximum of 0: no allele in gnomAD, or not in gnomAD', () => {
+        const caseId = insertCase('Test Case')
+        insertVariant(caseId, '1', 100, 'A', 'G', { gnomad_af: 0 })
+        insertVariant(caseId, '2', 200, 'C', 'T', {}) // NULL gnomad_af
+        insertVariant(caseId, '3', 300, 'G', 'A', { gnomad_af: 0.00001 })
+
+        rebuildSummary()
+        const result = cohortService.getCohortVariants({ gnomad_af_max: 0 })
+
+        expect(result.data.map((v) => v.pos).sort()).toEqual([100, 200])
+      })
     })
 
     describe('filter: cadd_min', () => {

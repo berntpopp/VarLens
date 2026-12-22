@@ -49,6 +49,7 @@
       :columns="orderedColumns.map((h) => ({ key: h.key, title: h.title }))"
       :visible-columns="visibleHeaders.map((h) => h.key)"
       :exporting="exporting"
+      :column-meta="columnMeta"
       :has-sort="hasSort"
       :column-active-filters="cohortDataTableRef?.columnActiveFilters ?? []"
       @filter-change="handleFilterChange"
@@ -162,7 +163,12 @@ import type { AcmgClassification } from '../../../shared/config/domain.config'
 import { getCurrentUnsupportedReason } from '../utils/backend-capabilities'
 import { isWebRuntime } from '../utils/runtime-mode'
 import { stripVueProxies } from '../utils/stripVueProxies'
-import { activeMaxCarriers } from '../utils/filters/maxCarriers'
+import {
+  activeMaxCarriers,
+  activeMaxGnomadAf,
+  activeMaxInternalAf,
+  activeMinCadd
+} from '../utils/filters'
 import { useCapabilityStore } from '../stores/capabilityStore'
 import type { CarrierTarget } from '../composables/useCarrierTarget'
 import { COHORT_CARRIER_LIMIT, type GeneCarriers } from '../config/proteinViewConfig'
@@ -249,12 +255,15 @@ const buildCohortQueryParams = (): Omit<
 > => ({
   search_term: searchTerm.value || undefined,
   gene_symbol: filters.value.geneSymbol || undefined,
-  consequences: selectedImpactPresets.value.length > 0 ? selectedImpactPresets.value : undefined,
+  consequences:
+    selectedImpactPresets.value.length + filters.value.consequences.length > 0
+      ? [...new Set([...selectedImpactPresets.value, ...filters.value.consequences])]
+      : undefined,
   funcs: filters.value.funcs.length > 0 ? filters.value.funcs : undefined,
   clinvars: filters.value.clinvars.length > 0 ? filters.value.clinvars : undefined,
-  gnomad_af_max: filters.value.maxGnomadAf ?? undefined,
-  cadd_min: filters.value.minCadd ?? undefined,
-  max_internal_af: filters.value.maxInternalAf ?? undefined,
+  gnomad_af_max: activeMaxGnomadAf(filters.value.maxGnomadAf) ?? undefined,
+  cadd_min: activeMinCadd(filters.value.minCadd) ?? undefined,
+  max_internal_af: activeMaxInternalAf(filters.value.maxInternalAf) ?? undefined,
   carrier_count_min:
     filters.value.minCarriers !== null && filters.value.minCarriers > 0
       ? filters.value.minCarriers
