@@ -288,7 +288,6 @@ const {
   clearFilter,
   removeTagFilter,
   clearAllFilters,
-  handleGeneClear,
   searchGeneSymbols,
   loadFilterOptions,
   emitFilters,
@@ -495,7 +494,8 @@ watch(columnsDrawerOpen, (isOpen) => {
 // Provide shared filter state for FilterDrawer (via provide/inject)
 provide<FilterDrawerState>('filterDrawerState', {
   filters,
-  filterOptions,
+  searchText: computed(() => filters.value.searchQuery),
+  columnMeta: computed(() => filterOptions.value.columnMeta),
   geneSymbolSuggestions,
   loadingSuggestions,
   selectedImpactPresets,
@@ -507,7 +507,6 @@ provide<FilterDrawerState>('filterDrawerState', {
   clearFilter,
   removeTagFilter,
   clearAllFilters,
-  handleGeneClear,
   searchGeneSymbols,
 
   // Preset store integration for FilterDrawer

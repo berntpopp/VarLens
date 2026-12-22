@@ -1,0 +1,171 @@
+<template>
+  <FilterDrawerPanel value="inheritance" :icon="mdiDna" label="Inheritance" :summary="summary">
+    <v-select
+      v-model="filters.analysisGroupId"
+      :items="groupOptions"
+      :loading="groupsLoading"
+      label="Family / Analysis Group"
+      density="compact"
+      variant="outlined"
+      clearable
+      hide-details
+      class="mb-3"
+      no-data-text="No families defined yet"
+      @click:clear="filters.analysisGroupId = null"
+    >
+      <template #append>
+        <AnalysisGroupsDialog
+          @deleted="(id) => id === filters.analysisGroupId && (filters.analysisGroupId = null)"
+        />
+      </template>
+    </v-select>
+    <div class="text-caption text-medium-emphasis mb-1">Genotype (always available)</div>
+    <div class="d-flex ga-1 flex-wrap mb-3">
+      <v-chip
+        v-for="meta in soloModes"
+        :key="meta.mode"
+        :color="filters.inheritanceModes.includes(meta.mode) ? meta.color : undefined"
+        :variant="filters.inheritanceModes.includes(meta.mode) ? 'flat' : 'outlined'"
+        size="small"
+        @click="toggleInheritanceMode(meta.mode)"
+      >
+        {{ meta.abbr }}
+        <v-tooltip v-bind="HELP_TOOLTIP">{{ meta.help }}</v-tooltip>
+      </v-chip>
+    </div>
+    <div class="text-caption text-medium-emphasis mb-1">Segregation (requires family)</div>
+    <div class="d-flex ga-1 flex-wrap mb-3">
+      <v-chip
+        v-for="meta in trioModes"
+        :key="meta.mode"
+        :disabled="filters.analysisGroupId === null"
+        :color="filters.inheritanceModes.includes(meta.mode) ? meta.color : undefined"
+        :variant="filters.inheritanceModes.includes(meta.mode) ? 'flat' : 'outlined'"
+        size="small"
+        @click="toggleInheritanceMode(meta.mode)"
+      >
+        {{ meta.abbr }}
+        <v-tooltip v-bind="HELP_TOOLTIP">
+          {{
+            filters.analysisGroupId !== null
+              ? meta.help
+              : meta.label + ' — assign a family to enable'
+          }}
+        </v-tooltip>
+      </v-chip>
+    </div>
+    <div v-if="filters.inheritanceModes.includes('de_novo')" class="de-novo-quality-grid mb-2">
+      <v-text-field
+        v-model.number="filters.deNovoMinGq"
+        label="Min GQ"
+        placeholder="20"
+        type="number"
+        min="0"
+        step="1"
+        density="compact"
+        variant="outlined"
+        hide-details
+        clearable
+      />
+      <v-text-field
+        v-model.number="filters.deNovoMinDp"
+        label="Min DP"
+        placeholder="10"
+        type="number"
+        min="0"
+        step="1"
+        density="compact"
+        variant="outlined"
+        hide-details
+        clearable
+      />
+      <v-text-field
+        v-model.number="filters.deNovoMinAb"
+        label="Min Proband AB"
+        placeholder="0.20"
+        type="number"
+        min="0"
+        max="1"
+        step="0.01"
+        density="compact"
+        variant="outlined"
+        hide-details
+        clearable
+      />
+      <v-text-field
+        v-model.number="filters.deNovoMaxParentAb"
+        label="Max Parent AB"
+        placeholder="0.02"
+        type="number"
+        min="0"
+        max="1"
+        step="0.01"
+        density="compact"
+        variant="outlined"
+        hide-details
+        clearable
+      />
+    </div>
+    <v-switch
+      v-if="filters.inheritanceModes.some((m: string) => m.includes('compound'))"
+      v-model="filters.considerPhasing"
+      label="Consider phased variants"
+      density="compact"
+      color="primary"
+      hint="Labels pairs cis/trans from VCF FORMAT PS (case view only)"
+      persistent-hint
+      class="mt-1 mb-2"
+    />
+  </FilterDrawerPanel>
+</template>
+
+<script setup lang="ts">
+/** Genotype and segregation filters. Case view only: the cohort query has none. */
+import { computed, onMounted } from 'vue'
+import { mdiDna } from '@mdi/js'
+import AnalysisGroupsDialog from '../../analysis-groups/AnalysisGroupsDialog.vue'
+import FilterDrawerPanel from './FilterDrawerPanel.vue'
+import {
+  INHERITANCE_MODE_META,
+  SOLO_MODES,
+  TRIO_MODES
+} from '../../../../../shared/types/inheritance'
+import { useAnalysisGroups } from '../../../composables/useAnalysisGroups'
+import { useFilterDrawerBase } from './drawerState'
+
+const { filters } = useFilterDrawerBase()
+
+// Analysis groups composable for family selector
+const { loadGroups, groupOptions, loading: groupsLoading } = useAnalysisGroups()
+
+onMounted(() => {
+  loadGroups()
+})
+
+const HELP_TOOLTIP = { activator: 'parent', location: 'top', maxWidth: 360 } as const
+const soloModes = SOLO_MODES.map((m) => INHERITANCE_MODE_META[m])
+const trioModes = TRIO_MODES.map((m) => INHERITANCE_MODE_META[m])
+
+function toggleInheritanceMode(mode: string): void {
+  const idx = filters.value.inheritanceModes.indexOf(mode)
+  if (idx >= 0) {
+    filters.value.inheritanceModes.splice(idx, 1)
+  } else {
+    filters.value.inheritanceModes.push(mode)
+  }
+}
+
+const summary = computed(() =>
+  filters.value.inheritanceModes
+    .map((m) => INHERITANCE_MODE_META[m as keyof typeof INHERITANCE_MODE_META]?.abbr ?? m)
+    .join(', ')
+)
+</script>
+
+<style scoped>
+.de-novo-quality-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+</style>

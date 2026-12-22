@@ -883,21 +883,4 @@ describe('useFilterState', () => {
       expect(result.geneSymbolSuggestions.value).toEqual([])
     })
   })
-
-  // -------------------------------------------------------------------------
-  // handleGeneClear
-  // -------------------------------------------------------------------------
-
-  describe('handleGeneClear', () => {
-    it('clears geneSymbol and suggestions', () => {
-      const { result } = createState()
-      result.filters.value.geneSymbol = 'BRCA1'
-      result.geneSymbolSuggestions.value = ['BRCA1', 'BRCA2']
-
-      result.handleGeneClear()
-
-      expect(result.filters.value.geneSymbol).toBe('')
-      expect(result.geneSymbolSuggestions.value).toEqual([])
-    })
-  })
 })

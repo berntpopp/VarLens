@@ -124,8 +124,10 @@ export function useFilterState(
   // -------------------------------------------------------------------------
 
   // Gene autocomplete
-  const { geneSymbolSuggestions, loadingSuggestions, searchGeneSymbols, handleGeneClear } =
-    useGeneAutocomplete(api, caseIdRef, filters)
+  const { geneSymbolSuggestions, loadingSuggestions, searchGeneSymbols } = useGeneAutocomplete(
+    api,
+    caseIdRef
+  )
 
   // Filter options cache
   const { filterOptions, loadFilterOptions: loadFilterOptionsInternal } =
@@ -192,7 +194,6 @@ export function useFilterState(
     clearFilter,
     removeTagFilter,
     clearAllFilters,
-    handleGeneClear,
     searchGeneSymbols,
     emitFilters,
     loadFilterOptions: loadFilterOptionsPublic,

@@ -57,7 +57,6 @@ export interface UseFilterStateReturn {
   clearFilter: (filterId: string) => void
   removeTagFilter: (tagId: number) => void
   clearAllFilters: () => void
-  handleGeneClear: () => void
   searchGeneSymbols: (query: string) => Promise<void>
   emitFilters: () => void
   loadFilterOptions: () => Promise<void>

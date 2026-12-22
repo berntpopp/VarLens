@@ -68,3 +68,8 @@ export function offeredClinvarValues(columnMeta: readonly ColumnFilterMeta[]): s
   const values = columnMeta.find((meta) => meta.key === 'clinvar')?.distinctValues ?? []
   return values.filter((value) => clinvarCategory(value) === null)
 }
+
+/** The IMPACT levels of the open data. */
+export function offeredImpactLevels(columnMeta: readonly ColumnFilterMeta[]): string[] {
+  return columnMeta.find((meta) => meta.key === 'consequence')?.distinctValues ?? []
+}

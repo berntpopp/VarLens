@@ -255,8 +255,7 @@ async function handlePresetToggle(presetId: number): Promise<void> {
 
 /**
  * Reset preset-managed filter fields to defaults, then re-apply
- * all currently active presets. Routes consequences to selectedImpactPresets
- * because the cohort query reads from that ref, not filters.consequences.
+ * all currently active presets. Routes consequences to the impact chips.
  */
 function applyActivePresets(): void {
   applyingPresets = true
@@ -509,10 +508,10 @@ function handleClearTypeFilter(typeKey: string): void {
 // Provide shared filter state for CohortFilterDrawer (via provide/inject)
 provide<CohortFilterDrawerState>('cohortFilterDrawerState', {
   filters,
-  searchTerm,
+  searchText: searchTerm,
   selectedImpactPresets,
   geneSymbolSuggestions,
-  loadingGeneSuggestions,
+  loadingSuggestions: loadingGeneSuggestions,
   columnMeta: toRef(props, 'columnMeta'),
   hasActiveFilters,
   activeFilterCount,
@@ -539,8 +538,6 @@ provide<CohortFilterDrawerState>('cohortFilterDrawerState', {
   onDslApply: () => applyDslFilters(),
   onDslClear: handleDslClear,
   onDslSuggestionSelect: applySuggestion,
-  dslColumnFilters,
-  columnFilters: computed(() => filters.value.columnFilters),
   cohortCaseIds,
   onColumnFiltersUpdate: (value) => {
     filters.value.columnFilters = value

@@ -82,7 +82,6 @@ describe('useFilterState (integration)', () => {
     expect(typeof result.clearFilter).toBe('function')
     expect(typeof result.removeTagFilter).toBe('function')
     expect(typeof result.clearAllFilters).toBe('function')
-    expect(typeof result.handleGeneClear).toBe('function')
     expect(typeof result.searchGeneSymbols).toBe('function')
     expect(typeof result.emitFilters).toBe('function')
     expect(typeof result.loadFilterOptions).toBe('function')
@@ -106,7 +105,6 @@ describe('useFilterState (integration)', () => {
       'clearFilter',
       'removeTagFilter',
       'clearAllFilters',
-      'handleGeneClear',
       'searchGeneSymbols',
       'emitFilters',
       'loadFilterOptions',

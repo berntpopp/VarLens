@@ -204,6 +204,23 @@ describe.each([
     expect(params().cadd_min).toBe(22)
   })
 
+  it('clearing the gene removes the filter and its Active mark', async () => {
+    await open()
+    const gene = host
+      .findAllComponents({ name: 'VAutocomplete' })
+      .find((a) => a.props('placeholder') === 'Search gene symbol (e.g. BRCA1)')!
+    gene.vm.$emit('update:modelValue', 'BRCA1')
+    await settle()
+    expect(params().gene_symbol).toBe('BRCA1')
+    const activeMarks = () => host.findAll('.v-expansion-panel-title .v-chip').length
+    expect(activeMarks()).toBe(1)
+
+    gene.vm.$emit('update:modelValue', null)
+    await settle()
+    expect(params().gene_symbol).toBeUndefined()
+    expect(activeMarks()).toBe(0)
+  })
+
   const options = (label: string): string[] =>
     host
       .findAllComponents(GroupedMultiSelect)
