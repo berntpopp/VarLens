@@ -50,6 +50,7 @@ describe('CaseList multi-selection', () => {
       const data = rows.filter((r) => r.name.includes(search_term ?? ''))
       return { data, total_count: data.length }
     })
+    showBatch.mockResolvedValue(true)
     api.cases.deleteBatch = vi.fn(async (ids: number[]) => ids.length)
     api.caseMetadata.distinctHpoTerms = vi.fn(async () => [])
     api.caseMetadata.listCohorts = vi.fn(async () => [])
@@ -67,7 +68,7 @@ describe('CaseList multi-selection', () => {
               return h('div', this.$slots.default?.())
             }
           }),
-          DeleteCaseDialog: exposing({ showBatch }),
+          DeleteCaseDialog: exposing({ showBatch, show: async () => true }),
           AppSnackbar: exposing({ show })
         }
       },
@@ -126,5 +127,37 @@ describe('CaseList multi-selection', () => {
       'The case list has changed. Nothing was deleted.',
       'error'
     )
+  })
+
+  it.each([
+    ['one case', 'delete', 'delete'],
+    ['the selection', 'delete-selected', 'deleteBatch']
+  ] as const)('reports a deletion of %s as settled only when it is', async (_n, event, method) => {
+    for (const succeeds of [true, false]) {
+      let settle!: () => void
+      api.cases[method] = vi.fn(
+        () =>
+          new Promise((resolve, reject) => {
+            settle = () => (succeeds ? resolve(1) : reject(new Error('locked')))
+          })
+      )
+      if (event === 'delete-selected' && selectedCount() === 0) await ctrlClick('Alpha')
+      const row = wrapper.findAll('.v-list-item').find((el) => el.text().includes('Alpha'))
+      await row!.trigger('contextmenu')
+      const settledBefore = wrapper.emitted('deletion-settled')?.length ?? 0
+
+      contextMenu().vm.$emit(event)
+      await flushPromises()
+      expect(wrapper.emitted('case-deleted')?.at(-1)).toEqual([1])
+      expect(wrapper.emitted('deletion-settled')?.length ?? 0).toBe(settledBefore)
+
+      settle()
+      await flushPromises()
+      expect(wrapper.emitted('deletion-settled')).toHaveLength(settledBefore + 1)
+      // A failed delete brings the case back; the list then holds it for good.
+      expect(wrapper.text().includes('Alpha')).toBe(!succeeds)
+      await wrapper.vm.refreshCases()
+      await flushPromises()
+    }
   })
 })

@@ -102,10 +102,10 @@ describe('web dispatcher adapters: read seams', () => {
 
     expect(reply.code).not.toHaveBeenCalled()
     expect(writeExecute).toHaveBeenCalledWith({ type: 'cases:delete', params: [7] })
-    expect(deps.events.publish).toHaveBeenCalledWith(12, 'cohort:summaryRebuilt', {
+    expect(deps.events.publish).toHaveBeenCalledWith(undefined, 'cohort:summaryRebuilt', {
       is_stale: true
     })
-    expect(deps.events.publish).toHaveBeenCalledWith(12, 'cohort:summaryRebuilt', {
+    expect(deps.events.publish).toHaveBeenCalledWith(undefined, 'cohort:summaryRebuilt', {
       is_stale: false
     })
   })

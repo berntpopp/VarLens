@@ -57,6 +57,30 @@ describe('createShutdown', () => {
   })
 })
 
+describe('web runtime case deletion', () => {
+  test('tells every session, not only the one that deletes, that the cohort changed', async () => {
+    const events = new WebEventHub()
+    const heard: unknown[] = []
+    events.subscribe({ userId: 2, role: 'viewer' }, ({ type, payload }) =>
+      heard.push([type, payload])
+    )
+    const runtime = createWebRuntimeServices({
+      pool: { query: vi.fn(async () => ({ rows: [] })) } as never,
+      schema: 'public',
+      events,
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      env: {},
+      runner: new JobRunner()
+    })
+    await runtime.jobs.caseDelete.start({ mode: 'all' }, 1).result
+    await runtime.close()
+    expect(heard).toEqual([
+      ['cohort:summaryRebuilt', { is_stale: true }],
+      ['cohort:summaryRebuilt', { is_stale: false }]
+    ])
+  })
+})
+
 describe('web runtime stopWork', () => {
   test('cancels running jobs, and close() waits for them', async () => {
     const runner = new JobRunner()

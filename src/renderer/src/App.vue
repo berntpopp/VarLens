@@ -42,6 +42,7 @@
           ref="caseListRef"
           @case-selected="handleCaseSelected"
           @case-deleted="handleCaseDeleted"
+          @deletion-settled="incrementDataGeneration"
           @cases-loaded="handleCasesLoaded"
           @cases-load-failed="markCasesLoadFailed"
           @edit-case="handleEditCase"
@@ -364,13 +365,13 @@ const handleEditCase = async (
 const handleCasesLoaded = (count: number): void => {
   setCaseCount(count)
 }
+// The delete starts now; the data has changed only once it is settled.
 const handleCaseDeleted = (caseId: number): void => {
   if (selectedCaseId.value === caseId) {
     // No prompt: Apply would write into the case being deleted, Cancel would keep it selected.
     closePanelWithoutAsking()
     clearSelectedCase()
   }
-  incrementDataGeneration()
 }
 
 useShellNavigation({

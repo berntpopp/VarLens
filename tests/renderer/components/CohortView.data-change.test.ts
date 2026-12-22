@@ -4,7 +4,7 @@
  * variant type, only another database drops them.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineComponent, h, inject, ref } from 'vue'
+import { defineComponent, h, inject, KeepAlive, ref } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createVuetify } from 'vuetify'
@@ -52,7 +52,9 @@ describe('CohortView data changes', () => {
     database = useDatabaseStore()
     database.revision = revision
     database.currentPath = revision === 0 ? null : '/data/a.db'
-    const wrapper = mount(CohortView, {
+    const shown = ref(true)
+    const Host = () => h(KeepAlive, () => (shown.value ? h(CohortView) : null))
+    const wrapper = mount(Host, {
       global: {
         plugins: [vuetify, pinia],
         provide: { [AppStateKey as symbol]: { dataGeneration } as unknown as AppStateReturn },
@@ -65,7 +67,7 @@ describe('CohortView data changes', () => {
     data.selectedVariantType.value = 'sv'
     await flushPromises()
     refresh.mockClear()
-    return wrapper
+    return Object.assign(wrapper, { shown })
   }
 
   const scope = () => [data.genomeBuild.value, data.selectedVariantType.value]
@@ -115,6 +117,43 @@ describe('CohortView data changes', () => {
     await dataChanged(2)
     expect(filters.filters.value.starredOnly).toBe(false)
     expect(scope()).toEqual(['GRCh38', 'snv'])
+    wrapper.unmount()
+  })
+
+  const header = (wrapper: { find: (s: string) => { text: () => string } }) =>
+    wrapper.find('.cohort-header .v-select').text()
+
+  it('follows a deletion in another session: the rebuilt summary announces it', async () => {
+    const wrapper = await mountView(1)
+    builds = [{ build: 'GRCh38', caseCount: 5 }]
+    data.summaryStale.value = true
+    await flushPromises()
+    expect(scope()).toEqual(['GRCh37', 'sv'])
+    data.summaryStale.value = false
+    await flushPromises()
+    expect(scope()).toEqual(['GRCh38', 'sv'])
+    expect(refresh).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('follows a deletion in another session it did not hear of while hidden', async () => {
+    const wrapper = await mountView(1)
+    wrapper.shown.value = false
+    await flushPromises()
+    builds = [{ build: 'GRCh38', caseCount: 5 }]
+    wrapper.shown.value = true
+    await flushPromises()
+    expect(scope()).toEqual(['GRCh38', 'sv'])
+    wrapper.unmount()
+  })
+
+  it('names the chosen build after all cases were deleted', async () => {
+    const wrapper = await mountView(1)
+    expect(header(wrapper)).toContain('GRCh37 (3 cases)')
+    builds = []
+    await dataChanged()
+    expect(header(wrapper)).toContain('GRCh37')
+    expect(header(wrapper)).not.toMatch(/cases|undefined/)
     wrapper.unmount()
   })
 })
