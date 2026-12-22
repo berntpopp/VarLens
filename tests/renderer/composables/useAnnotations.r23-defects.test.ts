@@ -716,7 +716,7 @@ describe('Round 23 regression defects', () => {
       expect(getPerCaseByVariantId(1, 12, key)?.acmg_classification).toBe('Benign')
     })
 
-    it('Round 34 Defect 1: eviction after newer save resolves does not let older in-flight save overwrite cache and retires versions once older save settles', async () => {
+    it('Round 34 Defect 1: an eviction between two saves of one field leaves the newer value, and no older one, in the cache', async () => {
       beginAnnotationRequest(1, 'GRCh38')
       const ops = createScopedAnnotationOps(api, () => undefined)
       const scope = { kind: 'case' as const, caseId: 1, variantId: 11, build: 'GRCh38' }
@@ -730,22 +730,19 @@ describe('Round 23 regression defects', () => {
       const p1 = ops.setAcmgClassification(scope, coords, 'Pathogenic')
       const p2 = ops.setAcmgClassification(scope, coords, 'Benign')
 
-      // Newer Save 2 resolves first
-      dSave2.resolve(mockPerCase(11, { acmg_classification: 'Benign' }))
-      await p2
-      expect(annotationCache.value.get(key)?.perCase?.acmg_classification).toBe('Benign')
-
-      // Eviction happens while older Save 1 is still awaiting RPC
+      // Save 2 waits for the answer to save 1: it cannot be overtaken by it.
+      expect(api.annotations.upsertPerCase).toHaveBeenCalledTimes(1)
       evictAnnotationCacheKeys([key])
       expect(annotationCache.value.has(key)).toBe(false)
 
-      // Older Save 1 resolves late — must NOT repopulate cache with stale 'Pathogenic'
       dSave1.resolve(mockPerCase(11, { acmg_classification: 'Pathogenic' }))
       await p1
-      expect(annotationCache.value.has(key)).toBe(false)
-      expect(getPerCaseByVariantId(1, 11, key)).toBeUndefined()
-      expect(getConfirmedWriteVersion(key, perCaseVersionSlot(1, 11, 'acmg'))).toBe(0)
-      expect(getWriteVersion(key, perCaseVersionSlot(1, 11, 'acmg'))).toBe(0)
+      expect(getPerCaseByVariantId(1, 11, key)?.acmg_classification).toBe('Benign')
+
+      dSave2.resolve(mockPerCase(11, { acmg_classification: 'Benign' }))
+      await p2
+      expect(getPerCaseByVariantId(1, 11, key)?.acmg_classification).toBe('Benign')
+      expect(annotationCache.value.get(key)?.perCase?.acmg_classification).toBe('Benign')
     })
 
     it('Round 34 Defect 3: eviction-then-failed-save on cached sibling cleans up perCaseByVariantId and version tracking', async () => {

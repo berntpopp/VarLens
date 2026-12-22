@@ -136,7 +136,7 @@ describe('useAcmgUndo', () => {
       'C',
       'T',
       null,
-      ''
+      null
     )
   })
 

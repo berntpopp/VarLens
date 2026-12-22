@@ -558,7 +558,7 @@ describe('ShortlistPanel', () => {
     expect(annotationCache.value.get(key)?.perCase?.starred).toBe(1)
   })
 
-  it('out-of-order star/unstar completion in ShortlistPanel preserves newer unstar result', async () => {
+  it('star then unstar in ShortlistPanel are sent in order and end unstarred', async () => {
     const row = minimalRow({ id: 42, case_id: 7, is_starred: false })
     state.result.value = {
       rows: [row],
@@ -589,36 +589,26 @@ describe('ShortlistPanel', () => {
     // 2. Second click: unstar (requests starred = false)
     await table.vm.$emit('toggle-star', row)
 
-    // 3. Second request (unstar) resolves first
-    resolveUnstar({
-      id: 2,
-      case_id: 7,
-      variant_id: 42,
-      starred: 0,
-      per_case_comment: null,
-      acmg_classification: null,
-      acmg_evidence: null,
-      created_at: 0,
-      updated_at: 0
-    })
-    await flushPromises()
-    expect(annotationCache.value.get(key)?.perCase?.starred).toBe(0)
-
-    // 4. First request (star) resolves late
-    resolveStar({
+    // 3. The unstar waits for the star's answer, so the star cannot land last
+    const answer = (starred: 0 | 1) => ({
       id: 1,
       case_id: 7,
       variant_id: 42,
-      starred: 1,
+      starred,
       per_case_comment: null,
       acmg_classification: null,
       acmg_evidence: null,
       created_at: 0,
       updated_at: 0
     })
+    expect(upsertPerCaseMock.mock.calls.map((c) => c[2])).toEqual([{ starred: true }])
+    resolveStar(answer(1))
+    await flushPromises()
+    expect(upsertPerCaseMock).toHaveBeenLastCalledWith(7, 42, { starred: false })
+    expect(annotationCache.value.get(key)?.perCase?.starred).toBe(0)
+    resolveUnstar(answer(0))
     await flushPromises()
 
-    // Cache must NOT be overwritten by the older star response
     expect(annotationCache.value.get(key)?.perCase?.starred).toBe(0)
   })
 

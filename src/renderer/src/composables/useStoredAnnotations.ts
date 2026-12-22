@@ -10,6 +10,7 @@ import { computed, ref, watch, type ComputedRef } from 'vue'
 import type { AnnotationScope } from '../../../shared/types/annotations'
 import {
   annotationCache,
+  getAnnotationCacheEpoch,
   getPerCaseByVariantId,
   hasLoadedPerCaseByVariantId,
   hasPerCaseByVariantId,
@@ -77,6 +78,12 @@ const isKnown = (annotations: AnnotationLoads, target: StoredAnnotationTarget): 
   isSlotKnown(annotations, target, 'scoped') &&
   (target.perCaseOnly === true || isSlotKnown(annotations, target, 'global'))
 
+/** True until the cache is cleared or taken over by another scope. */
+function sinceNow(): () => boolean {
+  const epoch = getAnnotationCacheEpoch()
+  return () => epoch === getAnnotationCacheEpoch()
+}
+
 /** Resolves once no load of this variant is in flight (the table loads its page in batches). */
 function loadSettled(key: string): Promise<void> {
   return new Promise((resolve) => {
@@ -92,10 +99,15 @@ function loadSettled(key: string): Promise<void> {
   })
 }
 
-/** Loads the target unless its stored values are known; false when they stay unknown. */
+/**
+ * Loads the target unless its stored values are known; false when they stay
+ * unknown. `isCurrent`: the view still shows the target's scope. A load for
+ * one it left would clear the cache of the next.
+ */
 export async function ensureStoredAnnotations(
   annotations: AnnotationLoads,
-  target: StoredAnnotationTarget
+  target: StoredAnnotationTarget,
+  isCurrent: () => boolean = sinceNow()
 ): Promise<boolean> {
   if (isKnown(annotations, target)) return true
   const { chr, pos, ref: r, alt, caseId, variantId } = target
@@ -103,6 +115,7 @@ export async function ensureStoredAnnotations(
   // A load in flight makes a second one return at once: wait for its result first.
   await loadSettled(key)
   if (isKnown(annotations, target)) return true
+  if (!isCurrent()) return false
   if (caseId === null) await annotations.loadGlobalAnnotations(chr, pos, r, alt)
   else await annotations.loadAnnotations(caseId, chr, pos, r, alt, variantId)
   await loadSettled(key)

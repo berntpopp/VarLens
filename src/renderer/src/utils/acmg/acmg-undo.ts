@@ -7,7 +7,7 @@
  * and, where the change carried evidence, the previous evidence JSON.
  */
 import type { AcmgClassification } from '../../../../shared/config/domain.config'
-import { overrideReasonMissing } from '../../../../shared/acmg/acmg-evidence'
+import { evidenceKeepingClass } from './kept-class'
 
 export interface AcmgState {
   classification: AcmgClassification | null
@@ -19,10 +19,11 @@ export interface AcmgUndoPlan {
   /** Snackbar text describing what was just saved. */
   message: string
   /**
-   * The state to restore when the user clicks Undo; null when the server would
-   * refuse it (a legacy override saved without a reason, #567).
+   * The state to restore when the user clicks Undo: the previous one as it was.
+   * Only where the write rule (#567) would refuse it (saved by older rules) it
+   * also carries an automatic reason that says so.
    */
-  restore: AcmgState | null
+  restore: AcmgState
 }
 
 function sameEvidence(a: string | null | undefined, b: string | null | undefined): boolean {
@@ -46,15 +47,25 @@ export function planAcmgUndo(previous: AcmgState, next: AcmgState): AcmgUndoPlan
 
   const restore: AcmgState = {
     classification: previous.classification,
-    ...(touchesEvidence ? { evidenceJson: previous.evidenceJson ?? '' } : {})
+    ...(touchesEvidence
+      ? {
+          evidenceJson: evidenceKeepingClass(previous.classification, previous.evidenceJson ?? null)
+        }
+      : {})
   }
-  const refused =
-    touchesEvidence &&
-    overrideReasonMissing({
-      acmg_classification: restore.classification,
-      acmg_evidence: restore.evidenceJson
-    })
-  return { message, restore: refused ? null : restore }
+  return { message, restore }
+}
+
+/**
+ * Names the saved and the new class when applying a draft would change it;
+ * null when the saved class stays.
+ */
+export function describeClassChange(
+  stored: AcmgClassification | null,
+  next: AcmgClassification | null
+): string | null {
+  if (stored === next) return null
+  return `Saved: ${stored ?? 'No classification'}. Applying sets: ${next ?? 'No classification'}.`
 }
 
 /** One-line description of an unsaved evidence draft for the confirm bar. */
