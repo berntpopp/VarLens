@@ -107,7 +107,7 @@
         <v-list-item-subtitle>
           {{ caseItem.variant_count.toLocaleString() }} variants •
           <span :data-tooltip="formatFullDate(caseItem.created_at)" data-tooltip-location="top">{{
-            formatDate(caseItem.created_at)
+            formatRelativeDate(caseItem.created_at)
           }}</span>
         </v-list-item-subtitle>
 
@@ -184,6 +184,8 @@ import {
   mdiMagnify
 } from '@mdi/js'
 import { usePermissions } from '../composables/usePermissions'
+import { useStoredCasesChanged } from '../composables/useStoredCasesChanged'
+import { formatFullDate, formatRelativeDate } from '../utils/relativeDate'
 const { canWrite } = usePermissions()
 
 const PAGE_SIZE = 50
@@ -209,6 +211,8 @@ const { api } = useApiService()
 
 const currentOffset = ref(0)
 const totalCaseCount = ref(0)
+// Deletions change the total too, at once and back again when they fail
+watch(totalCaseCount, (count) => emit('cases-loaded', count))
 const scrollKey = ref(0)
 let generation = 0
 
@@ -306,7 +310,10 @@ const onLoad = async ({
     if (currentOffset.value === 0) emit('cases-load-failed')
     done('error')
   } finally {
-    if (gen === generation) loading.value = false
+    if (gen === generation) {
+      loading.value = false
+      if (refreshAfterLoad) void softRefreshCases()
+    }
   }
 }
 
@@ -325,40 +332,6 @@ const { debouncedFn: debouncedReset } = useDebounce(resetList, 300)
 watch(searchTerm, debouncedReset)
 watch(selectedCohortIds, resetList)
 watch(selectedHpoIds, resetList)
-
-// Format date as relative time ("2 days ago") with full date on hover
-const formatDate = (timestamp: number): string => {
-  const now = Date.now()
-  const diff = now - timestamp
-  const seconds = Math.floor(diff / 1000)
-  const minutes = Math.floor(seconds / 60)
-  const hours = Math.floor(minutes / 60)
-  const days = Math.floor(hours / 24)
-  const weeks = Math.floor(days / 7)
-
-  if (seconds < 60) return 'Just now'
-  if (minutes < 60) return `${minutes}m ago`
-  if (hours < 24) return `${hours}h ago`
-  if (days < 7) return `${days}d ago`
-  if (weeks < 4) return `${weeks}w ago`
-
-  return new Intl.DateTimeFormat('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric'
-  }).format(new Date(timestamp))
-}
-
-const formatFullDate = (timestamp: number): string => {
-  return new Intl.DateTimeFormat('en-US', {
-    weekday: 'long',
-    month: 'long',
-    day: 'numeric',
-    year: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit'
-  }).format(new Date(timestamp))
-}
 
 // Watch selection changes and emit
 watch(selected, (newSelection) => {
@@ -564,11 +537,12 @@ const refreshCases = async (): Promise<void> => {
   resetList()
 }
 
-// Cases were added while the list is on screen (a batch import is running):
-// merge every newly visible case in place (however many finished since the
-// last refresh), keeping the scroll position and loaded rows.
+// Cases were added or deleted while the list is on screen (a batch import is
+// running, another session deleted cases): bring it up to date in place,
+// keeping the scroll position and loaded rows.
+let refreshAfterLoad = false
 const softRefreshCases = async (): Promise<void> => {
-  // A page load or a reset in progress already brings current rows.
+  refreshAfterLoad = loading.value
   if (!api || loading.value) return
   const generation = scrollKey.value
   try {
@@ -578,13 +552,16 @@ const softRefreshCases = async (): Promise<void> => {
       pageSize: PAGE_SIZE,
       fetchPage: fetchCasePage
     })
-    if (generation !== scrollKey.value || loading.value) return
+    if (generation !== scrollKey.value) return
+    if (loading.value) {
+      refreshAfterLoad = true
+      return
+    }
     cases.value = markRaw(result.rows)
     const listed = new Set(result.rows.map((row) => row.id))
     multiSelected.value = new Set([...multiSelected.value].filter((id) => listed.has(id)))
     currentOffset.value = cases.value.length
     totalCaseCount.value = result.total
-    emit('cases-loaded', result.total)
   } catch (e) {
     logService.warn('Failed to refresh cases: ' + formatError(e), 'case-list')
   }
@@ -596,6 +573,8 @@ const selectCase = (caseId: number | null): boolean => {
   selected.value = caseId === null ? [] : [caseId]
   return true
 }
+
+useStoredCasesChanged(() => void softRefreshCases())
 
 defineExpose({ refreshCases, softRefreshCases, selectCase, cases })
 
