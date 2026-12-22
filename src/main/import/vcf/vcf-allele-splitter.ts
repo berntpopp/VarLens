@@ -41,6 +41,14 @@ export function effectiveAdNumber(
   return perAllele ? 'R' : declared
 }
 
+/**
+ * Whether an ALT names an allele of its own. `*`: the allele is missing here because
+ * of an upstream deletion, which has its own record; `<*>`/`<NON_REF>`: gVCF blocks.
+ */
+export function isVariantAllele(alt: string): boolean {
+  return alt !== '.' && alt !== '*' && alt !== '<*>' && alt.toUpperCase() !== '<NON_REF>'
+}
+
 function normalizeVectorToken(value: string | undefined): string {
   return value === undefined || value === '' ? '.' : value
 }

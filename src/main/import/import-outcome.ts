@@ -6,6 +6,7 @@
  * so that a file that yields nothing never looks like a plain success.
  */
 import { IMPORT_MESSAGES } from '../../shared/config/import.config'
+import type { LostNumber } from './numeric-value'
 
 /** Distinct skip reasons a warning names, and how much of each. */
 const MAX_REASONS = 3
@@ -18,16 +19,27 @@ const reasons = new Set<string>()
 let importedSample = ''
 const otherSamples = new Set<string>()
 let referenceMismatches = 0
+let unclearNumbers = 0
+let unreadableNumbers = 0
+/** Warnings of the files of a multi-file import that are done; null outside of one. */
+let fileWarnings: string[] | null = null
 /** Sample names come from the file: count no more than this. */
 const MAX_OTHER_SAMPLES = 10_000
 
 export function resetImportOutcome(): void {
+  fileWarnings = null
+  resetCounts()
+}
+
+function resetCounts(): void {
   rowsRead = 0
   rowsFiltered = 0
   rowsSkipped = 0
   reasons.clear()
   otherSamples.clear()
   referenceMismatches = 0
+  unclearNumbers = 0
+  unreadableNumbers = 0
 }
 
 /** A data row of a VCF was read (whatever becomes of it). */
@@ -57,6 +69,12 @@ export function noteReferenceMismatch(): void {
   referenceMismatches += 1
 }
 
+/** A gnomAD, CADD, QUAL or HPO column was left empty although the file has text for it. */
+export function noteLostNumber(lost: LostNumber | undefined): void {
+  if (lost === 'unclear') unclearNumbers += 1
+  else if (lost === 'unreadable') unreadableNumbers += 1
+}
+
 /** Note the samples of a VCF that was imported without choosing one: its first is read. */
 export function noteOtherVcfSamples(
   imported: string,
@@ -67,8 +85,30 @@ export function noteOtherVcfSamples(
   for (const sample of samples) if (sample !== imported) noteOtherSample(imported, sample)
 }
 
+/**
+ * A file of a multi-file import ended: keep its warnings under its name (if given), or drop
+ * them when it failed (`variantCount` null), and count afresh for the next file.
+ */
+export function endImportFile(fileName: string, variantCount: number | null): void {
+  fileWarnings ??= []
+  if (variantCount !== null) {
+    fileWarnings.push(
+      ...currentWarnings(variantCount).map((text) =>
+        fileName === '' ? text : `${fileName}: ${text}`
+      )
+    )
+  }
+  resetCounts()
+}
+
 /** The warnings of the import since the last call (undefined when none), and start over. */
 export function takeImportWarnings(variantCount: number): string[] | undefined {
+  const warnings = fileWarnings ?? currentWarnings(variantCount)
+  resetImportOutcome()
+  return warnings.length > 0 ? warnings : undefined
+}
+
+function currentWarnings(variantCount: number): string[] {
   const outcome = {
     read: Math.max(rowsRead, rowsSkipped),
     filtered: rowsFiltered,
@@ -85,8 +125,9 @@ export function takeImportWarnings(variantCount: number): string[] | undefined {
   if (referenceMismatches > 0) {
     warnings.push(IMPORT_MESSAGES.referenceMismatch(referenceMismatches))
   }
-  resetImportOutcome()
-  return warnings.length > 0 ? warnings : undefined
+  if (unclearNumbers > 0) warnings.push(IMPORT_MESSAGES.unclearNumbers(unclearNumbers))
+  if (unreadableNumbers > 0) warnings.push(IMPORT_MESSAGES.unreadableNumbers(unreadableNumbers))
+  return warnings
 }
 
 /** Why an import that yielded no variants must not replace an existing case. */

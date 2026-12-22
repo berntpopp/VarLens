@@ -26,7 +26,7 @@ const info = (id: string, number: string): string =>
 
 const CSQ_HEAD =
   '##INFO=<ID=CSQ,Number=.,Type=String,Description="Consequence annotations from Ensembl VEP. ' +
-  'Format: Allele|Consequence|IMPACT|SYMBOL|Feature|MANE_SELECT|gnomADe_AF|gnomADg_AF|CADD_PHRED">'
+  'Format: Allele|Consequence|IMPACT|SYMBOL|Feature|MANE_SELECT|gnomADe_AF|gnomADg_AF|CADD_PHRED|BIOTYPE">'
 
 function contract(open: () => Promise<ImportTarget>): void {
   let target: ImportTarget
@@ -100,6 +100,8 @@ function contract(open: () => Promise<ImportTarget>): void {
 
   it.each([
     ['1', 'gnomAD_AF=0.3', [0.3, 0.3]], // declared to describe the whole record
+    ['1', 'gnomAD_AF=0.3,0.001', [0.3, 0.001]], // declared wrongly: one per ALT all the same
+    ['1', 'gnomAD_AF=0.3,0.2,0.001', [null, null]],
     ['A', 'gnomAD_AF=0.3,0.001', [0.3, 0.001]],
     ['R', 'gnomAD_AF=0.699,0.3,0.001', [0.3, 0.001]]
   ])('reads a frequency declared Number=%s per ALT', async (number, value, expected) => {
@@ -110,18 +112,144 @@ function contract(open: () => Promise<ImportTarget>): void {
     expect(rows.map((row) => row.gnomad_af)).toEqual(expected)
   })
 
-  it('takes the highest of several joined VEP values and keeps them all', async () => {
+  it('reads a frequency per real allele next to gVCF and spanning-deletion alleles', async () => {
+    const rows = await variantsOf(
+      'P1.vcf',
+      vcf(
+        [info('CADD_PHRED', 'A')],
+        'chr1 100 . A T,<NON_REF> 50 PASS gnomAD_AF=0.3;CADD_PHRED=21 GT 0/1',
+        'chr1 200 . A T,<*> 50 PASS gnomAD_AF=0.3 GT 0/1',
+        'chr1 300 . A *,G,T 50 PASS gnomAD_AF=0.3,0.001 GT 2/3',
+        'chr1 400 . A *,G,T 50 PASS gnomAD_AF=.,0.3,0.001 GT 2/3',
+        'chr1 500 . A *,G,T 50 PASS gnomAD_AF=0.3 GT 2/3'
+      )
+    )
+    expect(rows.map((row) => [row.pos, row.alt, row.gnomad_af])).toEqual([
+      [100, 'T', 0.3],
+      [200, 'T', 0.3],
+      [300, 'G', 0.3],
+      [300, 'T', 0.001],
+      [400, 'G', 0.3],
+      [400, 'T', 0.001],
+      [500, 'G', null],
+      [500, 'T', null]
+    ])
+    expect(rows[0].cadd).toBe(21)
+  })
+
+  it('takes a frequency only when its joined values agree', async () => {
+    // Exome | genome | CADD. `vep --custom` joins the records of overlapping alleles.
+    const csq = (pos: number, af: string): string =>
+      `chr1 ${pos} . A T 50 PASS CSQ=T|stop_gained|HIGH|GENE1|ENST1||${af}| GT 0/1`
+    const content = vcf(
+      [CSQ_HEAD],
+      csq(100, '0.00001&0.35|0.00001'),
+      csq(200, '0.2&0.20&.|0.0002'),
+      csq(300, '0.00002|0.1&0.2'),
+      csq(400, '.|0.1&0.2'),
+      csq(500, '0.1x|0.0003'), // text that is no number leaves the question to the next source
+      csq(600, '0.1x|')
+    )
+    const [detail] = await target.batch({ 'P1.vcf': content })
+    expect(detail.warnings).toEqual([
+      expect.stringMatching(/^2 gnomAD or CADD value\(s\) were left/),
+      expect.stringMatching(/^1 value\(s\) of number columns/)
+    ])
+    const rows = await target.query('SELECT pos, gnomad_af, info_json FROM variants ORDER BY pos')
+    expect(rows.map((row) => [Number(row.pos), row.gnomad_af])).toEqual([
+      [100, null], // unclear, and the clear genome value does not stand in for it
+      [200, 0.2],
+      [300, 0.00002], // the exome value decides, whatever the genome one says
+      [400, null],
+      [500, 0.0003],
+      [600, null]
+    ])
+    expect(JSON.stringify(rows[0].info_json)).toContain('0.00001&0.35')
+  })
+
+  it('does not take a frequency from INFO when the annotation is unclear', async () => {
+    const [row] = await variantsOf(
+      'P1.vcf',
+      vcf(
+        [CSQ_HEAD],
+        'chr1 100 . A T 50 PASS gnomAD_AF=0.00001;' +
+          'CSQ=T|stop_gained|HIGH|GENE1|ENST1||0.1&0.2|| GT 0/1'
+      )
+    )
+    expect(row.gnomad_af).toBeNull()
+    expect(row.info).toMatchObject({ gnomAD_AF: '0.00001', gnomADe_AF: '0.1&0.2' })
+  })
+
+  const HEADER = ['Chr', 'Pos', 'Ref', 'Alt', 'GnomadAF', 'CADDPhredScore', 'Qual'].map((id) => ({
+    id
+  }))
+  const POPMAX = HEADER.map(({ id }) => ({ id: id === 'GnomadAF' ? 'GnomPMaxFiltAF' : id }))
+  it.each([
+    [
+      'an object',
+      {
+        variants: [
+          { chr: '1', pos: 100, ref: 'A', alt: 'T', gnomad_af: '0.00001&0.35', cadd: '12&31' },
+          { chr: '1', pos: 200, ref: 'A', alt: 'T', gnomad_af: '0,01', cadd: '<20', qual: 'n/a' }
+        ]
+      },
+      ['gnomad_af', 'cadd']
+    ],
+    [
+      'a columnar',
+      {
+        P1: {
+          header: HEADER,
+          data: [
+            ['1', 100, 'A', 'T', '0.00001&0.35', '12&31', 5],
+            ['1', 200, 'A', 'T', '0,01', ['<20'], 'n/a']
+          ]
+        }
+      },
+      ['GnomadAF', 'CADDPhredScore']
+    ],
+    [
+      'a columnar (popmax)',
+      {
+        P1: {
+          header: POPMAX,
+          data: [
+            ['1', 100, 'A', 'T', '0.00001&0.35', '12&31', 5],
+            ['1', 200, 'A', 'T', '0,01', ['<20'], 'n/a']
+          ]
+        }
+      },
+      ['GnomPMaxFiltAF', 'CADDPhredScore']
+    ]
+  ])('keeps the text of numbers it cannot read in %s export', async (_what, content, names) => {
+    const [detail] = await target.batch({ 'P1.json': JSON.stringify(content) })
+    expect(detail.warnings).toEqual([
+      expect.stringMatching(/^1 gnomAD or CADD value\(s\) were left empty/),
+      expect.stringMatching(/^2 value\(s\) of number columns .* are not numbers/)
+    ])
+    const rows = await target.query('SELECT gnomad_af, cadd, info_json FROM variants ORDER BY pos')
+    expect(
+      rows.map(({ info_json: info, ...row }) => ({
+        ...row,
+        info: typeof info === 'string' ? JSON.parse(info) : info
+      }))
+    ).toEqual([
+      { gnomad_af: null, cadd: 31, info: { [names[0]]: '0.00001&0.35', [names[1]]: '12&31' } },
+      { gnomad_af: null, cadd: null, info: { [names[0]]: '0,01', [names[1]]: '<20' } }
+    ])
+  })
+
+  it('takes the highest of several joined CADD values and keeps them all', async () => {
     const [row] = await variantsOf(
       'P1.vcf',
       vcf(
         [CSQ_HEAD],
         'chr1 100 . A T 50 PASS ' +
-          'CSQ=T|missense_variant|MODERATE|GENE1|ENST1||0.1&0.2&.|0.0002|12.5&31 GT 0/1'
+          'CSQ=T|missense_variant|MODERATE|GENE1|ENST1||0.2|0.0002|12.5&31 GT 0/1'
       )
     )
     expect(row).toMatchObject({ gnomad_af: 0.2, cadd: 31 })
     expect(row.info).toMatchObject({
-      gnomADe_AF: '0.1&0.2&.',
       gnomADg_AF: '0.0002',
       CADD_PHRED: '12.5&31'
     })
@@ -247,6 +375,11 @@ function contract(open: () => Promise<ImportTarget>): void {
     ['T|intron_variant|MODIFIER|MAIN|ENST1|NM_1|||', 'T|stop_gained|HIGH|OTHER|ENST2||||'],
     // Another transcript of the same gene is longer.
     ['T|downstream_gene_variant|MODIFIER|MAIN|ENST1|NM_1|||', 'T|stop_gained|HIGH|MAIN|ENST2||||'],
+    // A splice site of a non-coding neighbour (NBR2 next to BRCA1) changes no protein.
+    [
+      'T|upstream_gene_variant|MODIFIER|MAIN|ENST1|NM_1||||protein_coding',
+      'T|splice_donor_variant|HIGH|LNC|ENST2|||||lncRNA'
+    ],
     // Nothing changes a protein: a promoter variant belongs to its gene.
     [
       'T|upstream_gene_variant|MODIFIER|MAIN|ENST1|NM_1|||',

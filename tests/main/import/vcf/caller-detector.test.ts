@@ -24,7 +24,21 @@ describe('detectCaller', () => {
     ['##source=CNVkit v0.9.10', 'CNVkit', '0.9.10', 'cnv'],
     ['##source=ExomeDepth', 'ExomeDepth', null, 'cnv'],
     ['##source=PostprocessGermlineCNVCalls', 'GATK_gCNV', null, 'cnv'],
-    ['##source=GenerateSVCandidates 1.6.0', 'Manta', '1.6.0', 'sv']
+    ['##source=GenerateSVCandidates 1.6.0', 'Manta', '1.6.0', 'sv'],
+    ['##source=GATK gCNV', 'GATK_gCNV', null, 'cnv'],
+    // The program names itself; a path that contains another tool's name does not count.
+    ['##source=DeepVariant /proj/cnvkit_panel/a.bed', 'DeepVariant', null, 'snv'],
+    ['##command=/opt/dv/run_deepvariant --regions /x/cnvkit.bed', 'DeepVariant', null, 'snv'],
+    ['##command=/proj/cnvkit_panel/sniffles2 --input a.bam', 'Sniffles2', null, 'sv'],
+    ['##command=python3 /opt/cnvkit/cnvkit.py export vcf a.cns', 'CNVkit', null, 'cnv'],
+    ['##command=java -Xmx4g -jar /opt/ExpansionHunter.jar', 'ExpansionHunter', null, 'str'],
+    [
+      '##command=singularity exec /x/dv.sif /opt/bin/run_deepvariant --ref /x/cnvkit.fa',
+      'DeepVariant',
+      null,
+      'snv'
+    ],
+    ['##command=bcftools view /proj/cnvkit_panel/calls.vcf', 'unknown', null, 'snv']
   ])('detects %s', (line, name, version, defaultVariantType) => {
     expect(detectCaller([line])).toMatchObject({ name, version, defaultVariantType })
   })

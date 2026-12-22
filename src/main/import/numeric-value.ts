@@ -18,18 +18,49 @@ export function parseFiniteFloat(raw: unknown): number | null {
 }
 
 /**
- * The highest of an annotation's `&`-joined numbers. VEP joins the values of
- * several records that match one allele without saying which applies. Taking the
- * highest never understates a population frequency (a common variant is not shown
- * as rare) nor hides a deleteriousness score from a minimum-score filter; it is
- * also how the canonical evidence keys (REVEL, SpliceAI, ...) are read.
+ * Why a column does not show what the file says, so its text is kept as well:
+ * `unclear` (the value cannot be assigned to this allele), `unreadable` (text
+ * that is not a number) or `reduced` (one of several values is shown).
  */
-export function parseHighestNumber(raw: string | null): number | null {
-  if (raw === null || !raw.includes('&')) return parseFiniteFloat(raw)
-  let highest: number | null = null
-  for (const part of raw.split('&')) {
-    const value = parseFiniteFloat(part)
-    if (value !== null && (highest === null || value > highest)) highest = value
+export type LostNumber = 'unclear' | 'unreadable' | 'reduced'
+
+export interface SourceNumber {
+  value: number | null
+  lost?: LostNumber
+}
+
+/** `frequency`: gnomAD AF, `score`: any other number column (CADD, QUAL, ...). */
+export type NumberKind = 'frequency' | 'score'
+
+export const MISSING_NUMBER: SourceNumber = { value: null }
+const MISSING_TEXT = /^(?:[.-]|n\/?a|nan|null|none)?$/i
+
+/**
+ * Read a number column that may hold several values (`0.1&0.2`, or a JSON list).
+ *
+ * VEP joins the values of several records at the variant's position, which with
+ * `--custom` include, by default, records of OTHER alleles that merely overlap.
+ * A frequency is therefore taken only when all its numbers agree. Taking the
+ * highest would hide a rare variant, taking the lowest would call a common one
+ * rare; the column stays empty instead and the import warns. For a score the
+ * highest is right: it never hides a variant from a minimum-score filter.
+ */
+export function readSourceNumber(raw: unknown, kind: NumberKind): SourceNumber {
+  if (raw === null || raw === undefined) return MISSING_NUMBER
+  if (typeof raw === 'number') return { value: Number.isFinite(raw) ? raw : null }
+  const isJoined = typeof raw === 'string' && raw.includes('&')
+  const parts: unknown[] = Array.isArray(raw) ? raw : isJoined ? raw.split('&') : [raw]
+
+  const values = new Set<number>()
+  let unreadable = false
+  for (const part of parts) {
+    if (part === null || (typeof part === 'string' && MISSING_TEXT.test(part.trim()))) continue
+    const value = Array.isArray(part) ? null : parseFiniteFloat(part)
+    if (value === null) unreadable = true
+    else values.add(value)
   }
-  return highest
+  if (values.size === 0) return unreadable ? { value: null, lost: 'unreadable' } : MISSING_NUMBER
+  if (values.size === 1 && !unreadable) return { value: [...values][0] }
+  if (kind === 'frequency') return { value: null, lost: 'unclear' }
+  return { value: Math.max(...values), lost: 'reduced' }
 }

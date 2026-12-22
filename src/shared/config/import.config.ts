@@ -56,6 +56,16 @@ export const IMPORT_MESSAGES = {
   otherSamples: (imported: string, others: number): string =>
     `The file holds ${(others + 1).toLocaleString('en-US')} samples; only "${imported}" was ` +
     `imported.`,
+  /** Several different frequencies, or one value for several ALT alleles: the column stays empty. */
+  unclearNumbers: (count: number): string =>
+    `${count.toLocaleString('en-US')} gnomAD or CADD value(s) were left empty because the file ` +
+    `does not say which value belongs to the allele. An empty frequency does not mean that the ` +
+    `variant is absent from gnomAD: see the variant's additional fields for the original text.`,
+  /** Text such as `0,01` or `<0.0001` in a number column. */
+  unreadableNumbers: (count: number): string =>
+    `${count.toLocaleString('en-US')} value(s) of number columns (gnomAD, CADD, quality, HPO ` +
+    `score) are not numbers and were left empty. See the variant's additional fields for the ` +
+    `original text.`,
   /** VARLENS_REFERENCE_FASTA does not fit the file, most likely another genome build. */
   referenceMismatch: (count: number): string =>
     `${count.toLocaleString('en-US')} indel(s) were not left-aligned: their REF allele differs ` +

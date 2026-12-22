@@ -271,7 +271,7 @@ const rowText = (r: Record<string, unknown>): string =>
 describe('VCF import filters: every file, both backends', () => {
   let dir: string
   let bedPath: string
-  const file = (key: FileKey | 'grch37' | 'grch37b'): FileSpec => ({
+  const file = (key: FileKey | 'grch37' | 'grch37b' | 'low' | 'low2' | 'gone'): FileSpec => ({
     filePath: key in SHIPPED ? resolve(VCF_DIR, SHIPPED[key]) : join(dir, `${key}.vcf`),
     variantType: 'auto',
     caller: null,
@@ -285,6 +285,8 @@ describe('VCF import filters: every file, both backends', () => {
     writeFileSync(join(dir, 'depth.vcf'), DEPTH_VCF)
     writeFileSync(join(dir, 'grch37.vcf'), GRCH37_VCF)
     writeFileSync(join(dir, 'grch37b.vcf'), GRCH37_VCF)
+    writeFileSync(join(dir, 'low.vcf'), GRCH37_VCF.replace('\t50\t', '\t5\t'))
+    writeFileSync(join(dir, 'low2.vcf'), GRCH37_VCF.replace('\t50\t', '\t5\t'))
     bedPath = join(dir, 'regions.bed')
     writeFileSync(bedPath, BED)
   })
@@ -392,6 +394,32 @@ describe('VCF import filters: every file, both backends', () => {
         'No variants were imported: 1 row removed by the import filters.'
       ])
     }, 60_000)
+
+    it('names each file that yielded nothing, first or later, next to one that did', async () => {
+      const empty = 'No variants were imported: 1 row removed by the import filters.'
+      const filters = { minQual: 45, minDp: 10 }
+      for (const [keys, warnings] of [
+        [['grch37', 'low'], [`low.vcf: ${empty}`]],
+        [['low', 'grch37'], [`low.vcf: ${empty}`]],
+        [
+          ['low', 'low2'],
+          [`low.vcf: ${empty}`, `low2.vcf: ${empty}`]
+        ],
+        // A failed file has its own error; it is not reported as empty.
+        [['grch37', 'gone'], undefined]
+      ] as const) {
+        const outcome = await importCase(
+          keys.map(file),
+          { name: '', filters, expected: [] },
+          undefined
+        )
+        expect(outcome.warnings, keys.join()).toEqual(warnings)
+        expect(outcome.rows.length).toBe(keys.some((key) => key === 'grch37') ? 1 : 0)
+        expect(Object.keys(outcome.errors)).toEqual(
+          keys.some((key) => key === 'gone') ? ['gone.vcf'] : []
+        )
+      }
+    }, 120_000)
 
     it('reads the sample of the first file in every file when none is selected', async () => {
       // The import dialog sends no sample: file 1 lists A first, file 2 lists B first.

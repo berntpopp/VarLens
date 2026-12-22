@@ -6,7 +6,14 @@
  */
 
 import type { InfoFieldMapping, InfoFieldResult, AnnotationResult, InfoFieldDef } from './types'
-import { parseHighestNumber } from '../numeric-value'
+import {
+  MISSING_NUMBER,
+  readSourceNumber,
+  type LostNumber,
+  type NumberKind,
+  type SourceNumber
+} from '../numeric-value'
+import { isVariantAllele } from './vcf-allele-splitter'
 
 /** Fields that are handled by the annotation parser and should not go to info_json */
 const ANNOTATION_INFO_IDS = new Set(['CSQ', 'ANN'])
@@ -59,7 +66,7 @@ const COLUMN_TO_ANNOTATION_FIELD: Record<string, keyof AnnotationResult> = {
  * @param registry - Field mapping registry (default: DEFAULT_INFO_FIELD_MAPPINGS)
  * @param annotation - Annotation result (to check for already-populated columns)
  * @param altIdx - 0-based index of this record's ALT in the source line
- * @param altCount - Number of ALT alleles in the source line
+ * @param alts - ALT alleles of the source line
  * @param infoDefs - INFO definitions of the header; a field without one counts as undeclared
  * @returns Mapped values and unmapped info_json
  */
@@ -87,16 +94,22 @@ function getRegistryLookup(registry: InfoFieldMapping[]): Map<string, InfoLookup
   return lookup
 }
 
+/** Behind every alias of a mapping. */
+const UNREADABLE_RANK = 1_000
+
 export function applyInfoFieldRegistry(
   info: Map<string, string>,
   registry: InfoFieldMapping[],
   annotation: AnnotationResult,
   altIdx = 0,
-  altCount = 1,
+  alts: readonly string[] = [''],
   infoDefs?: ReadonlyMap<string, InfoFieldDef>
 ): InfoFieldResult {
-  const mappedValues = new Map<string, string | number | null>()
-  const mappedPriority = new Map<string, number>()
+  /** The best source of each column so far; the lowest rank wins. */
+  const chosen = new Map<
+    string,
+    { value: string | number | null; lost?: LostNumber; rank: number }
+  >()
   const unmapped: Record<string, string> = {}
 
   const infoIdToMapping = getRegistryLookup(registry)
@@ -107,71 +120,98 @@ export function applyInfoFieldRegistry(
     if (ANNOTATION_INFO_IDS.has(key)) continue
 
     const entry = infoIdToMapping.get(key)
-
-    if (entry) {
-      const { mapping, priority } = entry
-      // Check if the annotation parser already provided this column's value
-      const annotationField = COLUMN_TO_ANNOTATION_FIELD[mapping.column]
-      if (annotationField && annotation[annotationField] !== null) {
-        // Annotation value takes priority — don't override
-        continue
-      }
-
-      // Parse and map the value; missing (`.`/empty) never overwrites a valid value,
-      // and earlier aliases in `mapping.infoIds` take priority regardless of VCF order.
-      const number = infoDefs?.get(key)?.number
-      const parsed = parseInfoValue(value, mapping.type, number, altIdx, altCount)
-      if (mapping.type !== 'string' && isReduced(value, parsed)) unmapped[key] = value
-      if (parsed !== null) {
-        const prevPriority = mappedPriority.get(mapping.column)
-        if (prevPriority === undefined || priority < prevPriority) {
-          mappedValues.set(mapping.column, parsed)
-          mappedPriority.set(mapping.column, priority)
-        }
-      }
-    } else {
+    if (entry === undefined) {
       // Unmapped — goes to info_json
       unmapped[key] = value
+      continue
     }
+
+    const { mapping, priority } = entry
+    const annotationField = COLUMN_TO_ANNOTATION_FIELD[mapping.column]
+    // The annotation parser already provided this column's value: it takes priority.
+    if (annotationField && annotation[annotationField] !== null) continue
+    if (mapping.type === 'string') {
+      if (value !== '.' && value !== '') choose(chosen, mapping.column, { value, rank: priority })
+      continue
+    }
+
+    const read = readInfoNumber(value, mapping, infoDefs?.get(key)?.number, altIdx, alts)
+    if (read.lost !== undefined) unmapped[key] = value
+    if (read.value === null && read.lost === undefined) continue
+    if (mapping.column === 'gnomad_af' && annotation.gnomadAfLost === 'unclear') {
+      unmapped[key] = value
+      continue
+    }
+    // Any readable value beats a lost one, except that an unclear frequency keeps its
+    // place: a later source would answer a question the first left open.
+    const keepsPlace = kindOf(mapping) === 'frequency' && read.lost === 'unclear'
+    const isLast = read.value === null && !keepsPlace
+    choose(chosen, mapping.column, { ...read, rank: priority + (isLast ? UNREADABLE_RANK : 0) })
   }
 
+  const mappedValues = new Map<string, string | number | null>()
+  const lost = new Map<string, LostNumber>()
+  for (const [column, source] of chosen) {
+    if (source.value !== null) mappedValues.set(column, source.value)
+    else if (source.lost !== undefined) lost.set(column, source.lost)
+  }
   const infoJson = Object.keys(unmapped).length > 0 ? unmapped : null
 
-  return { mappedValues, infoJson }
+  return { mappedValues, infoJson, lost }
+}
+
+/** Missing (`.`/empty) values never get here, and aliases listed first win in any VCF order. */
+function choose<T extends { rank: number }>(chosen: Map<string, T>, column: string, next: T): void {
+  const previous = chosen.get(column)
+  if (previous === undefined || next.rank < previous.rank) chosen.set(column, next)
+}
+
+/** One value of a list, or the reason there is none. */
+function valueOfAlt(
+  value: string,
+  number: string | undefined,
+  altIdx: number,
+  alts: readonly string[]
+): string | undefined {
+  if (number === 'A') return value
+  if (number === 'R') return value.split(',', 2)[1] ?? ''
+  if (number === '1' && !value.includes(',')) return value
+  const parts = value.split(',', alts.length + 1)
+  if (parts.length === alts.length) return parts[altIdx]
+  // Not every tool counts `*` or a gVCF's `<NON_REF>`: they have no frequency.
+  const own = alts.slice(0, altIdx + 1).filter(isVariantAllele).length - 1
+  return parts.length === alts.filter(isVariantAllele).length ? parts[own] : undefined
 }
 
 /**
- * The value of an INFO field for one ALT, or null when it has none or the file
- * does not say which ALT the value belongs to.
+ * The value of a number field for one ALT; `unclear` when the file does not say
+ * which ALT the value belongs to.
  *
  * `Number=A`/`R` fields were reduced to this ALT by the allele splitter, and a
- * `Number=1` value is declared to describe the whole record, so it applies to
- * every ALT (as `bcftools norm -m-` copies it). An undeclared or `Number=.` field
- * promises neither: it is read per allele only with exactly one value per ALT.
- * Text fields (ClinVar significance) are kept as written.
+ * single `Number=1` value is declared to describe the whole record, so it applies
+ * to every ALT (as `bcftools norm -m-` copies it). Anything else is read per
+ * allele, with exactly one value per ALT.
  */
-function parseInfoValue(
+function readInfoNumber(
   value: string,
-  type: InfoFieldMapping['type'],
+  mapping: InfoFieldMapping,
   number: string | undefined,
   altIdx: number,
-  altCount: number
-): string | number | null {
-  if (value === '.' || value === '') return null
-  if (type === 'string') return value
-  let own: string | undefined = value
-  if (number === 'R') own = value.split(',', 2)[1]
-  else if (number !== '1' && number !== 'A') {
-    const parts = value.split(',', altCount + 1)
-    own = parts.length === altCount ? parts[altIdx] : undefined
+  alts: readonly string[]
+): SourceNumber {
+  if (value === '.' || value === '') return MISSING_NUMBER
+  const own = valueOfAlt(value, number, altIdx, alts)
+  if (own === undefined) {
+    return /[^.,]/.test(value) ? { value: null, lost: 'unclear' } : MISSING_NUMBER
   }
-  const parsed = own === undefined ? null : parseHighestNumber(own)
-  return parsed !== null && type === 'integer' ? Math.trunc(parsed) : parsed
+  const read = readSourceNumber(own, kindOf(mapping))
+  return read.value !== null && mapping.type === 'integer'
+    ? { ...read, value: Math.trunc(read.value) }
+    : read
 }
 
-/** Whether a mapped column cannot show what the file says: the text is then kept as well. */
-function isReduced(value: string, parsed: string | number | null): boolean {
-  return value.includes('&') || (parsed === null && /[^.,]/.test(value))
+function kindOf(mapping: InfoFieldMapping): NumberKind {
+  return mapping.column === 'gnomad_af' ? 'frequency' : 'score'
 }
 
 /**

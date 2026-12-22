@@ -10,7 +10,12 @@ import { createInterface } from 'node:readline'
 import { DATABASE_CONFIG } from '../../shared/config'
 import { deleteCaseSqls } from '../database/case-dependents'
 import { clinvarRankForImport, impactRank } from '../../shared/config/severity.config'
-import { noteOtherVcfSamples, noteRowFiltered, noteRowRead } from '../import/import-outcome'
+import {
+  noteLostNumber,
+  noteOtherVcfSamples,
+  noteRowFiltered,
+  noteRowRead
+} from '../import/import-outcome'
 import { noteGnomadAf } from '../import/af-out-of-range'
 import { canonicalContig } from '../../shared/utils/contig'
 import { createBoundedBatcher, getRecordBytes } from '../import/bounded-batcher'
@@ -476,6 +481,7 @@ export async function streamInsertVcf(
         if (passing.length === 0 && mapped.length > 0) noteRowFiltered()
         for (const variant of passing) {
           fillGene(variant)
+          variant._lostNumbers?.forEach(noteLostNumber)
           full = batch.add(variant as unknown as MappedRow, line.length) || full
         }
       } catch (e) {
