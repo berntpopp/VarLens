@@ -191,7 +191,7 @@ If your input doesn't contain a filter expression, it is searched as text in the
 - `BRCA1` — search by gene symbol
 - `BRCA1 AND HIGH` — boolean operators (`AND`, `OR`, `NOT`)
 - `NOT TTN` — everything except TTN; variants without a gene annotation stay in the result
-- `"BRCA1"` — quotes around a word change nothing
+- `"BRCA1"` — quotes around a word change nothing, typographic ones (`„BRCA1“`, `«BRCA1»`) included
 - `c.5123C>T` — HGVS cDNA notation
 - `p.Ala1708Glu` — HGVS protein notation
 - `chr17:43045712` — a position

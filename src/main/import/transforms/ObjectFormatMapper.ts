@@ -115,7 +115,8 @@ export class ObjectFormatMapper extends Transform {
   ): void {
     try {
       const recordBytes = this.takeRecordBytes?.()
-      const variant = chunk.value
+      // A `null` in the list is an entry without fields: skipped below like one.
+      const variant = chunk.value ?? ({} as ObjectFormatVariant)
 
       // Convert moi array to string format (using abbreviations)
       let moiString: string | null = null
@@ -124,7 +125,7 @@ export class ObjectFormatMapper extends Transform {
         if (isArray && variant.moi.length > 0) {
           // Extract abbreviations, filter out nulls, join with comma
           const abbrevs = variant.moi
-            .map((item) => item.abbreviation)
+            .map((item) => item?.abbreviation)
             .filter((abbr): abbr is string => abbr !== null && abbr !== undefined)
           if (abbrevs.length > 0) {
             moiString = abbrevs.join(', ')

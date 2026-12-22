@@ -30,12 +30,25 @@ export type AstNode =
 
 const OPERATORS = new Set(['AND', 'OR', 'NOT'])
 
+/** Straight, English, German and French quotes: "a" “a” „a“ «a» »a«, 'a' ‘a’ ‚a‘ ‹a›. */
+const DOUBLE_QUOTES = '"“”„‟«»'
+const SINGLE_QUOTES = "'‘’‚‛‹›"
+const OPENING_QUOTES = new RegExp(`^[${DOUBLE_QUOTES}${SINGLE_QUOTES}]+`)
+const CLOSING_QUOTES = new RegExp(`[${DOUBLE_QUOTES}${SINGLE_QUOTES}]+$`)
+const CLOSING_DOUBLE_QUOTES = new RegExp(`[${DOUBLE_QUOTES}]+$`)
+
 /**
  * A quoted word is the word. The case search ignores the quotes anyway, the
  * cohort search compared them literally: `NOT "TTN"` excluded nothing there.
+ * An apostrophe at the end closes a quote only if one was opened: not in `3'`.
  */
 export function unquoteTerm(term: string): string {
-  const bare = term.replace(/^["'“”„‘’‚«»‹›]+|["'“”„‘’‚«»‹›]+$/g, '')
+  const opening = OPENING_QUOTES.exec(term)?.[0] ?? ''
+  const isSingleQuoted = [...opening].some((quote) => SINGLE_QUOTES.includes(quote))
+  const bare = term
+    .slice(opening.length)
+    .replace(isSingleQuoted ? CLOSING_QUOTES : CLOSING_DOUBLE_QUOTES, '')
+    .trim()
   return bare === '' ? term : bare
 }
 
