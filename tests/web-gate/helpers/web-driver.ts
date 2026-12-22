@@ -58,8 +58,8 @@ async function dropSchema(url: string, schema: string): Promise<void> {
 }
 
 export async function startIsolatedWebSchema(prefix?: string): Promise<IsolatedWebSchema> {
-  const pgUrl = process.env.VARLENS_PG_URL
-  if (pgUrl === undefined || pgUrl.trim() === '') {
+  const pgUrl = process.env.VARLENS_PG_URL ?? ''
+  if (pgUrl.trim() === '') {
     throw new Error('startIsolatedWebSchema requires VARLENS_PG_URL')
   }
 

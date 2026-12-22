@@ -15,6 +15,7 @@ import { lockSummaryForWrite, lockSummaryForWriteWithin } from './cohort-summary
 import { recomputeSummaryForVariant } from './cohort-summary-representative-sql'
 import { requestSummaryRebuildForVariant } from './cohort-summary-state-sql'
 import { quoteIdentifier } from './identifiers'
+import { offerColumnValues } from './postgres-column-meta-cache'
 import { toBoolean, toNullableBoolean, toNumber } from './row-values'
 import { withTransaction, type TransactionCapablePool } from './transaction'
 
@@ -253,6 +254,15 @@ export class PostgresTranscriptsRepository {
         impactRank(semantics.consequence)
       ]
     )
+    await offerColumnValues(client, this.schemaName, variantId, {
+      transcript: transcript.transcript_id,
+      gene_symbol: transcript.gene_symbol,
+      consequence: semantics.consequence,
+      func: semantics.func,
+      cdna: transcript.cdna,
+      aa_change: transcript.aa_change,
+      moi: transcript.moi
+    })
   }
 
   private toTranscriptAnnotation(row: Record<string, unknown>): TranscriptAnnotation {
