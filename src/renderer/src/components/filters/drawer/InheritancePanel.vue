@@ -38,7 +38,7 @@
       <v-chip
         v-for="meta in trioModes"
         :key="meta.mode"
-        :disabled="filters.analysisGroupId === null"
+        :disabled="isModeDisabled(meta.mode)"
         :color="filters.inheritanceModes.includes(meta.mode) ? meta.color : undefined"
         :variant="filters.inheritanceModes.includes(meta.mode) ? 'flat' : 'outlined'"
         size="small"
@@ -54,6 +54,17 @@
         </v-tooltip>
       </v-chip>
     </div>
+    <v-alert
+      v-if="missingParents.length > 0"
+      type="info"
+      variant="tonal"
+      density="compact"
+      class="text-body-small mb-3"
+      data-testid="de-novo-unavailable"
+    >
+      De novo (DN) needs both parents and matches no variants here: this family has no
+      {{ missingParents.join(' and no ') }}.
+    </v-alert>
     <div v-if="filters.inheritanceModes.includes('de_novo')" class="de-novo-quality-grid mb-2">
       <v-text-field
         v-model.number="filters.deNovoMinGq"
@@ -121,7 +132,7 @@
 
 <script setup lang="ts">
 /** Genotype and segregation filters. Case view only: the cohort query has none. */
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { mdiDna } from '@mdi/js'
 import AnalysisGroupsDialog from '../../analysis-groups/AnalysisGroupsDialog.vue'
 import FilterDrawerPanel from './FilterDrawerPanel.vue'
@@ -130,17 +141,53 @@ import {
   SOLO_MODES,
   TRIO_MODES
 } from '../../../../../shared/types/inheritance'
+import { unwrapIpcResult } from '../../../../../shared/types/errors'
 import { useAnalysisGroups } from '../../../composables/useAnalysisGroups'
+import { useApiService } from '../../../composables/useApiService'
+import { logService } from '../../../services/LogService'
+import { formatError } from '../../../utils/ipc-result'
 import { useFilterDrawerBase } from './drawerState'
 
 const { filters } = useFilterDrawerBase()
 
 // Analysis groups composable for family selector
-const { loadGroups, groupOptions, loading: groupsLoading } = useAnalysisGroups()
+const { groups, loadGroups, groupOptions, loading: groupsLoading } = useAnalysisGroups()
+const { api } = useApiService()
 
 onMounted(() => {
   loadGroups()
 })
+
+/** Parents the selected family lacks; empty while that is not known. */
+const missingParents = ref<string[]>([])
+let latestLookup = 0
+watch(
+  // The list is replaced after a family was edited.
+  [() => filters.value.analysisGroupId, groups],
+  async ([groupId]) => {
+    const lookup = ++latestLookup
+    let missing: string[] = []
+    if (groupId !== null && api !== undefined) {
+      try {
+        const members = unwrapIpcResult(await api.analysisGroups.get(groupId))?.members
+        if (members !== undefined) {
+          missing = ['father', 'mother'].filter((role) => !members.some((m) => m.role === role))
+        }
+      } catch (error) {
+        logService.error('Could not read the family: ' + formatError(error), 'filters')
+      }
+    }
+    if (lookup === latestLookup) missingParents.value = missing
+  },
+  { immediate: true }
+)
+
+/** De novo without both parents matches nothing; one already selected can still be removed. */
+const isModeDisabled = (mode: string): boolean =>
+  filters.value.analysisGroupId === null ||
+  (mode === 'de_novo' &&
+    missingParents.value.length > 0 &&
+    !filters.value.inheritanceModes.includes(mode))
 
 const HELP_TOOLTIP = { activator: 'parent', location: 'top', maxWidth: 360 } as const
 const soloModes = SOLO_MODES.map((m) => INHERITANCE_MODE_META[m])
