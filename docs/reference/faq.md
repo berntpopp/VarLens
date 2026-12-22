@@ -49,3 +49,5 @@ The class comes from the combination rules of the ACMG/AMP 2015 guideline. The p
 Yes, use the export feature to download filtered variants as an Excel file (XLSX). Export respects your current filters and column selection.
 
 The workbook's **Export Info** sheet lists the filters that were active. An Excel sheet holds at most 1,048,575 rows below its header: if more variants match, VarLens says so, and the sheet states how many rows are missing. Narrow the filters to get them all.
+
+An Excel cell holds at most 32,767 characters. A longer text, such as the sequence of a very long insertion, is cut: the cell then starts with `[Shortened from … characters]`, and the sheet states how many cells were shortened.

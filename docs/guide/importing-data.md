@@ -77,6 +77,14 @@ A ZIP archive may hold the same files as a folder: `.vcf`, `.json` and `.gz` (wh
 
 **Overwriting an existing case.** The new file is imported completely before the old case is removed. A file that yields no variants (header only, no genotypes, wrong sample) never replaces a case: the import of that file fails, says why, and the old case stays as it is.
 
+An overwrite deletes the old case with everything recorded for it:
+
+- its own ACMG classifications, stars and comments, its tags and its transcript choices
+- case details, data notes, HPO terms, metrics, external IDs and case comments
+- its active gene panels, and its membership in cohort groups and families / analysis groups
+
+Global classifications, stars and comments belong to the variant, not to a case, and stay.
+
 **Rows that were left out.** The summary warns when rows of a file were skipped, with the count and the reasons, and when a new case ended up without variants. A VCF row without a `GT` genotype is skipped, because VarLens cannot tell whether the sample carries the variant (SV, CNV and STR rows are kept).
 
 ## Genome Build

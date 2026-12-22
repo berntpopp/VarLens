@@ -100,6 +100,8 @@ The coordinates are matched to the case's genome build (GRCh37 or GRCh38). Panel
 
 If an active panel has been deleted in the meantime, VarLens reports this instead of showing unfiltered variants: clear the panel filter and select a panel again.
 
+A panel without genes restricts nothing. While one is active on its own, a warning above the case and cohort table says that the list is not filtered by a gene panel.
+
 ## Gene Reference Database
 
 VarLens ships with a bundled gene reference database containing:

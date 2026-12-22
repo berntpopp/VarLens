@@ -30,6 +30,15 @@ export type AstNode =
 
 const OPERATORS = new Set(['AND', 'OR', 'NOT'])
 
+/**
+ * A quoted word is the word. The case search ignores the quotes anyway, the
+ * cohort search compared them literally: `NOT "TTN"` excluded nothing there.
+ */
+export function unquoteTerm(term: string): string {
+  const bare = term.replace(/^["'“”‘’]+|["'“”‘’]+$/g, '')
+  return bare === '' ? term : bare
+}
+
 export function tokenize(input: string): Token[] {
   const trimmed = input.trim()
   if (trimmed === '') return []
@@ -45,7 +54,7 @@ export function tokenize(input: string): Token[] {
     } else if (OPERATORS.has(part)) {
       tokens.push({ type: part as 'AND' | 'OR' | 'NOT' })
     } else {
-      tokens.push({ type: 'TERM', value: part })
+      tokens.push({ type: 'TERM', value: unquoteTerm(part) })
     }
   }
 
@@ -170,13 +179,13 @@ export function booleanSearchSql(
   emitTerm: (term: string) => string,
   onMalformed?: (error: unknown) => void
 ): string {
-  if (!/\b(AND|OR|NOT)\b/.test(query)) return emitTerm(query)
+  if (!/\b(AND|OR|NOT)\b/.test(query)) return emitTerm(unquoteTerm(query.trim()))
   let ast: AstNode
   try {
     ast = parse(tokenize(query))
   } catch (error) {
     onMalformed?.(error)
-    return emitTerm(query)
+    return emitTerm(unquoteTerm(query.trim()))
   }
   return emitBooleanSql(ast, emitTerm)
 }

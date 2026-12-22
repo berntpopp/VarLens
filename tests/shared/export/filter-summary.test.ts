@@ -183,4 +183,13 @@ describe('cohortExportInfoRows', () => {
     expect(rows.slice(-2)).toEqual([['Active Filters'], ['None']])
     expect(rows.flat()).not.toContain('Truncated')
   })
+
+  it('counts the shortened cells only when there are any', () => {
+    const label = (shortenedCells?: number): unknown =>
+      cohortExportInfoRows({}, { rowCount: 3, truncated: false, shortenedCells }).find(
+        ([name]) => name === 'Shortened Cells'
+      )?.[1]
+    expect(label()).toBeUndefined()
+    expect(label(1234)).toMatch(/^1,234 cell\(s\).*32,767 characters.*"\[Shortened"/)
+  })
 })

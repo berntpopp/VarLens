@@ -112,10 +112,10 @@ export async function runCohortExport(
 
     const info = {
       name: 'Export Info',
-      rows: ({ rowCount }: XlsxStreamResult) =>
+      rows: ({ rowCount, shortenedCells }: XlsxStreamResult) =>
         cohortExportInfoRows(
           options.filters ?? params,
-          { rowCount, totalCount, truncated },
+          { rowCount, totalCount, truncated, shortenedCells },
           totalCases
         )
     }

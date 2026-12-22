@@ -13,7 +13,8 @@
  *   {@link PanelNotFoundError}. It has no genes either, but it is not an empty
  *   panel: the user still sees it as an active restriction.
  * - The active panel(s) contain NO genes → no regions, and the query runs
- *   without a panel restriction (there is nothing to restrict on).
+ *   without a panel restriction (there is nothing to restrict on). The views
+ *   say so (`panels:resolutionStatus` with `totalGenes: 0`).
  * - The active panel(s) contain genes but NONE has coordinates in the genome
  *   build being queried → {@link PanelRegionsUnavailableError}. Returning "no
  *   regions" here would show every variant while the user believes a panel is

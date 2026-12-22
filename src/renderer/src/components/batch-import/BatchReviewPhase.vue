@@ -39,8 +39,8 @@
             <div>
               <strong>Overwrite duplicates</strong>
               <div class="text-body-small text-medium-emphasis">
-                Replace existing cases with data from the selected files. The annotations of the
-                replaced cases (ACMG classifications, stars, comments, tags) are deleted.
+                Replace existing cases with data from the selected files.
+                {{ IMPORT_MESSAGES.overwriteWarning }}
               </div>
             </div>
           </template>
@@ -116,6 +116,7 @@ import { computed, ref } from 'vue'
 import type { DuplicateCheckItem, DuplicateChoice } from '../../../../shared/types/api'
 import { mdiAlertCircleOutline, mdiNewBox, mdiTextSearchVariant } from '@mdi/js'
 import { BUILD_COPY, GENOME_BUILDS } from '../../../../shared/config/genome-builds.config'
+import { IMPORT_MESSAGES } from '../../../../shared/config/import.config'
 import type { BuildDetection } from '../../../../shared/genome/genome-build'
 import GenomeBuildField from '../import/GenomeBuildField.vue'
 
