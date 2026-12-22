@@ -167,19 +167,54 @@ describe.each([
     expect(params().gnomad_af_max).toBe(0.0005)
   })
 
-  it('drops the filter for text that is no number, and says so', async () => {
+  it('keeps the filter from before the edit for text that is no number, and says so', async () => {
     await open()
     await field('Max gnomAD AF').setValue('0.5')
+    await field('Max gnomAD AF').trigger('blur')
     await settle()
     for (const text of ['1e', '1,000.5', '1.000,5']) {
       await field('Max gnomAD AF').setValue(text)
       await field('Max gnomAD AF').trigger('blur')
       await settle()
-      expect(params().gnomad_af_max).toBeUndefined()
+      expect(params().gnomad_af_max).toBe(0.005)
       expect(field('Max gnomAD AF').element.value).toBe(text)
       expect(host.text()).toContain('Enter a plain number')
+      expect(host.text()).toContain('The filter stays at 0.5 %.')
     }
   })
+
+  it('never filters by a part of unusable text', async () => {
+    await open()
+    for (const text of ['2', '2,', '2,0', '2,00', '2,000']) {
+      await field('Max gnomAD AF').setValue(text)
+    }
+    await settle()
+    expect(params().gnomad_af_max).toBeUndefined()
+    expect(host.text()).toContain('The filter stays off.')
+  })
+
+  it('exposes the threshold presets as toggle buttons', async () => {
+    await open()
+    const pressed = host.findAll('.v-chip[aria-pressed]')
+    expect(pressed.length).toBeGreaterThan(0)
+    expect(pressed.every((chip) => chip.attributes('role') === 'button')).toBe(true)
+  })
+
+  it.each(['Max gnomAD AF', 'Min CADD score', 'Seen in at most N cases'])(
+    '"Clear All" also clears unusable text and its error: %s',
+    async (label) => {
+      await open()
+      await field(label).setValue('1,000.5')
+      await settle()
+      expect(host.find('.v-input--error').exists()).toBe(true)
+
+      const clearAll = host.findAll('button').filter((b) => /^clear all$/i.test(b.text()))
+      await clearAll.at(-1)!.trigger('click')
+      await settle()
+      expect(field(label).element.value).toBe('')
+      expect(host.find('.v-input--error').exists()).toBe(false)
+    }
+  )
 
   it('never sends a CADD score the query refuses', async () => {
     await open()

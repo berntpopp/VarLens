@@ -31,6 +31,8 @@ import { useAppState } from '../../composables/useAppState'
 import { usePermissions } from '../../composables/usePermissions'
 import { SHORTLIST_RANKING_EDITOR as COPY } from '../../config/shortlistRankingEditor'
 import { downloadBlob } from '../../utils/download'
+import { NumberFormKey } from '../../composables/useNumberForm'
+import { FilterResetCountKey } from '../../utils/filters/filterReset'
 import { formatError } from '../../utils/ipc-result'
 import { logService } from '../../services/LogService'
 import { problemKey, type EvidenceProblem } from '../../../../shared/evidence/ruleset-problems'
@@ -40,7 +42,13 @@ const props = defineProps<{ presetId: number | null }>()
 
 const editor = useShortlistRankingEditor()
 provide(RankingEditorKey, editor)
+provide(NumberFormKey, editor.numberForm)
 const { draft, selected, readOnly, dirty, problems } = editor
+
+// Another ranking opened or imported: number fields drop unusable text.
+const draftCount = ref(0)
+provide(FilterResetCountKey, draftCount)
+watch(draft, () => draftCount.value++)
 const { canWrite } = usePermissions()
 const { showSnack } = useAppState()
 

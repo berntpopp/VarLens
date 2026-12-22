@@ -70,6 +70,7 @@ import StructuralVariantSection from './filters/drawer/StructuralVariantSection.
 import TagsPanel from './filters/drawer/TagsPanel.vue'
 import VariantPropertySections from './filters/drawer/VariantPropertySections.vue'
 import { FilterDrawerBaseKey } from './filters/drawer/drawerState'
+import { FilterResetCountKey, filterResetCount } from '../utils/filters/filterReset'
 import { CARRIER_FREQUENCY_COPY } from '../config/uiCopyConfig'
 import {
   ACMG_FILTER_OPTIONS_LONG,
@@ -110,6 +111,7 @@ if (!state) {
 }
 // The sections shared with the other drawer read their state from here.
 provide(FilterDrawerBaseKey, state)
+provide(FilterResetCountKey, filterResetCount(state.filters))
 
 const { filters, availableTags, activeFilterCount, removeTagFilter, clearAllFilters, caseId } =
   state

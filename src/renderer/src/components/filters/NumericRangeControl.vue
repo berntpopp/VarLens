@@ -12,19 +12,23 @@
       @update:model-value="updateOperator"
     />
     <DecimalField
+      ref="field"
+      v-model:invalid="invalid"
       :model-value="value"
       placeholder="Value"
-      :aria-label="`${meta?.key ?? 'Filter'} value`"
+      :integer="WHOLE_NUMBER_COLUMNS.has(key ?? '')"
+      :data-problem-key="key"
+      :aria-label="`${key ?? 'Filter'} value`"
       style="max-width: 140px"
       @update:model-value="updateValue"
     />
     <v-btn
-      v-if="modelValue !== undefined"
+      v-if="modelValue !== undefined || invalid"
       :icon="mdiClose"
       size="x-small"
       variant="text"
       density="compact"
-      :aria-label="`Clear ${meta?.key ?? 'filter'}`"
+      :aria-label="`Clear ${key ?? 'filter'}`"
       @click="clear"
     />
   </div>
@@ -52,6 +56,7 @@
 import { ref, computed, watch } from 'vue'
 import { mdiClose } from '@mdi/js'
 import DecimalField from './DecimalField.vue'
+import { WHOLE_NUMBER_COLUMNS } from '../../utils/whole-number-columns'
 import type {
   ColumnFilter,
   ColumnFilterMeta,
@@ -61,11 +66,17 @@ import type {
 const props = defineProps<{
   modelValue?: ColumnFilter
   meta?: ColumnFilterMeta
+  /** The column, also known while its metadata loads. */
+  columnKey?: string
 }>()
 
 const emit = defineEmits<{
   'update:modelValue': [value: ColumnFilter | undefined]
 }>()
+
+const key = computed(() => props.columnKey ?? props.meta?.key)
+const field = ref<InstanceType<typeof DecimalField> | null>(null)
+const invalid = ref(false)
 
 const operatorItems: Array<{ value: ColumnFilterOperator; label: string }> = [
   { value: '>=', label: '≥' },
@@ -128,6 +139,6 @@ function updateValue(num: number | null | undefined): void {
 }
 
 function clear(): void {
-  emit('update:modelValue', undefined)
+  field.value?.clear()
 }
 </script>

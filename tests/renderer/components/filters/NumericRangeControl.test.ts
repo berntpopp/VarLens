@@ -91,4 +91,24 @@ describe('NumericRangeControl', () => {
     expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toBeUndefined()
     expect(wrapper.text()).toContain('Enter a plain number')
   })
+
+  it('clears unusable text with its button', async () => {
+    const wrapper = mountControl({ meta: { key: 'sv.length' } })
+    const input = wrapper.find('input[inputmode="decimal"]')
+    await input.setValue('1e')
+    await wrapper.find('[aria-label="Clear sv.length"]').trigger('click')
+    expect((input.element as HTMLInputElement).value).toBe('')
+    expect(wrapper.text()).not.toContain('Enter a plain number')
+  })
+
+  it('takes whole numbers only for a count, also while the metadata loads', async () => {
+    const wrapper = mountControl({ columnKey: 'sv.support' })
+    await wrapper.find('input[inputmode="decimal"]').setValue('1.000')
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+    expect(wrapper.text()).toContain('Enter a whole number')
+
+    const fraction = mountControl({ columnKey: 'sv.vaf' })
+    await fraction.find('input[inputmode="decimal"]').setValue('1.000')
+    expect(fraction.emitted('update:modelValue')?.at(-1)?.[0]).toMatchObject({ value: 1 })
+  })
 })

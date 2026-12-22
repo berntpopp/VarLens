@@ -5,6 +5,7 @@
       :key="preset.value"
       :color="model === preset.value ? 'primary' : undefined"
       :variant="model === preset.value ? 'flat' : 'outlined'"
+      role="button"
       :aria-pressed="model === preset.value"
       size="small"
       label

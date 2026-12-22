@@ -69,13 +69,8 @@
       <!-- Footer -->
       <v-divider />
       <div class="pa-3 d-flex justify-space-between">
-        <v-btn
-          variant="text"
-          size="small"
-          color="error"
-          :disabled="activeFilterCount === 0"
-          @click="emit('clear-all')"
-        >
+        <!-- Always usable: a field can hold unusable text while no filter is active. -->
+        <v-btn variant="text" size="small" color="error" @click="emit('clear-all')">
           <v-icon start :icon="mdiFilterOff" />
           Clear All
         </v-btn>

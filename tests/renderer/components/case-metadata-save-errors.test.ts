@@ -110,6 +110,29 @@ describe('failed saves are shown', () => {
     expect(field('Metric Name').value).toBe('Ferritin')
   })
 
+  it('metric: no save while the value on screen is unusable', async () => {
+    const definition = {
+      id: 3,
+      name: 'Height',
+      category: 'Body',
+      value_type: 'numeric',
+      unit: 'cm'
+    }
+    api.caseMetrics.listDefinitions = vi.fn(async () => [definition])
+    api.caseMetrics.listForCase = vi.fn(async () => [])
+    await open(CaseMetricsTab, { caseId: 1 })
+    const vm = wrapper.vm as unknown as { selectedDefinition: unknown }
+    vm.selectedDefinition = definition
+    await flushPromises()
+
+    await type('Value (cm)', '1')
+    field('Value (cm)').dispatchEvent(new Event('blur'))
+    await type('Value (cm)', '1,750')
+    expect(button('Save').disabled).toBe(true)
+    await type('Value (cm)', '1750')
+    expect(button('Save').disabled).toBe(false)
+  })
+
   it('data info and external ID', async () => {
     api.caseMetadata.getDataInfo = vi.fn(async () => null)
     api.caseMetadata.listExternalIds = vi.fn(async () => [])

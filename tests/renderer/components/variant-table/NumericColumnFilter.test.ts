@@ -102,6 +102,18 @@ describe('NumericColumnFilter', () => {
       expect(wrapper.emitted('clear')).toBeTruthy()
     })
 
+    it('clears unusable text and its error', async () => {
+      const wrapper = mountFilter()
+      const input = wrapper.find('input[inputmode="decimal"]')
+      await input.setValue('1.000,5')
+      await wrapper
+        .findAllComponents({ name: 'VBtn' })
+        .find((b) => b.text() === 'Clear')!
+        .trigger('click')
+      expect((input.element as HTMLInputElement).value).toBe('')
+      expect(wrapper.text()).not.toContain('Enter a plain number')
+    })
+
     async function typeAndApply(typed: string) {
       const wrapper = mountFilter({ initialOperator: '<=', initialValue: 20 })
       await wrapper.find('input[inputmode="decimal"]').setValue(typed)
@@ -139,6 +151,13 @@ describe('NumericColumnFilter', () => {
       const applyBtn = wrapper.findAllComponents({ name: 'VBtn' }).find((b) => b.text() === 'Apply')
       await applyBtn!.trigger('click')
       expect(wrapper.emitted('apply')).toBeFalsy()
+    })
+
+    it('refuses "1.000" for a column of whole numbers', async () => {
+      const wrapper = mountFilter({ integer: true })
+      await wrapper.find('input[inputmode="decimal"]').setValue('1.000')
+      const apply = wrapper.findAllComponents({ name: 'VBtn' }).find((b) => b.text() === 'Apply')!
+      expect(apply.props('disabled')).toBe(true)
     })
   })
 })

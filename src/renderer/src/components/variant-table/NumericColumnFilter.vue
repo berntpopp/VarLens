@@ -16,8 +16,10 @@
           style="min-width: 80px; max-width: 100px"
         />
         <DecimalField
+          ref="field"
           v-model="filterValue"
           v-model:invalid="invalid"
+          :integer="integer"
           :placeholder="`${columnTitle} value`"
           :aria-label="`${columnTitle} filter value`"
         />
@@ -61,6 +63,8 @@ import type { ColumnFilterOperator } from '../../../../shared/types/column-filte
 interface Props {
   /** Column display name shown in the card title */
   columnTitle: string
+  /** The column holds whole numbers */
+  integer?: boolean
   /** Minimum value hint from column metadata */
   min?: number
   /** Maximum value hint from column metadata */
@@ -92,6 +96,7 @@ const RANGE_OPERATORS = new Set(['<', '>', '<=', '>='])
 const selectedOperator = ref<ColumnFilterOperator>(props.initialOperator)
 const filterValue = ref<number | null>(props.initialValue ?? null)
 const invalid = ref(false)
+const field = ref<InstanceType<typeof DecimalField> | null>(null)
 const includeEmpty = ref(props.initialIncludeEmpty)
 
 const isRangeOperator = computed(() => RANGE_OPERATORS.has(selectedOperator.value))
@@ -111,6 +116,7 @@ function onApply() {
 }
 
 function onClear() {
+  field.value?.clear()
   emit('clear')
 }
 </script>

@@ -23,6 +23,7 @@ import {
   problemKey,
   type EvidenceProblem
 } from '../../../shared/evidence/ruleset-problems'
+import { createNumberForm } from './useNumberForm'
 import { evidenceShortlistConfig } from '../../../shared/evidence/evidence-shortlist-config'
 import { ShortlistConfigSchema } from '../../../shared/types/ipc-schemas'
 import type { EvidenceRule, EvidenceRuleset } from '../../../shared/types/evidence-ruleset'
@@ -97,6 +98,7 @@ export function useShortlistRankingEditor() {
   const rankings = computed(() => store.presets.value.filter(isShortlistPreset))
   const selectedId = ref<number | null>(null)
   const draft = ref<RankingDraft | null>(null)
+  const numberForm = createNumberForm()
   // JSON of the draft as last loaded or saved; '' marks a never-saved draft.
   const baseline = ref('null')
 
@@ -289,6 +291,11 @@ export function useShortlistRankingEditor() {
       }
     }
     list.push(...evidenceConfigProblems(d.config))
+    // The draft keeps the last usable number; the text on screen is another one.
+    for (const { key = '', label, message } of numberForm.invalid.value) {
+      const path = key.split('.').map((part) => (/^\d+$/.test(part) ? Number(part) : part))
+      list.push({ path, message: `${label}: ${message}` })
+    }
     return list
   })
 
@@ -365,6 +372,7 @@ export function useShortlistRankingEditor() {
     readOnly,
     dirty,
     announcement,
+    numberForm,
     problems,
     problemsAt,
     messagesAt,

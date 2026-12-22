@@ -7,6 +7,7 @@
 
 import type { Ref } from 'vue'
 import type { FilterState } from '../../../../shared/types/filters'
+import { filterResetCount } from './filterReset'
 
 /**
  * Minimal filter shape that all filter state variants share.
@@ -80,6 +81,8 @@ export function applyPresetStateToFilters({
   if (consequencesTarget !== undefined) {
     consequencesTarget.value = []
   }
+
+  filterResetCount(filters).value++
 
   // Step 2: Apply merged preset state on top of defaults
   if (presetState.maxGnomadAf !== undefined) filters.value.maxGnomadAf = presetState.maxGnomadAf

@@ -134,6 +134,40 @@ describe('ShortlistRankingDialog', () => {
     expect(updatePreset.mock.calls[0][1].filterJson.shortlist.baseFilters.maxGnomadAf).toBe(0.005)
   })
 
+  it('does not save unusable AF text as "no limit"; another ranking starts clean', async () => {
+    const noLimit = { ...config(), baseFilters: { consequences: ['HIGH'] } }
+    presets.value.push(preset(4, 'No AF limit', noLimit, false))
+    window.confirm = () => true
+    const w = await mountDialog(3)
+    const field = () => w.find('[data-problem-key="baseFilters.maxGnomadAf"]')
+    await w.find('[data-problem-key="topN"] input').setValue('25') // something to save
+    await field().find('input').setValue('1,000.5')
+    expect(w.find('[data-testid="ranking-save"]').attributes('disabled')).toBeDefined()
+    expect(w.find('[data-testid="ranking-problems"]').text()).toContain('1 problem')
+
+    await w
+      .findAll('[data-testid="ranking-list"] .v-list-item')
+      .find((i) => i.text().includes('No AF limit'))!
+      .trigger('click')
+    await flushPromises()
+    expect(field().find('input').element.value).toBe('')
+    expect(field().text()).not.toContain('Enter a plain number')
+  })
+
+  it('keeps Save off for unusable points, also when their group is closed', async () => {
+    const w = await mountDialog(3)
+    const group = () => w.findAll('[data-testid="ranking-group"]')[0]
+    await group().find('button').trigger('click')
+    await flushPromises()
+    await w.find('[data-problem-key="topN"] input').setValue('25')
+    await group().find('.points-input input').setValue('1x')
+    await group().find('button').trigger('click')
+    await flushPromises()
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    expect(group().text()).toContain('1 problem')
+    expect(w.find('[data-testid="ranking-save"]').attributes('disabled')).toBeDefined()
+  })
+
   it('takes rule points with a decimal comma', async () => {
     const w = await mountDialog(3)
     await w.findAll('[data-testid="ranking-group"] button')[0].trigger('click')

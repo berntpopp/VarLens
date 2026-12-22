@@ -29,4 +29,13 @@ describe('parseDecimal', () => {
     expect(parseDecimal('1,500')).toBeNull()
     expect(parseDecimal('-25,000')).toBeNull()
   })
+
+  it('refuses "1.000" and fractions where only whole numbers fit', () => {
+    for (const raw of ['1.000', '1,000', '25.000', '0.500', '2.5']) {
+      expect(parseDecimal(raw, true)).toBeNull()
+    }
+    expect(parseDecimal('1.000')).toBe(1)
+    expect(parseDecimal('1000', true)).toBe(1000)
+    expect(parseDecimal('1000,0', true)).toBe(1000)
+  })
 })

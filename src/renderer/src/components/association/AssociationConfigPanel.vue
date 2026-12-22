@@ -186,6 +186,7 @@
         Group B: {{ groupBIds.length }}
       </v-chip>
       <v-spacer />
+      <InvalidNumberFields :fields="numberForm.invalid.value" />
       <v-btn
         color="primary"
         variant="elevated"
@@ -208,6 +209,8 @@ import CaddField from '../filters/CaddField.vue'
 import ExtensionColumnFilters from '../filters/ExtensionColumnFilters.vue'
 import FilterTypeNarrowingChip from '../filters/FilterTypeNarrowingChip.vue'
 import GnomadAfField from '../filters/GnomadAfField.vue'
+import InvalidNumberFields from '../filters/InvalidNumberFields.vue'
+import { useNumberForm } from '../../composables/useNumberForm'
 import { parseGeneList } from '../../utils/association-filters'
 import { buildIpcParams, IMPACT_PRESETS } from '../../utils/filters'
 import { consequenceGroups } from '../../config/filterGroups'
@@ -265,6 +268,7 @@ const emit = defineEmits<{
 
 // Panel-local FilterState (NOT the case-view instance).
 const filters = ref<FilterState>(createFilterState())
+const numberForm = useNumberForm()
 
 const collapsed = ref(false)
 const groupAIds = ref<number[]>([])
@@ -292,7 +296,11 @@ const overlapCount = computed(() => {
 })
 
 const canRun = computed(
-  () => groupAIds.value.length > 0 && groupBIds.value.length > 0 && overlapCount.value === 0
+  () =>
+    groupAIds.value.length > 0 &&
+    groupBIds.value.length > 0 &&
+    overlapCount.value === 0 &&
+    numberForm.invalid.value.length === 0
 )
 
 // Scope for ExtensionColumnFilters — the metadata scope covers the union of

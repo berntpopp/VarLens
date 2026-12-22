@@ -74,6 +74,7 @@
       <DecimalField
         :model-value="filters.minDp"
         label="Min DP"
+        integer
         :min="0"
         :max="MAX_THRESHOLD"
         clearable
@@ -155,6 +156,7 @@
       :max="MAX_THRESHOLD"
       style="max-width: 200px"
       hint="Bases to add on each side of BED intervals"
+      required
       :disabled="filters.bedPath === undefined || filters.bedPath === ''"
       @update:model-value="$event != null && update('bedPadding', $event)"
     />

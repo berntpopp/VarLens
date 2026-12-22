@@ -164,7 +164,7 @@
                 <v-icon :icon="mdiTune" size="18" />
                 Advanced options
                 <v-chip
-                  v-if="hasFiltersApplied"
+                  v-if="activeFilterCount > 0"
                   size="x-small"
                   color="primary"
                   variant="tonal"
@@ -174,7 +174,7 @@
                 </v-chip>
               </div>
             </v-expansion-panel-title>
-            <v-expansion-panel-text>
+            <v-expansion-panel-text :eager="numberForm.invalid.value.length > 0">
               <ImportFilterOptions
                 :filters="filters"
                 :suggested-bed-files="previewResult?.siblingBedFiles ?? []"
@@ -224,6 +224,7 @@
       <v-card-actions v-if="phase === 'review'" class="pa-3">
         <v-btn variant="text" @click="resetToSelect">Back</v-btn>
         <v-spacer />
+        <InvalidNumberFields :fields="numberForm.invalid.value" />
         <v-btn
           color="primary"
           variant="flat"
@@ -253,6 +254,7 @@ import { unwrapIpcResult } from '../../../../shared/types/errors'
 import { formatError } from '../../utils/ipc-result'
 import { useApiService } from '../../composables/useApiService'
 import { useAppState } from '../../composables/useAppState'
+import { useNumberForm } from '../../composables/useNumberForm'
 import { useImportStatusStore } from '../../stores/importStatusStore'
 import { useSettingsStore } from '../../stores/settingsStore'
 import { logService } from '../../services/LogService'
@@ -260,6 +262,7 @@ import { logImportDataWarnings } from '../../utils/unranked-clinvar'
 import { fileName } from '../../utils/file-path'
 import VcfFileList, { type VariantTypeOverride } from './VcfFileList.vue'
 import ImportFilterOptions, { type ImportFilterState } from './ImportFilterOptions.vue'
+import InvalidNumberFields from '../filters/InvalidNumberFields.vue'
 import ImportProgressView, { type FileStatusEntry } from './ImportProgressView.vue'
 import ImportSummaryView from './ImportSummaryView.vue'
 import { CASE_NAME_MESSAGES } from '../../config/importConfig'
@@ -340,6 +343,7 @@ const defaultFilters = (): ImportFilterState => ({
   bedPadding: 50
 })
 const filters = ref<ImportFilterState>(defaultFilters())
+const numberForm = useNumberForm()
 
 const caseNameError = computed<string[]>(() => {
   if (phase.value !== 'review') return []
@@ -353,7 +357,8 @@ const canImport = computed(
     caseName.value.trim() !== '' &&
     previewResult.value !== null &&
     previewResult.value.files.length > 0 &&
-    !isBuildImportBlocked(caseBuildDetection.value)
+    !isBuildImportBlocked(caseBuildDetection.value) &&
+    numberForm.invalid.value.length === 0
 )
 
 const hasLargeFiles = computed(() => {
@@ -390,15 +395,6 @@ const pipelineLabel = computed(() => {
   if (callers.size === 1) return [...callers][0]
   return `${callers.size} callers`
 })
-
-const hasFiltersApplied = computed(
-  () =>
-    filters.value.passOnly === true ||
-    filters.value.minQual !== null ||
-    filters.value.minGq !== null ||
-    filters.value.minDp !== null ||
-    isBedApplied.value
-)
 
 const activeFilterCount = computed(() => {
   let count = 0
