@@ -7,6 +7,7 @@ import { DatabaseService } from '../../../src/main/database'
 import { AssociationDataBuilder } from '../../../src/main/database/AssociationDataBuilder'
 import { prepareVariantExport } from '../../../src/main/ipc/handlers/export-logic'
 import type { VariantFilter } from '../../../src/shared/types/database'
+import { makeVariant } from '../../utils/make-variant'
 
 const FUNCS: Array<string | null> = [
   'frameshift_variant', // 1
@@ -65,19 +66,15 @@ describe('func filters match single consequence terms', () => {
     otherCase = db.cases.createCase('control', '/y.vcf', 1)
     db.variants.insertVariantsBatch(
       caseId,
-      FUNCS.map((func, index) => ({
-        chr: 'chr1',
-        pos: index + 1,
-        ref: 'A',
-        alt: 'G',
-        gene_symbol: `GENE${index + 1}`,
-        consequence: 'HIGH',
-        func,
-        gt_num: '0/1',
-        gnomad_af: null,
-        cadd: null,
-        clinvar: null
-      }))
+      FUNCS.map((func, index) =>
+        makeVariant({
+          chr: 'chr1',
+          pos: index + 1,
+          gene_symbol: `GENE${index + 1}`,
+          consequence: 'HIGH',
+          func
+        })
+      )
     )
     db.cohortSummary.rebuild()
   })
@@ -92,8 +89,7 @@ describe('func filters match single consequence terms', () => {
 
   it.each(FILTERS)('case export: %s', async (_name, filter, expected) => {
     const prepared = await prepareVariantExport(() => db, caseId, structuredClone(filter))
-    if (!('compiled' in prepared)) throw new Error(prepared.error ?? 'export refused')
-    const rows = db.db
+    const rows = db.database
       .prepare(prepared.compiled.sql)
       .all(...(prepared.compiled.parameters as unknown[])) as Array<{ pos: number }>
     expect(sorted(rows.map((v) => v.pos))).toEqual(expected)
@@ -105,7 +101,12 @@ describe('func filters match single consequence terms', () => {
   })
 
   it.each(FILTERS)('gene burden: %s', (_name, filter, expected) => {
-    const { genes } = new AssociationDataBuilder(db.db).build([caseId], [otherCase], filter, [])
+    const { genes } = new AssociationDataBuilder(db.database).build(
+      [caseId],
+      [otherCase],
+      filter,
+      []
+    )
     expect(sorted(genes.map((gene) => Number(gene.gene_symbol.slice(4))))).toEqual(expected)
   })
 

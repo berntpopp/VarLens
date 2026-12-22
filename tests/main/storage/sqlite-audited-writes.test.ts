@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { DatabaseService } from '../../../src/main/database'
 import { InvalidParametersError } from '../../../src/main/ipc/errors'
 import { executeSqliteWriteTask } from '../../../src/main/storage/sqlite/sqlite-write-dispatch'
+import { makeVariant } from '../../utils/make-variant'
 import { OVERRIDE_REASON_REQUIRED } from '../../../src/shared/acmg/acmg-evidence'
 
 const COORDS = { chr: 'chr1', pos: 1, ref: 'A', alt: 'G', genome_build: 'GRCh38' }
@@ -16,14 +17,14 @@ describe('audited annotation writes are atomic', () => {
     db = new DatabaseService(':memory:')
     caseId = db.cases.createCase('audit', '/x.vcf', 1)
     db.variants.insertVariantsBatch(caseId, [
-      { ...COORDS, gene_symbol: 'G', consequence: null, gnomad_af: null, cadd: null, clinvar: null }
+      makeVariant({ ...COORDS, gene_symbol: 'G', consequence: null })
     ])
-    variantId = db.db.prepare('SELECT id FROM variants').pluck().get() as number
+    variantId = db.database.prepare('SELECT id FROM variants').pluck().get() as number
   })
   afterEach(() => db.close())
 
   const count = (table: string): number =>
-    db.db.prepare(`SELECT COUNT(*) FROM ${table}`).pluck().get() as number
+    db.database.prepare(`SELECT COUNT(*) FROM ${table}`).pluck().get() as number
   const edits = (updates: object): Array<[string, unknown]> => [
     ['global', { type: 'annotations:upsertGlobalWithAudit', params: [COORDS, updates] }],
     [
@@ -37,7 +38,7 @@ describe('audited annotation writes are atomic', () => {
   ]
 
   it('stores neither when the history entry cannot be written', async () => {
-    db.db.exec(
+    db.database.exec(
       "CREATE TEMP TRIGGER full BEFORE INSERT ON main.audit_log BEGIN SELECT RAISE(ABORT, 'disk full'); END"
     )
     for (const [name, task] of edits({ acmg_classification: 'Pathogenic' })) {
@@ -47,7 +48,7 @@ describe('audited annotation writes are atomic', () => {
   })
 
   it('stores neither when the edit itself fails', async () => {
-    db.db.exec(
+    db.database.exec(
       "CREATE TEMP TRIGGER g BEFORE INSERT ON main.variant_annotations BEGIN SELECT RAISE(ABORT, 'x'); END;" +
         "CREATE TEMP TRIGGER c BEFORE INSERT ON main.case_variant_annotations BEGIN SELECT RAISE(ABORT, 'x'); END"
     )
@@ -64,7 +65,7 @@ describe('audited annotation writes are atomic', () => {
       }
     }
     expect(
-      db.db.prepare('SELECT old_value, new_value FROM audit_log ORDER BY id').all()
+      db.database.prepare('SELECT old_value, new_value FROM audit_log ORDER BY id').all()
     ).toStrictEqual([
       { old_value: null, new_value: '{"acmg_classification":"Benign"}' },
       { old_value: null, new_value: '{"acmg_classification":"Benign"}' },

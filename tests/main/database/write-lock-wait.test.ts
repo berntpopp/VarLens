@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { DatabaseService } from '../../../src/main/database'
+import { makeVariant } from '../../utils/make-variant'
 import { openImportSummarySession } from '../../../src/main/database/cohort-summary-case-add'
 import { applyAuthWrite } from '../../../src/main/services/auth/auth-writes'
 import { executeSqliteWriteTask } from '../../../src/main/storage/sqlite/sqlite-write-dispatch'
@@ -48,30 +49,19 @@ describe('writes wait for another connection holding the write lock', () => {
     dir = mkdtempSync(join(tmpdir(), 'varlens-lock-'))
     const path = join(dir, 'lock.db')
     service = new DatabaseService(path)
-    service.db.pragma('busy_timeout = 10000')
+    service.database.pragma('busy_timeout = 10000')
     caseIds = ['a', 'b', 'c', 'd'].map((name) => service.cases.createCase(name, '/x.vcf', 1))
     for (const caseId of caseIds) {
       service.variants.insertVariantsBatch(caseId, [
-        {
-          chr: 'chr1',
-          pos: caseId,
-          ref: 'A',
-          alt: 'G',
-          gene_symbol: 'G1',
-          consequence: 'HIGH',
-          gt_num: '0/1',
-          gnomad_af: null,
-          cadd: null,
-          clinvar: null
-        }
+        makeVariant({ chr: 'chr1', pos: caseId, gene_symbol: 'G1', consequence: 'HIGH' })
       ])
     }
     service.cohortSummary.rebuild()
     panelId = service.panels.createPanel({ name: 'p', source: 'manual' }).id
-    service.db.exec(
+    service.database.exec(
       "INSERT INTO users (username, display_name, password_hash, role) VALUES ('u', 'u', 'h', 'analyst')"
     )
-    service.db
+    service.database
       .prepare("INSERT INTO contig_build_review VALUES (?, 'GRCh37', 'GRCh38', 'mismatch', 0)")
       .run(caseIds[2])
     holder = new Worker(HOLDER, {
@@ -90,7 +80,10 @@ describe('writes wait for another connection holding the write lock', () => {
   })
 
   const variantId = (caseId: number): number =>
-    service.db.prepare('SELECT id FROM variants WHERE case_id = ?').pluck().get(caseId) as number
+    service.database
+      .prepare('SELECT id FROM variants WHERE case_id = ?')
+      .pluck()
+      .get(caseId) as number
   const write =
     (type: string, ...params: unknown[]) =>
     async (): Promise<unknown> =>
@@ -132,28 +125,28 @@ describe('writes wait for another connection holding the write lock', () => {
     ],
     [
       'role change',
-      async () => applyAuthWrite(service.db, { op: 'setRole', username: 'u', role: 'viewer' })
+      async () => applyAuthWrite(service.database, { op: 'setRole', username: 'u', role: 'viewer' })
     ],
     [
       'case delete',
       () =>
-        deleteCasesIncrementally(service.db, [caseIds[1]], {
+        deleteCasesIncrementally(service.database, [caseIds[1]], {
           isCancelled: () => false,
           onProgress: () => undefined,
-          summary: openSummaryRemovalForDelete(service.db, false)
+          summary: openSummaryRemovalForDelete(service.database, false)
         })
     ],
     [
       'first import batch of a file',
       async () =>
-        prepareStatements(service.db).insertBatch(caseIds[2], [
+        prepareStatements(service.database).insertBatch(caseIds[2], [
           { chr: 'chr2', pos: 1, ref: 'A', alt: 'G' }
         ])
     ],
     [
       'import replacing a case',
       async () => {
-        const session = openImportSummarySession(service.db, {
+        const session = openImportSummarySession(service.database, {
           forceRebuild: false,
           rebuild: () => service.cohortSummary.rebuild(),
           onWarning: (message) => {

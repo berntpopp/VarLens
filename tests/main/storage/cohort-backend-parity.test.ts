@@ -533,9 +533,9 @@ describe.skipIf(!RUN)('cohort backend-parity — Sprint A C7 / Gate 9', () => {
     // Star the shared 1:100:A:T coordinate (global), comment+ACMG the 2:200:C:G
     // coordinate per-case on case-a — exercising both annotation tables.
     // SQLite: write annotation, then summary write-hook keeps cvs flags current.
-    sqlite.annotations.upsertGlobalAnnotation('1', 100, 'A', 'T', 'GRCh38', { starred: true })
+    sqlite.annotations.upsertGlobalAnnotation('1', 100, 'A', 'T', 'GRCh38', { starred: 1 })
     const sqliteTargetId = (
-      sqlite.db
+      sqlite.database
         .prepare("SELECT id FROM variants WHERE case_id = ? AND chr = '2' AND pos = 200")
         .get(sqliteCaseIds[0]) as { id: number }
     ).id
@@ -596,7 +596,7 @@ describe.skipIf(!RUN)('cohort backend-parity — Sprint A C7 / Gate 9', () => {
 
     const sqliteFlags = () =>
       flagShape(
-        sqlite.db
+        sqlite.database
           .prepare(
             'SELECT chr, pos, ref, alt, has_star, has_comment, acmg_best FROM cohort_variant_summary'
           )
@@ -622,7 +622,6 @@ describe.skipIf(!RUN)('cohort backend-parity — Sprint A C7 / Gate 9', () => {
     // Now delete case-b on both backends WITHOUT an intervening rebuild and
     // re-compare: the case-delete write-hook must keep flags consistent.
     await deleteCasesIncrementally(sqlite.database, [sqliteCaseIds[1]], {
-      deletingAll: false,
       isCancelled: () => false,
       onProgress: () => undefined,
       summary: openCaseSummaryRemoval(sqlite.database)
