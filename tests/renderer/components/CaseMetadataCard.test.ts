@@ -238,3 +238,90 @@ describe('CaseMetadataCard — typing a cohort name', () => {
     expect([...links].sort()).toEqual([1, 2])
   })
 })
+
+describe('CaseMetadataCard: age and date of birth', () => {
+  const upsert = vi.fn(async (caseId: number, patch: object) => ({
+    ...stored(caseId),
+    ...patch
+  }))
+  const stored = (caseId: number) => ({
+    case_id: caseId,
+    affected_status: 'affected',
+    sex: 'female',
+    age: 30,
+    date_of_birth: '1990-05-01'
+  })
+
+  beforeEach(() => {
+    window.api = createMockApi()
+    vi.clearAllMocks()
+    window.api.caseMetadata.upsert = upsert as never
+    window.api.caseMetadata.getFullMetadata = vi.fn(async (caseId: number) => ({
+      metadata: stored(caseId),
+      cohorts: [],
+      hpoTerms: []
+    })) as never
+  })
+  afterEach(() => useCaseMetadata().clearCache())
+
+  async function card() {
+    const { wrapper } = mountCard(1, { attachTo: document.body })
+    await flushPromises()
+    const input = (label: string) => wrapper.find<HTMLInputElement>(`input[aria-label="${label}"]`)
+    return { wrapper, age: () => input('Age in years'), dob: () => input('Date of birth') }
+  }
+
+  it('saves a typed age once, when the field is left, with a comma or a point', async () => {
+    const { wrapper, age } = await card()
+    for (const text of ['0', '0,', '0,5']) await age().setValue(text)
+    await flushPromises()
+    expect(upsert).not.toHaveBeenCalled()
+    await age().trigger('blur')
+    await flushPromises()
+    expect(upsert.mock.calls).toEqual([[1, { age: 0.5 }]])
+    expect(age().element.value).toBe('0.5')
+    wrapper.unmount()
+  })
+
+  it('keeps the stored age when the entry is no number, and says so', async () => {
+    const { wrapper, age } = await card()
+    await age().setValue('1,000.5')
+    await age().trigger('blur')
+    await flushPromises()
+    expect(upsert).not.toHaveBeenCalled()
+    expect(useCaseMetadata().getMetadata(1)?.metadata?.age).toBe(30)
+    expect(wrapper.text()).toContain('Enter a plain number')
+    wrapper.unmount()
+  })
+
+  it('saves an age for the case it was typed for, when another case opens', async () => {
+    const { wrapper, age } = await card()
+    await age().setValue('31')
+    await wrapper.setProps({ caseId: 2 })
+    await flushPromises()
+    expect(upsert.mock.calls).toEqual([[1, { age: 31 }]])
+    expect(age().element.value).toBe('30')
+    wrapper.unmount()
+  })
+
+  it('saves a date of birth when the field is left, but no half-typed one', async () => {
+    const { wrapper, dob } = await card()
+    const validity = vi.spyOn(dob().element, 'validity', 'get')
+    // What a browser reports for a date with a segment missing.
+    validity.mockReturnValue({ badInput: true } as ValidityState)
+    await dob().setValue('')
+    await dob().trigger('blur')
+    await flushPromises()
+    expect(upsert).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('Enter a full date.')
+
+    validity.mockReturnValue({ badInput: false } as ValidityState)
+    await dob().setValue('1991-06-02')
+    expect(upsert).not.toHaveBeenCalled()
+    await dob().trigger('blur')
+    await flushPromises()
+    expect(upsert.mock.calls).toEqual([[1, { date_of_birth: '1991-06-02' }]])
+    expect(wrapper.text()).not.toContain('Enter a full date.')
+    wrapper.unmount()
+  })
+})
