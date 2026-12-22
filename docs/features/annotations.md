@@ -21,7 +21,13 @@ Classify variants using the ACMG/AMP framework:
 1. **Quick classify** — Click P, LP, VUS, LB, or B chips for a fast classification
 2. **Evidence editor** — Open the detailed editor to select specific ACMG evidence codes (PVS1, PS1-PS4, PM1-PM6, PP1-PP5, BA1, BS1-BS4, BP1-BP7) and add notes
 
-Classifications are scored using the Bayesian point-based system and can exist at both per-case and global levels.
+The class comes from the combination rules of the ACMG/AMP 2015 guideline (Richards et al. 2015, Table 5), for example PVS1 with one strong criterion is Pathogenic. The editor also shows the points of the ClinGen Bayesian point system for the same criteria. The points are for orientation only and do not set the class, so the two can disagree.
+
+When the selected criteria meet both a pathogenic and a benign rule, the evidence is contradictory and the class is Uncertain significance, as the guideline says. A single strong or supporting benign criterion meets no benign rule, so it does not change a pathogenic class by itself. BA1 is stand-alone: with BA1 the class is Benign whatever else is selected. If you judge the evidence differently, use an override.
+
+A class that is already saved never changes by itself. If its evidence counts as contradictory, the editor shows Uncertain significance; the saved class changes only when you apply the evidence again.
+
+Classifications can exist at both per-case and global levels.
 
 **Override** sets a class other than the one the evidence gives. An override is saved only with a reason, which is shown in the editor and in the activity log.
 
@@ -32,9 +38,13 @@ Case and cohort exports (CSV and XLSX) include the ACMG class, its evidence poin
 ### Auto-Suggest
 
 The evidence editor can auto-suggest applicable criteria based on:
-- gnomAD allele frequency (BA1, BS1, PM2)
-- CADD score (PP3, BP4)
-- ClinVar significance
+- gnomAD allele frequency: BA1 above 5 %, BS1 from 1 %, PM2 below 0.001 %
+- Protein predictors: PP3 for CADD ≥ 25.3 or REVEL ≥ 0.7, BP4 for CADD < 15 or REVEL ≤ 0.29
+- SpliceAI: PP3 for a score ≥ 0.2; a score above 0.1 prevents BP4
+
+PP3 and BP4 are never suggested together. When CADD and REVEL disagree, neither is suggested, unless SpliceAI predicts a splicing effect (PP3). ClinVar is shown but does not suggest criteria: ClinGen retired PP5 and BP6.
+
+A suggestion is a starting point. Do not count PP3 for a splicing effect that you already count as PVS1.
 
 ## Comments
 

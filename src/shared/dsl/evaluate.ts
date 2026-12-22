@@ -6,7 +6,12 @@
  *   include empty values in numeric ranges; rules do not);
  * - `consequence` / `clinvar` `=` / `!=` match by normalised category through
  *   the same `severityFilterParts` the SQL severity filter uses;
- * - text `=` / `!=` are exact; `~` is an ASCII case-insensitive substring with
+ * - `func` `=` / `!=` compare the whole value or its most severe term, so a
+ *   `stop_gained&splice_region_variant` from VEP or SnpEff scores as the
+ *   `stop_gained` the rule sets were calibrated on; `inframe_indel` also means
+ *   VEP's `inframe_insertion` / `inframe_deletion`;
+ * - `chr` `=` / `!=` ignore how the build spells the contig (`X` = `chrX`);
+ * - other text `=` / `!=` are exact; `~` is an ASCII case-insensitive substring with
  *   `%` and `_` literal (SQLite `NOCASE LIKE` with escaping);
  * - `is:null` is null or blank text (`column-null-check.ts`);
  * - `info.<KEY>` reads the value with `readInfoValue` (`info-field-filter.ts` twin).
@@ -25,6 +30,8 @@ import {
   severityFilterParts,
   type SeverityKey
 } from '../config/severity.config'
+import { INFRAME_INDEL_TERMS, mostSevereConsequence } from '../config/consequence-severity.config'
+import { contigQueryNames } from '../utils/contig'
 import { INFO_FIELD_PREFIX } from '../filters/info-field-filter'
 import { UNSIGNED_COLUMN_KEYS } from '../sql/unsigned-columns'
 import { readInfoValue } from '../filters/info-value'
@@ -113,12 +120,29 @@ function severityPredicate(key: SeverityKey, op: string, want: string): RowPredi
   }
 }
 
+/** The values `=` accepts for a text column. */
+function textMatcher(key: string, want: string): (value: string) => boolean {
+  if (key === 'chr') {
+    const names = new Set(contigQueryNames(want))
+    return (v) => names.has(v)
+  }
+  if (key === 'func') {
+    return (v) => {
+      if (v === want) return true
+      const term = mostSevereConsequence(v)
+      return term === want || (want === 'inframe_indel' && INFRAME_INDEL_TERMS.has(term))
+    }
+  }
+  return (v) => v === want
+}
+
 function textPredicate(key: string, op: string, want: string): RowPredicate {
+  const matches = textMatcher(key, want)
   return (row) => {
     const v = asText(row[key])
     if (v === null) return false
-    if (op === '=') return v === want
-    if (op === '!=') return v !== want
+    if (op === '=') return matches(v)
+    if (op === '!=') return !matches(v)
     return op === '~' && contains(v, want)
   }
 }

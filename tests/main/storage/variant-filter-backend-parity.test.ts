@@ -767,6 +767,15 @@ describe.skipIf(!RUN)('variant filter backend parity — issue #447', () => {
       cohortPaths({ ...grch38, column_filters: { chr: { operator: '!=', value: '7' } } }),
       ok([A.otherChr, B.unrelated])
     )
+    // The other spelling of the contig excludes the same rows
+    await expectAll(
+      casePaths(0, { column_filters: { chr: { operator: '!=', value: 'chr7' } } }),
+      ok([A.otherChr])
+    )
+    await expectAll(
+      cohortPaths({ ...grch38, column_filters: { chr: { operator: '!=', value: 'chr7' } } }),
+      ok([A.otherChr, B.unrelated])
+    )
 
     await expectAll(
       casePaths(0, { column_filters: { sv_length: { operator: 'in', value: [120_000] } } }),

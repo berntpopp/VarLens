@@ -31,7 +31,7 @@ describe('generateSuggestions', () => {
     expect(result).toContainEqual(expect.objectContaining({ code: 'BS1', source: 'gnomad_af' }))
   })
 
-  it('suggests PP3 for CADD >= 25', () => {
+  it('suggests PP3 for CADD >= 25.3', () => {
     const result = generateSuggestions({ gnomad_af: null, cadd: 28.3, clinvar: null })
     expect(result).toContainEqual(expect.objectContaining({ code: 'PP3', source: 'cadd' }))
   })
@@ -61,7 +61,7 @@ describe('generateSuggestions', () => {
     expect(result).toContainEqual(expect.objectContaining({ code: 'PP3', source: 'revel' }))
   })
 
-  it('suggests BP4 for REVEL < 0.3', () => {
+  it('suggests BP4 for REVEL <= 0.290', () => {
     const result = generateSuggestions({
       gnomad_af: null,
       cadd: null,
@@ -71,12 +71,12 @@ describe('generateSuggestions', () => {
     expect(result).toContainEqual(expect.objectContaining({ code: 'BP4', source: 'revel' }))
   })
 
-  it('suggests PP3 for SpliceAI >= 0.5', () => {
+  it('suggests PP3 for SpliceAI >= 0.2', () => {
     const result = generateSuggestions({
       gnomad_af: null,
       cadd: null,
       clinvar: null,
-      spliceai_max: 0.7
+      spliceai_max: 0.2
     })
     expect(result).toContainEqual(expect.objectContaining({ code: 'PP3', source: 'spliceai' }))
   })
@@ -121,5 +121,33 @@ describe('generateSuggestions', () => {
     })
     const bp4s = result.filter((r) => r.code === 'BP4')
     expect(bp4s.length).toBe(1)
+  })
+
+  // cadd, revel, spliceai_max, expected PP3 / BP4
+  it.each([
+    [25.2, null, null, []],
+    [25.3, null, null, ['PP3']],
+    [null, 0.29, null, ['BP4']],
+    [null, 0.295, null, []],
+    [null, null, 0.19, []],
+    [null, null, 0.2, ['PP3']],
+    // Predictors that disagree are not evidence
+    [30, 0.1, null, []],
+    [10, 0.9, null, []],
+    // A splicing effect stands on its own, and rules out BP4
+    [10, 0.1, 0.8, ['PP3']],
+    [10, 0.1, 0.15, []],
+    [10, 0.1, 0.1, ['BP4']],
+    // No splicing effect says nothing about the protein
+    [null, null, 0, []]
+  ])('CADD %s, REVEL %s, SpliceAI %s -> %j', (cadd, revel, spliceai_max, expected) => {
+    const codes = generateSuggestions({
+      gnomad_af: null,
+      cadd,
+      clinvar: null,
+      revel,
+      spliceai_max
+    }).map((s) => s.code)
+    expect(codes).toEqual(expected)
   })
 })

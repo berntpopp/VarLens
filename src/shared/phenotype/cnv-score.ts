@@ -73,12 +73,21 @@ export interface CnvScore {
 
 const bareChr = (chr: string): string => chr.replace(/^chr/i, '').toUpperCase()
 
-/** Reference copy number: 1 on chrX/chrY outside the PARs in a male, else 2. */
-function referenceCopyNumber(call: CnvCall, ctx: Pick<CnvScoreContext, 'build' | 'sex'>): number {
+/**
+ * Copy number of a normal genome at the call. Outside the PARs a male has one
+ * chrX and one chrY and a female has no chrY; everywhere else, and for a case
+ * without a recorded sex, it is 2.
+ */
+export function referenceCopyNumber(
+  call: Pick<CnvCall, 'chr' | 'pos'>,
+  ctx: Pick<CnvScoreContext, 'build' | 'sex'>
+): number {
   const chr = bareChr(call.chr)
-  const haploid =
-    ctx.sex === 'male' && (chr === 'X' || chr === 'Y') && !isInPAR(call.chr, call.pos, ctx.build)
-  return haploid ? 1 : CFG.referenceCopyNumber
+  if (ctx.sex === null || (chr !== 'X' && chr !== 'Y') || isInPAR(chr, call.pos, ctx.build)) {
+    return CFG.referenceCopyNumber
+  }
+  if (ctx.sex === 'male') return 1
+  return chr === 'Y' ? 0 : CFG.referenceCopyNumber
 }
 
 /** DEL or DUP from `sv_type`, else copy number against the reference CN; null for INV/BND/INS. */

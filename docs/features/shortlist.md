@@ -32,6 +32,8 @@ Each preset defines:
 - A **weight vector** for the five score components (impact, pathogenicity, rarity, ClinVar, phenotype).
 - Optional **pin rules** (`clinvarPinTop`, `pinStarredTop`) and **tie-breakers** applied after the primary rank sort.
 
+For CNVs, the impact component compares the copy number with the normal one: 2, or 1 on chrX and chrY of a male outside the pseudoautosomal regions, taken from the sex recorded for the case. A deletion or duplication without a copy number counts as a partial loss or gain.
+
 The full heuristic, every numeric threshold, and every rationale is documented in the [Shortlist scoring heuristic reference](https://github.com/berntpopp/VarLens/blob/main/.planning/docs/shortlist-scoring-heuristic.md) (developer doc — useful if you want to understand exactly how a score is computed).
 
 ## How rows are ordered
@@ -52,6 +54,7 @@ The **Evidence ranking (beta)** preset scores each SNV/indel with **evidence poi
 
 - **Evidence groups.** Each group (population frequency, variant effect, CADD, ClinVar, phenotype match, disease gene) is a list of rules written in the [filter language](./filtering.md). The **first** rule that matches adds its points; a pinned *reference* rule catches everything else. A field a variant does not have never adds points — missing data is a rule of its own (e.g. *not in gnomAD*).
 - **Inheritance modes.** The modes are checked in a fixed order — recessive homozygous, recessive *possible* compound heterozygous (two or more heterozygous candidate alleles in the gene; phase is unknown unless **Consider phased variants** is on and the calls share a VCF `PS` phase set, in which case the score tooltip says *confirmed, in trans* or *in cis*; a cis pair keeps its points and only gets the label), X-linked, dominant heterozygous — and the first that fits adds its points. If none fits, *No compatible inheritance* applies. Inheritance comes from the gene's mode of inheritance and the variant's zygosity; chrX calls in male cases (case sex) count as hemizygous outside the pseudoautosomal regions.
+- **Several consequences.** VEP and SnpEff can give one variant several consequence terms, for example `stop_gained&splice_region_variant`. In a rule, `func:=:` compares the most severe of them, so this variant gets the points of `stop_gained`. `func:=:inframe_indel` also matches in-frame insertions and deletions. `func:~:` searches the whole text.
 - **Points are ranking points, not probabilities.** A higher score means more supporting evidence under these rules; it is not a likelihood of pathogenicity.
 
 Hover the **Score** to see the inheritance mode, every rule that contributed and its points — they add up to the score. Rows of a possible compound heterozygous pair say so and name how many partner variants there are.

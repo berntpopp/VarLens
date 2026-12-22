@@ -191,10 +191,12 @@ export function isDslInput(input: string): boolean {
     return false
   }
 
+  // `\w:` and the look-behind below anchor each attempt: a pattern starting with
+  // `\w+` is retried from every character of a long word (quadratic time).
   if (
-    /\w+:[<>=!~^$]/.test(input) ||
-    /\w+:is:(null|notnull)/i.test(input) ||
-    /\w+:[^:\s]+:[^:\s]/.test(input) ||
+    /\w:[<>=!~^$]/.test(input) ||
+    /\w:is:(null|notnull)/i.test(input) ||
+    /\w:[^:\s]+:[^:\s]/.test(input) ||
     input.startsWith('@')
   ) {
     return true
@@ -202,7 +204,7 @@ export function isDslInput(input: string): boolean {
 
   // Shorthand: column:value (no explicit operator), anywhere in the input
   // Only triggers DSL if the part before the colon is a known column
-  const shorthandRegex = /(\w+):(\S+)/g
+  const shorthandRegex = /(?<!\w)(\w+):(\S+)/g
   let shorthandMatch: RegExpExecArray | null
   while ((shorthandMatch = shorthandRegex.exec(input)) !== null) {
     if (findColumn(shorthandMatch[1]) !== undefined) {

@@ -4506,6 +4506,8 @@ exports[`VariantFilterBuilder characterization (compiled SQL + parameters) > inh
     2,
     2,
     7,
+    7,
+    7,
     2,
     7,
     2,
@@ -4602,6 +4604,14 @@ exports[`VariantFilterBuilder characterization (compiled SQL + parameters) > inh
             WHERE cm.case_id = variants.case_id AND cm.sex = 'male'
           ))
         )))
+            AND EXISTS (
+              SELECT 1 FROM analysis_group_members agm
+              WHERE agm.group_id = ? AND agm.role = 'father'
+            )
+            AND EXISTS (
+              SELECT 1 FROM analysis_group_members agm
+              WHERE agm.group_id = ? AND agm.role = 'mother'
+            )
             AND variants.id NOT IN (
               SELECT p.id FROM variants p
               INNER JOIN analysis_group_members agm_f
@@ -4809,6 +4819,8 @@ exports[`VariantFilterBuilder characterization (compiled SQL + parameters) > inh
     2,
     2,
     7,
+    7,
+    7,
     2,
     7,
     2,
@@ -4864,6 +4876,14 @@ exports[`VariantFilterBuilder characterization (compiled SQL + parameters) > inh
             WHERE cm.case_id = variants.case_id AND cm.sex = 'male'
           ))
         )))
+            AND EXISTS (
+              SELECT 1 FROM analysis_group_members agm
+              WHERE agm.group_id = ? AND agm.role = 'father'
+            )
+            AND EXISTS (
+              SELECT 1 FROM analysis_group_members agm
+              WHERE agm.group_id = ? AND agm.role = 'mother'
+            )
             AND variants.id NOT IN (
               SELECT p.id FROM variants p
               INNER JOIN analysis_group_members agm_f
@@ -5566,6 +5586,8 @@ exports[`VariantFilterBuilder characterization (compiled SQL + parameters) > inh
     2,
     2,
     7,
+    7,
+    7,
     2,
     7,
     2,
@@ -5612,6 +5634,14 @@ exports[`VariantFilterBuilder characterization (compiled SQL + parameters) > inh
             WHERE cm.case_id = variants.case_id AND cm.sex = 'male'
           ))
         )))
+            AND EXISTS (
+              SELECT 1 FROM analysis_group_members agm
+              WHERE agm.group_id = ? AND agm.role = 'father'
+            )
+            AND EXISTS (
+              SELECT 1 FROM analysis_group_members agm
+              WHERE agm.group_id = ? AND agm.role = 'mother'
+            )
             AND variants.id NOT IN (
               SELECT p.id FROM variants p
               INNER JOIN analysis_group_members agm_f

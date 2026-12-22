@@ -54,6 +54,22 @@ describe('useAcmgEvidence', () => {
     expect(effectiveClassification.value).toBe('Pathogenic')
   })
 
+  it('applySuggestions replaces an unconfirmed BP4 when a splice score has loaded', () => {
+    const { applySuggestions, isCodeSuggested } = useAcmgEvidence()
+    applySuggestions({ gnomad_af: null, cadd: 10, clinvar: null })
+    expect(isCodeSuggested('BP4')).toBe(true)
+    applySuggestions({ gnomad_af: null, cadd: 10, clinvar: null, spliceai_max: 0.9 })
+    expect([isCodeSuggested('BP4'), isCodeSuggested('PP3')]).toEqual([false, true])
+  })
+
+  it('applySuggestions does not suggest PP3 against a confirmed BP4', () => {
+    const { applySuggestions, confirmSuggestion, isCodeActive, isCodeSuggested } = useAcmgEvidence()
+    applySuggestions({ gnomad_af: null, cadd: 10, clinvar: null })
+    confirmSuggestion('BP4')
+    applySuggestions({ gnomad_af: null, cadd: 10, clinvar: null, spliceai_max: 0.9 })
+    expect([isCodeActive('BP4'), isCodeSuggested('PP3')]).toEqual([true, false])
+  })
+
   it('applySuggestions adds unconfirmed codes', () => {
     const { applySuggestions, isCodeSuggested, isCodeActive } = useAcmgEvidence()
     applySuggestions({ gnomad_af: 0, cadd: 30, clinvar: null })

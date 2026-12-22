@@ -42,7 +42,7 @@ Yes, use the batch import feature to process multiple files sequentially.
 
 ### How does the ACMG classification work?
 
-VarLens implements the ACMG/AMP evidence framework with Bayesian point-based scoring. You can quick-classify with a single click or use the detailed evidence editor to select specific criteria.
+The class comes from the combination rules of the ACMG/AMP 2015 guideline. The points of the ClinGen Bayesian point system are shown next to it for orientation and do not set the class. You can quick-classify with a single click or use the detailed evidence editor to select specific criteria.
 
 ### Can I export my results?
 
