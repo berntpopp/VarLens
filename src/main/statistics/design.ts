@@ -2,8 +2,8 @@
  * Design matrix of the burden regressions: intercept, burden, covariates.
  *
  * Every predictor is centred and scaled to unit spread. That changes neither the fit nor the
- * p-value (the Firth penalty shifts by a constant), but convergence and the separation check
- * no longer depend on the unit of a covariate or on the burden weights.
+ * p-value (the Firth penalty shifts by a constant), but convergence no
+ * longer depends on the unit of a covariate or on the burden weights.
  */
 
 /** Spread left after removing the other predictors, relative to the predictor's own spread. */

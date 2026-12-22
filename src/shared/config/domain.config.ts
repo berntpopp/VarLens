@@ -144,11 +144,7 @@ export const ASSOCIATION_GENE_FAILED = 'GENE_FAILED'
 export const ASSOCIATION_WARNING_TEXT: Readonly<Record<string, string>> = {
   NO_SAMPLES: 'no samples to test; logistic test skipped',
   ZERO_BURDEN: 'no qualifying variants in either group; logistic test skipped',
-  PERFECT_SEPARATION:
-    'carriers occur in only one group (perfect separation); Firth-corrected logistic fit with penalised likelihood-ratio p-value used',
-  QUASI_SEPARATION:
-    'carriers are nearly confined to one group (quasi-separation); Firth-corrected logistic fit with penalised likelihood-ratio p-value used',
-  FIRTH_CONVERGE_FAIL: 'logistic (Firth) fit did not converge; no logistic p-value',
+  FIRTH_CONVERGE_FAIL: 'logistic fit did not converge; no logistic p-value',
   SINGLE_GROUP: 'all samples with complete covariates are in one group; logistic test skipped',
   COLLINEAR_BURDEN:
     'every sample has the same burden score, or the covariates determine it; logistic test skipped',

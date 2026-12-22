@@ -44,9 +44,8 @@ function geneWithWarning(warning: string): GeneAssociationResult {
       p_value: null,
       beta: null,
       se: null,
-      ci_lower: null,
-      ci_upper: null,
-      used_firth: true,
+      wald_ci_lower: null,
+      wald_ci_upper: null,
       warning
     }
   }

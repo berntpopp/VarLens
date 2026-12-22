@@ -6,7 +6,10 @@ import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
 
 import AssociationResultsTable from '../../../../src/renderer/src/components/association/AssociationResultsTable.vue'
-import { BURDEN_REFERENCE_NOTE } from '../../../../src/renderer/src/utils/association-results'
+import {
+  BURDEN_METHOD_NOTE,
+  BURDEN_REFERENCE_NOTE
+} from '../../../../src/renderer/src/utils/association-results'
 
 const vuetify = createVuetify({ components, directives })
 
@@ -29,9 +32,8 @@ const result = {
     p_value: 0.03,
     beta: 1.2,
     se: 0.5,
-    ci_lower: 0.2,
-    ci_upper: 2.2,
-    used_firth: false
+    wald_ci_lower: 0.2,
+    wald_ci_upper: 2.2
   },
   q_value: 0.08
 }
@@ -43,7 +45,9 @@ describe('AssociationResultsTable', () => {
       props: { results: [result], primaryTest: 'fisher' }
     })
 
-    expect(wrapper.get('[data-testid="burden-reference-note"]').text()).toBe(BURDEN_REFERENCE_NOTE)
+    expect(wrapper.get('[data-testid="burden-reference-note"]').text()).toBe(
+      `${BURDEN_REFERENCE_NOTE} ${BURDEN_METHOD_NOTE}`
+    )
     const excluded = wrapper.get('[data-testid="sites-excluded"]')
     expect(excluded.text()).toBe('3')
     expect(excluded.attributes('title')).toBe(
@@ -73,32 +77,32 @@ describe('AssociationResultsTable', () => {
   })
 
   it('shows a gene whose tests failed with the reason, after the genes with a q-value', () => {
-    const none = { p_value: null, beta: null, se: null, ci_lower: null, ci_upper: null }
+    const none = {
+      p_value: null,
+      beta: null,
+      se: null,
+      wald_ci_lower: null,
+      wald_ci_upper: null
+    }
     const failed = {
       ...result,
       gene_symbol: 'BROKEN',
       fisher: { ...result.fisher, p_value: null },
-      logistic_burden: { ...none, used_firth: false, warning: 'GENE_FAILED' },
+      logistic_burden: { ...none, warning: 'GENE_FAILED' },
       q_value: null
     }
-    const firth = {
-      ...result,
-      gene_symbol: 'FIRTH',
-      logistic_burden: { ...result.logistic_burden, used_firth: true },
-      q_value: 0.01
-    }
+    const best = { ...result, gene_symbol: 'BEST', q_value: 0.01 }
     const wrapper = mount(AssociationResultsTable, {
       global: { plugins: [vuetify, createPinia()] },
-      props: { results: [failed, result, firth], primaryTest: 'fisher' }
+      props: { results: [failed, result, best], primaryTest: 'fisher' }
     })
     expect(wrapper.findAll('.gene-symbol').map((cell) => cell.text())).toEqual([
-      'FIRTH',
+      'BEST',
       'GENE1',
       'BROKEN'
     ])
-    const notes = wrapper.findAll('[data-testid="burden-note"]')
-    expect(notes.map((note) => note.attributes('title'))).toEqual([
-      expect.stringContaining('penalised likelihood-ratio test'),
+    const missing = wrapper.findAll('[data-testid="burden-missing"]')
+    expect(missing.map((icon) => icon.attributes('title'))).toEqual([
       expect.stringContaining('the tests failed')
     ])
   })

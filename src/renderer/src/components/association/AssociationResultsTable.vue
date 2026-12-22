@@ -22,7 +22,7 @@
     </div>
 
     <p class="text-caption text-medium-emphasis mb-2" data-testid="burden-reference-note">
-      {{ BURDEN_REFERENCE_NOTE }}
+      {{ BURDEN_REFERENCE_NOTE }} {{ BURDEN_METHOD_NOTE }}
     </p>
     <p
       v-if="skippedNote"
@@ -96,11 +96,11 @@
         <span>
           {{ formatPValue(item.logistic_burden?.p_value) }}
           <v-icon
-            v-if="burdenNote(item.logistic_burden) !== null"
+            v-if="missingBurdenReason(item.logistic_burden) !== null"
             size="x-small"
             color="warning"
-            data-testid="burden-note"
-            :title="burdenNote(item.logistic_burden)"
+            data-testid="burden-missing"
+            :title="missingBurdenReason(item.logistic_burden)"
             :icon="mdiAlertCircleOutline"
           />
         </span>
@@ -114,9 +114,10 @@ import { ref, computed, watch } from 'vue'
 import { useSettingsStore } from '../../stores/settingsStore'
 import { mdiAlertCircleOutline, mdiDownload, mdiMagnify } from '@mdi/js'
 import {
+  BURDEN_METHOD_NOTE,
   BURDEN_REFERENCE_NOTE,
   buildAssociationTsv,
-  burdenNote,
+  missingBurdenReason,
   isTestedGene,
   excludedSiteCount,
   excludedSitesLabel,

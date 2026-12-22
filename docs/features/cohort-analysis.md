@@ -48,7 +48,9 @@ A variant is left out for a gene when a selected sample has no usable call there
 
 ### How the burden p-value is calculated
 
-The logistic burden test normally uses a standard logistic regression and reports the **Wald test**. When carriers occur in only one group, or nearly so, that regression has no finite solution. VarLens then uses a **Firth-corrected** regression and reports the **penalised likelihood-ratio test**, the same test as `logistf` in R. A warning icon marks these p-values, and the column `Burden_p_test` of the export names the test for every gene. Beta and its standard error always come from the regression that was used. The confidence interval of a Firth result is not part of the table, because an interval built from the standard error can disagree with the likelihood-ratio p-value.
+The burden test is a logistic regression with **Firth's correction**, for every gene. The p-value is the **penalised likelihood-ratio test**, the default of `logistf` in R. It also works when carriers occur in only one group, where a standard logistic regression has no solution. All genes share one method, so their p-values can be ranked and corrected together. The export states the method in its first lines.
+
+Beta and its standard error come from the same regression. Do not calculate a p-value or an interval from them: for genes with few carriers, beta ± 1.96 × SE can include 0 although the p-value is small.
 
 A covariate that cannot contribute is left out of the regression: one that has the same value in every tested sample (for example sex when all samples are female), or one that the other covariates determine. The result names it in one warning.
 

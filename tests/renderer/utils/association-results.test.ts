@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  BURDEN_METHOD_NOTE,
   BURDEN_REFERENCE_NOTE,
   buildAssociationTsv,
-  burdenNote,
   excludedSiteCount,
   excludedSitesLabel,
+  missingBurdenReason,
   nonAutosomalNote,
   type AssociationResultRow
 } from '../../../src/renderer/src/utils/association-results'
@@ -35,10 +36,8 @@ const row: AssociationResultRow = {
     p_value: 0.03,
     beta: 1.2,
     se: 0.5,
-    ci_lower: 0.2,
-    ci_upper: 2.2,
-    used_firth: false,
-    p_value_test: 'wald'
+    wald_ci_lower: 0.2,
+    wald_ci_upper: 2.2
   },
   q_value: 0.08
 }
@@ -58,8 +57,9 @@ describe('association result text', () => {
   })
 
   it('exports the assumption, the sites used and the excluded sites per reason', () => {
-    const [note, header, line] = buildAssociationTsv([row]).split('\n')
+    const [note, method, header, line] = buildAssociationTsv([row]).split('\n')
     expect(note).toBe(`# ${BURDEN_REFERENCE_NOTE}`)
+    expect(method).toBe(`# ${BURDEN_METHOD_NOTE}`)
     expect(header.split('\t')).toEqual([
       'Gene',
       'Variants',
@@ -76,8 +76,7 @@ describe('association result text', () => {
       'Excluded_missing_call',
       'Excluded_conflicting_calls',
       'Excluded_no_called_alleles',
-      'Status',
-      'Burden_p_test'
+      'Status'
     ])
     expect(line.split('\t')).toEqual([
       'GENE1',
@@ -95,8 +94,7 @@ describe('association result text', () => {
       '2',
       '1',
       '0',
-      ASSOCIATION_TESTED_TEXT,
-      'wald'
+      ASSOCIATION_TESTED_TEXT
     ])
   })
 
@@ -112,38 +110,19 @@ describe('association result text', () => {
   ])('keeps an untested gene in the export with its reason (%j)', (sites_excluded, status) => {
     const untested = { ...row, n_variants: 0, sites_excluded }
     expect(untestedGeneReason(sites_excluded)).toBe(status)
-    expect(buildAssociationTsv([untested]).split('\n')[2].split('\t')[15]).toBe(status)
+    expect(buildAssociationTsv([untested]).split('\n')[3].split('\t').at(-1)).toBe(status)
   })
 
-  it('names the test behind the burden p-value, or why there is none', () => {
-    const fit = row.logistic_burden
-    expect(burdenNote(fit)).toBeNull()
-    const firth = {
-      ...fit,
-      used_firth: true,
-      p_value_test: 'penalized_likelihood_ratio' as const,
-      warning: 'PERFECT_SEPARATION'
-    }
-    expect(burdenNote(firth)).toContain('penalised likelihood-ratio')
+  it('says why a burden p-value is missing, in the table and the export', () => {
+    expect(missingBurdenReason(row.logistic_burden)).toBeNull()
     const failed = {
       ...row,
-      logistic_burden: {
-        ...fit,
-        p_value: null,
-        p_value_test: undefined,
-        warning: ASSOCIATION_GENE_FAILED
-      }
+      logistic_burden: { ...row.logistic_burden, p_value: null, warning: ASSOCIATION_GENE_FAILED }
     }
-    expect(burdenNote(failed.logistic_burden)).toMatch(/^the tests failed/)
-
-    const cells = buildAssociationTsv([{ ...row, logistic_burden: firth }, failed])
-      .split('\n')
-      .slice(2)
-      .map((line) => line.split('\t').slice(-2))
-    expect(cells).toEqual([
-      [ASSOCIATION_TESTED_TEXT, 'penalized_likelihood_ratio'],
-      [ASSOCIATION_WARNING_TEXT[ASSOCIATION_GENE_FAILED], '']
-    ])
+    expect(missingBurdenReason(failed.logistic_burden)).toMatch(/^the tests failed/)
+    expect(buildAssociationTsv([failed]).split('\t').at(-1)).toBe(
+      ASSOCIATION_WARNING_TEXT[ASSOCIATION_GENE_FAILED]
+    )
   })
 
   it('says how many qualifying variants are not on an autosome, in the view text and the export', () => {
@@ -156,11 +135,12 @@ describe('association result text', () => {
     )
 
     // An empty run on chrX still exports the reason.
-    expect(buildAssociationTsv([], 7).split('\n').slice(0, 2)).toEqual([
+    expect(buildAssociationTsv([], 7).split('\n').slice(0, 3)).toEqual([
       `# ${BURDEN_REFERENCE_NOTE}`,
+      `# ${BURDEN_METHOD_NOTE}`,
       '# 7 qualifying variants were left out because they are not on chromosomes 1-22.'
     ])
-    expect(buildAssociationTsv([row]).split('\n')).toHaveLength(3)
+    expect(buildAssociationTsv([row]).split('\n')).toHaveLength(4)
   })
 
   it.each([

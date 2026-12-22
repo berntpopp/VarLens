@@ -75,20 +75,15 @@ export interface FisherResult {
   ci_upper: number | null
 }
 
-/**
- * Logistic burden test result. `beta`, `se` and the 95% interval are those of the fit in use:
- * maximum likelihood, or Firth's penalised likelihood when `used_firth`. The interval is
- * beta +/- 1.96 se, so under separation it can include 0 although `p_value` is small.
- */
+/** Logistic burden test result: one Firth logistic regression per gene (FirthFit in logistic.ts). */
 export interface LogisticBurdenResult {
+  /** Penalised likelihood-ratio test. */
   p_value: number | null
   beta: number | null
   se: number | null
-  ci_lower: number | null
-  ci_upper: number | null
-  used_firth: boolean
-  /** Test that produced `p_value`; absent without a p-value. */
-  p_value_test?: 'wald' | 'penalized_likelihood_ratio'
+  /** beta +/- 1.96 se. It can include 0 although `p_value` is small. */
+  wald_ci_lower: number | null
+  wald_ci_upper: number | null
   /** Code of ASSOCIATION_WARNING_TEXT (src/shared/config/domain.config.ts). */
   warning?: string
   /** Samples excluded from the regression because a selected covariate was missing. */
