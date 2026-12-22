@@ -30,6 +30,20 @@ async function seedCase(pool: Pool, schema: string, name: string, n: number): Pr
   return caseId
 }
 
+/** [case id, user] of every audited deletion, plus any audited job poll. */
+async function deletionAudit(pool: Pool, schema: string): Promise<unknown[]> {
+  const rows = await pool.query<{ new_value: string; user_name: string | null }>(
+    `SELECT new_value, user_name FROM varlens_audit.audit_log
+      WHERE project_schema = $1 AND (entity_key LIKE 'cases:%elete%' OR entity_key = 'jobs:get')
+      ORDER BY id`,
+    [schema]
+  )
+  return rows.rows.map((row) => [
+    (JSON.parse(row.new_value) as { case_id?: number }).case_id,
+    row.user_name
+  ])
+}
+
 async function waitForJob(
   api: (domain: string, method: string, ...args: unknown[]) => Promise<{ json: () => unknown }>,
   jobId: string
@@ -77,13 +91,8 @@ describe.skipIf(!HAS_PG)('case_delete job (web/Postgres)', () => {
       const jobs = await driver.api('jobs', 'list', { kind: 'case_delete' })
       expect((jobs.json() as Job[]).map((j) => j.id)).toContain(jobId)
 
-      // The start is audited synchronously as a write; job polls are not audited.
-      const audit = await pool.query<{ action_type: string; entity_key: string }>(
-        `SELECT action_type, entity_key FROM varlens_audit.audit_log
-          WHERE project_schema = $1 AND entity_key IN ('cases:startDelete', 'jobs:get')`,
-        [driver.schema]
-      )
-      expect(audit.rows).toEqual([{ action_type: 'api_write', entity_key: 'cases:startDelete' }])
+      // One row per deleted case, naming case and user; job polls are not audited.
+      expect(await deletionAudit(pool, driver.schema)).toEqual([[doomed, 'web-gate-admin']])
     } finally {
       await pool.end()
       await driver.close()
@@ -106,6 +115,15 @@ describe.skipIf(!HAS_PG)('case_delete job (web/Postgres)', () => {
 
       const remaining = await pool.query(`SELECT id FROM "${driver.schema}".cases_all`)
       expect(remaining.rows).toHaveLength(0)
+
+      const all = [
+        await seedCase(pool, driver.schema, 'd', 10),
+        await seedCase(pool, driver.schema, 'e', 10)
+      ]
+      expect((await driver.api('cases', 'deleteAll')).json()).toBe(2)
+      expect(await deletionAudit(pool, driver.schema)).toEqual(
+        [a, b, c, ...all].map((id) => [id, 'web-gate-admin'])
+      )
     } finally {
       await pool.end()
       await driver.close()

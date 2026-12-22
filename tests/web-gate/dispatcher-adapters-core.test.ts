@@ -611,7 +611,7 @@ describe('web dispatcher adapters: variants, transcripts, and errors', () => {
           entity_type: 'api_call',
           entity_key: 'transcripts:switch',
           old_value: null,
-          new_value: { success: true, method: 'transcripts:switch' },
+          new_value: { success: true, method: 'transcripts:switch', variant_id: 9 },
           user_name: 'admin',
           metadata: { source: 'web-dispatcher' }
         }

@@ -429,7 +429,7 @@ export function registerDispatcher(
 
         // One wrapper for every method: role check from the security map,
         // request context (actor) for the handler, then the audit rule.
-        const result = await secure(key, request, reply, deps, invoke, invokeAsIpcResult)
+        const result = await secure(key, request, reply, deps, args, invoke, invokeAsIpcResult)
         recordDispatcherOperationMetrics({
           metrics: deps.metrics,
           key,

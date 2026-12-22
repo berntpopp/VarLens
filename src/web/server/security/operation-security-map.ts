@@ -31,6 +31,7 @@ const BATCH_POLL =
 const SELF_SESSION = 'Reads only the caller’s own session identity.'
 const CAPABILITY = 'Backend capability/health probe; no clinical data.'
 const EGRESS_AUDIT = 'api_read reference lookup (egress audit, allowed or blocked)'
+const CASE_DELETE_AUDIT = 'api_write cases:delete, one row per deleted case'
 const CANCEL_LOOKUP = 'Aborts the caller’s own in-flight request; changes no stored data.'
 
 /** Methods the dispatcher serves (overrides and read/write autoroutes). */
@@ -70,10 +71,12 @@ export const DISPATCHER_SECURITY_MAP: Readonly<Record<string, OperationPolicy>> 
   'cases:availableBuilds': read(),
   'cases:buildReviews': read(),
   'cases:resolveBuildReviews': write('analyst'),
-  'cases:delete': write('analyst'),
-  'cases:startDelete': write('analyst'),
-  'cases:deleteBatch': write('analyst'),
-  'cases:deleteAll': write('admin'),
+  // The delete job writes one row per case as it goes: a job that is cancelled
+  // or fails half-way has deleted some, and "all" names none up front.
+  'cases:delete': writeAuditedByHandler(CASE_DELETE_AUDIT, 'analyst'),
+  'cases:startDelete': writeAuditedByHandler(CASE_DELETE_AUDIT, 'analyst'),
+  'cases:deleteBatch': writeAuditedByHandler(CASE_DELETE_AUDIT, 'analyst'),
+  'cases:deleteAll': writeAuditedByHandler(CASE_DELETE_AUDIT, 'admin'),
 
   // ── case metadata ───────────────────────────────────────────────────────
   'case-metadata:get': read(),

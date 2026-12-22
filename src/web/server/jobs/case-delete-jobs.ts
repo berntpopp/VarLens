@@ -49,6 +49,11 @@ export interface CaseDeleteJobRunnerOptions {
   logger?: CaseDeleteJobLogger
   batchSize?: number
   pauseBetweenBatchesMs?: number
+  /**
+   * Audit one case, right after it left every view and before its data goes. A
+   * failure stops the job. Not called for a deletion that is only being resumed.
+   */
+  recordDeletion: (caseId: number) => Promise<void>
   /** Called with every job snapshot together with the user that started it. */
   onJobChanged?: (job: Job, ownerUserId: number | undefined) => void
 }
@@ -162,6 +167,7 @@ export class PostgresCaseDeleteJobs {
       if (ctx.signal.aborted) throw new CaseDeleteCancelledError(deleted)
       try {
         const hidden = await lifecycle.hideCase(caseId)
+        if (hidden.state === 'hidden') await this.options.recordDeletion(caseId)
         if (hidden.state !== 'missing') {
           await lifecycle.completeHiddenDeletion(caseId, hidden, {
             batchSize: this.options.batchSize,

@@ -13,6 +13,7 @@ import { PostgresAuditLogRepository } from '../../main/storage/postgres/Postgres
 import { PostgresCaseLifecycleRepository } from '../../main/storage/postgres/PostgresCaseLifecycleRepository'
 import type { JobRunner } from '../../main/services/jobs/JobRunner'
 import { jobRunner } from '../../main/services/jobs/runner'
+import { caseDeletionRow } from './audit'
 import { AuditBuffer, resolveAuditBufferSettings } from './audit-buffer'
 import type { WebEventHub } from './events'
 import { PostgresCaseDeleteJobs } from './jobs/case-delete-jobs'
@@ -80,6 +81,8 @@ export function createWebRuntimeServices(options: {
     lifecycle: new PostgresCaseLifecycleRepository(options.pool, options.schema),
     runner,
     logger: options.logger,
+    // Inside the caller's request context, which the job keeps: names the user.
+    recordDeletion: (caseId) => auditRepository.append(caseDeletionRow(caseId)),
     batchSize: resolveCaseDeleteBatchSize(env),
     onJobChanged: (job, ownerUserId) => {
       // `jobs:changed` itself is pushed by the registry (owner + admins).

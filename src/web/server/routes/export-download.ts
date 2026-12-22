@@ -24,9 +24,11 @@ import { ErrorCode, type SerializableError } from '../../../shared/types/errors'
 import { MAX_XLSX_DATA_ROWS } from '../../../shared/export/xlsx-stream'
 import type { ExportProgress } from '../../../shared/ipc/domains/export'
 import { recordApiReadAudit } from '../audit'
+import type { AuditTarget } from '../security/audit-targets'
 import { DownloadGrantRegistry } from '../downloads/download-grants'
 import {
   countXlsxRows,
+  type ExportArtifactRequest,
   ExportArtifactRequestSchema,
   openExportArtifact,
   type PreparedExportArtifact
@@ -226,7 +228,11 @@ async function handleDownload(
 
   try {
     progress = progressPublisher(deps, actor.id, grant.id, artifact.fileName)
-    await recordApiReadAudit(deps, { key: artifact.auditKey, username: actor.username })
+    await recordApiReadAudit(deps, {
+      key: artifact.auditKey,
+      username: actor.username,
+      target: exportAuditTarget(grant.artifact)
+    })
 
     const source = Readable.from(artifact.body, { objectMode: false })
     let completed = false
@@ -252,6 +258,17 @@ async function handleDownload(
   } catch (error) {
     await releaseArtifact()
     throw error
+  }
+}
+
+function exportAuditTarget(artifact: ExportArtifactRequest): AuditTarget {
+  switch (artifact.kind) {
+    case 'variants':
+      return { case_id: artifact.caseId }
+    case 'panel-bed':
+      return { object_id: artifact.panelId }
+    case 'cohort':
+      return {}
   }
 }
 
