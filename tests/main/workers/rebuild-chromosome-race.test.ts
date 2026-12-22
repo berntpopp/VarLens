@@ -39,7 +39,7 @@ const importCase = (name: string, chr: string): void => {
       cadd: null,
       clinvar: null
     }
-  ])
+  ] as never)
 }
 
 it('includes a chromosome published while the rebuild waits for the lock', async () => {
@@ -53,7 +53,7 @@ it('includes a chromosome published while the rebuild waits for the lock', async
 
   expect(await rebuildCohortSummaryCancellable(rebuilder, () => false)).toBe('rebuilt')
   expect(
-    importer.db.prepare('SELECT chr FROM cohort_variant_summary ORDER BY chr').pluck().all()
+    importer.database.prepare('SELECT chr FROM cohort_variant_summary ORDER BY chr').pluck().all()
   ).toEqual(['chr1', 'chrY'])
   expect(importer.cohortSummary.getStatus().is_stale).toBe(false)
 })

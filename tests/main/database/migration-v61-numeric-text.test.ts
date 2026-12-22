@@ -40,14 +40,14 @@ describe.each([
 
   const insert = (caseId: number, pos: number, cells: Cells): void => {
     const { af, cadd, qual = null, hpo = null } = cells
-    const { lastInsertRowid } = db.db
+    const { lastInsertRowid } = db.database
       .prepare(
         `INSERT INTO variants (case_id, chr, pos, ref, alt, gene_symbol, consequence, clinvar,
            gt_num, gnomad_af, cadd, qual, hpo_sim_score)
          VALUES (?, '1', ?, 'A', 'G', ?, 'HIGH', '.', '0/1', ?, ?, ?, ?)`
       )
       .run(caseId, pos, `GENE${pos}`, af, cadd, qual, hpo)
-    db.db
+    db.database
       .prepare(
         'INSERT INTO variant_transcripts (variant_id, transcript_id, cdna, hpo_sim_score) VALUES (?, ?, ?, ?)'
       )
@@ -55,7 +55,7 @@ describe.each([
   }
   /** Reopen as a v60 database: the migration runs. */
   const migrate = (): void => {
-    db.db.pragma('user_version = 60')
+    db.database.pragma('user_version = 60')
     db.close()
     db = open()
   }
@@ -64,9 +64,9 @@ describe.each([
       .getVariants({ case_id: cases[0], ...filter }, 50, 0)
       .data.map((v) => v.pos)
       .sort((a, b) => a - b)
-  const all = (sql: string): unknown[] => db.db.prepare(sql).all()
+  const all = (sql: string): unknown[] => db.database.prepare(sql).all()
   const meta = (metaKey: string): unknown =>
-    db.db.prepare('SELECT value FROM cohort_summary_meta WHERE key = ?').pluck().get(metaKey)
+    db.database.prepare('SELECT value FROM cohort_summary_meta WHERE key = ?').pluck().get(metaKey)
   const summary = (): unknown[] =>
     all('SELECT pos, gnomad_af, cadd FROM cohort_variant_summary ORDER BY pos')
 
@@ -111,7 +111,7 @@ describe.each([
       { cdna: '.', hpo: null },
       { cdna: '.', hpo: 0.7 }
     ])
-    expect(db.db.pragma('user_version', { simple: true })).toBe(LATEST_SQLITE_SCHEMA_VERSION)
+    expect(db.database.pragma('user_version', { simple: true })).toBe(LATEST_SQLITE_SCHEMA_VERSION)
   })
 
   it('has the cohort summary rebuilt without the text', () => {
@@ -138,11 +138,11 @@ describe.each([
     expect(meta(VARIANT_EDIT_STAMP_KEY)).not.toBe(stamp)
 
     // The trigger suspended for the update is back, and the index matches the table.
-    db.db.prepare("UPDATE variants SET gene_symbol = 'MOVED' WHERE pos = 100").run()
+    db.database.prepare("UPDATE variants SET gene_symbol = 'MOVED' WHERE pos = 100").run()
     expect(positions({ search_query: 'MOVED' })).toEqual([100])
     expect(positions({ search_query: 'GENE100' })).toEqual([])
     expect(() =>
-      db.db.exec("INSERT INTO variants_fts(variants_fts, rank) VALUES ('integrity-check', 1)")
+      db.database.exec("INSERT INTO variants_fts(variants_fts, rank) VALUES ('integrity-check', 1)")
     ).not.toThrow()
   })
 
@@ -167,14 +167,14 @@ describe.each([
     ]
     const add = (column: string, text: string, info: string | null): number => {
       insert(cases[0], 900, { af: null, cadd: null })
-      const id = db.db.prepare('SELECT MAX(id) FROM variants').pluck().get() as number
-      db.db
+      const id = db.database.prepare('SELECT MAX(id) FROM variants').pluck().get() as number
+      db.database
         .prepare(`UPDATE variants SET ${column} = ?, info_json = ? WHERE id = ?`)
         .run(text, info, id)
       return id
     }
     const row = (column: string, id: number): unknown =>
-      db.db
+      db.database
         .prepare(`SELECT ${column} AS value, info_json AS info FROM variants WHERE id = ?`)
         .get(id)
 
@@ -209,8 +209,8 @@ describe.each([
       add('gnomad_af', '0,0123', null)
       const warn = vi.spyOn(mainLogger, 'warn').mockImplementation(() => undefined)
       try {
-        migrateNumericText(db.db)
-        migrateNumericText(db.db)
+        migrateNumericText(db.database)
+        migrateNumericText(db.database)
         expect(warn).toHaveBeenCalledTimes(1)
         const line = warn.mock.calls[0][0]
         expect(line).toContain('variants.gnomad_af 2 missing, 1 converted, 1 not convertible')
@@ -226,11 +226,11 @@ describe.each([
     migrate()
     db.cohortSummary.rebuild()
     const writes = (): unknown[] => [
-      db.db.prepare('SELECT total_changes()').pluck().get(),
-      db.db.pragma('schema_version', { simple: true })
+      db.database.prepare('SELECT total_changes()').pluck().get(),
+      db.database.pragma('schema_version', { simple: true })
     ]
     const before = writes()
-    migrateNumericText(db.db)
+    migrateNumericText(db.database)
     expect(writes()).toEqual(before)
     expect(db.needsStartupRebuild()).toBe(false)
   })

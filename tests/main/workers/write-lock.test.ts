@@ -47,7 +47,7 @@ afterEach(() => {
 const lock = (): void => void holder.exec('BEGIN IMMEDIATE')
 const after = (ms: number, action: () => void): void => void setTimeout(action, ms)
 const caseNames = (): unknown[] =>
-  service.db.prepare('SELECT name FROM cases ORDER BY id').pluck().all()
+  service.database.prepare('SELECT name FROM cases ORDER BY id').pluck().all()
 
 /** `run` cancelled 200 ms into its wait for a lock that is never released. */
 async function cancelledWhileLocked<T>(run: (isCancelled: () => boolean) => Promise<T>) {
@@ -168,7 +168,7 @@ describe('jobs that wait for the lock', () => {
     )
     expect(result).toMatchObject({ type: 'complete', results: { succeeded: 1, failed: 0 } })
     expect(
-      service.db.prepare("SELECT variant_count FROM cases WHERE name = 'new'").pluck().get()
+      service.database.prepare("SELECT variant_count FROM cases WHERE name = 'new'").pluck().get()
     ).toBe(50)
   })
 
@@ -188,7 +188,9 @@ describe('jobs that wait for the lock', () => {
     )
     expect(result).toMatchObject({ results: { cancelled: true, skipped: 1, failed: 0 } })
     expect(Date.now() - start).toBeLessThan(9_000)
-    const status = service.db.prepare("SELECT import_status FROM cases WHERE name = 'cut off'")
+    const status = service.database.prepare(
+      "SELECT import_status FROM cases WHERE name = 'cut off'"
+    )
     expect(status.pluck().get()).toBe('provisional') // hidden from every reader
 
     holder.exec('COMMIT')
@@ -196,7 +198,7 @@ describe('jobs that wait for the lock', () => {
     expect(caseNames()).not.toContain('cut off')
     expect(caseNames()).toContain('next')
     expect(
-      service.db
+      service.database
         .prepare('SELECT COUNT(*) FROM variants WHERE case_id NOT IN (SELECT id FROM cases)')
         .pluck()
         .get()
@@ -222,12 +224,12 @@ describe('jobs that wait for the lock', () => {
       now.mockRestore()
     }
     expect(caseNames()).not.toContain('cut off')
-    expect(isImportSessionOpen(service.db)).toBe(false)
+    expect(isImportSessionOpen(service.database)).toBe(false)
     expect(service.cohortSummary.getStatus().is_stale).toBe(false)
   })
 
   it('a delete and a summary rebuild stop at a cancel', async () => {
-    const id = service.db.prepare('SELECT id FROM cases').pluck().get() as number
+    const id = service.database.prepare('SELECT id FROM cases').pluck().get() as number
     const removed = await cancelledWhileLocked((isCancelled) =>
       deleteCasesIncrementally(worker, [id], { isCancelled, onProgress: () => undefined })
     )

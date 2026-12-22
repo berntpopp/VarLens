@@ -17,18 +17,19 @@ describe('case column metadata of a read connection', () => {
   let reader: ReturnType<typeof createRepositories>
   let caseId: number
 
-  const variant = (pos: number, gene_symbol: string) => ({
-    chr: '1',
-    pos,
-    ref: 'A',
-    alt: 'G',
-    gene_symbol,
-    consequence: 'HIGH',
-    gnomad_af: null,
-    cadd: null,
-    clinvar: null,
-    gt_num: '0/1'
-  })
+  const variant = (pos: number, gene_symbol: string): never =>
+    ({
+      chr: '1',
+      pos,
+      ref: 'A',
+      alt: 'G',
+      gene_symbol,
+      consequence: 'HIGH',
+      gnomad_af: null,
+      cadd: null,
+      clinvar: null,
+      gt_num: '0/1'
+    }) as never
   const genes = (): string[] | undefined =>
     reader.variants.getAllColumnMetas(caseId).find((m) => m.key === 'gene_symbol')?.distinctValues
 
@@ -50,7 +51,7 @@ describe('case column metadata of a read connection', () => {
 
   it('survives commits that change no variant of the case', () => {
     const cached = reader.variants.getAllColumnMetas(caseId)
-    const variantId = writer.db.prepare('SELECT id FROM variants').pluck().get() as number
+    const variantId = writer.database.prepare('SELECT id FROM variants').pluck().get() as number
     writer.auditLog.appendEntry({
       action_type: 'acmg_change',
       entity_type: 'case_variant',
@@ -73,7 +74,7 @@ describe('case column metadata of a read connection', () => {
 
   it('sees a transcript switch, even while the cohort summary is stale', () => {
     expect(genes()).toEqual(['BRCA1'])
-    const variantId = writer.db.prepare('SELECT id FROM variants').pluck().get() as number
+    const variantId = writer.database.prepare('SELECT id FROM variants').pluck().get() as number
     const switchTo = (gene: string, transcript_id: string): void => {
       writer.transcripts.insertTranscriptAndSwitch(variantId, {
         transcript_id,
@@ -83,7 +84,8 @@ describe('case column metadata of a read connection', () => {
         cdna: null,
         aa_change: null,
         hpo_sim_score: null,
-        moi: null
+        moi: null,
+        is_selected: 1
       })
     }
     switchTo('GENEB', 'T1')
@@ -96,7 +98,7 @@ describe('case column metadata of a read connection', () => {
   it('sees a chromosome renamed by a confirmed genome build', () => {
     const chromosomes = (): string[] | undefined =>
       reader.variants.getAllColumnMetas(caseId).find((m) => m.key === 'chr')?.distinctValues
-    writer.db
+    writer.database
       .prepare(
         `INSERT INTO contig_build_review (case_id, stored_build, suggested_build, reason, created_at)
          VALUES (?, 'GRCh37', 'GRCh38', 'mismatch', 0)`
