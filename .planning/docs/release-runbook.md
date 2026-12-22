@@ -23,4 +23,6 @@
 
 - Push the tag: `git push origin vX.Y.Z`.
 - Watch `Build` workflow on the tagged SHA; release.yml waits for it.
-- Promote draft release once OS builds + signing complete.
+- `release.yml` publishes the draft itself, once every expected asset is on it.
+- "Re-run failed jobs" and "Re-run all jobs" are both safe before publication: the
+  existing draft is reused. After publication a re-run stops before signing.
