@@ -113,7 +113,7 @@ export function verifyPlatformJwt(params: {
   const verifier = createVerify('RSA-SHA256')
   verifier.update(`${encodedHeader}.${encodedPayload}`)
   verifier.end()
-  const publicKey = createPublicKey({ key: jwk as JsonWebKey, format: 'jwk' })
+  const publicKey = createPublicKey({ key: jwk, format: 'jwk' })
   if (!verifier.verify(publicKey, Buffer.from(encodedSignature, 'base64url'))) {
     throw new Error('JWT signature is invalid')
   }
