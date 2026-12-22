@@ -10,6 +10,7 @@ import {
   COHORT_SUMMARY_FILTER_COLUMNS,
   UnsupportedCohortColumnFilterError
 } from '../../../shared/filters/cohort-column-filter-keys'
+import { funcTermFilterSql } from '../../../shared/filters/func-term-filter'
 import type { ColumnFilter } from '../../../shared/types/column-filters'
 import type { CohortSearchParams } from '../../../shared/types/cohort'
 import { POSTGRES_VARIANT_COLUMN_DEFINITIONS } from './postgres-variant-columns'
@@ -432,7 +433,13 @@ export function buildSummaryQueryParts(
   }
 
   if (isNonEmptyArray(params.funcs)) {
-    whereParts.push(`cvs.func IN (${params.funcs.map((value) => addParam(value)).join(', ')})`)
+    whereParts.push(
+      funcTermFilterSql(params.funcs, {
+        column: 'cvs.func',
+        dialect: 'postgres',
+        bind: addParam
+      }) as string
+    )
   }
 
   if (isNonEmptyArray(params.clinvars)) {

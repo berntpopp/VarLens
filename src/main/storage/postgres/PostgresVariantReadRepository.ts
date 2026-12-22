@@ -6,6 +6,7 @@ import { carrierRanks } from './cohort-summary-representative-sql'
 import { caseCarrierFrequencySql } from './postgres-carrier-frequency-sql'
 import { carrierTotalsSql } from './postgres-carrier-totals'
 import { contigQueryNames } from '../../../shared/utils/contig'
+import { funcTermFilterSql } from '../../../shared/filters/func-term-filter'
 import {
   addPostgresColumnFilters,
   hasPostgresColumnFilterPrefix
@@ -157,7 +158,13 @@ export function buildPostgresVariantQueryParts(
   }
 
   if (isNonEmptyArray(filter.funcs)) {
-    addWhere(`v.func IN (${filter.funcs.map((value) => addParam(value)).join(', ')})`)
+    addWhere(
+      funcTermFilterSql(filter.funcs, {
+        column: 'v.func',
+        dialect: 'postgres',
+        bind: addParam
+      }) as string
+    )
   }
 
   if (isNonEmptyArray(filter.clinvars)) {
