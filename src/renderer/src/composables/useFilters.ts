@@ -17,6 +17,7 @@
 import { ref, computed, inject } from 'vue'
 import type { Ref, ComputedRef, InjectionKey } from 'vue'
 import { createFilterState } from '../../../shared/filters/filterDefaults'
+import { resetFilterState } from '../utils/filters/filterReset'
 import { buildFilterIpcParams } from '../utils/filters/filterSerialization'
 import {
   clearFilter as clearFilterUtil,
@@ -102,7 +103,7 @@ export function createFilters(): UseFiltersReturn {
    */
   function clearAllFilters(): void {
     searchTerm.value = ''
-    Object.assign(filters.value, createFilterState())
+    resetFilterState(filters)
     selectedImpactPresets.value = []
   }
 

@@ -134,6 +134,24 @@ describe('ShortlistRankingDialog', () => {
     expect(updatePreset.mock.calls[0][1].filterJson.shortlist.baseFilters.maxGnomadAf).toBe(0.005)
   })
 
+  it('does not save unusable AF text as "no limit"; another ranking starts clean', async () => {
+    const noLimit = { ...config(), baseFilters: { consequences: ['HIGH'] } }
+    presets.value.push(preset(4, 'No AF limit', noLimit, false))
+    window.confirm = () => true
+    const w = await mountDialog(3)
+    const field = () => w.find('[data-problem-key="baseFilters.maxGnomadAf"]')
+    await field().find('input').setValue('1,000.5')
+    expect(w.find('[data-testid="ranking-save"]').attributes('disabled')).toBeDefined()
+
+    await w
+      .findAll('[data-testid="ranking-list"] .v-list-item')
+      .find((i) => i.text().includes('No AF limit'))!
+      .trigger('click')
+    await flushPromises()
+    expect(field().find('input').element.value).toBe('')
+    expect(field().text()).not.toContain('Enter a plain number')
+  })
+
   it('takes rule points with a decimal comma', async () => {
     const w = await mountDialog(3)
     await w.findAll('[data-testid="ranking-group"] button')[0].trigger('click')

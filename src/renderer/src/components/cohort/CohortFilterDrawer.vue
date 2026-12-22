@@ -60,6 +60,7 @@ import FilterSectionHeader from '../filters/drawer/FilterSectionHeader.vue'
 import StructuralVariantSection from '../filters/drawer/StructuralVariantSection.vue'
 import VariantPropertySections from '../filters/drawer/VariantPropertySections.vue'
 import { FilterDrawerBaseKey } from '../filters/drawer/drawerState'
+import { FilterResetCountKey, filterResetCount } from '../../utils/filters/filterReset'
 import { CARRIER_FREQUENCY_COPY } from '../../config/uiCopyConfig'
 import {
   ACMG_FILTER_OPTIONS,
@@ -100,6 +101,7 @@ if (!state) {
 }
 // The sections shared with the other drawer read their state from here.
 provide(FilterDrawerBaseKey, state)
+provide(FilterResetCountKey, filterResetCount(state.filters))
 
 const { filters, activeFilterCount, clearAllFilters, cohortCaseIds } = state
 

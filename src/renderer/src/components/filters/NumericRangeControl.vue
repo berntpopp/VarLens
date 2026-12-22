@@ -12,6 +12,8 @@
       @update:model-value="updateOperator"
     />
     <DecimalField
+      ref="field"
+      v-model:invalid="invalid"
       :model-value="value"
       placeholder="Value"
       :aria-label="`${meta?.key ?? 'Filter'} value`"
@@ -19,7 +21,7 @@
       @update:model-value="updateValue"
     />
     <v-btn
-      v-if="modelValue !== undefined"
+      v-if="modelValue !== undefined || invalid"
       :icon="mdiClose"
       size="x-small"
       variant="text"
@@ -66,6 +68,9 @@ const props = defineProps<{
 const emit = defineEmits<{
   'update:modelValue': [value: ColumnFilter | undefined]
 }>()
+
+const field = ref<InstanceType<typeof DecimalField> | null>(null)
+const invalid = ref(false)
 
 const operatorItems: Array<{ value: ColumnFilterOperator; label: string }> = [
   { value: '>=', label: '≥' },
@@ -128,6 +133,6 @@ function updateValue(num: number | null | undefined): void {
 }
 
 function clear(): void {
-  emit('update:modelValue', undefined)
+  field.value?.clear()
 }
 </script>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** Candidate gate of an evidence ranking: which variants are scored, and how many are shown. */
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import DecimalField from '../filters/DecimalField.vue'
 import { useRankingEditor } from '../../composables/useShortlistRankingEditor'
 import { SHORTLIST_RANKING_EDITOR as COPY } from '../../config/shortlistRankingEditor'
@@ -15,10 +15,12 @@ const filters = computed(() => config.value.baseFilters)
 const GATE_KEYS = new Set(['maxGnomadAf', 'consequences', 'considerPhasing'])
 const typeItems: readonly VariantTypeKey[] = SHORTLIST_EVIDENCE_CONFIG.variantTypes
 
+const afInvalid = ref(false)
 const maxAf = computed({
-  get: () => filters.value.maxGnomadAf ?? null,
+  get: () => (Number.isNaN(filters.value.maxGnomadAf) ? null : (filters.value.maxGnomadAf ?? null)),
+  // Unusable text is NaN, which the schema refuses: it must not be saved as "no limit".
   set: (v: number | null | undefined) => {
-    filters.value.maxGnomadAf = v ?? null
+    filters.value.maxGnomadAf = v ?? (afInvalid.value ? NaN : null)
   }
 })
 const consequences = computed({
@@ -67,6 +69,7 @@ const otherMessages = computed(() =>
     <div class="gate">
       <DecimalField
         v-model="maxAf"
+        v-model:invalid="afInvalid"
         percent
         :min="0"
         :max="100"

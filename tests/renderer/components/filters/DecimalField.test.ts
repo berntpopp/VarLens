@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
@@ -85,5 +85,36 @@ describe('DecimalField', () => {
     }
     await f.input.trigger('keydown', { key: 'ArrowDown' })
     expect(f.value()).toBe(0.2)
+  })
+
+  describe('lazy, for a stored value', () => {
+    it('reports once, on Enter or when the field is left', async () => {
+      const f = field({ lazy: true, modelValue: 30 })
+      await f.input.setValue('4')
+      await f.input.setValue('41,5')
+      expect(f.wrapper.emitted('update:modelValue')).toBeUndefined()
+      await f.input.trigger('keydown', { key: 'Enter' })
+      await f.input.trigger('blur')
+      expect(f.wrapper.emitted('update:modelValue')).toEqual([[41.5]])
+    })
+
+    it('never replaces the value by unusable text; an emptied field clears it', async () => {
+      const f = field({ lazy: true, modelValue: 30 })
+      await f.input.setValue('abc')
+      await f.input.trigger('blur')
+      expect(f.wrapper.emitted('update:modelValue')).toBeUndefined()
+      expect(f.wrapper.text()).toContain(DECIMAL_INPUT_ERROR)
+      await f.input.setValue('')
+      await f.input.trigger('blur')
+      expect(f.wrapper.emitted('update:modelValue')).toEqual([[null]])
+    })
+
+    it('reports what was typed when the field goes away before it is left', async () => {
+      const save = vi.fn()
+      const f = field({ lazy: true, modelValue: 30, 'onUpdate:modelValue': save })
+      await f.input.setValue('31')
+      f.wrapper.unmount()
+      expect(save.mock.calls).toEqual([[31]])
+    })
   })
 })

@@ -3,7 +3,7 @@ import type { Ref, ComputedRef } from 'vue'
 import type { FilterOptions, VariantFilter } from '../../../shared/types/api'
 import type { Tag } from '../../../shared/types/database-entities'
 import type { FilterState, ActiveFilter } from '../../../shared/types/filters'
-import { createFilterState } from '../../../shared/filters/filterDefaults'
+import { resetFilterState } from '../utils/filters/filterReset'
 import type { ExportFormat } from '../../../shared/ipc/domains/export'
 import type { CopySignOutResult } from './useFilterExport'
 export { buildVariantFilterFromState as buildFilterFromState } from '../utils/filters/filterSerialization'
@@ -78,5 +78,5 @@ export interface UseFilterStateReturn {
  * (resetForCaseSwitch).
  */
 export function resetAdapterFields(filters: Ref<FilterState>): void {
-  Object.assign(filters.value, createFilterState())
+  resetFilterState(filters)
 }

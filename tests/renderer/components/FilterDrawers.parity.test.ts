@@ -181,6 +181,29 @@ describe.each([
     }
   })
 
+  it('exposes the threshold presets as toggle buttons', async () => {
+    await open()
+    const pressed = host.findAll('.v-chip[aria-pressed]')
+    expect(pressed.length).toBeGreaterThan(0)
+    expect(pressed.every((chip) => chip.attributes('role') === 'button')).toBe(true)
+  })
+
+  it.each(['Max gnomAD AF', 'Min CADD score', 'Seen in at most N cases'])(
+    '"Clear All" also clears unusable text and its error: %s',
+    async (label) => {
+      await open()
+      await field(label).setValue('1,000.5')
+      await settle()
+      expect(host.find('.v-input--error').exists()).toBe(true)
+
+      const clearAll = host.findAll('button').filter((b) => /^clear all$/i.test(b.text()))
+      await clearAll.at(-1)!.trigger('click')
+      await settle()
+      expect(field(label).element.value).toBe('')
+      expect(host.find('.v-input--error').exists()).toBe(false)
+    }
+  )
+
   it('never sends a CADD score the query refuses', async () => {
     await open()
     await field('Min CADD score').setValue('70')
