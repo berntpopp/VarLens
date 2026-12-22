@@ -85,6 +85,7 @@ import { useFilterUrlParam } from '../composables/useViewUrlBindings'
 import { useCohortBuildUrlParam } from '../composables/useCohortBuildUrlParam'
 import type { CarrierTarget } from '../composables/useCarrierTarget'
 import { providePanelResolutionStatus } from '../composables/usePanelResolutionStatus'
+import { usePanelFilterSync } from '../composables/usePanelFilterSync'
 import { AnnotationBuildKey } from '../composables/useAnnotations'
 
 // Create and provide filter state for child components (CohortTable, CohortFilterBar)
@@ -116,6 +117,7 @@ const { unavailableBuild, validateLinkedBuild } = useCohortBuildUrlParam({
   availableBuilds
 })
 useFilterUrlParam('cohort', filtersInstance.filters, filtersInstance.selectedImpactPresets)
+usePanelFilterSync(filtersInstance.filters)
 useUrlParam({
   route: 'cohort',
   key: 'type',

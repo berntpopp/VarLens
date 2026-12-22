@@ -12,6 +12,8 @@ import type { CaseVariantAnnotation } from '../../../src/shared/types/database-e
 
 const annotations = {
   loadAnnotations: vi.fn(async () => {}),
+  loadGlobalAnnotations: vi.fn(async () => {}),
+  getAnnotations: vi.fn(),
   getAcmgClassification: vi.fn(),
   getGlobalAcmgClassification: vi.fn(),
   getAcmgEvidence: vi.fn(),
@@ -113,6 +115,7 @@ describe('useAcmgUndo', () => {
   })
 
   it('restores previous evidence when undoing an evidence-backed change', async () => {
+    annotations.getAnnotations.mockReturnValue({ global: null, perCase: null })
     annotations.getGlobalAcmgClassification.mockReturnValue(null)
     annotations.getGlobalAcmgEvidence.mockReturnValue(null)
     const { acmg, snacks } = mountWithSnack()
@@ -161,16 +164,17 @@ describe('useAcmgUndo', () => {
     expect(snacks).toHaveLength(0)
   })
 
-  it('shows plain success snackbar without Undo when prior per-case state is still unknown (batch load in flight)', async () => {
+  it('writes nothing while the stored per-case class stays unknown', async () => {
     const { acmg, snacks } = mountWithSnack()
 
-    await acmg.setAcmgClassification(7, 42, 'chr1', 100, 'A', 'G', 'Benign')
+    const saved = await acmg.setAcmgClassification(7, 42, 'chr1', 100, 'A', 'G', 'Benign')
 
     expect(annotations.loadAnnotations).toHaveBeenCalledWith(7, 'chr1', 100, 'A', 'G', 42)
+    expect(saved).toBe(false)
+    expect(annotations.setAcmgClassification).not.toHaveBeenCalled()
     expect(snacks).toHaveLength(1)
-    expect(snacks[0][0]).toBe('Classified as Benign')
-    expect(snacks[0][1]).toBe('success')
-    expect(snacks[0][2]?.action).toBeUndefined()
+    expect(snacks[0][0]).toContain('not changed')
+    expect(snacks[0][1]).toBe('error')
   })
 
   it('does not leak sibling classification into Undo when classifying an unannotated sibling at the same coordinate', async () => {

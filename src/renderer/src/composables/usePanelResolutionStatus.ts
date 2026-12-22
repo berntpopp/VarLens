@@ -108,7 +108,7 @@ function toRequest(scope: PanelResolutionScope): PanelResolutionRequest | null {
  */
 export function usePanelResolutionStatus(scope: PanelResolutionScope): PanelResolutionState {
   const cache = useQueryCache()
-  const { panels } = usePanelManager()
+  const { panels, loadPanels } = usePanelManager()
   const query = useQuery(() => panelResolutionQuery(toRequest(scope)))
   const failed = computed(() => query.status.value === 'error')
   const status = computed(() => (failed.value ? null : (query.data.value ?? null)))
@@ -118,6 +118,11 @@ export function usePanelResolutionStatus(scope: PanelResolutionScope): PanelReso
   }
   watch(panels, refresh)
   onActivated(refresh)
+  // The usual cause is a panel deleted elsewhere (web): the fresh list lets
+  // `usePanelFilterSync` take it out of the filter.
+  watch(failed, (isFailed) => {
+    if (isFailed) void loadPanels()
+  })
 
   const warning = computed<PanelUnmappedGenesWarning | null>(() => {
     if (failed.value) {

@@ -34,6 +34,16 @@ describe('useAnnotationDialogs comment save', () => {
     await dialogs.handleCommentSave(CHANGED)
     expect(dialogs.commentDialogOpen.value).toBe(true)
   })
+
+  it('never closes as if saved when no case can take the comment', async () => {
+    const upsertPerCaseComment = vi.fn(async () => true)
+    const dialogs = useAnnotationDialogs(ref(1), { upsertPerCaseComment } as never, ref('all'))
+    dialogs.openCommentDialog(VARIANT as never)
+    await dialogs.handleCommentSave({ ...CHANGED, globalChanged: false })
+
+    expect(upsertPerCaseComment).not.toHaveBeenCalled()
+    expect(dialogs.commentDialogOpen.value).toBe(true)
+  })
 })
 
 describe('useAnnotationDialogs hasAcmgEvidence', () => {

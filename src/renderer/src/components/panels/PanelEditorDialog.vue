@@ -10,7 +10,14 @@
       <v-card-title class="d-flex align-center">
         <span>{{ editPanelId ? 'Edit Panel' : 'Create Panel' }}</span>
         <v-spacer />
-        <v-btn aria-label="Close" :icon="mdiClose" variant="text" size="small" @click="close" />
+        <v-btn
+          aria-label="Close"
+          :icon="mdiClose"
+          variant="text"
+          size="small"
+          :disabled="saving"
+          @click="close"
+        />
       </v-card-title>
 
       <v-card-text>
@@ -183,13 +190,23 @@
         </div>
       </v-card-text>
 
+      <v-alert
+        v-if="errorMessage !== ''"
+        type="error"
+        variant="tonal"
+        density="compact"
+        class="mx-4 mb-2 flex-grow-0"
+        data-testid="panel-editor-error"
+      >
+        {{ errorMessage }}
+      </v-alert>
       <v-card-actions>
         <v-spacer />
-        <v-btn variant="text" @click="close">Cancel</v-btn>
+        <v-btn variant="text" :disabled="saving" @click="close">Cancel</v-btn>
         <v-btn
           color="primary"
           variant="flat"
-          :disabled="!panelName.trim() || !canSave"
+          :disabled="!panelName.trim() || !canSave || !editable"
           :loading="saving"
           @click="save"
         >
@@ -212,6 +229,16 @@
             rows="8"
             hide-details
           />
+          <v-alert
+            v-if="pasteError !== ''"
+            type="error"
+            variant="tonal"
+            density="compact"
+            class="mt-3"
+            data-testid="panel-paste-error"
+          >
+            {{ pasteError }}
+          </v-alert>
         </v-card-text>
         <v-card-actions>
           <v-spacer />
@@ -226,13 +253,14 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import GeneAutocomplete from './GeneAutocomplete.vue'
 import { useGeneValidation } from '../../composables/useGeneValidation'
 import { usePanelManager } from '../../composables/usePanelManager'
 import { useApiService } from '../../composables/useApiService'
-import { isIpcError, unwrapIpcResult } from '../../../../shared/types/errors'
-import type { ValidationResult } from '../../composables/useGeneValidation'
+import { unwrapIpcResult } from '../../../../shared/types/errors'
+import { formatError } from '../../utils/ipc-result'
+import type { ApprovedGene, ValidationResult } from '../../composables/useGeneValidation'
 import { mdiClose, mdiCheckCircle, mdiAlertCircle, mdiCloseCircle } from '@mdi/js'
 import { logService } from '../../services/LogService'
 
@@ -251,6 +279,7 @@ const {
   validating,
   parseGeneText,
   validateSymbols,
+  resetValidation,
   acceptAlias,
   removeResult,
   resolveAmbiguous,
@@ -262,7 +291,7 @@ const {
   approvedGenes
 } = useGeneValidation()
 
-const { createPanel, updatePanel, setGenes, getGenes } = usePanelManager()
+const { createPanel, updatePanel, deletePanel, setGenes, getGenes } = usePanelManager()
 const { api } = useApiService()
 
 const panelName = ref('')
@@ -271,6 +300,22 @@ const panelDescription = ref('')
 const saving = ref(false)
 const pasteDialogOpen = ref(false)
 const pasteText = ref('')
+const pasteError = ref('')
+const errorMessage = ref('')
+/** False until an edited panel is fully loaded: saving earlier would overwrite it. */
+const editable = ref(true)
+/**
+ * A panel this dialog created but could neither fill nor remove again. Saving
+ * once more completes it instead of creating a second one.
+ */
+const unfinishedPanelId = ref<number | null>(null)
+const targetPanelId = computed(() => props.editPanelId ?? unfinishedPanelId.value)
+
+/**
+ * One per opening of the dialog. Answers that arrive after it was closed or
+ * opened for another panel belong to the old session and are dropped.
+ */
+let session = 0
 
 const nameRequired = (v: string): boolean | string => (v && v.trim() !== '') || 'Name is required'
 
@@ -278,41 +323,30 @@ const nameRequired = (v: string): boolean | string => (v && v.trim() !== '') || 
 watch(
   () => props.modelValue,
   async (visible) => {
-    if (!visible) return
+    reset()
+    if (!visible || props.editPanelId === null || !api) return
 
-    if (props.editPanelId != null) {
-      // Edit mode: load existing panel metadata and genes
-      if (api) {
-        try {
-          const panel = unwrapIpcResult(await api.panels.get(props.editPanelId))
-          if (panel) {
-            panelName.value = panel.name ?? ''
-            panelVersion.value = panel.version ?? ''
-            panelDescription.value = panel.description ?? ''
-          }
-        } catch (e) {
-          const message =
-            e instanceof Error
-              ? e.message
-              : isIpcError(e)
-                ? (e.userMessage ?? e.message)
-                : String(e)
-          logService.error('Failed to load panel metadata: ' + message, 'panels')
-        }
-      }
-      const genes = await getGenes(props.editPanelId)
-      if (genes.length > 0) {
-        const symbols = genes.map((g) => g.symbol)
-        await validateSymbols(symbols)
-      } else {
-        validationResults.value = []
-      }
-    } else {
-      // Create mode: reset
-      panelName.value = ''
-      panelVersion.value = ''
-      panelDescription.value = ''
-      validationResults.value = []
+    // Edit mode: load existing panel metadata and genes
+    const current = session
+    const panelId = props.editPanelId
+    editable.value = false
+    try {
+      const panel = unwrapIpcResult(await api.panels.get(panelId))
+      if (current !== session) return
+      if (panel === null) throw new Error('This panel no longer exists.')
+      panelName.value = panel.name ?? ''
+      panelVersion.value = panel.version ?? ''
+      panelDescription.value = panel.description ?? ''
+
+      const genes = await getGenes(panelId)
+      if (current !== session) return
+      if (genes.length > 0) await validateSymbols(genes.map((g) => g.symbol))
+      if (current === session) editable.value = true
+    } catch (e) {
+      if (current !== session) return
+      const message = formatError(e)
+      logService.error('Failed to load panel for editing: ' + message, 'panels')
+      errorMessage.value = `The panel could not be loaded: ${message}`
     }
   }
 )
@@ -347,8 +381,19 @@ async function validateAndAddPasted(): Promise<void> {
     return
   }
 
+  const current = session
   const previousResults = validationResults.value.slice()
-  const results = await validateSymbols(newSymbols)
+  let results: ValidationResult[]
+  pasteError.value = ''
+  try {
+    results = await validateSymbols(newSymbols)
+  } catch (e) {
+    if (current === session) {
+      pasteError.value = `The genes could not be checked: ${formatError(e)}`
+    }
+    return
+  }
+  if (current !== session) return
   const combined = [...previousResults, ...results]
   const seenKeys = new Set<string>()
   const mergedResults: ValidationResult[] = []
@@ -367,49 +412,77 @@ async function validateAndAddPasted(): Promise<void> {
 
 async function save(): Promise<void> {
   const name = panelName.value.trim()
-  if (!name || !canSave.value) return
+  if (!name || !canSave.value || !editable.value || saving.value) return
+
+  const metadata = {
+    name,
+    description: panelDescription.value.trim() || null,
+    version: panelVersion.value.trim() || null
+  }
+  // Plain copies: Vue reactive Proxies can't be structured-cloned by Electron IPC
+  const genes = approvedGenes.value.map((g) => ({ ...g }))
 
   saving.value = true
+  errorMessage.value = ''
   try {
-    let panelId: number | undefined
-    if (props.editPanelId != null) {
-      await updatePanel(props.editPanelId, {
-        name,
-        description: panelDescription.value.trim() || null,
-        version: panelVersion.value.trim() || null
-      })
-      panelId = props.editPanelId
+    if (targetPanelId.value !== null) {
+      await updatePanel(targetPanelId.value, metadata)
+      await setGenes(targetPanelId.value, genes)
     } else {
-      panelId = await createPanel({
-        name,
-        description: panelDescription.value.trim() || null,
-        version: panelVersion.value.trim() || null,
-        source: 'manual'
-      })
+      await createWithGenes(metadata, genes)
     }
-
-    if (panelId != null) {
-      // Spread to plain array — Vue reactive Proxies can't be structured-cloned by Electron IPC
-      await setGenes(
-        panelId,
-        [...approvedGenes.value].map((g) => ({ ...g }))
-      )
+  } catch (e) {
+    errorMessage.value = `The panel was not saved: ${formatError(e)}`
+    if (unfinishedPanelId.value !== null) {
+      errorMessage.value += ` A panel "${name}" without genes exists now. It does not restrict results. Save again to complete it, or delete it.`
     }
-
-    emit('saved')
-    close()
+    return
   } finally {
     saving.value = false
   }
+  emit('saved')
+  close()
 }
 
-function close(): void {
+/**
+ * Create a panel together with its genes. An empty panel does not restrict
+ * anything, so one whose genes cannot be stored is removed again.
+ */
+async function createWithGenes(
+  metadata: { name: string; description: string | null; version: string | null },
+  genes: ApprovedGene[]
+): Promise<void> {
+  const panelId = await createPanel({ ...metadata, source: 'manual' })
+  if (panelId === undefined) throw new Error('No database connection.')
+  try {
+    await setGenes(panelId, genes)
+  } catch (e) {
+    try {
+      await deletePanel(panelId)
+    } catch {
+      // Logged by deletePanel; save() names the leftover panel.
+      unfinishedPanelId.value = panelId
+    }
+    throw e
+  }
+}
+
+function reset(): void {
+  session++
   pasteDialogOpen.value = false
   pasteText.value = ''
+  pasteError.value = ''
+  errorMessage.value = ''
   panelName.value = ''
   panelVersion.value = ''
   panelDescription.value = ''
-  validationResults.value = []
+  unfinishedPanelId.value = null
+  editable.value = true
+  resetValidation()
+}
+
+function close(): void {
+  reset()
   emit('update:modelValue', false)
 }
 </script>

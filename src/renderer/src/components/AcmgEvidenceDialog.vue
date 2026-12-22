@@ -29,7 +29,13 @@
         <div v-if="!canWrite" class="text-body-small text-medium-emphasis mb-2" role="note">
           {{ writeBlockedReason }}
         </div>
+        <StoredAnnotationNotice
+          v-if="storedState !== 'ready'"
+          :state="storedState"
+          @retry="emit('retry')"
+        />
         <AcmgClassificationPanel
+          v-else
           ref="panelRef"
           :evidence-json="evidenceJson"
           :variant-data="variantData"
@@ -44,13 +50,17 @@
 import { ref } from 'vue'
 import type { AcmgClassification } from '../../../shared/config/domain.config'
 import type { VariantAnnotationData } from '../utils/acmg/acmg-suggestions'
+import type { StoredAnnotationState } from '../composables/useStoredAnnotations'
 import AcmgClassificationPanel from './AcmgClassificationPanel.vue'
+import StoredAnnotationNotice from './StoredAnnotationNotice.vue'
 import { mdiClipboardCheckOutline, mdiClose } from '@mdi/js'
 import { usePermissions } from '../composables/usePermissions'
 
 const props = defineProps<{
   /** Evidence JSON from database */
   evidenceJson: string | null
+  /** Whether that evidence is known; until then there is no editor. */
+  storedState: StoredAnnotationState
   /** Variant annotation data for auto-suggestions */
   variantData: VariantAnnotationData | null
   /** Label showing which variant this is for */
@@ -65,6 +75,8 @@ const props = defineProps<{
     evidenceJson: string
   }) => Promise<boolean>
 }>()
+
+const emit = defineEmits<{ retry: [] }>()
 
 const dialogOpen = ref(false)
 
@@ -88,7 +100,7 @@ async function handleSave(payload: {
   return canWrite.value && (await props.save(payload))
 }
 
-defineExpose({ open })
+defineExpose({ open, isOpen: dialogOpen })
 </script>
 
 <style scoped>

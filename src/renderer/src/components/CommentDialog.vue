@@ -11,9 +11,10 @@
       </v-card-title>
 
       <v-card-text>
+        <StoredAnnotationNotice v-if="!editable" :state="storedState" @retry="emit('retry')" />
         <v-tabs v-model="activeTab">
           <v-tab value="global">Global</v-tab>
-          <v-tab value="perCase">This Case</v-tab>
+          <v-tab v-if="perCaseEditable" value="perCase">This Case</v-tab>
         </v-tabs>
 
         <v-window v-model="activeTab">
@@ -21,6 +22,7 @@
           <v-window-item value="global">
             <v-textarea
               v-model="localGlobalComment"
+              :disabled="!editable"
               label="Global comment (visible across all cases)"
               rows="4"
               variant="outlined"
@@ -35,9 +37,10 @@
           </v-window-item>
 
           <!-- Per-case comment tab -->
-          <v-window-item value="perCase">
+          <v-window-item v-if="perCaseEditable" value="perCase">
             <v-textarea
               v-model="localPerCaseComment"
+              :disabled="!editable"
               label="Case-specific comment"
               rows="4"
               variant="outlined"
@@ -56,7 +59,15 @@
       <v-card-actions>
         <v-spacer />
         <v-btn variant="text" @click="handleCancel">Cancel</v-btn>
-        <v-btn v-if="canWrite" color="primary" variant="flat" @click="handleSave">Save</v-btn>
+        <v-btn
+          v-if="canWrite"
+          color="primary"
+          variant="flat"
+          :disabled="!editable"
+          @click="handleSave"
+        >
+          Save
+        </v-btn>
       </v-card-actions>
     </v-card>
   </v-dialog>
@@ -66,6 +77,8 @@
 import { ref, watch } from 'vue'
 import { mdiCommentTextOutline } from '@mdi/js'
 import { usePermissions } from '../composables/usePermissions'
+import type { StoredAnnotationState } from '../composables/useStoredAnnotations'
+import StoredAnnotationNotice from './StoredAnnotationNotice.vue'
 
 interface Props {
   modelValue: boolean
@@ -73,6 +86,13 @@ interface Props {
   perCaseComment: string | null
   globalTimestamps: { created_at: number; updated_at: number } | null
   perCaseTimestamps: { created_at: number; updated_at: number } | null
+  /**
+   * The comment can be stored for one case: false in the cohort view and in
+   * the "All" annotation scope, which write global annotations only.
+   */
+  perCaseEditable: boolean
+  /** Whether the comments above are known; until then they are not editable. */
+  storedState: StoredAnnotationState
 }
 
 const props = defineProps<Props>()
@@ -80,6 +100,7 @@ const { canWrite } = usePermissions()
 
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
+  retry: []
   save: [
     data: {
       globalComment: string | null
@@ -99,19 +120,32 @@ const localPerCaseComment = ref<string>('')
 const initialGlobalComment = ref<string | null>(null)
 const initialPerCaseComment = ref<string | null>(null)
 
-// Reset local state when dialog opens
+/** The fields hold this opening's stored comments. */
+const editable = ref(false)
+
+function fillFields(globalComment: string | null, perCaseComment: string | null): void {
+  localGlobalComment.value = globalComment ?? ''
+  localPerCaseComment.value = perCaseComment ?? ''
+  initialGlobalComment.value = globalComment
+  initialPerCaseComment.value = perCaseComment
+}
+
+// Filled once per opening, as soon as the stored comments are known: a later
+// load must not replace what the user is typing.
 watch(
-  () => props.modelValue,
-  (newValue) => {
-    if (newValue) {
-      // Dialog is opening - initialize local state from props
-      localGlobalComment.value = props.globalComment ?? ''
-      localPerCaseComment.value = props.perCaseComment ?? ''
-      initialGlobalComment.value = props.globalComment
-      initialPerCaseComment.value = props.perCaseComment
+  () => [props.modelValue, props.storedState] as const,
+  ([open, state], old) => {
+    if (!open) return
+    if (old?.[0] !== true) {
       activeTab.value = 'global'
+      editable.value = false
+      fillFields(null, null)
     }
-  }
+    if (editable.value || state !== 'ready') return
+    fillFields(props.globalComment, props.perCaseComment)
+    editable.value = true
+  },
+  { immediate: true }
 )
 
 // Format timestamp for display
@@ -126,6 +160,7 @@ const handleCancel = () => {
 
 // Handle save - emit changes and close dialog
 const handleSave = () => {
+  if (!editable.value) return
   // Normalize empty strings to null
   const finalGlobalComment =
     localGlobalComment.value.trim() === '' ? null : localGlobalComment.value.trim()
@@ -134,7 +169,8 @@ const handleSave = () => {
 
   // Detect changes
   const globalChanged = finalGlobalComment !== initialGlobalComment.value
-  const perCaseChanged = finalPerCaseComment !== initialPerCaseComment.value
+  const perCaseChanged =
+    props.perCaseEditable && finalPerCaseComment !== initialPerCaseComment.value
 
   emit('save', {
     globalComment: finalGlobalComment,

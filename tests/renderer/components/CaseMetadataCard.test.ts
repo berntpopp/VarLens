@@ -44,7 +44,7 @@ const fakeSerializableError = {
   userMessage: 'A cohort with this name already exists'
 }
 
-function mountCard(caseId = 1) {
+function mountCard(caseId = 1, options: { attachTo?: HTMLElement } = {}) {
   const state = createAppState()
   // Spy BEFORE mounting: CaseMetadataCard destructures `showSnack` out of
   // useAppState() during setup, capturing the function reference at that
@@ -52,6 +52,7 @@ function mountCard(caseId = 1) {
   // affecting the reference already captured by the component's closure.
   const showSnackSpy = vi.spyOn(state, 'showSnack')
   const wrapper = mount(CaseMetadataCard, {
+    ...options,
     props: { caseId },
     global: {
       plugins: [vuetify],
@@ -172,5 +173,68 @@ describe('CaseMetadataCard — layout', () => {
       const label = wrapper.findAll('span').find((s) => s.text() === name)
       expect(label?.classes(), name).toContain('flex-shrink-0')
     }
+  })
+})
+
+describe('CaseMetadataCard — typing a cohort name', () => {
+  const EPILEPSY = { id: 1, name: 'Epilepsy', description: null, created_at: 0 }
+  const ATAXIA = { id: 2, name: 'Ataxia', description: null, created_at: 0 }
+  let groups: (typeof EPILEPSY)[]
+  let links: Set<number>
+
+  beforeEach(() => {
+    useCaseMetadata().clearCache()
+    groups = [EPILEPSY, ATAXIA]
+    links = new Set([1])
+    window.api = createMockApi()
+    Object.assign(window.api.caseMetadata, {
+      getFullMetadata: vi.fn(async () => ({
+        metadata: null,
+        cohorts: groups.filter((g) => links.has(g.id)),
+        hpoTerms: []
+      })),
+      listCohorts: vi.fn(async () => [...groups]),
+      createCohort: vi.fn(async (name: string) => {
+        const created = { ...EPILEPSY, id: groups.length + 1, name }
+        groups.push(created)
+        return created
+      }),
+      assignCohort: vi.fn(async (_case: number, id: number) => void links.add(id)),
+      setCohorts: vi.fn(async (_case: number, ids: number[]) => void (links = new Set(ids)))
+    })
+  })
+  afterEach(() => {
+    useCaseMetadata().clearCache()
+    document.body.innerHTML = ''
+  })
+
+  async function typeName(name: string) {
+    const { wrapper } = mountCard(1, { attachTo: document.body })
+    await flushPromises()
+    const input = wrapper
+      .findComponent({ name: 'VCombobox' })
+      .find<HTMLInputElement>('input[type=text]')
+    input.element.focus()
+    await flushPromises()
+    await input.setValue(name)
+    await input.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    const chips = wrapper.findComponent(CohortCombobox).findAllComponents({ name: 'VChip' })
+    const names = chips.map((chip) => chip.text())
+    wrapper.unmount()
+    return names
+  }
+
+  it('creates a new cohort and adds the case to it', async () => {
+    const chips = await typeName('Leukodystrophy')
+    expect(groups.map((g) => g.name)).toContain('Leukodystrophy')
+    expect([...links].sort()).toEqual([1, 3])
+    expect(chips).toEqual(['Epilepsy', 'Leukodystrophy'])
+  })
+
+  it('assigns the existing cohort when its name is typed in full', async () => {
+    await typeName('Ataxia')
+    expect(window.api.caseMetadata.createCohort).not.toHaveBeenCalled()
+    expect([...links].sort()).toEqual([1, 2])
   })
 })

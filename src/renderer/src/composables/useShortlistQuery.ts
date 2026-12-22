@@ -29,7 +29,7 @@
  * Spec: .planning/specs/2026-04-11-unified-shortlist-ranked-view-design.md (§6)
  */
 
-import { ref, shallowRef, markRaw, watch, onBeforeUnmount, type Ref } from 'vue'
+import { computed, ref, shallowRef, markRaw, watch, onBeforeUnmount, type Ref } from 'vue'
 import { useFilterPresetStore } from './useFilterPresetStore'
 import { useApiService } from './useApiService'
 import { useSettingsStore } from '../stores/settingsStore'
@@ -37,7 +37,8 @@ import { phenotypeChange } from './phenotypeChanges'
 import { shortlistConfigOf } from './useShortlistRankingEditor'
 import { rulesetUsesHpoResnik } from '../../../shared/dsl/evaluate'
 import { logService } from '../services/LogService'
-import { isIpcError, unwrapIpcResult } from '../../../shared/types/errors'
+import { unwrapIpcResult } from '../../../shared/types/errors'
+import { formatError } from '../utils/ipc-result'
 import type { ShortlistResult } from '../../../shared/types/shortlist'
 import type { AnnotationChangeEvent } from '../../../shared/types/api'
 
@@ -82,11 +83,17 @@ export function useShortlistQuery(caseId: Ref<number>) {
 
   /**
    * Run the shortlist query for the current `selectedPresetId` + `caseId`.
-   * No-op when `selectedPresetId` has not been assigned yet.
+   * Without a selected preset there is no result.
    */
   async function fetch(): Promise<void> {
     const presetId = selectedPresetId.value
-    if (presetId == null) return
+    if (presetId == null) {
+      // No ranking left: drop its rows, and any answer still on the way.
+      activeRequestId = ++nextRequestId
+      result.value = null
+      loading.value = false
+      return
+    }
     if (api === undefined) return
 
     const currentCaseId = caseId.value
@@ -115,11 +122,7 @@ export function useShortlistQuery(caseId: Ref<number>) {
       )
     } catch (e) {
       if (requestId !== activeRequestId) return
-      error.value = isIpcError(e)
-        ? new Error(e.userMessage ?? e.message)
-        : e instanceof Error
-          ? e
-          : new Error(String(e))
+      error.value = e instanceof Error ? e : new Error(formatError(e))
       result.value = null
       logService.error(`shortlist fetch failed: ${error.value.message}`, 'shortlist.fetch')
     } finally {
@@ -129,11 +132,17 @@ export function useShortlistQuery(caseId: Ref<number>) {
     }
   }
 
-  // Re-fetch when the selected preset id or the case id changes. `immediate`
-  // is intentionally false — the auto-select watcher below will assign
-  // `selectedPresetId` on first run, which in turn wakes this watcher.
+  /** The ranking the result was computed with, so an edited one is noticed. */
+  const selectedConfig = computed(() => {
+    const preset = shortlistPresets.value.find((p) => p.id === selectedPresetId.value)
+    return preset === undefined ? null : JSON.stringify(preset.filterJson)
+  })
+
+  // Re-fetch when the selected preset (id or saved content) or the case id
+  // changes. `immediate` is intentionally false — the auto-select watcher below
+  // assigns `selectedPresetId` on first run, which in turn wakes this watcher.
   let previousCaseId: number | null = caseId.value
-  watch([selectedPresetId, caseId], () => {
+  watch([selectedPresetId, selectedConfig, caseId], () => {
     if (caseId.value !== previousCaseId) {
       previousCaseId = caseId.value
       result.value = null
@@ -154,15 +163,15 @@ export function useShortlistQuery(caseId: Ref<number>) {
   // Auto-select the default ranking (Settings → Shortlist ranking), else the
   // first shortlist preset, when they load (async). Runs with `immediate: true`
   // so the initial render path doesn't wait for a preset store round-trip
-  // before kicking off the fetch pipeline.
+  // before kicking off the fetch pipeline. The same choice is made again when
+  // the selected ranking was deleted or hidden.
   const settings = useSettingsStore()
   watch(
     shortlistPresets,
     (presets) => {
-      if (selectedPresetId.value == null && presets.length > 0) {
-        const preferred = presets.find((p) => p.id === settings.defaultShortlistPresetId)
-        selectedPresetId.value = (preferred ?? presets[0]).id
-      }
+      if (presets.some((p) => p.id === selectedPresetId.value)) return
+      const preferred = presets.find((p) => p.id === settings.defaultShortlistPresetId)
+      selectedPresetId.value = (preferred ?? presets[0])?.id ?? null
     },
     { immediate: true }
   )

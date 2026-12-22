@@ -1,6 +1,7 @@
 <template>
   <div class="comments-section">
     <h3 class="text-title-small mb-2">Comments</h3>
+    <StoredAnnotationNotice v-if="storedState === 'failed'" state="failed" @retry="retry" />
 
     <!-- Global comment -->
     <div class="comment-block mb-3">
@@ -22,7 +23,8 @@
       <InlineEditableText
         :key="variantKey(variant)"
         :model-value="globalComment"
-        :placeholder="COMMENT_PLACEHOLDERS.global"
+        :placeholder="placeholder(COMMENT_PLACEHOLDERS.global)"
+        :disabled="storedState !== 'ready'"
         :loading="globalSaving"
         :readonly="!canWrite"
         :save="handleGlobalSave"
@@ -55,7 +57,8 @@
       <InlineEditableText
         :key="variantKey(variant)"
         :model-value="perCaseComment"
-        :placeholder="COMMENT_PLACEHOLDERS.perCase"
+        :placeholder="placeholder(COMMENT_PLACEHOLDERS.perCase)"
+        :disabled="storedState !== 'ready'"
         :loading="perCaseSaving"
         :readonly="!canWrite"
         :save="handlePerCaseSave"
@@ -89,10 +92,13 @@
 import { ref, computed } from 'vue'
 import { useAnnotations } from '../composables/useAnnotations'
 import { getPerCaseByVariantId, variantKey } from '../composables/annotation-cache'
+import { storedTargetOf, useStoredAnnotations } from '../composables/useStoredAnnotations'
 import InlineEditableText from './InlineEditableText.vue'
+import StoredAnnotationNotice from './StoredAnnotationNotice.vue'
 import { COMMENT_PLACEHOLDERS } from '../config/commentConfig'
 import type { Variant } from '../../../shared/types/api'
 import type { CohortVariant } from '../../../shared/types/cohort'
+import type { AnnotationScope } from '../../../shared/types/annotations'
 import { mdiDelete } from '@mdi/js'
 import { logService } from '../services/LogService'
 import { usePermissions } from '../composables/usePermissions'
@@ -119,8 +125,19 @@ const perCaseSaving = ref(false)
 const deleteDialogOpen = ref(false)
 const deleteTarget = ref<'global' | 'case'>('global')
 
+const scope = (): AnnotationScope => (props.mode === 'case' ? 'case' : 'all')
+const {
+  state: storedState,
+  retry,
+  keepKnown
+} = useStoredAnnotations(() => storedTargetOf(props.variant, props.caseId, scope()))
+
+/** "Add a comment" only once it is known that there is none. */
+const placeholder = (add: string): string =>
+  storedState.value === 'ready' ? add : COMMENT_PLACEHOLDERS[storedState.value]
+
 // Get comments from cache
-const globalComment = computed(() => {
+const globalComment = keepKnown('global', () => {
   const annotations = getAnnotations(
     props.variant.chr,
     props.variant.pos,
@@ -144,7 +161,7 @@ const perCaseEntry = computed(() => {
   return annotations?.perCase ?? null
 })
 
-const perCaseComment = computed(() => perCaseEntry.value?.per_case_comment ?? null)
+const perCaseComment = keepKnown('scoped', () => perCaseEntry.value?.per_case_comment ?? null)
 
 // Get timestamps
 const globalTimestamps = computed(() => {

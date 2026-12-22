@@ -30,6 +30,7 @@ import { useFilterOptionsCache } from './useFilterOptionsCache'
 import { useFilterComputed } from './useFilterComputed'
 import { useFilterLifecycle } from './useFilterLifecycle'
 import { useFilterUrlParam } from './useViewUrlBindings'
+import { usePanelFilterSync } from './usePanelFilterSync'
 
 // Re-export types so existing consumers (e.g. filterDrawerTypes.ts) continue to work
 export type { FilterState, ActiveFilter, ExportResult, UseFilterStateReturn } from './filter-types'
@@ -107,6 +108,7 @@ export function useFilterState(
 
   // URL `?f=` (case view): restore/serialise drawer filters + impact chips.
   useFilterUrlParam('case', filters, selectedImpactPresets)
+  usePanelFilterSync(filters)
 
   // Export state
   const exporting = ref(false)

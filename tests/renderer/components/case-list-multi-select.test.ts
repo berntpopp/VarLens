@@ -1,0 +1,130 @@
+/* eslint-disable vue/one-component-per-file -- test doubles for the list's children */
+/**
+ * "Delete selected" must only ever reach cases that are listed: the selection
+ * is dropped when the list is replaced (search, filter, database switch).
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { defineComponent, h } from 'vue'
+import { createVuetify } from 'vuetify'
+import * as components from 'vuetify/components'
+import * as directives from 'vuetify/directives'
+
+import CaseList from '../../../src/renderer/src/components/CaseList.vue'
+import { AppStateKey, createAppState } from '../../../src/renderer/src/composables/useAppState'
+import { createMockApi, type MockApi } from '../../utils/mock-api'
+import { createQueryPinia } from '../helpers/with-queries'
+
+const caseRow = (id: number, name: string) => ({
+  id,
+  name,
+  variant_count: 100,
+  created_at: id,
+  cohort_names: [],
+  affected_status: null,
+  sex: null
+})
+
+const exposing = (exposed: Record<string, unknown>) =>
+  defineComponent({
+    setup(_, { expose }) {
+      expose(exposed)
+      return () => h('div')
+    }
+  })
+
+describe('CaseList multi-selection', () => {
+  let api: MockApi
+  let rows: ReturnType<typeof caseRow>[]
+  let wrapper: VueWrapper<InstanceType<typeof CaseList>>
+  const showBatch = vi.fn()
+  const show = vi.fn()
+
+  beforeEach(async () => {
+    vi.clearAllMocks()
+    rows = [caseRow(1, 'Alpha'), caseRow(2, 'Beta')]
+    const pinia = createQueryPinia()
+    api = createMockApi()
+    window.api = api as unknown as typeof window.api
+    api.cases.query = vi.fn(async ({ search_term }: { search_term?: string }) => {
+      const data = rows.filter((r) => r.name.includes(search_term ?? ''))
+      return { data, total_count: data.length }
+    })
+    api.cases.deleteBatch = vi.fn(async (ids: number[]) => ids.length)
+    api.caseMetadata.distinctHpoTerms = vi.fn(async () => [])
+    api.caseMetadata.listCohorts = vi.fn(async () => [])
+    wrapper = mount(CaseList, {
+      global: {
+        plugins: [createVuetify({ components, directives }), pinia],
+        provide: { [AppStateKey as symbol]: createAppState() },
+        stubs: {
+          VInfiniteScroll: defineComponent({
+            emits: ['load'],
+            mounted() {
+              this.$emit('load', { side: 'end', done: () => undefined })
+            },
+            render() {
+              return h('div', this.$slots.default?.())
+            }
+          }),
+          DeleteCaseDialog: exposing({ showBatch }),
+          AppSnackbar: exposing({ show })
+        }
+      },
+      attachTo: document.body
+    })
+    await flushPromises()
+    await ctrlClick('Alpha')
+    expect(selectedCount()).toBe(1)
+  })
+
+  afterEach(() => {
+    wrapper.unmount()
+  })
+
+  const contextMenu = () => wrapper.findComponent({ name: 'CaseContextMenu' })
+  const selectedCount = () => contextMenu().props('selectedCount')
+
+  async function ctrlClick(name: string): Promise<void> {
+    const item = wrapper.findAll('.v-list-item').find((el) => el.text().includes(name))
+    await item!.trigger('click', { ctrlKey: true })
+  }
+
+  it('is cleared by a search that may hide the selected case', async () => {
+    await wrapper.find('input[type=text]').setValue('Beta')
+    await vi.waitFor(() => expect(wrapper.text()).not.toContain('Alpha'))
+    expect(selectedCount()).toBe(0)
+  })
+
+  it('does not select a case of the next database that has the same id', async () => {
+    rows = [caseRow(1, 'Patient of another database')]
+    await wrapper.vm.refreshCases()
+    await flushPromises()
+    expect(wrapper.text()).toContain('Patient of another database')
+    expect(selectedCount()).toBe(0)
+    expect(wrapper.find('.multi-selected').exists()).toBe(false)
+  })
+
+  it('drops a selected case that somebody else deleted', async () => {
+    rows = [caseRow(2, 'Beta')]
+    await wrapper.vm.softRefreshCases()
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('Alpha')
+    expect(selectedCount()).toBe(0)
+  })
+
+  it('deletes nothing when the list was replaced while the user was asked', async () => {
+    showBatch.mockImplementationOnce(async () => {
+      await wrapper.vm.refreshCases()
+      return true
+    })
+    contextMenu().vm.$emit('delete-selected')
+    await vi.waitFor(() => expect(showBatch).toHaveBeenCalledOnce())
+    await flushPromises()
+    expect(api.cases.deleteBatch).not.toHaveBeenCalled()
+    expect(show).toHaveBeenLastCalledWith(
+      'The case list has changed. Nothing was deleted.',
+      'error'
+    )
+  })
+})

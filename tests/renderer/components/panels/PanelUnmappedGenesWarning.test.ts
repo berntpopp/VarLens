@@ -215,6 +215,9 @@ describe('PanelUnmappedGenesWarning', () => {
     Object.assign(window.api.cases, {
       availableBuilds: vi.fn().mockResolvedValue([{ build: 'GRCh37', caseCount: 3 }])
     })
+    Object.assign(window.api.panels, {
+      list: vi.fn().mockResolvedValue([{ id: 4, name: 'Panel', gene_count: 120, source: 'manual' }])
+    })
     wrapper = mount(CohortView, {
       attachTo: document.body,
       global: {

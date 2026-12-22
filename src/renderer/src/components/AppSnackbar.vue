@@ -39,9 +39,9 @@ const show = (msg: string, type: 'success' | 'error' = 'success', options?: Show
 }
 
 const handleAction = (): void => {
-  if (actionCallback.value) {
-    actionCallback.value()
-  }
+  // Closed first: the action may show the next message.
+  snackbar.value = false
+  actionCallback.value?.()
 }
 
 defineExpose({ show })

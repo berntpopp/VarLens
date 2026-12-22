@@ -109,6 +109,7 @@
 
 <script setup lang="ts">
 import type { VcfPreviewResult } from '../../../../shared/types/import'
+import { fileName } from '../../utils/file-path'
 import {
   mdiAccountMultipleOutline,
   mdiAlertCircleOutline,
@@ -147,13 +148,6 @@ function getVariantType(file: VcfPreviewResult): string {
 
 function onVariantTypeChange(filePath: string, value: unknown): void {
   emit('update:override', filePath, { variantType: String(value) })
-}
-
-function fileName(filePath: string): string {
-  // Handle both Windows (\) and POSIX (/) separators
-  const normalized = filePath.replace(/\\/g, '/')
-  const idx = normalized.lastIndexOf('/')
-  return idx === -1 ? normalized : normalized.slice(idx + 1)
 }
 
 function directoryName(filePath: string): string {

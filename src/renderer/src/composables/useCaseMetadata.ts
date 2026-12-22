@@ -25,7 +25,7 @@ import type {
   CaseSex,
   FullCaseMetadata
 } from '../../../shared/types/api'
-import { formatErrorMessage } from '../../../shared/errors/format-error-message'
+import { formatError } from '../utils/ipc-result'
 import { unwrapIpcResult } from '../../../shared/types/errors'
 import { notifyPhenotypeChanged } from './phenotypeChanges'
 import type { HpoTermFlags } from '../../../shared/types/hpo-profile'
@@ -131,10 +131,7 @@ export function useCaseMetadata() {
       triggerCacheUpdate()
     } catch (error) {
       if (!isCurrentGeneration(generation)) return
-      logService.error(
-        'Failed to load case metadata: ' + formatErrorMessage(error, 'Unknown error'),
-        'case-metadata'
-      )
+      logService.error('Failed to load case metadata: ' + formatError(error), 'case-metadata')
     } finally {
       if (isCurrentGeneration(generation) && loadingStates.value.has(caseId)) {
         loadingStates.value.set(caseId, false)
@@ -153,10 +150,7 @@ export function useCaseMetadata() {
       cohortGroupsCache.value = cohorts
     } catch (error) {
       if (!isCurrentGeneration(generation)) return
-      logService.error(
-        'Failed to load cohort groups: ' + formatErrorMessage(error, 'Unknown error'),
-        'case-metadata'
-      )
+      logService.error('Failed to load cohort groups: ' + formatError(error), 'case-metadata')
     }
   }
 
@@ -194,10 +188,7 @@ export function useCaseMetadata() {
         patchCachedEntry(caseId, () => ({ metadata: updated }))
       } catch (error) {
         if (!isCurrentGeneration(generation)) return
-        logService.error(
-          `Failed to update ${label}: ` + formatErrorMessage(error, 'Unknown error'),
-          'case-metadata'
-        )
+        logService.error(`Failed to update ${label}: ` + formatError(error), 'case-metadata')
         patchCachedEntry(caseId, (entry) => (entry.metadata ? withValue(previous)(entry) : {}))
         throw error
       }
@@ -227,10 +218,7 @@ export function useCaseMetadata() {
         if (!isCurrentGeneration(generation)) return
       } catch (error) {
         if (!isCurrentGeneration(generation)) return
-        logService.error(
-          'Failed to set cohorts: ' + formatErrorMessage(error, 'Unknown error'),
-          'case-metadata'
-        )
+        logService.error('Failed to set cohorts: ' + formatError(error), 'case-metadata')
         patchCachedEntry(caseId, () => ({ cohorts: previousCohorts }))
         metadataCache.value.delete(caseId)
         await loadMetadata(caseId)
@@ -318,10 +306,7 @@ export function useCaseMetadata() {
         setCachedHpoTerms(caseId, (terms) => terms.map((t) => (t.hpo_id === hpoId ? created : t)))
       } catch (error) {
         if (!isCurrentGeneration(generation)) return
-        logService.error(
-          'Failed to assign HPO term: ' + formatErrorMessage(error, 'Unknown error'),
-          'case-metadata'
-        )
+        logService.error('Failed to assign HPO term: ' + formatError(error), 'case-metadata')
         setCachedHpoTerms(caseId, () => previousTerms)
         throw error
       }
@@ -342,10 +327,7 @@ export function useCaseMetadata() {
         notifyPhenotypeChanged(caseId)
       } catch (error) {
         if (!isCurrentGeneration(generation)) return
-        logService.error(
-          'Failed to remove HPO term: ' + formatErrorMessage(error, 'Unknown error'),
-          'case-metadata'
-        )
+        logService.error('Failed to remove HPO term: ' + formatError(error), 'case-metadata')
         setCachedHpoTerms(caseId, () => previousTerms)
         throw error
       }

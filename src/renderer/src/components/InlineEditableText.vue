@@ -12,6 +12,7 @@
       class="editable-text d-flex align-center"
       role="button"
       tabindex="0"
+      :aria-disabled="disabled || undefined"
       @click="startEdit"
       @keydown.enter.prevent.stop="startEdit"
       @keydown.space.prevent.stop="startEdit"
@@ -51,6 +52,8 @@ interface Props {
   loading?: boolean
   /** Display only (e.g. viewer role): no edit affordance. */
   readonly?: boolean
+  /** Cannot be opened for editing now (e.g. the stored text is not loaded yet). */
+  disabled?: boolean
   /** Saves the value; the editor stays open, text kept, unless it resolves true. */
   save?: (value: string | null) => Promise<boolean>
 }
@@ -59,6 +62,7 @@ const props = withDefaults(defineProps<Props>(), {
   placeholder: COMMENT_PLACEHOLDERS.default,
   loading: false,
   readonly: false,
+  disabled: false,
   save: undefined
 })
 
@@ -72,6 +76,7 @@ const inputRef = ref<HTMLTextAreaElement | null>(null)
 const triggerRef = ref<HTMLElement | null>(null)
 
 const startEdit = () => {
+  if (props.disabled) return
   isEditing.value = true
   editValue.value = props.modelValue ?? ''
   nextTick(() => {

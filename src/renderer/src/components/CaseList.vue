@@ -150,7 +150,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, shallowRef, markRaw } from 'vue'
 import type { CaseWithCohorts, CaseSex, AffectedStatus } from '../../../shared/types/api'
-import { formatErrorMessage } from '../../../shared/errors/format-error-message'
 import { unwrapIpcResult } from '../../../shared/types/errors'
 import { logService } from '../services/LogService'
 import { formatError } from '../utils/ipc-result'
@@ -247,10 +246,7 @@ async function loadHpoTerms(): Promise<void> {
       label: `${t.hpo_label} (${t.hpo_id})`
     }))
   } catch (e) {
-    logService.warn(
-      'Failed to load HPO terms: ' + formatErrorMessage(e, 'Unknown error'),
-      'case-list'
-    )
+    logService.warn('Failed to load HPO terms: ' + formatError(e), 'case-list')
     availableHpoTerms.value = []
   }
 }
@@ -305,10 +301,7 @@ const onLoad = async ({
     done(result.data.length < PAGE_SIZE ? 'empty' : 'ok')
   } catch (e) {
     if (gen !== generation) return
-    logService.error(
-      'Failed to load cases page: ' + formatErrorMessage(e, 'Unknown error'),
-      'case-list'
-    )
+    logService.error('Failed to load cases page: ' + formatError(e), 'case-list')
     if (currentOffset.value === 0) emit('cases-load-failed')
     done('error')
   } finally {
@@ -316,9 +309,11 @@ const onLoad = async ({
   }
 }
 
-// Reset list (for search/filter changes)
+// Reset list (search/filter change, import, database switch). The multi-selection
+// goes with it: "Delete selected" must never reach a case the user cannot see.
 const resetList = (): void => {
   generation++
+  multiSelected.value = new Set()
   cases.value = markRaw([])
   currentOffset.value = 0
   scrollKey.value++
@@ -507,11 +502,15 @@ const handleDeleteSelected = async (): Promise<void> => {
     return sum + (caseItem?.variant_count ?? 0)
   }, 0)
 
+  const deleteGen = generation
   const confirmed = await dialogRef.value?.showBatch(ids.length, totalVariants)
   if (confirmed !== true) return
+  if (deleteGen !== generation) {
+    snackbarRef.value?.show('The case list has changed. Nothing was deleted.', 'error')
+    return
+  }
 
   // ── Optimistic UI update (same rationale as handleDelete above) ──
-  const deleteGen = generation
   const idSet = new Set(ids)
   const priorSnapshots = cases.value.filter((c) => idSet.has(c.id))
   const priorTotalCount = totalCaseCount.value
@@ -581,14 +580,13 @@ const softRefreshCases = async (): Promise<void> => {
     })
     if (generation !== scrollKey.value || loading.value) return
     cases.value = markRaw(result.rows)
+    const listed = new Set(result.rows.map((row) => row.id))
+    multiSelected.value = new Set([...multiSelected.value].filter((id) => listed.has(id)))
     currentOffset.value = cases.value.length
     totalCaseCount.value = result.total
     emit('cases-loaded', result.total)
   } catch (e) {
-    logService.warn(
-      'Failed to refresh cases: ' + formatErrorMessage(e, 'Unknown error'),
-      'case-list'
-    )
+    logService.warn('Failed to refresh cases: ' + formatError(e), 'case-list')
   }
 }
 

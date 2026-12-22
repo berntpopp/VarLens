@@ -68,7 +68,7 @@
     <ExternalIdsEditor
       :external-ids="externalIds"
       :id-type-suggestions="idTypeSuggestions"
-      @add="addExternalId"
+      :add="addExternalId"
       @delete="deleteExternalId"
     />
 
@@ -125,8 +125,7 @@ import PrefilteringSection from './case-data-info/PrefilteringSection.vue'
 import KeptFieldsList from './case-data-info/KeptFieldsList.vue'
 import RegionFileImportDialog from './case-data-info/RegionFileImportDialog.vue'
 import { mdiChip, mdiFileImportOutline, mdiNoteTextOutline } from '@mdi/js'
-import { logService } from '../services/LogService'
-import { formatErrorMessage } from '../../../shared/errors/format-error-message'
+import { useSaveErrorSnack } from '../composables/useSaveErrorSnack'
 import { unwrapIpcResult } from '../../../shared/types/errors'
 import { isInternalCaseExternalIdType } from '../../../shared/filters/case-filter-snapshot'
 import { caseDataInfoQuery } from '../queries/case-data-info'
@@ -234,12 +233,7 @@ function isFormReady(caseId: number = props.caseId): boolean {
   return formCaseId.value === caseId && props.caseId === caseId
 }
 
-function warn(action: string, error: unknown): void {
-  logService.warn(
-    `Failed to ${action}: ${formatErrorMessage(error, 'Unknown error')}`,
-    'case-data-info'
-  )
-}
+const reportSaveError = useSaveErrorSnack('case-data-info')
 
 async function save(): Promise<void> {
   const caseId = props.caseId
@@ -261,31 +255,36 @@ async function save(): Promise<void> {
       })
     )
   } catch (e) {
-    warn('save case data info', e)
+    reportSaveError('save the data info', e)
   }
 }
 
-/** Run an external-id write for the current case, then refetch its data. */
-async function writeExternalId(action: string, run: (caseId: number) => Promise<unknown>) {
+/** Run an external-id write for the current case, then refetch its data. True when written. */
+async function writeExternalId(
+  action: string,
+  run: (caseId: number) => Promise<unknown>
+): Promise<boolean> {
   const caseId = props.caseId
-  if (!isFormReady(caseId)) return
+  if (!isFormReady(caseId)) return false
   const key = queryKeys.caseDataInfo(caseId)
   try {
     unwrapIpcResult(await run(caseId))
     await refetchAfterWrite(key)
+    return true
   } catch (e) {
-    warn(action, e)
+    reportSaveError(action, e)
+    return false
   }
 }
 
-function addExternalId(idType: string, idValue: string): Promise<void> {
-  return writeExternalId('add external ID', (caseId) =>
+function addExternalId(idType: string, idValue: string): Promise<boolean> {
+  return writeExternalId('add the external ID', (caseId) =>
     queryApi().caseMetadata.upsertExternalId(caseId, idType, idValue)
   )
 }
 
-function deleteExternalId(idType: string): Promise<void> {
-  return writeExternalId('delete external ID', (caseId) =>
+function deleteExternalId(idType: string): Promise<boolean> {
+  return writeExternalId('delete the external ID', (caseId) =>
     queryApi().caseMetadata.deleteExternalId(caseId, idType)
   )
 }

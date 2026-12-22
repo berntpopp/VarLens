@@ -2,8 +2,8 @@
   <div>
     <!-- Success banner -->
     <v-alert
-      :icon="hasErrors ? mdiAlertCircleOutline : mdiCheckCircle"
-      :color="hasErrors ? 'warning' : 'success'"
+      :icon="failedFiles.length > 0 ? mdiAlertCircleOutline : mdiCheckCircle"
+      :color="failedFiles.length > 0 ? 'warning' : 'success'"
       variant="tonal"
       density="comfortable"
       class="mb-4"
@@ -16,6 +16,15 @@
             {{ result.files.length }} file{{ result.files.length === 1 ? '' : 's' }}
             <span v-if="result.elapsed > 0"> in {{ formatElapsed(result.elapsed) }} </span>
           </div>
+          <ul
+            v-if="failedFiles.length > 0"
+            class="text-body-2 mt-2 pl-4"
+            data-testid="import-failed-files"
+          >
+            <li v-for="file in failedFiles" :key="file.filePath">
+              <strong>{{ fileName(file.filePath) }}</strong> was not imported: {{ file.error }}
+            </li>
+          </ul>
         </div>
       </div>
     </v-alert>
@@ -183,6 +192,7 @@ import { computed } from 'vue'
 import type { MultiFileImportResult } from '../../../../shared/types/api'
 import { importDataNotices } from '../../utils/unranked-clinvar'
 import { VARIANT_TYPE_COLORS } from '../../config/importConfig'
+import { fileName, fileTitle } from '../../utils/file-path'
 import type { VcfPreviewResult } from '../../../../shared/types/import'
 import {
   mdiAlertCircle,
@@ -209,7 +219,7 @@ const emit = defineEmits<{
 
 const notices = computed(() => importDataNotices(props.result))
 
-const hasErrors = computed(() => props.result.files.some((f) => f.error !== undefined))
+const failedFiles = computed(() => props.result.files.filter((f) => f.error !== undefined))
 
 const typeBreakdown = computed(() => {
   const map = new Map<string, { type: string; count: number; files: string[] }>()
@@ -258,16 +268,6 @@ function percentage(count: number): string {
 
 function variantTypeColor(type: string): string {
   return VARIANT_TYPE_COLORS[type] ?? 'grey'
-}
-
-function fileName(filePath: string): string {
-  const normalized = filePath.replace(/\\/g, '/')
-  const idx = normalized.lastIndexOf('/')
-  return idx === -1 ? normalized : normalized.slice(idx + 1)
-}
-
-function fileTitle(filePath: string): string {
-  return /^(?:\/|\\|[A-Za-z]:[\\/])/.test(filePath) ? filePath : fileName(filePath)
 }
 
 function callerOf(filePath: string): string {

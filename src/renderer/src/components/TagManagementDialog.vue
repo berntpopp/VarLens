@@ -138,8 +138,10 @@ import type { Tag } from '../../../shared/types/database-entities'
 import { mdiAlert, mdiClose, mdiDelete, mdiPencil, mdiPlus, mdiTagMultiple } from '@mdi/js'
 import { logService } from '../services/LogService'
 import { formatError } from '../utils/ipc-result'
+import { useSaveErrorSnack } from '../composables/useSaveErrorSnack'
 
 const { loadTags, getTags, createTag, updateTag, deleteTag, getTagUsageCount } = useTags()
+const reportSaveError = useSaveErrorSnack('tags')
 
 const isOpen = ref(false)
 
@@ -220,7 +222,7 @@ const saveEdit = async (): Promise<void> => {
     }
     cancelEdit()
   } catch (error) {
-    logService.error('Failed to save tag: ' + formatError(error), 'tags')
+    reportSaveError('save the tag', error)
   } finally {
     isSaving.value = false
   }
@@ -249,7 +251,7 @@ const executeDelete = async (): Promise<void> => {
       cancelEdit()
     }
   } catch (error) {
-    logService.error('Failed to delete tag: ' + formatError(error), 'tags')
+    reportSaveError(`delete the tag "${tagToDelete.value.name}"`, error)
   } finally {
     isDeleting.value = false
     deleteDialog.value = false
