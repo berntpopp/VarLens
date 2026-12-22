@@ -79,6 +79,8 @@ Structured format with metadata and sample-level variant objects:
 }
 ```
 
+One import reads one sample: from a file with several samples the first is imported, and the import summary says so. Split the file to import the others.
+
 ## JSON Simple Format
 
 A flat array of variant objects:
@@ -95,6 +97,15 @@ A flat array of variant objects:
   ]
 }
 ```
+
+## How VCF Values Are Read
+
+- **gnomAD frequency and CADD at multi-allelic sites.** `Number=A` and `Number=R` fields are read per alternate allele, and a `Number=1` value applies to the whole record. A single value of a field declared `Number=.`, or not declared at all, does not say which allele it belongs to: the column stays empty and the text is kept in the variant's additional fields.
+- **Several values joined by `&`.** VEP joins the values of all records that match one allele. The gnomAD and CADD columns take the highest value, so a common variant is never shown as rare; the additional fields keep the original text.
+- **Decimal `GQ` and `DP`** (freeBayes and others) are rounded down. A call without `GQ` or `DP` passes the corresponding import filter.
+- **Transcript.** With VEP annotation the row shows the MANE Select transcript, then the canonical one, then the one with the highest impact. A gene the variant only lies next to (upstream or downstream) gives way to a gene whose protein it changes (`HIGH` or `MODERATE` impact). All transcripts are listed in the variant details.
+- **CNV callers.** `<DEL>` and `<DUP>` calls of Spectre, CNVkit, ExomeDepth and GATK gCNV are imported as CNVs with their copy number, those of other callers as structural variants. `<CNV>` and `SVTYPE=CNV` are always CNVs. The caller is taken from the `##source` header line.
+- **Reference FASTA (optional).** With the environment variable `VARLENS_REFERENCE_FASTA` set to a FASTA file that has a `.fai` index, indels are left-aligned on import. It must be the genome build of the imported files: an indel whose REF allele differs from the FASTA is left where it is, and the summary counts such indels.
 
 ## Compression
 

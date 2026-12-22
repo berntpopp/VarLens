@@ -6,6 +6,7 @@
  */
 
 import type { InfoFieldMapping, InfoFieldResult, AnnotationResult, InfoFieldDef } from './types'
+import { parseHighestNumber } from '../numeric-value'
 
 /** Fields that are handled by the annotation parser and should not go to info_json */
 const ANNOTATION_INFO_IDS = new Set(['CSQ', 'ANN'])
@@ -51,13 +52,15 @@ const COLUMN_TO_ANNOTATION_FIELD: Record<string, keyof AnnotationResult> = {
  * Resolution priority:
  * 1. CSQ/ANN annotation values (already set) — skip if annotation provided a value
  * 2. Standalone INFO fields matched by registry — map to typed column
- * 3. Unmapped INFO fields — store in info_json
+ * 3. Unmapped INFO fields — store in info_json, with the text of a mapped number that is
+ *    ambiguous, unreadable or one of several values
  *
  * @param info - Raw INFO key-value pairs from VcfRawRecord
  * @param registry - Field mapping registry (default: DEFAULT_INFO_FIELD_MAPPINGS)
  * @param annotation - Annotation result (to check for already-populated columns)
  * @param altIdx - 0-based index of this record's ALT in the source line
  * @param altCount - Number of ALT alleles in the source line
+ * @param infoDefs - INFO definitions of the header; a field without one counts as undeclared
  * @returns Mapped values and unmapped info_json
  */
 interface InfoLookupEntry {
@@ -89,7 +92,8 @@ export function applyInfoFieldRegistry(
   registry: InfoFieldMapping[],
   annotation: AnnotationResult,
   altIdx = 0,
-  altCount = 1
+  altCount = 1,
+  infoDefs?: ReadonlyMap<string, InfoFieldDef>
 ): InfoFieldResult {
   const mappedValues = new Map<string, string | number | null>()
   const mappedPriority = new Map<string, number>()
@@ -115,11 +119,10 @@ export function applyInfoFieldRegistry(
 
       // Parse and map the value; missing (`.`/empty) never overwrites a valid value,
       // and earlier aliases in `mapping.infoIds` take priority regardless of VCF order.
-      const parsed = parseInfoValue(
-        mapping.type === 'string' ? value : alleleValue(value, altIdx, altCount),
-        mapping.type
-      )
-      if (parsed !== null && parsed !== undefined) {
+      const number = infoDefs?.get(key)?.number
+      const parsed = parseInfoValue(value, mapping.type, number, altIdx, altCount)
+      if (mapping.type !== 'string' && isReduced(value, parsed)) unmapped[key] = value
+      if (parsed !== null) {
         const prevPriority = mappedPriority.get(mapping.column)
         if (prevPriority === undefined || priority < prevPriority) {
           mappedValues.set(mapping.column, parsed)
@@ -138,39 +141,37 @@ export function applyInfoFieldRegistry(
 }
 
 /**
- * A numeric field still holding a list was not split by the allele splitter:
- * the header does not declare it (or declares Number=.). One value per ALT is
- * read per allele; any other count is ambiguous and yields no value.
- */
-function alleleValue(value: string, altIdx: number, altCount: number): string {
-  if (!value.includes(',')) return value
-  const parts = value.split(',', altCount + 1)
-  return parts.length === altCount ? parts[altIdx] : '.'
-}
-
-/**
- * Parse a raw INFO value string to the specified type.
+ * The value of an INFO field for one ALT, or null when it has none or the file
+ * does not say which ALT the value belongs to.
+ *
+ * `Number=A`/`R` fields were reduced to this ALT by the allele splitter, and a
+ * `Number=1` value is declared to describe the whole record, so it applies to
+ * every ALT (as `bcftools norm -m-` copies it). An undeclared or `Number=.` field
+ * promises neither: it is read per allele only with exactly one value per ALT.
+ * Text fields (ClinVar significance) are kept as written.
  */
 function parseInfoValue(
   value: string,
-  type: 'float' | 'integer' | 'string'
-): string | number | null | undefined {
+  type: InfoFieldMapping['type'],
+  number: string | undefined,
+  altIdx: number,
+  altCount: number
+): string | number | null {
   if (value === '.' || value === '') return null
-
-  switch (type) {
-    case 'float': {
-      const parsed = parseFloat(value)
-      return isNaN(parsed) ? null : parsed
-    }
-    case 'integer': {
-      const parsed = parseInt(value, 10)
-      return isNaN(parsed) ? null : parsed
-    }
-    case 'string':
-      return value
-    default:
-      return value
+  if (type === 'string') return value
+  let own: string | undefined = value
+  if (number === 'R') own = value.split(',', 2)[1]
+  else if (number !== '1' && number !== 'A') {
+    const parts = value.split(',', altCount + 1)
+    own = parts.length === altCount ? parts[altIdx] : undefined
   }
+  const parsed = own === undefined ? null : parseHighestNumber(own)
+  return parsed !== null && type === 'integer' ? Math.trunc(parsed) : parsed
+}
+
+/** Whether a mapped column cannot show what the file says: the text is then kept as well. */
+function isReduced(value: string, parsed: string | number | null): boolean {
+  return value.includes('&') || (parsed === null && /[^.,]/.test(value))
 }
 
 /**

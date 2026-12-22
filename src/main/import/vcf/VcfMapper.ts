@@ -19,7 +19,11 @@ import { parseGenotype, sumAdVector } from './vcf-genotype-parser'
 import { applyInfoFieldRegistry } from './info-field-registry'
 import { detectVariantType } from './variant-type-detector'
 import { extractSvFields, extractCnvFields, extractStrFields } from './extension-parsers'
-import { splitGenotypeAlleles, VcfResourceLimitError } from './vcf-resource-limits'
+import {
+  splitGenotypeAlleles,
+  VcfResourceLimitError,
+  withoutLeadingPhase
+} from './vcf-resource-limits'
 import {
   ANN_COLUMN_FIELDS,
   ANN_FIELD_NAMES,
@@ -35,6 +39,8 @@ import type { ContigReferenceLookup } from './FastaIndexedReader'
 
 export type { ContigReferenceLookup }
 
+/** CSQ subfields whose column holds one number (vcf-csq-extractor.ts). */
+const REDUCED_CSQ_FIELDS = new Set(['gnomADe_AF', 'CADD_PHRED'])
 const MAX_VCF_EXPANDED_RECORD_BYTES = 64 * 1024 * 1024
 const MAX_VCF_ALLELE_EXPANSION_WORK = 1_000_000
 
@@ -75,7 +81,8 @@ export function mapVcfRecord(
   if (selectedValues === undefined) return results
 
   const gtIdx = record.format.indexOf('GT')
-  const rawGt = gtIdx >= 0 && gtIdx < selectedValues.length ? selectedValues[gtIdx] : '.'
+  const rawGt =
+    gtIdx >= 0 && gtIdx < selectedValues.length ? withoutLeadingPhase(selectedValues[gtIdx]) : '.'
   const carriedAlleles = carriedAltAlleles(rawGt)
   // Thrown, so the import paths count the row as skipped; an empty result means hom-ref.
   for (const allele of carriedAlleles) {
@@ -154,7 +161,8 @@ export function mapVcfRecord(
       registry,
       annotation,
       altIdx,
-      record.alt.length
+      record.alt.length,
+      header.infoDefs
     )
 
     // Step 5: Assemble the mapped variant. Trimmed only now: the split keeps the
@@ -283,7 +291,9 @@ function vcfInfoJson(
   for (const [key, value] of Object.entries(unmappedInfo ?? {})) record.set('INFO', key, value)
   const origin = header.annotationType === 'ann' ? 'ANN' : 'CSQ'
   for (const [name, value] of annotation.selectedFields ?? []) {
-    if (!isAnnotationColumn(header, name)) record.set(origin, name, value)
+    // A number column holds the highest of several `&`-joined values: keep them all here.
+    const reduced = value.includes('&') && REDUCED_CSQ_FIELDS.has(name)
+    if (reduced || !isAnnotationColumn(header, name)) record.set(origin, name, value)
   }
   return record.toJson()
 }
