@@ -78,6 +78,11 @@ interface FieldMapperOptions {
 const NUMBER_SLOTS = ['GNOMAD_AF', 'CADD', 'QUAL'] as const
 type SlotNumbers = Record<(typeof NUMBER_SLOTS)[number], SourceNumber>
 
+/** What a column can store: SQLite refuses to bind an object or a boolean. */
+function plainCell(value: unknown): string | number | null {
+  return typeof value === 'string' || typeof value === 'number' ? value : jsonValueText(value)
+}
+
 export class FieldMapper extends Transform {
   private dictionaries: DataDictionaries
   private cols: ColumnIndices
@@ -118,6 +123,9 @@ export class FieldMapper extends Transform {
     try {
       const recordBytes = this.takeRecordBytes?.()
       const row = chunk.value
+      if (!Array.isArray(row)) {
+        throw new ImportFileError(IMPORT_MESSAGES.rowNotAList(chunk.key + 1))
+      }
       if (this.columnCount !== undefined && row.length !== this.columnCount) {
         throw new ImportFileError(
           IMPORT_MESSAGES.rowWidthMismatch(chunk.key + 1, row.length, this.columnCount)
@@ -150,8 +158,8 @@ export class FieldMapper extends Transform {
         pos: (parsedPos !== null && Number.isSafeInteger(parsedPos) && parsedPos > 0
           ? parsedPos
           : null) as unknown as number,
-        ref: row[this.cols.REF] as string,
-        alt: row[this.cols.ALT] as string,
+        ref: jsonValueText(row[this.cols.REF]) ?? '',
+        alt: jsonValueText(row[this.cols.ALT]) ?? '',
         gene_symbol: this.extractValue(
           row,
           this.cols.GENE,
@@ -220,11 +228,7 @@ export class FieldMapper extends Transform {
         typeof mapped.pos !== 'number' ||
         !Number.isSafeInteger(mapped.pos) ||
         mapped.pos <= 0 ||
-        mapped.ref === undefined ||
-        mapped.ref === null ||
         mapped.ref === '' ||
-        mapped.alt === undefined ||
-        mapped.alt === null ||
         mapped.alt === ''
       ) {
         this.onSkip?.('JSON variant without chr, pos, ref or alt')
@@ -314,17 +318,17 @@ export class FieldMapper extends Transform {
         selected = (selected as unknown as (string | number | null)[])[0] ?? null
       }
       if (useDictionary && dictionary !== undefined) {
-        return resolveDictionaryValue(selected, dictionary)
+        return plainCell(resolveDictionaryValue(selected, dictionary))
       }
-      return selected
+      return plainCell(selected)
     }
 
     // Handle single values
     if (useDictionary && dictionary !== undefined) {
-      return resolveDictionaryValue(value as string | number | null, dictionary)
+      return plainCell(resolveDictionaryValue(value as string | number | null, dictionary))
     }
 
-    return value as string | number | null
+    return plainCell(value)
   }
 
   /**

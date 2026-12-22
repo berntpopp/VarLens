@@ -125,10 +125,11 @@ export async function parseHeader(
       stream.destroy()
     }
 
-    stream.on('data', (data: { key: number; value: Record<string, unknown> }) => {
+    stream.on('data', (data: { key: number; value: Record<string, unknown> | null }) => {
       if (resolved) return
 
-      const headerItem = data.value
+      // A `null` column has no name, like any other entry without an `id`.
+      const headerItem = data.value ?? {}
       const fieldId = String(headerItem.id ?? '')
 
       const dataDictionary = headerItem.dataDictionary

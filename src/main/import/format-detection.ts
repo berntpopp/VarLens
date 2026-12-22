@@ -1,6 +1,7 @@
 import { createInterface } from 'node:readline'
 import { parser } from 'stream-json'
 import { compose, type Readable } from 'node:stream'
+import { ImportFileError } from '../ipc/errors'
 import { createJsonArrayStream, jsonVariantPaths } from './json-array-stream'
 import type { FileFormat, FormatInfo } from './types'
 import { createCappedLineStream, createDecompressedStream } from './stream-utils'
@@ -251,7 +252,9 @@ export async function detectFormat(filePath: string): Promise<FormatInfo> {
       if (resolved) return
 
       if (topLevelKeyCount === 0) {
-        rejectFormat(new Error(tokenCount === 0 ? UNKNOWN_CONTENT_MESSAGE : NO_KEYS_MESSAGE))
+        rejectFormat(
+          new ImportFileError(tokenCount === 0 ? UNKNOWN_CONTENT_MESSAGE : NO_KEYS_MESSAGE)
+        )
         return
       }
 
@@ -269,7 +272,7 @@ export async function detectFormat(filePath: string): Promise<FormatInfo> {
     stream.on('error', (error) => {
       // The parser fails on the first character of anything that is not JSON.
       const isParserError = tokenCount === 0 && error.name === 'Error' && !('code' in error)
-      rejectFormat(isParserError ? new Error(UNKNOWN_CONTENT_MESSAGE) : error)
+      rejectFormat(isParserError ? new ImportFileError(UNKNOWN_CONTENT_MESSAGE) : error)
     })
   })
 }
@@ -341,7 +344,7 @@ export async function extractFirstSampleId(filePath: string): Promise<string> {
       if (sampleId !== null) {
         resolve(sampleId)
       } else {
-        reject(new Error('Could not extract sample ID from object format JSON'))
+        reject(new ImportFileError('Could not extract sample ID from object format JSON'))
       }
     })
 

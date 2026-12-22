@@ -24,6 +24,8 @@ export const IMPORT_MESSAGES = {
   /** A columnar row whose width differs from the header would shift every later value. */
   rowWidthMismatch: (row: number, values: number, columns: number): string =>
     `Row ${row} has ${values} values but the header declares ${columns} columns`,
+  /** A columnar row that is no array has no columns at all. */
+  rowNotAList: (row: number): string => `Row ${row} is not a list of values`,
   /** gnomAD AF values outside [0, 1]: likely a percentage or a wrong column. */
   afOutOfRange: (count: number): string =>
     `${count.toLocaleString('en-US')} variant${count === 1 ? ' has' : 's have'} a gnomAD AF ` +

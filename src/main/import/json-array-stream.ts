@@ -77,7 +77,7 @@ export function jsonVariantPaths(formatInfo: FormatInfo): { data: string[]; head
     }
     case 'vcf':
       // VCF files are not JSON.
-      throw new Error(
+      throw new ImportFileError(
         'VCF files cannot be processed through the JSON data pipeline. Use the VCF import pipeline instead.'
       )
     default:
