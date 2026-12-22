@@ -4,9 +4,7 @@
 
     <!-- Save per-case filter snapshot -->
     <v-btn
-      v-if="
-        drawerState.hasActiveFilters.value || (drawerState.dslInput?.value?.trim() ?? '') !== ''
-      "
+      v-if="drawerState.hasActiveFilters.value || drawerState.dslInput.value.trim() !== ''"
       size="x-small"
       variant="text"
       color="secondary"
@@ -208,7 +206,7 @@ async function handleSaveSnapshot(): Promise<void> {
       drawerState.selectedImpactPresets.value
     )
     const { state: filterDiff, impact } = decodeFilterSnapshot(encoded)
-    const searchQuery = drawerState.dslInput?.value ?? drawerState.filters.value.searchQuery
+    const searchQuery = drawerState.dslInput.value
     const payload: CaseFilterSnapshotPayload = {
       v: 1,
       saved_at: Date.now(),
@@ -243,10 +241,8 @@ async function handleRestoreSnapshot(): Promise<void> {
       searchQuery: query
     }
     drawerState.selectedImpactPresets.value = [...(snap.impact ?? [])]
-    if (drawerState.dslInput) {
-      drawerState.dslInput.value = query
-      drawerState.onDslApply?.()
-    }
+    drawerState.dslInput.value = query
+    drawerState.onDslApply()
     const raw = serializeCaseFilterSnapshot(snap)
     unwrapIpcResult(
       await api.caseMetadata.upsertExternalId(caseId, CASE_FILTER_RESTORE_ID_TYPE, raw)
