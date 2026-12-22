@@ -35,7 +35,7 @@ const OPERATORS = new Set(['AND', 'OR', 'NOT'])
  * cohort search compared them literally: `NOT "TTN"` excluded nothing there.
  */
 export function unquoteTerm(term: string): string {
-  const bare = term.replace(/^["'“”‘’]+|["'“”‘’]+$/g, '')
+  const bare = term.replace(/^["'“”„‘’‚«»‹›]+|["'“”„‘’‚«»‹›]+$/g, '')
   return bare === '' ? term : bare
 }
 
