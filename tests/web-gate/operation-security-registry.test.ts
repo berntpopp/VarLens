@@ -134,6 +134,11 @@ describe('operation security registry', () => {
     ['tags:assignVariantTag', [7, 9, 2], 1, [{ case_id: 7, variant_id: 9, object_id: 2 }]],
     ['analysis-groups:removeMember', [5, 7], undefined, [{ case_id: 7, object_id: 5 }]],
     ['import:start', ['ref', 'Jane'], { caseId: 7 }, [{ case_id: 7 }]],
+    // Cancelled, or every file failed: nothing was stored, so there is no row.
+    ['import:start', ['ref', 'Jane'], { caseId: 0 }, []],
+    ['import:startMultiFile', ['Jane', []], { caseId: 0, files: [] }, []],
+    ['batch-import:start', [['ref'], 'skip'], { accepted: true, jobId: 'j' }, []],
+    ['cases:resolveBuildReviews', [[]], undefined, [{}]],
     [
       'cases:resolveBuildReviews',
       [
