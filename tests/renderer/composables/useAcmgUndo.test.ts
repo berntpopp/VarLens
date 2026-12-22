@@ -12,6 +12,8 @@ import type { CaseVariantAnnotation } from '../../../src/shared/types/database-e
 
 const annotations = {
   loadAnnotations: vi.fn(async () => {}),
+  loadGlobalAnnotations: vi.fn(async () => {}),
+  getAnnotations: vi.fn(),
   getAcmgClassification: vi.fn(),
   getGlobalAcmgClassification: vi.fn(),
   getAcmgEvidence: vi.fn(),
@@ -113,6 +115,7 @@ describe('useAcmgUndo', () => {
   })
 
   it('restores previous evidence when undoing an evidence-backed change', async () => {
+    annotations.getAnnotations.mockReturnValue({ global: null, perCase: null })
     annotations.getGlobalAcmgClassification.mockReturnValue(null)
     annotations.getGlobalAcmgEvidence.mockReturnValue(null)
     const { acmg, snacks } = mountWithSnack()
