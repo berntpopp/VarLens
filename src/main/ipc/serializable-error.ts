@@ -14,6 +14,16 @@ function capitalize(value: string): string {
   return value.length === 0 ? value : value[0].toUpperCase() + value.slice(1)
 }
 
+/**
+ * A file or payload that is not valid JSON: `SyntaxError` from `JSON.parse`,
+ * or the plain `Error` the stream-json tokenizer throws. Matched exactly, as
+ * "parse" also occurs in messages that have nothing to do with a file.
+ */
+function isParseError(error: unknown): error is Error {
+  if (error instanceof SyntaxError) return true
+  return error instanceof Error && /^Parser (cannot parse input|has expected)\b/.test(error.message)
+}
+
 function conflict(message: string, userMessage: string): SerializableError {
   return { code: ErrorCode.CONFLICT, message, userMessage }
 }
@@ -106,13 +116,10 @@ export function toSerializableError(error: unknown): SerializableError {
     }
   }
 
-  if (
-    error instanceof SyntaxError ||
-    (error instanceof Error && error.message.includes('parse') === true)
-  ) {
+  if (isParseError(error)) {
     return {
       code: ErrorCode.PARSE_ERROR,
-      message: error instanceof Error ? error.message : String(error),
+      message: error.message,
       userMessage: 'Failed to parse the file. Please check the file format.'
     }
   }

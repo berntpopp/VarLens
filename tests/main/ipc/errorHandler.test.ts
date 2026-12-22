@@ -31,6 +31,28 @@ describe('toSerializableError -> InvalidParametersError', () => {
   })
 })
 
+describe('toSerializableError -> unreadable files', () => {
+  it.each([
+    new SyntaxError('Unexpected token } in JSON at position 4'),
+    // What the stream-json tokenizer throws
+    new Error("Parser cannot parse input: expected ':'"),
+    new Error('Parser has expected a value')
+  ])('classifies "$message" as a parse error', (error) => {
+    expect(toSerializableError(error).code).toBe(ErrorCode.PARSE_ERROR)
+  })
+
+  it.each([
+    'VEP response could not be parsed',
+    'Unparseable timestamp in audit row',
+    'cannot parse input value of cohort filter'
+  ])('does not blame the file format for "%s"', (message) => {
+    const result = toSerializableError(new Error(message))
+
+    expect(result.code).toBe(ErrorCode.UNKNOWN)
+    expect(result.userMessage).not.toMatch(/file/i)
+  })
+})
+
 describe('toSerializableError -> refused filters', () => {
   it('reports a panel without regions for the build with its own user message', () => {
     const result = toSerializableError(new PanelRegionsUnavailableError(12, 'GRCh37'))
