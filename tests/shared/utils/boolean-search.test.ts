@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { tokenize, parse } from '../../../src/shared/utils/boolean-search'
+import { tokenize, parse, unquoteTerm } from '../../../src/shared/utils/boolean-search'
 
 describe('tokenize', () => {
   it('tokenizes single term', () => {
@@ -49,6 +49,23 @@ describe('tokenize', () => {
     ])
     // Quotes alone are not an empty term, which would match everything.
     expect(tokenize('""')).toEqual([{ type: 'TERM', value: '""' }])
+  })
+
+  it.each(
+    ['"A"', '“A”', '„A“', '„A”', '«A»', '»A«', "'A'", '‘A’', '‚A‘', '‹A›', '„‚A‘“', '« A »'].map(
+      (quoted) => [quoted]
+    )
+  )('takes %s as A', (quoted) => expect(unquoteTerm(quoted)).toBe('A'))
+
+  it.each([
+    ["5'UTR", "5'UTR"],
+    ["3'", "3'"],
+    ['5’', '5’'],
+    ["„3'“", "3'"],
+    ["c.76'A", "c.76'A"]
+  ])('keeps the apostrophe of %s', (term, bare) => {
+    expect(unquoteTerm(term)).toBe(bare)
+    expect(tokenize(`NOT ${term}`)[1]).toEqual({ type: 'TERM', value: bare })
   })
 
   it('treats lowercase and/or/not as terms, not operators', () => {

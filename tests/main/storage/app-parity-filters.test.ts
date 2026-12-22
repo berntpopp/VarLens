@@ -83,6 +83,21 @@ const QUESTIONS: Record<string, Question> = {
     state: { searchQuery: 'NOT "GENEA"' },
     expected: [200, 300, 400, 500, 600]
   },
+  ...Object.fromEntries(
+    ['„GENEA“', '“GENEA”', '«GENEA»', '»GENEA«', '‚GENEA‘', '‘GENEA’', '‹GENEA›'].flatMap(
+      (quoted): Array<[string, Question]> => [
+        [quoted, { state: { searchQuery: quoted }, expected: [100] }],
+        [
+          `NOT ${quoted}`,
+          { state: { searchQuery: `NOT ${quoted}` }, expected: [200, 300, 400, 500, 600] }
+        ]
+      ]
+    )
+  ),
+  'NOT with an apostrophe in the word': {
+    state: { searchQuery: "NOT 5'GENEA" },
+    expected: [100, 200, 300, 400, 500, 600]
+  },
   'quoted position': {
     state: { searchQuery: 'NOT "chr1:100"' },
     expected: [200, 300, 400, 500, 600]
