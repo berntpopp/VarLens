@@ -74,6 +74,7 @@ import GeneBurdenView from './association/GeneBurdenView.vue'
 import { FiltersKey, createFilters } from '../composables/useFilters'
 import { CohortDataKey, useCohortData } from '../composables/useCohortData'
 import { useAppState } from '../composables/useAppState'
+import { useDatabaseStore } from '../stores/databaseStore'
 import { useLiveDataSignal } from '../composables/useLiveDataSignal'
 import type { CohortVariant } from '../../../shared/types/cohort'
 import type { GeneCarriers } from '../config/proteinViewConfig'
@@ -219,18 +220,30 @@ watch(liveDataGeneration, () => {
   if (viewActive.value) void softRefresh()
 })
 
+// The user's filters survive an import or a deleted case; they are only
+// dropped with the database they were chosen in.
+const databaseStore = useDatabaseStore()
+let filteredDatabase = databaseStore.currentPath
+const resetFiltersOnDatabaseSwitch = (): void => {
+  const current = databaseStore.currentPath
+  // null: not known yet at startup, or closed until the next one opens.
+  if (current === null || current === filteredDatabase) return
+  if (filteredDatabase !== null) filtersInstance.reset()
+  filteredDatabase = current
+}
+
 const resetAndReloadForDataChange = async (): Promise<void> => {
   lastSeenGeneration.value = dataGeneration.value
   lastSeenLiveGeneration.value = liveDataGeneration.value
   cohortDataInstance.reset()
-  filtersInstance.reset()
+  resetFiltersOnDatabaseSwitch()
   try {
     await loadAvailableBuilds()
     validateLinkedBuild()
     await refresh()
   } catch (error) {
     logService.error(
-      'Failed to refresh cohort view after database change: ' + formatError(error),
+      'Failed to refresh cohort view after a data change: ' + formatError(error),
       'cohort'
     )
   }
