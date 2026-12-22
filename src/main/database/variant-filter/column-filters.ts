@@ -13,6 +13,7 @@ import {
 import type { VariantFilter } from '../types'
 import type { VariantQueryBuilder } from './query-types'
 import { BASE_FILTERABLE_COLUMNS } from './sortable-columns'
+import { contigQueryNames } from '../../../shared/utils/contig'
 import { comparedColumnSql } from '../../../shared/sql/unsigned-columns'
 import { casePhenotypeScoreSql, PHENOTYPE_SCORE_KEY } from '../../../shared/sql/phenotype-score-sql'
 
@@ -127,6 +128,12 @@ function parseBareColumnFilter(
   return null
 }
 
+/** `chr != X` excludes every build's spelling of X (`chrX`, `X`); null for any other comparison. */
+function excludedContigs(sqlColumn: string, operator: '=' | '!=', value: unknown): string[] | null {
+  const isChr = sqlColumn === 'chr' || sqlColumn.endsWith('.chr')
+  return isChr && operator === '!=' ? contigQueryNames(String(value)) : null
+}
+
 /**
  * Shared dialect-aware bare column filter translator across SQL variant query paths (Path 2 and 3).
  * Translates null checks, IN, LIKE/ILIKE, equality, and range comparisons.
@@ -166,8 +173,11 @@ export function translateBareColumnFilter(
       }
       return `${sqlColumn} LIKE ${placeholder} ESCAPE '\\' COLLATE NOCASE`
     }
-    case 'compare':
+    case 'compare': {
+      const contigs = excludedContigs(sqlColumn, parsed.operator, parsed.value)
+      if (contigs !== null) return `${sqlColumn} NOT IN (${contigs.map(options.bind).join(', ')})`
       return `${sqlColumn} ${parsed.operator} ${options.bind(parsed.value)}`
+    }
     case 'range': {
       const comparison = `${sqlColumn} ${parsed.operator} ${options.bind(parsed.value)}`
       return parsed.includeEmpty ? `(${sqlColumn} IS NULL OR ${comparison})` : comparison
@@ -236,8 +246,11 @@ function applyColumnFilter(
       return query.where(
         sql<boolean>`${target(sqlColumn)} COLLATE NOCASE LIKE ${parsed.pattern} ESCAPE '\\'`
       )
-    case 'compare':
+    case 'compare': {
+      const contigs = excludedContigs(sqlColumn, parsed.operator, parsed.value)
+      if (contigs !== null) return query.where(target(sqlColumn), 'not in', contigs)
       return query.where(target(sqlColumn), parsed.operator, parsed.value)
+    }
     case 'range':
       return whereRange(query, sqlColumn, parsed.operator, parsed.value, parsed.includeEmpty)
     case 'between': {

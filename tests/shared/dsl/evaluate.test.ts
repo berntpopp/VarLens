@@ -53,6 +53,14 @@ describe('compileRule — semantics', () => {
     expect(pred('gene_symbol:~:ä')(row({ gene_symbol: 'Ä' }))).toBe(false)
   })
 
+  it('chr = and != ignore the contig spelling of the build', () => {
+    expect(pred('chr:=:X')(row({ chr: 'chrX' }))).toBe(true)
+    expect(pred('chr:=:chrX')(row({ chr: 'X' }))).toBe(true)
+    expect(pred('chr:!=:X')(row({ chr: 'chrX' }))).toBe(false)
+    expect(pred('chr:!=:X')(row({ chr: 'chr1' }))).toBe(true)
+    expect(pred('chr:=:MT')(row({ chr: 'chrM' }))).toBe(true)
+  })
+
   it('AND / OR / groups', () => {
     const p = pred('(func:=:stop_gained OR func:=:frameshift_truncation) AND gnomad_af:<:0.001')
     expect(p(row({ func: 'stop_gained', gnomad_af: 0.0001 }))).toBe(true)

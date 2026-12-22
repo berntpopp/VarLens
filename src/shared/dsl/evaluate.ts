@@ -6,7 +6,8 @@
  *   include empty values in numeric ranges; rules do not);
  * - `consequence` / `clinvar` `=` / `!=` match by normalised category through
  *   the same `severityFilterParts` the SQL severity filter uses;
- * - text `=` / `!=` are exact; `~` is an ASCII case-insensitive substring with
+ * - `chr` `=` / `!=` ignore how the build spells the contig (`X` = `chrX`);
+ * - other text `=` / `!=` are exact; `~` is an ASCII case-insensitive substring with
  *   `%` and `_` literal (SQLite `NOCASE LIKE` with escaping);
  * - `is:null` is null or blank text (`column-null-check.ts`);
  * - `info.<KEY>` reads the value with `readInfoValue` (`info-field-filter.ts` twin).
@@ -25,6 +26,7 @@ import {
   severityFilterParts,
   type SeverityKey
 } from '../config/severity.config'
+import { contigQueryNames } from '../utils/contig'
 import { INFO_FIELD_PREFIX } from '../filters/info-field-filter'
 import { UNSIGNED_COLUMN_KEYS } from '../sql/unsigned-columns'
 import { readInfoValue } from '../filters/info-value'
@@ -113,12 +115,22 @@ function severityPredicate(key: SeverityKey, op: string, want: string): RowPredi
   }
 }
 
+/** The values `=` accepts for a text column. */
+function textMatcher(key: string, want: string): (value: string) => boolean {
+  if (key === 'chr') {
+    const names = new Set(contigQueryNames(want))
+    return (v) => names.has(v)
+  }
+  return (v) => v === want
+}
+
 function textPredicate(key: string, op: string, want: string): RowPredicate {
+  const matches = textMatcher(key, want)
   return (row) => {
     const v = asText(row[key])
     if (v === null) return false
-    if (op === '=') return v === want
-    if (op === '!=') return v !== want
+    if (op === '=') return matches(v)
+    if (op === '!=') return !matches(v)
     return op === '~' && contains(v, want)
   }
 }
