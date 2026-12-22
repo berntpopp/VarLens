@@ -74,7 +74,7 @@ describe('useVariantData case switch while hidden (P0-3)', () => {
 
   it('queries the new case when the table becomes visible again', async () => {
     const { caseId, active, data } = setup()
-    await data.loadVariants() // initial Vuetify update:options
+    await data.loadCachedPage() // initial Vuetify update:options
     expect(data.variants.value.map((v) => v.case_id)).toEqual([1])
 
     active.value = false // navigate to Cohort (KeepAlive deactivates)
@@ -92,7 +92,7 @@ describe('useVariantData case switch while hidden (P0-3)', () => {
 
   it('reloads on a visible case switch without relying on update:options', async () => {
     const { caseId, data } = setup()
-    await data.loadVariants()
+    await data.loadCachedPage()
 
     caseId.value = 2
     await flushPromises()
@@ -104,7 +104,7 @@ describe('useVariantData case switch while hidden (P0-3)', () => {
 
   it('applies filter changes made while hidden once visible again', async () => {
     const { filters, active, data } = setup()
-    await data.loadVariants()
+    await data.loadCachedPage()
 
     active.value = false
     filters.value = { variant_type: 'snv', search_query: 'BRCA2' }
@@ -120,13 +120,13 @@ describe('useVariantData case switch while hidden (P0-3)', () => {
 
   it('reloads the current page in place without resetting to page 1 when hidden', async () => {
     const { active, data } = setup()
-    await data.loadVariants()
+    await data.loadCachedPage()
     data.page.value = 4
-    await data.loadVariants()
+    await data.loadCachedPage()
     queryMock.mockClear()
 
     active.value = false
-    await data.reloadCurrentPage()
+    await data.refetchCurrentPage()
     expect(data.page.value).toBe(4)
     expect(queryMock).toHaveBeenCalledTimes(1)
 
@@ -138,7 +138,7 @@ describe('useVariantData case switch while hidden (P0-3)', () => {
 
   it('reports the new case unfiltered total, not the previous case total', async () => {
     const { caseId, data, onCountsUpdate } = setup()
-    await data.loadVariants()
+    await data.loadCachedPage()
     queryMock.mockImplementation(async (id: number) =>
       // Same filtered total as case 1 so the totalCount watcher alone would not fire.
       ok({ data: rowsFor(id), total_count: 10, unfiltered_count: 99 })
@@ -170,7 +170,7 @@ describe('useVariantData case switch while hidden (P0-3)', () => {
     })
 
     const { caseId, data, onCountsUpdate } = setup()
-    void data.loadVariants()
+    void data.loadCachedPage()
     await nextTick()
 
     // Switch to case 2 while case 1 query is still pending
@@ -220,7 +220,7 @@ describe('useVariantData case switch while hidden (P0-3)', () => {
     })
 
     const { caseId, data, onCountsUpdate } = setup()
-    void data.loadVariants()
+    void data.loadCachedPage()
     await nextTick()
 
     // Switch A -> B

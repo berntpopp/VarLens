@@ -8,6 +8,7 @@ import { useColumnFilters } from '../../composables/useColumnFilters'
 import { useDebounce } from '../../composables/useDebounce'
 import { useDeferredReload } from '../../composables/useDeferredReload'
 import { useApiService } from '../../composables/useApiService'
+import { panelRevisionKey } from '../../composables/usePanelRevision'
 import { useCohortSummaryStale } from '../../composables/useSummaryFreshness'
 import { stripVueProxies } from '../../utils/stripVueProxies'
 import { traceStart, traceEnd } from '../../services/PerfTrace'
@@ -52,8 +53,12 @@ export function useVariantData(options: UseVariantDataOptions) {
   const { getColumnFiltersParam, clearAllColumnFilters } = columnFilterState
 
   // Serialized filter key — used to scope the prefetch cache so stale results
-  // from a previous filter set are never served after a filter change.
-  const filterKey = computed(() => JSON.stringify(toRaw(filters.value)))
+  // from a previous filter set are never served after a filter change. Editing
+  // the genes of an active panel changes the query too (panel revision).
+  const filterKey = computed(
+    () =>
+      `${JSON.stringify(toRaw(filters.value))}|${panelRevisionKey(filters.value.active_panel_ids)}`
+  )
 
   // Domain-specific state (declared before useOffsetPagination so fetchPage closure can capture them)
   const unfilteredCount = ref(0)
@@ -61,6 +66,8 @@ export function useVariantData(options: UseVariantDataOptions) {
   // Flag: request unfiltered count to be piggybacked on the next page load
   let needsUnfilteredCount = true
   let caseGeneration = 0
+  // Bumped when the data changed: a cursor of an older response is not kept.
+  let cursorGeneration = 0
 
   // Keyset paging (web/Postgres; shared/types/variant-paging.ts): remember the
   // cursor that resumes after each fetched page, keyed by the next page's
@@ -98,9 +105,10 @@ export function useVariantData(options: UseVariantDataOptions) {
     totalCount,
     loading,
     error: loadError,
-    loadPage: loadVariants,
-    invalidateAndReload,
-    reloadCurrentPage,
+    loadCachedPage: loadCachedPage,
+    reloadForFilterChange,
+    refetchCurrentPage,
+    refetchFromFirstPage,
     resetSort,
     resetState
   } = useOffsetPagination<Variant>({
@@ -114,7 +122,8 @@ export function useVariantData(options: UseVariantDataOptions) {
       const plainFilters = buildQueryFilters()
       const shouldFetchUnfiltered = needsUnfilteredCount
       const requestGeneration = caseGeneration
-      const cursorScope = `${caseId.value}|${limit}|${JSON.stringify(sortItems)}|${JSON.stringify(plainFilters)}`
+      const requestCursorGeneration = cursorGeneration
+      const cursorScope = `${caseId.value}|${limit}|${JSON.stringify(sortItems)}|${JSON.stringify(plainFilters)}|${panelRevisionKey(plainFilters.active_panel_ids)}`
       const result = unwrapIpcResult(
         await api.variants.query(
           caseId.value,
@@ -128,7 +137,7 @@ export function useVariantData(options: UseVariantDataOptions) {
         )
       )
       if (requestGeneration === caseGeneration) {
-        if (result.next_cursor !== undefined) {
+        if (result.next_cursor !== undefined && requestCursorGeneration === cursorGeneration) {
           if (pageCursors.size >= MAX_PAGE_CURSORS) pageCursors.clear()
           pageCursors.set(`${cursorScope}@${offset + limit}`, result.next_cursor)
         }
@@ -150,7 +159,11 @@ export function useVariantData(options: UseVariantDataOptions) {
     filterKey: computed(
       () => filterKey.value + JSON.stringify(columnFilterState.columnFilters.value)
     ),
-    prefetchEnabled: active
+    prefetchEnabled: active,
+    onDataChanged: () => {
+      cursorGeneration++
+      pageCursors.clear()
+    }
   })
 
   // Use external columnMeta if provided (from useFilterState), otherwise internal ref
@@ -177,18 +190,13 @@ export function useVariantData(options: UseVariantDataOptions) {
   })
 
   // Work requested while hidden (KeepAlive / Shortlist tab) is replayed on show (P0-3).
-  const { requestReload, markPending, isPending } = useDeferredReload(active, invalidateAndReload)
-
-  const refreshCurrentPage = async (): Promise<void> => {
-    pageCursors.clear()
-    await reloadCurrentPage()
-  }
+  const { requestReload, markPending, isPending } = useDeferredReload(active, reloadForFilterChange)
 
   // Debounced reload when per-column filters change (declared before caseId
   // watcher so case switches can cancel pending timers and ignore the empty
   // object created by clearAllColumnFilters).
   const { debouncedFn: debouncedColumnFilterReload, cancel: cancelColumnFilterReload } =
-    useDebounce(invalidateAndReload, 300)
+    useDebounce(reloadForFilterChange, 300)
   let clearedColumnFiltersRef: unknown = null
 
   // Reset state on case change; unfiltered count is fetched with the first page load
@@ -234,7 +242,7 @@ export function useVariantData(options: UseVariantDataOptions) {
       activeFlowTraceId = traceStart('filter-apply')
       activeFlowBudget = 'FILTER_APPLY'
     }
-    invalidateAndReload()
+    reloadForFilterChange()
   })
 
   watch(columnFilterState.columnFilters, (newVal) => {
@@ -286,7 +294,7 @@ export function useVariantData(options: UseVariantDataOptions) {
   const usesSummaryFigures = (): boolean =>
     (filters.value.max_internal_af ?? 0) > 0 || (filters.value.carrier_count_max ?? 0) >= 1
   const cohortSummaryStale = useCohortSummaryStale(() => {
-    if (usesSummaryFigures()) void invalidateAndReload()
+    if (usesSummaryFigures()) void refetchFromFirstPage()
   })
   const summaryStale = computed(() => cohortSummaryStale.value && usesSummaryFigures())
 
@@ -307,8 +315,9 @@ export function useVariantData(options: UseVariantDataOptions) {
     summaryStale,
 
     // Methods
-    loadVariants,
-    reloadCurrentPage: refreshCurrentPage,
+    loadCachedPage,
+    /** The data changed (annotation, transcript, triage): ask the backend again. */
+    refetchCurrentPage,
     buildQueryFilters,
     resetSort,
     getRowProps,

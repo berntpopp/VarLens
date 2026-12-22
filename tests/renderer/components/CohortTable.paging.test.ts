@@ -19,6 +19,7 @@ import { createMockApi } from '../../utils/mock-api'
 import { installCapabilities } from '../helpers/capabilities'
 import CohortTable from '../../../src/renderer/src/components/CohortTable.vue'
 import { FiltersKey, createFilters } from '../../../src/renderer/src/composables/useFilters'
+import { bumpPanelRevision } from '../../../src/renderer/src/composables/usePanelRevision'
 import { useSettingsStore } from '../../../src/renderer/src/stores/settingsStore'
 import { _resetAnnotationsForTesting } from '../../../src/renderer/src/composables/useAnnotations'
 import { applyPresetStateToFilters } from '../../../src/renderer/src/utils/filters/presetApplication'
@@ -345,5 +346,50 @@ describe('CohortTable paging', () => {
     await flushPromises()
     expect(queries().at(-1)).toMatchObject({ carrier_count_max: 3 })
     expect(wrapper.find('.query-error-alert').exists()).toBe(false)
+  })
+
+  // The data changed (import, annotation, edited panel) while pages were loaded.
+  it('refreshes from page 1 without the cursors of the old data', async () => {
+    const limit = queries()[0].limit as number
+    let releaseOld!: () => void
+    getVariants.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseOld = () => resolve({ data: [row('v7')], total_count: 1, next_cursor: 'old' })
+        })
+    )
+    await table().vm.$emit('update:page', 2)
+    await table().vm.$emit('update:options')
+    await flushPromises()
+
+    await (wrapper.vm as unknown as { refresh: () => Promise<void> }).refresh()
+    releaseOld() // must neither be shown nor leave its cursor behind
+    await flushPromises()
+    expect(queries().at(-1)).toMatchObject({ _count_needed: true })
+    expect(queries().at(-1)).not.toHaveProperty('offset') // page 1
+    expect(shownRows()).toEqual(['v0'])
+
+    getVariants.mockClear()
+    await goToPage(3)
+    expect(queries()).toHaveLength(1)
+    expect(queries()[0].offset).toBe(2 * limit)
+    expect(queries()[0]).not.toHaveProperty('cursor')
+  })
+
+  it('reloads when the genes of an active panel are edited, and only then', async () => {
+    bumpPanelRevision()
+    await flushPromises()
+    expect(queries()).toHaveLength(1)
+
+    filtersCtx.filters.value.activePanelIds = [7]
+    await wrapper.findComponent({ name: 'CohortFilterBar' }).vm.$emit('filter-change')
+    await flushPromises()
+    expect(queries()).toHaveLength(2)
+
+    bumpPanelRevision()
+    await flushPromises()
+    expect(queries()).toHaveLength(3)
+    expect(queries()[2]).toMatchObject({ active_panel_ids: [7], _count_needed: true })
+    expect(queries()[2]).not.toHaveProperty('cursor')
   })
 })

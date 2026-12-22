@@ -126,7 +126,7 @@
           <PanelFilterSection
             :active-panel-ids="filters.activePanelIds"
             :panel-padding-bp="filters.panelPaddingBp"
-            :refresh-key="panelRefreshKey"
+            :refresh-key="panelRevision"
             @update:active-panel-ids="filters.activePanelIds = $event"
             @update:panel-padding-bp="filters.panelPaddingBp = $event"
             @open-manager="panelManagerOpen = true"
@@ -573,7 +573,7 @@
       </v-expansion-panel>
     </v-expansion-panels>
 
-    <PanelManagerDialog v-model="panelManagerOpen" @panels-changed="onPanelsChanged" />
+    <PanelManagerDialog v-model="panelManagerOpen" @panels-changed="bumpPanelRevision" />
   </FilterDrawerShell>
 </template>
 
@@ -598,6 +598,7 @@ import CarrierFrequencyField from './filters/CarrierFrequencyField.vue'
 import { INHERITANCE_MODE_META, SOLO_MODES, TRIO_MODES } from '../../../shared/types/inheritance'
 import { useAnalysisGroups } from '../composables/useAnalysisGroups'
 import { useDebounce } from '../composables/useDebounce'
+import { bumpPanelRevision, panelRevision } from '../composables/usePanelRevision'
 import AnalysisGroupsDialog from './analysis-groups/AnalysisGroupsDialog.vue'
 import type { Tag } from '../../../shared/types/database-entities'
 import type { FilterDrawerState } from './filterDrawerTypes'
@@ -648,11 +649,6 @@ const expandedPanels = ref<string[]>(['search', 'impact', 'frequency'])
 
 // Gene panel manager dialog state
 const panelManagerOpen = ref(false)
-const panelRefreshKey = ref(0)
-
-function onPanelsChanged(): void {
-  panelRefreshKey.value++
-}
 
 // Inject shared filter state from FilterToolbar
 const state = inject<FilterDrawerState>('filterDrawerState')

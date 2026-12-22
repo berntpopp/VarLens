@@ -80,7 +80,7 @@
       :has-acmg-evidence="hasAcmgEvidence"
       :active-filters="cohortFilterBarRef?.activeFilters"
       :load-failed="error !== null"
-      @update:options="loadPage"
+      @update:options="loadCachedPage"
       @row-click="handleRowClick"
       @star-toggle="handleStarToggle"
       @acmg-select="handleAcmgSelect"
@@ -143,6 +143,7 @@ import { traceStart, traceEnd } from '../services/PerfTrace'
 import type { PerfBudgetKey } from '../../../shared/config/perf-budgets'
 import { useDebounce } from '../composables/useDebounce'
 import { useDeferredReload } from '../composables/useDeferredReload'
+import { panelRevision, panelRevisionKey } from '../composables/usePanelRevision'
 // Sub-components
 import CohortFilterBar from './cohort/CohortFilterBar.vue'
 import CohortDataTable from './cohort/CohortDataTable.vue'
@@ -185,6 +186,7 @@ const {
   selectedVariantType,
   fetchColumnMeta,
   queryPage,
+  dropPageCursors,
   cleanupListeners,
   isActive,
   activate,
@@ -303,9 +305,9 @@ const {
   totalCount,
   loading,
   error,
-  loadPage,
-  invalidateAndReload,
-  reloadCurrentPage,
+  loadCachedPage,
+  refetchCurrentPage,
+  refetchFromFirstPage,
   reloadIfFiltersChanged,
   resetSort
 } = useOffsetPagination<CohortVariant>({
@@ -342,18 +344,29 @@ const {
   prefetchEnabled: isActive,
   // Scopes the page cache and lets every filter-change source converge on one query
   filterKey: computed(() =>
-    JSON.stringify([buildCohortQueryParams(), genomeBuild.value, selectedVariantType.value])
-  )
+    JSON.stringify([
+      buildCohortQueryParams(),
+      genomeBuild.value,
+      selectedVariantType.value,
+      panelRevisionKey(filters.value.activePanelIds)
+    ])
+  ),
+  onDataChanged: dropPageCursors
 })
 
 // Reloads requested while KeepAlive-deactivated are replayed on activation (P0-3 parity).
-const { requestReload } = useDeferredReload(isActive, invalidateAndReload)
+const { requestReload } = useDeferredReload(isActive, refetchFromFirstPage)
+
+// The genes of an active panel were edited (also from the case view or the shell).
+watch(panelRevision, () => {
+  if (filters.value.activePanelIds.length > 0) void requestReload()
+})
 
 // Cases were added while the table is on screen (batch import): refetch the
 // current page and the column metadata in one go, keeping
 // the page, sort and filters. Deferred like any reload while hidden.
 const { requestReload: softRefresh } = useDeferredReload(isActive, async () => {
-  await Promise.all([fetchSupportedCohortColumnMeta(), reloadCurrentPage()])
+  await Promise.all([fetchSupportedCohortColumnMeta(), refetchCurrentPage()])
 })
 
 // Local state
@@ -511,7 +524,7 @@ const handleClearColumnFilters = (): void => {
 
 const handleRetry = async () => {
   error.value = null
-  await invalidateAndReload()
+  await refetchFromFirstPage()
 }
 
 const handleAnnotationChanged = (): void => {
@@ -665,7 +678,7 @@ onDeactivated(() => {
 
 // Expose refresh method — single entry point for all data loading
 const refresh = async () => {
-  await Promise.all([fetchSupportedCohortColumnMeta(), invalidateAndReload()])
+  await Promise.all([fetchSupportedCohortColumnMeta(), refetchFromFirstPage()])
   // The case set may have changed: cached carrier lists can name deleted cases.
   invalidateCarriers()
 }

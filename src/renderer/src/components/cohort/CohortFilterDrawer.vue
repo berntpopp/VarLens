@@ -125,7 +125,7 @@
           <PanelFilterSection
             :active-panel-ids="filters.activePanelIds"
             :panel-padding-bp="filters.panelPaddingBp"
-            :refresh-key="panelRefreshKey"
+            :refresh-key="panelRevision"
             @update:active-panel-ids="filters.activePanelIds = $event"
             @update:panel-padding-bp="filters.panelPaddingBp = $event"
             @open-manager="panelManagerOpen = true"
@@ -376,7 +376,7 @@
       </v-expansion-panel>
     </v-expansion-panels>
 
-    <PanelManagerDialog v-model="panelManagerOpen" @panels-changed="onPanelsChanged" />
+    <PanelManagerDialog v-model="panelManagerOpen" @panels-changed="bumpPanelRevision" />
   </FilterDrawerShell>
 </template>
 
@@ -398,6 +398,7 @@ import { summarizeInternalFilters } from '../../utils/filters/activeFilters'
 import { CARRIER_FREQUENCY_COPY } from '../../config/uiCopyConfig'
 import CarrierFrequencyField from '../filters/CarrierFrequencyField.vue'
 import { useDebounce } from '../../composables/useDebounce'
+import { bumpPanelRevision, panelRevision } from '../../composables/usePanelRevision'
 import type { CohortFilterDrawerState } from './cohortFilterDrawerTypes'
 import {
   mdiAlertCircle,
@@ -442,11 +443,6 @@ const expandedPanels = ref<string[]>(['search', 'impact', 'frequency'])
 
 // Gene panel manager dialog state
 const panelManagerOpen = ref(false)
-const panelRefreshKey = ref(0)
-
-function onPanelsChanged(): void {
-  panelRefreshKey.value++
-}
 
 // Inject shared filter state from CohortFilterBar
 const state = inject<CohortFilterDrawerState>('cohortFilterDrawerState')

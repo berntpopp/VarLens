@@ -51,7 +51,7 @@ describe('useOffsetPagination', () => {
     expect(result.error.value).toBeNull()
   })
 
-  it('loads items and totalCount after loadPage', async () => {
+  it('loads items and totalCount after loadCachedPage', async () => {
     const mockItems: MockItem[] = [
       { id: 1, name: 'Alpha', nested: { value: 10 } },
       { id: 2, name: 'Beta', nested: { value: 20 } }
@@ -60,7 +60,7 @@ describe('useOffsetPagination', () => {
     const [result, appInstance] = withSetup(() => useOffsetPagination({ fetchPage }))
     app = appInstance
 
-    await result.loadPage()
+    await result.loadCachedPage()
     await flushPromises()
 
     expect(result.items.value).toHaveLength(2)
@@ -75,7 +75,7 @@ describe('useOffsetPagination', () => {
     const [result, appInstance] = withSetup(() => useOffsetPagination({ fetchPage }))
     app = appInstance
 
-    await result.loadPage()
+    await result.loadCachedPage()
     await flushPromises()
 
     // The individual item objects must NOT be reactive proxies.
@@ -91,7 +91,7 @@ describe('useOffsetPagination', () => {
     const [result, appInstance] = withSetup(() => useOffsetPagination({ fetchPage }))
     app = appInstance
 
-    await result.loadPage()
+    await result.loadCachedPage()
     await flushPromises()
     expect(result.items.value).toHaveLength(1)
 
@@ -101,20 +101,20 @@ describe('useOffsetPagination', () => {
     expect(result.page.value).toBe(1)
   })
 
-  it('resets to page 1 on invalidateAndReload', async () => {
+  it('resets to page 1 on reloadForFilterChange', async () => {
     const fetchPage = makeFetchPage([], 0)
     const [result, appInstance] = withSetup(() => useOffsetPagination({ fetchPage }))
     app = appInstance
 
     result.page.value = 5
-    await result.invalidateAndReload()
+    await result.reloadForFilterChange()
     await flushPromises()
 
     expect(result.page.value).toBe(1)
     expect(fetchPage).toHaveBeenCalled()
   })
 
-  it('reloadCurrentPage refetches the page the user is on, with a fresh count', async () => {
+  it('refetchCurrentPage refetches the page the user is on, with a fresh count', async () => {
     let total = 100
     const fetchPage = vi.fn(async ({ offset }: { offset: number }) => ({
       data: [{ id: offset + 1 }, { id: offset + 2 }],
@@ -125,12 +125,12 @@ describe('useOffsetPagination', () => {
 
     result.itemsPerPage.value = 25
     result.page.value = 3
-    await result.loadPage()
+    await result.loadCachedPage()
     expect(result.totalCount.value).toBe(100)
     fetchPage.mockClear()
 
     total = 140
-    const reload = result.reloadCurrentPage()
+    const reload = result.refetchCurrentPage()
     // The rows on screen stay until the fresh ones arrive.
     expect(result.items.value.map((row) => row.id)).toEqual([51, 52])
     await reload
@@ -150,7 +150,7 @@ describe('useOffsetPagination', () => {
     const [result, appInstance] = withSetup(() => useOffsetPagination({ fetchPage }))
     app = appInstance
 
-    await result.loadPage()
+    await result.loadCachedPage()
     await flushPromises()
 
     expect(result.error.value).toBeInstanceOf(Error)
@@ -186,7 +186,7 @@ describe('predictive pre-fetch', () => {
     result.itemsPerPage.value = 10
     result.page.value = 1
 
-    await result.loadPage()
+    await result.loadCachedPage()
     await flushIdle()
 
     // fetchPage should have been called twice:
@@ -212,7 +212,7 @@ describe('predictive pre-fetch', () => {
     result.itemsPerPage.value = 10
     result.page.value = 1
 
-    await result.loadPage()
+    await result.loadCachedPage()
     await flushIdle()
 
     // Only the primary fetch — no pre-fetch
@@ -234,7 +234,7 @@ describe('predictive pre-fetch', () => {
     result.itemsPerPage.value = 10
     result.page.value = 1
 
-    await result.loadPage()
+    await result.loadCachedPage()
     await flushIdle()
 
     expect(fetchPage).toHaveBeenCalledTimes(1)
@@ -263,7 +263,7 @@ describe('predictive pre-fetch', () => {
 
     // Load page 1 — triggers pre-fetch of page 2
     result.page.value = 1
-    await result.loadPage()
+    await result.loadCachedPage()
     await flushIdle()
 
     // fetchPage called twice: page 1 + pre-fetch page 2
@@ -271,7 +271,7 @@ describe('predictive pre-fetch', () => {
 
     // Navigate to page 2 — should use the cached pre-fetch
     result.page.value = 2
-    await result.loadPage()
+    await result.loadCachedPage()
     await flushIdle()
 
     // Still 2 calls — page 2 was served from cache
@@ -295,7 +295,7 @@ describe('predictive pre-fetch', () => {
     result.page.value = 1
 
     // Load page 1 — triggers pre-fetch of page 2
-    await result.loadPage()
+    await result.loadCachedPage()
     await flushIdle()
 
     const callsAfterFirstLoad = fetchPage.mock.calls.length // 2 (fetch + pre-fetch)
@@ -307,7 +307,7 @@ describe('predictive pre-fetch', () => {
 
     // Load page 1 again after sort change — must issue a fresh fetch (not use stale cache)
     result.page.value = 1
-    await result.loadPage()
+    await result.loadCachedPage()
     await flushIdle()
 
     // At least one new fetch should have occurred after the sort change
@@ -337,7 +337,7 @@ describe('predictive pre-fetch', () => {
     result.itemsPerPage.value = 10
     result.page.value = 1
 
-    await result.loadPage()
+    await result.loadCachedPage()
     await flushIdle()
 
     // Only the primary fetch — no next page to pre-fetch
@@ -378,9 +378,9 @@ describe('request ordering and resilience', () => {
     app = appInstance
 
     result.page.value = 5
-    const first = result.loadPage()
+    const first = result.loadCachedPage()
     result.page.value = 1
-    const second = result.loadPage()
+    const second = result.loadCachedPage()
 
     fast.resolve({ data: [row(1)], total_count: 100 })
     await second
@@ -402,9 +402,9 @@ describe('request ordering and resilience', () => {
     const [result, appInstance] = withSetup(() => useOffsetPagination({ fetchPage }))
     app = appInstance
 
-    const p1 = result.loadPage()
+    const p1 = result.loadCachedPage()
     result.page.value = 2
-    const p2 = result.loadPage()
+    const p2 = result.loadCachedPage()
 
     first.resolve({ data: [row(1)], total_count: 10 })
     await p1
@@ -425,8 +425,8 @@ describe('request ordering and resilience', () => {
     const [result, appInstance] = withSetup(() => useOffsetPagination({ fetchPage }))
     app = appInstance
 
-    await result.loadPage()
-    await result.invalidateAndReload()
+    await result.loadCachedPage()
+    await result.reloadForFilterChange()
 
     expect(result.error.value?.message).toBe('boom')
     expect(result.items.value.map((r) => r.id)).toEqual([1, 2])
@@ -444,7 +444,7 @@ describe('request ordering and resilience', () => {
     const [result, appInstance] = withSetup(() => useOffsetPagination({ fetchPage }))
     app = appInstance
 
-    await result.loadPage()
+    await result.loadCachedPage()
 
     expect(result.error.value).toBeInstanceOf(Error)
     expect(result.error.value?.message).toBe('The cohort index is not available yet.')
@@ -455,7 +455,7 @@ describe('request ordering and resilience', () => {
     const [result, appInstance] = withSetup(() => useOffsetPagination({ fetchPage }))
     app = appInstance
 
-    await result.loadPage()
+    await result.loadCachedPage()
 
     expect(result.error.value?.message).toBe('Failed to load data.')
   })
@@ -480,10 +480,10 @@ describe('request ordering and resilience', () => {
     app = appInstance
     result.itemsPerPage.value = 10
 
-    await result.loadPage()
+    await result.loadCachedPage()
     await flushIdle() // next page is now being prefetched
     result.page.value = 2
-    const pending = result.loadPage()
+    const pending = result.loadCachedPage()
     rejectPrefetch({ code: 'DATABASE_ERROR', message: 'raw', userMessage: 'Query timed out.' })
     await pending
 
@@ -504,10 +504,10 @@ describe('request ordering and resilience', () => {
     const [result, appInstance] = withSetup(() => useOffsetPagination({ fetchPage }))
     app = appInstance
 
-    await result.loadPage()
-    await result.invalidateAndReload()
+    await result.loadCachedPage()
+    await result.reloadForFilterChange()
     expect(result.totalCount.value).toBe(40)
-    await result.invalidateAndReload()
+    await result.reloadForFilterChange()
     expect(result.totalCount.value).toBe(40)
   })
 
@@ -520,9 +520,9 @@ describe('request ordering and resilience', () => {
     const [result, appInstance] = withSetup(() => useOffsetPagination({ fetchPage }))
     app = appInstance
 
-    await result.loadPage()
+    await result.loadCachedPage()
     result.page.value = 2
-    const p = result.loadPage() // skipCount=true (count cached)
+    const p = result.loadCachedPage() // skipCount=true (count cached)
     result.resetCount() // filter change races in
     pending.resolve({ data: [row(2)], total_count: 0 })
     await p
@@ -540,8 +540,8 @@ describe('request ordering and resilience', () => {
     const [result, appInstance] = withSetup(() => useOffsetPagination({ fetchPage }))
     app = appInstance
 
-    await result.loadPage()
-    const p = result.invalidateAndReload()
+    await result.loadCachedPage()
+    const p = result.reloadForFilterChange()
     expect(result.totalCount.value).toBe(30)
     pending.resolve({ data: [row(2)], total_count: 12 })
     await p
@@ -554,13 +554,68 @@ describe('request ordering and resilience', () => {
     const [result, appInstance] = withSetup(() => useOffsetPagination({ fetchPage }))
     app = appInstance
 
-    const a = result.loadPage()
-    const b = result.loadPage()
+    const a = result.loadCachedPage()
+    const b = result.loadCachedPage()
     pending.resolve({ data: [row(1)], total_count: 1 })
     await Promise.all([a, b])
 
     expect(fetchPage).toHaveBeenCalledTimes(1)
     expect(result.items.value.map((r) => r.id)).toEqual([1])
+  })
+
+  it.each(['refetchCurrentPage', 'refetchFromFirstPage'] as const)(
+    '%s neither joins, shows nor caches a query that started before the data change',
+    async (refetch) => {
+      const beforeChange = deferred<OffsetPageResult<MockItem>>()
+      const fetchPage = vi
+        .fn()
+        .mockReturnValueOnce(beforeChange.promise)
+        .mockResolvedValue({ data: [row(2)], total_count: 2 })
+      const onDataChanged = vi.fn()
+      const [result, appInstance] = withSetup(() =>
+        useOffsetPagination({ fetchPage, onDataChanged })
+      )
+      app = appInstance
+
+      const older = result.loadCachedPage()
+      expect(onDataChanged).not.toHaveBeenCalled()
+      const fresh = result[refetch]() // the data changed while `older` was running
+      expect(onDataChanged).toHaveBeenCalledTimes(1)
+      beforeChange.resolve({ data: [row(1)], total_count: 1 })
+      await Promise.all([older, fresh])
+
+      expect(fetchPage).toHaveBeenCalledTimes(2)
+      expect(result.items.value.map((r) => r.id)).toEqual([2])
+      expect(result.totalCount.value).toBe(2)
+      await result.loadCachedPage()
+      expect(result.items.value.map((r) => r.id)).toEqual([2])
+    }
+  )
+
+  it('a failed prefetch nobody waits for is not an unhandled rejection', async () => {
+    const unhandled = vi.fn()
+    process.on('unhandledRejection', unhandled)
+    try {
+      const fetchPage = vi
+        .fn()
+        .mockResolvedValueOnce({ data: [row(1)], total_count: 5000 })
+        .mockRejectedValue(new Error('prefetch failed'))
+      const [result, appInstance] = withSetup(() => {
+        useSettingsStore().prefetchEnabled = true
+        return useOffsetPagination({ fetchPage })
+      })
+      app = appInstance
+      result.itemsPerPage.value = 10
+
+      await result.loadCachedPage()
+      await flushIdle()
+
+      expect(fetchPage).toHaveBeenCalledTimes(2)
+      expect(unhandled).not.toHaveBeenCalled()
+      expect(result.error.value).toBeNull()
+    } finally {
+      process.off('unhandledRejection', unhandled)
+    }
   })
 })
 
@@ -592,16 +647,16 @@ describe('page cache, adjacent prefetch and filter-change convergence', () => {
     result.itemsPerPage.value = 10
     await flushIdle()
 
-    await result.loadPage() // page 1 + idle prefetch of page 2
+    await result.loadCachedPage() // page 1 + idle prefetch of page 2
     await flushIdle()
     result.page.value = 2
-    await result.loadPage() // cached; idle prefetch of page 3 (page 1 already cached)
+    await result.loadCachedPage() // cached; idle prefetch of page 3 (page 1 already cached)
     await flushIdle()
     const afterForward = fetchPage.mock.calls.length
     result.page.value = 1
-    await result.loadPage() // back: served from cache (not evicted on read)
+    await result.loadCachedPage() // back: served from cache (not evicted on read)
     result.page.value = 2
-    await result.loadPage()
+    await result.loadCachedPage()
     await flushIdle()
 
     expect(fetchPage.mock.calls.length).toBe(afterForward)
@@ -622,7 +677,7 @@ describe('page cache, adjacent prefetch and filter-change convergence', () => {
     result.itemsPerPage.value = 10
     await flushIdle()
     result.page.value = 5
-    await result.loadPage()
+    await result.loadCachedPage()
     await flushIdle()
 
     const offsets = fetchPage.mock.calls.map((c) => (c[0] as { offset: number }).offset)
@@ -637,7 +692,7 @@ describe('page cache, adjacent prefetch and filter-change convergence', () => {
       return useOffsetPagination({ fetchPage, filterKey })
     })
     app = appInstance
-    await result.loadPage()
+    await result.loadCachedPage()
     expect(fetchPage).toHaveBeenCalledTimes(1)
 
     // Clear: the direct call, the debounced filter emission and the column
@@ -646,7 +701,7 @@ describe('page cache, adjacent prefetch and filter-change convergence', () => {
     await Promise.all([
       result.reloadIfFiltersChanged(),
       result.reloadIfFiltersChanged(),
-      result.loadPage()
+      result.loadCachedPage()
     ])
     await result.reloadIfFiltersChanged()
 

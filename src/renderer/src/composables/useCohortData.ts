@@ -19,6 +19,7 @@ import type { CohortVariant } from '../../../shared/types/cohort'
 import type { ColumnFilterMeta } from '../../../shared/types/column-filters'
 import type { ColumnFiltersParam } from '../../../shared/types/column-filters'
 import type { AvailableBuild } from '../../../shared/types/database'
+import { panelRevisionKey } from './usePanelRevision'
 import { useApiService } from './useApiService'
 import { stripVueProxies } from '../utils/stripVueProxies'
 import { logService } from '../services/LogService'
@@ -109,6 +110,8 @@ export interface UseCohortDataReturn {
   buildIpcParams: (params: CohortQueryParams) => Record<string, unknown>
   /** Query one page (keyset cursor aware) without touching reactive state */
   queryPage: (params: CohortQueryParams) => Promise<CohortQueryResult>
+  /** Drop the keyset cursors: the data changed since the pages that returned them */
+  dropPageCursors: () => void
   /** Fetch column metadata for filter auto-detection */
   fetchColumnMeta: () => Promise<void>
   /** Reset all state (for database context changes) */
@@ -389,6 +392,12 @@ export function useCohortData(): UseCohortDataReturn {
   // way into the page that directly follows it.
   const pageCursors = new Map<string, string>()
   const MAX_PAGE_CURSORS = 64
+  // Bumped when the cursors are dropped: a request sent before that does not add one.
+  let cursorGeneration = 0
+  const dropPageCursors = (): void => {
+    cursorGeneration++
+    pageCursors.clear()
+  }
 
   /**
    * Query one page, keyset-paged where the backend supports it (default
@@ -401,7 +410,7 @@ export function useCohortData(): UseCohortDataReturn {
   const queryPage = async (params: CohortQueryParams): Promise<CohortQueryResult> => {
     if (!api) return { data: [], total_count: 0 }
 
-    const epoch = resetEpoch
+    const generation = cursorGeneration
     const ipcParams = buildIpcParams(params)
     const offset = params.offset ?? 0
     // `_count_needed` is a per-request hint, not part of the query scope: a
@@ -409,7 +418,8 @@ export function useCohortData(): UseCohortDataReturn {
     const cursorScope = JSON.stringify({
       ...ipcParams,
       offset: undefined,
-      _count_needed: undefined
+      _count_needed: undefined,
+      panelRevision: panelRevisionKey(params.active_panel_ids)
     })
     const cursor = pageCursors.get(`${cursorScope}@${offset}`)
     if (cursor !== undefined) ipcParams.cursor = cursor
@@ -418,7 +428,7 @@ export function useCohortData(): UseCohortDataReturn {
     const result = unwrapIpcResult(await api.cohort.getVariants(ipcParams))
 
     const nextCursor = (result as { next_cursor?: string }).next_cursor
-    if (nextCursor !== undefined && epoch === resetEpoch) {
+    if (nextCursor !== undefined && generation === cursorGeneration) {
       if (pageCursors.size >= MAX_PAGE_CURSORS) pageCursors.clear()
       pageCursors.set(`${cursorScope}@${offset + params.limit}`, nextCursor)
     }
@@ -467,7 +477,7 @@ export function useCohortData(): UseCohortDataReturn {
     genomeBuild.value = 'GRCh38'
     selectedVariantType.value = 'snv'
     // Cursors belong to the database they were issued by.
-    pageCursors.clear()
+    dropPageCursors()
   }
 
   return {
@@ -483,6 +493,7 @@ export function useCohortData(): UseCohortDataReturn {
     loadAvailableBuilds,
     buildIpcParams,
     queryPage,
+    dropPageCursors,
     fetchColumnMeta,
     reset,
     cleanupListeners,
