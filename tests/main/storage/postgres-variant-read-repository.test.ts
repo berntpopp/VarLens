@@ -10,14 +10,20 @@ vi.mock('../../../src/main/storage/postgres/postgres-carrier-totals', async (imp
   >()),
   carrierTotalsSql: async () => undefined
 }))
+// Which index answers a search is probed separately (postgres-case-search.test.ts).
+vi.mock('../../../src/main/storage/postgres/postgres-case-search-sql', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('../../../src/main/storage/postgres/postgres-case-search-sql')
+  >()),
+  searchIndexPays: async () => false
+}))
 import { POSTGRES_MIGRATIONS } from '../../../src/main/storage/postgres/migrations/definitions'
 import { PostgresMigrationRunner } from '../../../src/main/storage/postgres/migrations/PostgresMigrationRunner'
 import { chrRankSql } from '../../../src/shared/sql/chromosome-order'
 
 import {
   buildPostgresVariantQueryParts,
-  PostgresVariantReadRepository,
-  toPrefixTsQueryForTest
+  PostgresVariantReadRepository
 } from '../../../src/main/storage/postgres/PostgresVariantReadRepository'
 
 describe('PostgresVariantReadRepository', () => {
@@ -103,9 +109,8 @@ describe('PostgresVariantReadRepository', () => {
 
     const spec = pool.query.mock.calls[0][0] as { text: string; values: unknown[] }
     expect(spec.text).toContain('search_document @@')
-    expect(spec.text).toContain("to_tsquery('simple'")
     expect(spec.text).not.toContain('gene_symbol ILIKE')
-    expect(spec.values).toEqual([1, 'stop:*', 20, 0])
+    expect(spec.values).toEqual([1, "'stop':*", 20, 0])
   })
 
   it.each([
@@ -218,7 +223,6 @@ describe('PostgresVariantReadRepository', () => {
     const countSql = (pool.query.mock.calls[0][0] as { text: string }).text
     const dataSql = (pool.query.mock.calls[1][0] as { text: string }).text
     expect(countSql).toContain('COUNT(*)::int AS count')
-    expect(dataSql).toContain('to_tsquery')
     // Carrier frequency: the cohort summary's carriers over the case build's
     // cases holding a call of the row's class — the cohort view's number.
     expect(dataSql).toContain('FROM "public"."cohort_variant_summary" s')
@@ -231,16 +235,6 @@ describe('PostgresVariantReadRepository', () => {
     expect(dataSql).toContain('v.consequence IN')
     expect(dataSql).toContain('v.gene_symbol ILIKE')
     expect(dataSql).toContain("variant_type IN ('snv', 'indel')")
-  })
-
-  it('sanitizes postgres tsquery search tokens before appending prefix operators', async () => {
-    expect(toPrefixTsQueryForTest('BRCA1')).toBe('BRCA1:*')
-    expect(toPrefixTsQueryForTest('chr1:1000 A>G')).toBe('chr11000:* & AG:*')
-    expect(toPrefixTsQueryForTest('***')).toBe('')
-    // The 'simple' parser keeps the dot inside a lexeme ('007294.4', 'c.5266dupc').
-    expect(toPrefixTsQueryForTest('NM_007294.4')).toBe('NM_007294.4:*')
-    // HGVS tokens are matched by ILIKE instead, like SQLite (#503).
-    expect(toPrefixTsQueryForTest('BRCA1 c.5266dupC')).toBe('BRCA1:*')
   })
 
   it('matches c. and p. search tokens on cdna and aa_change like SQLite', async () => {
