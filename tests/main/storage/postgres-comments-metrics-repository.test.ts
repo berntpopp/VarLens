@@ -77,7 +77,7 @@ describe('PostgresCommentsMetricsRepository', () => {
           }
         ]
       })
-      .mockResolvedValueOnce({ rows: [{ id: '1' }] })
+      .mockResolvedValueOnce({ rows: [{ case_id: '7' }] })
     const repository = new PostgresCommentsMetricsRepository(pool, 'public')
 
     await expect(
@@ -96,7 +96,7 @@ describe('PostgresCommentsMetricsRepository', () => {
       content: 'WBC normalized',
       updated_at: 1776988800000
     })
-    await expect(repository.deleteCaseComment(1)).resolves.toBeUndefined()
+    await expect(repository.deleteCaseComment(1)).resolves.toEqual({ case_id: 7 })
 
     expect(pool.query).toHaveBeenNthCalledWith(
       1,

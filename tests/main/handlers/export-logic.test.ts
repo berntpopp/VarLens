@@ -20,7 +20,6 @@ vi.mock('../../../src/main/workers/export-worker-client', () => {
 describe('export-logic exports', () => {
   it('exports expected functions', () => {
     expect(typeof logic.prepareVariantExport).toBe('function')
-    expect(typeof logic.buildFilterSummary).toBe('function')
     expect(typeof logic.exportVariants).toBe('function')
     expect(typeof logic.exportCohort).toBe('function')
   })

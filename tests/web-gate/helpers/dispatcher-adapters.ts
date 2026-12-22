@@ -60,6 +60,7 @@ export function makeDeps(): {
       publish,
       publishToUserAndAdmins: vi.fn(),
       closeSession: vi.fn(),
+      reopenSession: vi.fn(),
       closeUser: vi.fn()
     }
   } as unknown as DispatcherDeps

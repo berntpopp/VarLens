@@ -59,7 +59,8 @@ export function prepareExportFilePath(
   return { tempFilePath, isDevice }
 }
 import type { Database as DatabaseType } from 'better-sqlite3-multiple-ciphers'
-import type { ExportFilterSummary } from '../../shared/types/export-worker'
+import type { ExportCompletion } from '../../shared/types/export-worker'
+import { caseExportInfoRows, type CaseExportFilters } from '../../shared/export/filter-summary'
 import { formatCellValue, csvEscape } from './export-renderer'
 import { CASE_ANNOTATION_EXPORT_COLUMNS } from '../../shared/config/export.config'
 import { createCaseAnnotationBatchLookup } from '../database/annotation-export-lookup'
@@ -148,15 +149,8 @@ export interface ExportPipelineParams {
   tempFilePrecreated?: { dev: number; ino: number }
   format: 'csv' | 'xlsx'
   caseName: string
-  filterSummary: ExportFilterSummary
+  filters: CaseExportFilters
   onProgress?: (current: number, total: number) => void
-}
-
-/** Result returned by the export pipeline. */
-export interface ExportPipelineResult {
-  rowCount: number
-  filePath: string
-  truncated?: boolean
 }
 
 /**
@@ -295,7 +289,7 @@ export async function streamToExportFile(
 /**
  * Run the CSV export pipeline: stream query results to a CSV file.
  */
-async function runCsvPipeline(params: ExportPipelineParams): Promise<ExportPipelineResult> {
+async function runCsvPipeline(params: ExportPipelineParams): Promise<ExportCompletion> {
   const {
     db,
     compiledSql,
@@ -308,7 +302,7 @@ async function runCsvPipeline(params: ExportPipelineParams): Promise<ExportPipel
 
   onProgress?.(0, 0)
 
-  const columns = getExportColumns(params.filterSummary.variant_type)
+  const columns = getExportColumns(params.filters.variant_type)
   let rowCount = 0
   function* csvLines(): Generator<string> {
     yield columns.map((col) => csvEscape(col.header)).join(',') + '\r\n'
@@ -332,70 +326,9 @@ async function runCsvPipeline(params: ExportPipelineParams): Promise<ExportPipel
 }
 
 /**
- * Build the metadata sheet array-of-arrays for XLSX export.
- */
-export function buildMetadataSheet(
-  caseName: string,
-  totalVariants: number,
-  filterSummary: ExportFilterSummary
-): (string | number)[][] {
-  return [
-    ['Export Information'],
-    ['Case Name', caseName],
-    ['Total Variants', totalVariants],
-    ['Export Date', new Date().toISOString()],
-    [''],
-    ['Active Filters'],
-    ...(filterSummary.variant_type !== undefined && filterSummary.variant_type !== ''
-      ? [['Variant Type', filterSummary.variant_type]]
-      : []),
-    ...(filterSummary.gene_symbol !== undefined && filterSummary.gene_symbol !== ''
-      ? [['Gene', filterSummary.gene_symbol]]
-      : []),
-    ...(filterSummary.consequences !== undefined && filterSummary.consequences.length > 0
-      ? [['Impact Levels', filterSummary.consequences.join(', ')]]
-      : []),
-    ...(filterSummary.funcs !== undefined && filterSummary.funcs.length > 0
-      ? [['Consequences', filterSummary.funcs.join(', ')]]
-      : []),
-    ...(filterSummary.clinvars !== undefined && filterSummary.clinvars.length > 0
-      ? [['ClinVar', filterSummary.clinvars.join(', ')]]
-      : []),
-    ...(filterSummary.gnomad_af_max !== undefined
-      ? [['Max gnomAD AF', filterSummary.gnomad_af_max]]
-      : []),
-    ...(filterSummary.max_internal_af !== undefined
-      ? [['Max Internal AF', filterSummary.max_internal_af]]
-      : []),
-    ...(filterSummary.carrier_count_max !== undefined
-      ? [['Max Carrier Cases', filterSummary.carrier_count_max]]
-      : []),
-    ...(filterSummary.cadd_min !== undefined ? [['Min CADD', filterSummary.cadd_min]] : []),
-    ...(filterSummary.inheritance_modes !== undefined && filterSummary.inheritance_modes.length > 0
-      ? [['Inheritance Modes', filterSummary.inheritance_modes.join(', ')]]
-      : []),
-    ...(filterSummary.active_panel_ids !== undefined && filterSummary.active_panel_ids.length > 0
-      ? [['Active Panel IDs', filterSummary.active_panel_ids.join(', ')]]
-      : []),
-    ...(filterSummary.acmg_classifications !== undefined &&
-    filterSummary.acmg_classifications.length > 0
-      ? [['ACMG Classifications', filterSummary.acmg_classifications.join(', ')]]
-      : []),
-    ...(filterSummary.tag_ids !== undefined && filterSummary.tag_ids.length > 0
-      ? [['Tag IDs', filterSummary.tag_ids.join(', ')]]
-      : []),
-    ...(filterSummary.starred_only === true ? [['Starred Only', 'Yes']] : []),
-    ...(filterSummary.has_comment === true ? [['Has Comment', 'Yes']] : []),
-    ...(filterSummary.search_query !== undefined && filterSummary.search_query !== ''
-      ? [['Search Query', filterSummary.search_query]]
-      : [])
-  ]
-}
-
-/**
  * Run the XLSX export pipeline: stream worksheets incrementally to file.
  */
-async function runXlsxPipeline(params: ExportPipelineParams): Promise<ExportPipelineResult> {
+async function runXlsxPipeline(params: ExportPipelineParams): Promise<ExportCompletion> {
   const {
     db,
     compiledSql,
@@ -404,13 +337,13 @@ async function runXlsxPipeline(params: ExportPipelineParams): Promise<ExportPipe
     tempFilePath: customTempFilePath,
     tempFilePrecreated,
     caseName,
-    filterSummary,
+    filters,
     onProgress
   } = params
 
   onProgress?.(0, 0)
 
-  const columns = getExportColumns(filterSummary.variant_type)
+  const columns = getExportColumns(filters.variant_type)
   const headers = columns.map((col) => col.header)
   const result: XlsxStreamResult = { rowCount: 0, truncated: false }
 
@@ -431,10 +364,7 @@ async function runXlsxPipeline(params: ExportPipelineParams): Promise<ExportPipe
 
   const info = {
     name: 'Export Info',
-    rows: (res: XlsxStreamResult) => [
-      ...buildMetadataSheet(caseName, res.rowCount, filterSummary),
-      ...(res.truncated ? [['Truncated', 'Excel row limit reached; use CSV for all rows']] : [])
-    ]
+    rows: (res: XlsxStreamResult) => caseExportInfoRows(caseName, filters, res)
   }
 
   await streamToExportFile(xlsxStream(sheet, result, info), {
@@ -457,9 +387,7 @@ async function runXlsxPipeline(params: ExportPipelineParams): Promise<ExportPipe
  * This is the main entry point — the worker shell delegates to this function
  * after setting up the DB connection and worker plumbing.
  */
-export async function runExportPipeline(
-  params: ExportPipelineParams
-): Promise<ExportPipelineResult> {
+export async function runExportPipeline(params: ExportPipelineParams): Promise<ExportCompletion> {
   if (params.format === 'csv') {
     return runCsvPipeline(params)
   } else {

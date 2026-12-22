@@ -4,17 +4,16 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { DatabaseService } from '../../../src/main/database'
 import {
-  buildFilterSummary,
   cancelActiveExport,
   exportPostgresCohort,
   exportPostgresVariants
 } from '../../../src/main/ipc/handlers/export-logic'
 import {
-  buildMetadataSheet,
   EXPORT_COLUMNS,
   getExportColumns,
   runExportPipeline
 } from '../../../src/main/workers/export-pipeline'
+import { caseExportInfoRows } from '../../../src/shared/export/filter-summary'
 import { formatCellValue } from '../../../src/main/workers/export-renderer'
 import { AUTO_ROUTE_ARG_SCHEMAS } from '../../../src/web/server/auto-route-schemas'
 import { makeVariant } from '../../utils/make-variant'
@@ -49,8 +48,8 @@ describe('export clinical fidelity, cohort parity, perf, and shortlist validatio
     expect(strHeaders).toContain('STR Status')
   })
 
-  it('F-11b: includes clinical filters in ExportFilterSummary and buildMetadataSheet', () => {
-    const summary = buildFilterSummary({
+  it('F-11b: includes clinical filters in the info sheet', () => {
+    const filters = {
       variant_type: 'sv',
       gene_symbol: 'BRCA1',
       inheritance_modes: ['de_novo', 'compound_het'],
@@ -61,9 +60,9 @@ describe('export clinical fidelity, cohort parity, perf, and shortlist validatio
       tag_ids: [11],
       search_query: 'frameshift',
       max_internal_af: 0.05
-    })
+    }
 
-    const rows = buildMetadataSheet('Case1', 12, summary)
+    const rows = caseExportInfoRows('Case1', filters, { rowCount: 12, truncated: false })
     const map = new Map(rows.filter((r) => r.length === 2).map(([k, v]) => [k, v]))
 
     expect(map.get('Variant Type')).toBe('sv')
@@ -207,7 +206,7 @@ describe('export clinical fidelity, cohort parity, perf, and shortlist validatio
         outputFilePath: outCsv,
         format: 'csv',
         caseName: 'export-case',
-        filterSummary: { variant_type: 'sv' }
+        filters: { variant_type: 'sv' }
       })
       expect(res.rowCount).toBe(1)
       const lines = readFileSync(outCsv, 'utf8').trim().split('\r\n')

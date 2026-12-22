@@ -47,3 +47,5 @@ The class comes from the combination rules of the ACMG/AMP 2015 guideline. The p
 ### Can I export my results?
 
 Yes, use the export feature to download filtered variants as an Excel file (XLSX). Export respects your current filters and column selection.
+
+The workbook's **Export Info** sheet lists the filters that were active. An Excel sheet holds at most 1,048,575 rows below its header: if more variants match, VarLens says so, and the sheet states how many rows are missing. Narrow the filters to get them all.

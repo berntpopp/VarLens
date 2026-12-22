@@ -124,7 +124,7 @@ import type { AuthDomainContract } from '../ipc/domains/auth'
 import type { AnalysisGroupsDomainContract } from '../ipc/domains/analysis-groups'
 import type { AuditLogDomainContract } from '../ipc/domains/audit-log'
 import type { RegionFilesDomainContract } from '../ipc/domains/region-files'
-import type { ExportOptions, ExportProgress } from '../ipc/domains/export'
+import type { ExportOptions, ExportProgress, ExportResult } from '../ipc/domains/export'
 export type { DatabaseInfo, DatabaseOpenResult, RecentDatabase } from '../ipc/domains/database'
 
 // Re-export for convenience
@@ -290,14 +290,6 @@ export interface ShellOpenExternalResult {
 export interface ShellAPI {
   openExternal: (url: string) => Promise<IpcResult<ShellOpenExternalResult>>
   updateDomains: (domains: string[]) => Promise<IpcResult<void>>
-}
-
-/** Successful export result */
-export interface ExportResult {
-  success: boolean
-  filePath?: string
-  error?: string
-  cancelled?: boolean
 }
 
 export interface ExportAPI {

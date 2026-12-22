@@ -22,7 +22,7 @@ vi.mock('../../src/web/server/web-gene-reference', () => ({
 }))
 
 import { zipStream } from '../../src/shared/export/zip-stream'
-import { truncationNote } from '../../src/web/server/downloads/export-artifacts'
+import { truncationRows } from '../../src/shared/export/filter-summary'
 import { MAX_XLSX_DATA_ROWS, xlsxStream } from '../../src/shared/export/xlsx-stream'
 import { DownloadGrantRegistry } from '../../src/web/server/downloads/download-grants'
 import { buildDispatcher, registerDispatcher } from '../../src/web/server/dispatcher'
@@ -183,9 +183,10 @@ describe('panel BED artifact', () => {
 
 describe('XLSX truncation note (#558)', () => {
   test('is one row when the Excel row cap cut the export, else none', () => {
-    expect(truncationNote({ rowCount: 5, truncated: false })).toEqual([])
-    expect(truncationNote({ rowCount: 5, truncated: true })).toEqual([
-      ['Truncated', 'Excel row limit reached; use CSV for all rows']
-    ])
+    expect(truncationRows({ rowCount: 5, truncated: false })).toEqual([])
+    const [row, ...rest] = truncationRows({ rowCount: 5, totalCount: 9, truncated: true })
+    expect(rest).toEqual([])
+    expect(row[0]).toBe('Truncated')
+    expect(row[1]).toContain('first 5 of 9 matching variants')
   })
 })

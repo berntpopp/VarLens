@@ -24,6 +24,8 @@ Store credentials in the operating system credential store where available. Do n
 
 VarLens keeps its audit trail (clinical change history, logins, API access) in a shared `varlens_audit` schema, separate from the per-project workspace schemas. Audit rows therefore survive the deletion of a project schema, and the table rejects `UPDATE`, `DELETE`, and `TRUNCATE` through database triggers. In the VarLens web UI, audit-log entries are visible to administrator accounts only.
 
+Entries for API writes and exports name what they acted on by numeric id (`case_id`, `variant_id`, `object_id`), never by name or content; every deleted case has its own entry. An id outlives the case it belonged to, so keep a list of case ids and names outside VarLens if you need to look up deleted cases.
+
 Protection comes in two tiers, and the difference matters for compliance claims:
 
 | Tier | Applied by | Protects against |

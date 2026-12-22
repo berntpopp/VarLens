@@ -4,7 +4,8 @@
  *   1. `POST /api/export/prepareDownload` (dispatcher override, analyst+,
  *      CSRF-gated like every POST) validates an ExportArtifactRequest and
  *      returns `{ downloadPath, expiresAt }` holding a short-lived signed
- *      grant (downloads/download-grants.ts explains the choice).
+ *      grant (downloads/download-grants.ts explains the choice), plus the row
+ *      counts when Excel's row limit will cut an XLSX.
  *   2. The SPA navigates a hidden `<a download>` to `GET /api/download/:token`.
  *      The route redeems the grant for the session user, re-checks the role,
  *      audits the export and streams the artifact (CSV / XLSX / BED) as an
@@ -20,13 +21,17 @@ import { Readable } from 'node:stream'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 
 import { ErrorCode, type SerializableError } from '../../../shared/types/errors'
+import { MAX_XLSX_DATA_ROWS } from '../../../shared/export/xlsx-stream'
 import type { ExportProgress } from '../../../shared/ipc/domains/export'
 import { recordApiReadAudit } from '../audit'
+import type { AuditTarget } from '../security/audit-targets'
 import { DownloadGrantRegistry } from '../downloads/download-grants'
 import {
+  countXlsxRows,
+  type ExportArtifactRequest,
   ExportArtifactRequestSchema,
   openExportArtifact,
-  type ExportArtifactRequest
+  type PreparedExportArtifact
 } from '../downloads/export-artifacts'
 import { requireOperation } from '../security/secure'
 import type { DispatcherDeps, OverrideHandler } from './types'
@@ -50,11 +55,13 @@ export function resetActiveDownloadsForTesting(): void {
   activeDownloadsByUser.clear()
 }
 
-let defaultGrants: DownloadGrantRegistry<ExportArtifactRequest> | null = null
+let defaultGrants: DownloadGrantRegistry<PreparedExportArtifact> | null = null
 
-export function downloadGrants(deps: DispatcherDeps): DownloadGrantRegistry<ExportArtifactRequest> {
+export function downloadGrants(
+  deps: DispatcherDeps
+): DownloadGrantRegistry<PreparedExportArtifact> {
   if (deps.downloadGrants !== undefined) return deps.downloadGrants
-  defaultGrants ??= new DownloadGrantRegistry<ExportArtifactRequest>()
+  defaultGrants ??= new DownloadGrantRegistry<PreparedExportArtifact>()
   return defaultGrants
 }
 
@@ -74,7 +81,7 @@ function jsonError(
 export function buildExportDownloadOverrides(): Record<string, OverrideHandler> {
   return {
     'export:prepareDownload': {
-      handle(args, request, reply, deps) {
+      async handle(args, request, reply, deps) {
         const user = request.session?.user
         if (user === undefined) {
           reply.code(401)
@@ -92,8 +99,18 @@ export function buildExportDownloadOverrides(): Record<string, OverrideHandler> 
           reply.code(400)
           return { error: 'invalid-export-request', message: parsed.error.message }
         }
-        const { token, expiresAt } = downloadGrants(deps).issue(user, parsed.data)
-        return { downloadPath: `download/${token}`, expiresAt }
+        const totalCount = await countXlsxRows(parsed.data, deps.session)
+        const { token, expiresAt } = downloadGrants(deps).issue(user, {
+          ...parsed.data,
+          totalCount
+        })
+        return {
+          downloadPath: `download/${token}`,
+          expiresAt,
+          ...(totalCount !== undefined && totalCount > MAX_XLSX_DATA_ROWS
+            ? { truncated: true, rowCount: MAX_XLSX_DATA_ROWS, totalCount }
+            : {})
+        }
       }
     }
   }
@@ -211,7 +228,11 @@ async function handleDownload(
 
   try {
     progress = progressPublisher(deps, actor.id, grant.id, artifact.fileName)
-    await recordApiReadAudit(deps, { key: artifact.auditKey, username: actor.username })
+    await recordApiReadAudit(deps, {
+      key: artifact.auditKey,
+      username: actor.username,
+      target: exportAuditTarget(grant.artifact)
+    })
 
     const source = Readable.from(artifact.body, { objectMode: false })
     let completed = false
@@ -237,6 +258,17 @@ async function handleDownload(
   } catch (error) {
     await releaseArtifact()
     throw error
+  }
+}
+
+function exportAuditTarget(artifact: ExportArtifactRequest): AuditTarget {
+  switch (artifact.kind) {
+    case 'variants':
+      return { case_id: artifact.caseId }
+    case 'panel-bed':
+      return { object_id: artifact.panelId }
+    case 'cohort':
+      return {}
   }
 }
 

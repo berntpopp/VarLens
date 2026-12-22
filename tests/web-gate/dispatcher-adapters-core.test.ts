@@ -282,7 +282,7 @@ describe('web dispatcher adapters: variants, transcripts, and errors', () => {
     expect(response.statusCode).toBe(500)
     expect(response.json()).toEqual({
       code: 'UNKNOWN',
-      message: 'database unavailable',
+      message: 'internal server error',
       userMessage: 'An unexpected error occurred. Please try again.'
     })
     await app.close()
@@ -611,7 +611,7 @@ describe('web dispatcher adapters: variants, transcripts, and errors', () => {
           entity_type: 'api_call',
           entity_key: 'transcripts:switch',
           old_value: null,
-          new_value: { success: true, method: 'transcripts:switch' },
+          new_value: { success: true, method: 'transcripts:switch', variant_id: 9 },
           user_name: 'admin',
           metadata: { source: 'web-dispatcher' }
         }
@@ -719,7 +719,7 @@ describe('web dispatcher adapters: variants, transcripts, and errors', () => {
 
     expect(response.statusCode).toBe(500)
     expect(response.json()).toMatchObject({
-      message: 'audit unavailable',
+      message: 'internal server error',
       userMessage: 'An unexpected error occurred. Please try again.'
     })
     expect(execute).toHaveBeenCalledWith({ type: 'tags:list', params: [] })
@@ -784,7 +784,7 @@ describe('web dispatcher adapters: variants, transcripts, and errors', () => {
     })
     expect(failedAuditResponse.statusCode).toBe(500)
     expect(failedAuditResponse.json()).toMatchObject({
-      message: 'audit unavailable',
+      message: 'internal server error',
       userMessage: 'An unexpected error occurred. Please try again.'
     })
     expect(failedAudit.writeExecute).toHaveBeenCalledWith({

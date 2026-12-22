@@ -1,3 +1,4 @@
+import type { ExportedFile } from '../utils/export-notice'
 import type { Ref, ComputedRef } from 'vue'
 import type { FilterOptions, VariantFilter } from '../../../shared/types/api'
 import type { Tag } from '../../../shared/types/database-entities'
@@ -25,9 +26,8 @@ export interface UseFilterStateOptions {
 /**
  * Export result returned by exportToExcel
  */
-export interface ExportResult {
+export interface ExportResult extends ExportedFile {
   success: boolean
-  filePath?: string
   error?: string
   cancelled?: boolean
 }

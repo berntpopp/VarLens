@@ -57,7 +57,7 @@ export function assertNotDatabaseFile(target: string, getDbManager: () => Databa
     .flatMap((p) => ['', ...DATABASE_CONFIG.SIDECAR_SUFFIXES].map((s) => comparablePath(p + s)))
   if (databases.includes(comparablePath(target))) {
     throw new InvalidParametersError(
-      `Export target is a database file: ${target}`,
+      'Export target is a database file',
       DATABASE_CONFIG.MESSAGES.EXPORT_TARGET_IS_DATABASE
     )
   }

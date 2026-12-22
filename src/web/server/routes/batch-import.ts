@@ -1,4 +1,7 @@
 import { basename, isAbsolute } from 'node:path'
+import { setTimeout } from 'node:timers/promises'
+
+import type { FastifyBaseLogger } from 'fastify'
 
 import { assertNoActiveImport, cancelImport } from '../../../main/ipc/handlers/import-logic'
 import {
@@ -20,7 +23,9 @@ import {
 import { GenomeBuildIdSchema } from '../../../shared/ipc/domains/import-schemas'
 import { addDetectedBuilds } from '../../../main/import/batch-utils'
 import { batchImportRuns, type BatchImportAccepted } from '../batch-import-runs'
-import { toSerializableWebError } from '../dispatcher-errors'
+import { recordApiWriteAudit } from '../audit'
+import { toThrownWebError } from '../dispatcher-errors'
+import type { AuditTarget } from '../security/audit-targets'
 import {
   WEB_EVENT_BATCH_IMPORT_COMPLETE,
   WEB_EVENT_BATCH_IMPORT_FAILED,
@@ -40,6 +45,10 @@ import {
   UploadTooLargeError,
   type StagedUpload
 } from './upload-staging'
+
+const AUDIT_RETRY_WAITS_MS = [500, 2000]
+const AUDIT_MISSING_MESSAGE =
+  'The case was imported, but its audit entry could not be written. Tell your administrator.'
 
 interface ResolvedBatchFile {
   inputPath: string
@@ -88,7 +97,8 @@ export function buildBatchImportOverrides(): Record<string, OverrideHandler> {
     },
 
     'batch-import:start': {
-      async handle(args, request, reply, { session, events }) {
+      async handle(args, request, reply, deps) {
+        const { session, events } = deps
         const [filePaths, duplicateStrategy, stripText, runId, fallbackGenomeBuild, options] = args
         if (!Array.isArray(filePaths)) {
           reply.code(400)
@@ -140,7 +150,7 @@ export function buildBatchImportOverrides(): Record<string, OverrideHandler> {
           runId: validRunId,
           fieldProfile: parsedOptions.data?.fieldProfile,
           session,
-          callbacks: webBatchCallbacks(events, userId, validRunId)
+          callbacks: webBatchCallbacks(deps, request.log, userId, validRunId)
         })
         batchImportRuns.start(validRunId, userId, job.jobId)
         const releaseUploads = holdWebUploads(resolution.files.map((file) => file.inputPath))
@@ -151,12 +161,13 @@ export function buildBatchImportOverrides(): Record<string, OverrideHandler> {
           },
           (error: unknown) => {
             releaseUploads(false)
-            const serialized = toSerializableWebError(error)
-            batchImportRuns.fail(validRunId, userId, serialized)
+            const { status, body } = toThrownWebError(error)
+            if (status >= 500) request.log.error({ err: error }, 'batch import failed')
+            batchImportRuns.fail(validRunId, userId, body)
             events.publish(userId, WEB_EVENT_BATCH_IMPORT_FAILED, {
               runId: validRunId,
               jobId: job.jobId,
-              error: serialized
+              error: body
             })
           }
         )
@@ -393,19 +404,48 @@ function resolveBatchFiles(values: unknown[], userId: number | undefined): Batch
   return { ok: true, files: resolved }
 }
 
-/** Per-user SSE wiring for the shared session batch (runId lets the client match its run). */
+/**
+ * The audit row of one imported case. The import worker has published the case
+ * by now, so a row that cannot be written is tried again and then reported to
+ * the user as the file's error. A replaced case has its own row in any case:
+ * it is written in the transaction that swaps the two.
+ */
+async function recordImportedCase(
+  deps: DispatcherDeps,
+  log: Pick<FastifyBaseLogger, 'error'>,
+  target: AuditTarget
+): Promise<string | undefined> {
+  for (const waitMs of [...AUDIT_RETRY_WAITS_MS, undefined]) {
+    try {
+      await recordApiWriteAudit(deps, { key: 'batch-import:start', target })
+      return undefined
+    } catch (err) {
+      log.error({ err, ...target }, 'batch import: audit row could not be written')
+    }
+    if (waitMs !== undefined) await setTimeout(waitMs)
+  }
+  return AUDIT_MISSING_MESSAGE
+}
+
+/**
+ * Per-user SSE wiring for the shared session batch (runId lets the client match
+ * its run), plus one audit row per imported case.
+ */
 function webBatchCallbacks(
-  events: DispatcherDeps['events'],
-  userId: number | undefined,
+  deps: DispatcherDeps,
+  log: Pick<FastifyBaseLogger, 'error'>,
+  userId: number,
   runId: string
 ): SessionBatchCallbacks {
-  if (userId === undefined) return {}
+  const { events } = deps
   return {
     onCohortStale: (data) => events.publish(userId, WEB_EVENT_COHORT_SUMMARY_REBUILT, data),
     onProgress: (progress) =>
       events.publish(userId, WEB_EVENT_BATCH_IMPORT_PROGRESS, { ...progress, runId }),
     onFileComplete: (event) =>
       events.publish(userId, WEB_EVENT_BATCH_IMPORT_FILE_COMPLETE, { ...event, runId }),
+    onImported: ({ caseId, replacedCaseId }) =>
+      recordImportedCase(deps, log, { case_id: caseId, replaced_case_id: replacedCaseId }),
     onComplete: (result) =>
       events.publish(userId, WEB_EVENT_BATCH_IMPORT_COMPLETE, { ...result, runId })
   }

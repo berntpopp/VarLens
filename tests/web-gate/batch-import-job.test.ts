@@ -13,7 +13,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { jobRunner } from '../../src/main/services/jobs/runner'
 import { BatchImportRuns, SETTLED_RUN_TTL_MS } from '../../src/web/server/batch-import-runs'
@@ -38,9 +38,10 @@ function deferred<T>(): Deferred<T> {
 }
 
 const IMPORTED = { caseId: 12, variantCount: 4, skipped: 0, errors: [], elapsed: 15 }
-const alice = { session: { user: { id: 7, username: 'alice', role: 'analyst' } } }
-const bob = { session: { user: { id: 8, username: 'bob', role: 'analyst' } } }
-const root = { session: { user: { id: 1, username: 'root', role: 'admin' } } }
+const log = { error: vi.fn(), warn: vi.fn(), info: vi.fn() }
+const alice = { log, session: { user: { id: 7, username: 'alice', role: 'analyst' } } }
+const bob = { log, session: { user: { id: 8, username: 'bob', role: 'analyst' } } }
+const root = { log, session: { user: { id: 1, username: 'root', role: 'admin' } } }
 
 describe('batch-import:start as a job', () => {
   let tempDir: string
@@ -163,6 +164,32 @@ describe('batch-import:start as a job', () => {
     expect(await status(alice, 'never-started')).toEqual({ state: 'unknown' })
   })
 
+  test.each([
+    [1, { succeeded: 1, failed: 0 }, { status: 'success' }],
+    [99, { succeeded: 0, failed: 1 }, { status: 'failed', error: expect.stringContaining('audit') }]
+  ])('after %i refused audit rows the user sees the right result', async (refusals, sums, file) => {
+    const { start, status, gate, deps } = await setup()
+    const execute = vi.mocked(deps.session.getWriteExecutor().execute)
+    for (let i = 0; i < refusals; i++) execute.mockRejectedValueOnce(new Error('audit down'))
+    const runId = nextRunId()
+    await start(alice, runId)
+    gate.resolve(IMPORTED)
+
+    const done = await settledStatus(status, runId)
+    expect(done).toMatchObject({ state: 'completed', result: { ...sums, details: [file] } })
+    expect(execute.mock.calls).toHaveLength(Math.min(refusals + 1, 3))
+    expect(execute.mock.lastCall?.[0]).toMatchObject({
+      type: 'audit:append',
+      params: [
+        {
+          entity_key: 'batch-import:start',
+          new_value: { method: 'batch-import:start', case_id: 12 }
+        }
+      ]
+    })
+    execute.mockReset()
+  })
+
   test('a cancelled batch settles as a cancelled result', async () => {
     const { start, status, gate } = await setup()
     const runId = nextRunId()
@@ -190,7 +217,7 @@ describe('batch-import:start as a job', () => {
     expect(done).toMatchObject({
       state: 'failed',
       jobId: accepted.jobId,
-      error: { code: expect.any(String), message: expect.stringContaining('connection terminated') }
+      error: { code: expect.any(String), message: 'internal server error' }
     })
     expect((done.error as Record<string, unknown>).stack).toBeUndefined()
     expect(deps.events.publish).toHaveBeenCalledWith(7, 'batch-import:failed', {

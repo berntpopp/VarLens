@@ -35,11 +35,11 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod'
 import type { StorageReadTask } from '../../main/storage/read-executor'
 import type { StorageWriteTask } from '../../main/storage/write-executor'
 import { ErrorCode, type SerializableError } from '../../shared/types/errors'
-import { httpStatusForErrorCode } from '../../shared/errors/error-status'
 import {
   applyJsonResponseHeaders,
   safeIdentifier,
-  toSerializableWebError
+  toSerializableWebError,
+  toThrownWebError
 } from './dispatcher-errors'
 import { AUTO_ROUTE_ARG_SCHEMAS } from './auto-route-schemas'
 import { isReadTaskType, isWriteTaskType, toTaskDomain } from './task-types'
@@ -129,15 +129,14 @@ async function invokeAsIpcResult(
     return result
   } catch (error) {
     // The stack goes to the server log only; the client gets the
-    // sanitised SerializableError built by toSerializableWebError. The
+    // sanitised SerializableError built by toThrownWebError. The
     // status comes from the error code (parity spec §4.4): a name clash is
     // a 409, an ownership failure a 403, and only real faults stay 500.
-    const serialized = toSerializableWebError(error)
-    const status = httpStatusForErrorCode(serialized.code)
+    const { status, body } = toThrownWebError(error)
     reply.code(status)
     if (status >= 500) reply.log.error({ err: error }, 'web dispatcher: handler threw')
-    else reply.log.info({ code: serialized.code }, 'web dispatcher: handler rejected request')
-    return serialized
+    else reply.log.info({ code: body.code }, 'web dispatcher: handler rejected request')
+    return body
   }
 }
 
@@ -430,7 +429,7 @@ export function registerDispatcher(
 
         // One wrapper for every method: role check from the security map,
         // request context (actor) for the handler, then the audit rule.
-        const result = await secure(key, request, reply, deps, invoke, invokeAsIpcResult)
+        const result = await secure(key, request, reply, deps, args, invoke, invokeAsIpcResult)
         recordDispatcherOperationMetrics({
           metrics: deps.metrics,
           key,

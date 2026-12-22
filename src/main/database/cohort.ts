@@ -213,13 +213,8 @@ export class CohortService {
     return { whereClause, paramsArray, needsBuildTotals: base.needsBuildTotals }
   }
 
-  /** Aggregated cohort variants from the pre-computed summary table. */
-  getCohortVariants(
-    params: CohortSearchParams,
-    options?: { skipEnrichment?: boolean }
-  ): CohortPaginatedResult {
-    const limit = params.limit ?? 50
-    const offset = params.offset ?? 0
+  /** The listing of a cohort search, in its sort order; binds LIMIT and OFFSET last. */
+  private buildListing(params: CohortSearchParams) {
     const validatedSortKey =
       params.sort_by !== undefined && SORTABLE_COLUMNS[params.sort_by] !== undefined
         ? params.sort_by
@@ -231,34 +226,7 @@ export class CohortService {
       params.variant_type
     )
     const sortOrder = params.sort_order ?? 'desc'
-
-    // Total case count across builds (the `total_cases` column of every row)
-    const totalCases = (
-      this.db
-        .prepare("SELECT COUNT(*) as count FROM cases WHERE import_status = 'ready'")
-        .get() as {
-        count: number
-      }
-    ).count
-
-    if (totalCases === 0) {
-      return { data: [], total_count: 0 }
-    }
-
-    const { whereClause, paramsArray, needsBuildTotals } = this.buildWhereClause(params)
-
-    // Count query (only when filters change, not on page/sort change)
-    let totalCount = 0
-    if (params._count_needed !== false) {
-      const countSql = `
-        SELECT COUNT(*) as count
-        FROM cohort_variant_summary cvs
-        ${needsBuildTotals ? COHORT_BUILD_TOTALS_JOIN : ''}
-        ${whereClause}
-      `
-      const countResult = this.db.prepare(countSql).get(...paramsArray) as { count: number }
-      totalCount = countResult.count
-    }
+    const { whereClause, paramsArray } = this.buildWhereClause(params)
 
     // Build ORDER BY — use PK columns as tiebreaker instead of variant_key
     // Normalize at the sink rather than trusting sortOrder's upstream
@@ -314,7 +282,37 @@ export class CohortService {
       ${orderByClause}
       LIMIT ? OFFSET ?
     `
+    return { sql, paramsArray, keyset }
+  }
 
+  /** Rows a cohort search matches, over all pages. */
+  countCohortVariants(params: CohortSearchParams): number {
+    const { whereClause, paramsArray, needsBuildTotals } = this.buildWhereClause(params)
+    const countSql = `
+      SELECT COUNT(*) as count
+      FROM cohort_variant_summary cvs
+      ${needsBuildTotals ? COHORT_BUILD_TOTALS_JOIN : ''}
+      ${whereClause}
+    `
+    return (this.db.prepare(countSql).get(...paramsArray) as { count: number }).count
+  }
+
+  /** The first `maxRows` matching rows from one statement (exports); page fields are ignored. */
+  *iterateCohortVariants(params: CohortSearchParams, maxRows: number): Generator<CohortVariant> {
+    const { sql, paramsArray } = this.buildListing({ ...params, cursor: undefined })
+    yield* this.db.prepare(sql).iterate(...paramsArray, maxRows, 0) as Iterable<CohortVariant>
+  }
+
+  /** Aggregated cohort variants from the pre-computed summary table. */
+  getCohortVariants(params: CohortSearchParams): CohortPaginatedResult {
+    const limit = params.limit ?? 50
+    const offset = params.offset ?? 0
+    const readyCase = "SELECT 1 FROM cases WHERE import_status = 'ready' LIMIT 1"
+    if (this.db.prepare(readyCase).get() === undefined) return { data: [], total_count: 0 }
+
+    // Count only when filters change, not on page/sort change
+    const totalCount = params._count_needed !== false ? this.countCohortVariants(params) : 0
+    const { sql, paramsArray, keyset } = this.buildListing(params)
     const stmt = this.getStatement(sql)
     const seeking = keyset?.seeking === true
     const bound: unknown[] = [...paramsArray, limit, seeking ? 0 : offset]
@@ -322,7 +320,7 @@ export class CohortService {
     const results = stmt.all(...bound) as CohortVariant[]
     // Built here, not read: the stored variant_key is the four-field form (#503).
     for (const row of results) row.variant_key = cohortVariantKey(row)
-    if (results.length > 0 && options?.skipEnrichment !== true) {
+    if (results.length > 0) {
       const positions = idListParam('sqlite', pagePositions(results))
       const hits = this.getStatement(cohortTagIdsSql('sqlite')).all(positions)
       attachCohortTagIds(results, hits as Parameters<typeof attachCohortTagIds>[1])

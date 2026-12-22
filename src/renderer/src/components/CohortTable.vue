@@ -139,6 +139,7 @@ import { useAcmgUndo } from '../composables/useAcmgUndo'
 import { useColumnPreferences } from '../composables/useColumnPreferences'
 import { useApiService } from '../composables/useApiService'
 import { logService } from '../services/LogService'
+import { exportNotice } from '../utils/export-notice'
 import { formatError } from '../utils/ipc-result'
 import { traceStart, traceEnd } from '../services/PerfTrace'
 import type { PerfBudgetKey } from '../../../shared/config/perf-budgets'
@@ -391,7 +392,7 @@ const exporting = ref(false)
 const snackbar = ref({
   visible: false,
   message: '',
-  color: 'success' as 'success' | 'error',
+  color: 'success' as 'success' | 'warning' | 'error',
   timeout: 3000,
   actionText: null as string | null,
   actionCallback: null as (() => void) | null
@@ -430,9 +431,7 @@ const exportToExcel = async (format?: 'csv' | 'xlsx'): Promise<void> => {
     if (result !== null && result !== undefined && result.success === true) {
       snackbar.value = {
         visible: true,
-        message: `Exported to ${result.filePath}`,
-        color: 'success',
-        timeout: 3000,
+        ...exportNotice(result),
         actionText: useCapabilityStore().canUse('revealInFolder') ? 'Open folder' : null,
         actionCallback: () => {
           if (result.filePath != null && result.filePath !== '')

@@ -377,7 +377,7 @@ export function removeRecentDatabase(
 ): { success: boolean } {
   const manager = getDbManager()
   manager.removeRecentDatabase(path)
-  mainLogger.info(`Removed from recent databases: ${path}`, 'database')
+  mainLogger.info('Removed a database from the recent list', 'database')
   return { success: true }
 }
 
@@ -430,7 +430,7 @@ export async function deleteDbFile(
     await unlink(canonicalPath)
   } catch (e) {
     mainLogger.error(
-      `Failed to delete database file ${canonicalPath}: ${e instanceof Error ? e.message : String(e)}`,
+      `Failed to delete database file: ${e instanceof Error ? e.message : String(e)}`,
       'database'
     )
     throw e
@@ -444,7 +444,7 @@ export async function deleteDbFile(
         await unlink(filePath)
       } catch (e) {
         mainLogger.warn(
-          `Failed to delete ${filePath}: ${e instanceof Error ? e.message : String(e)}`,
+          `Failed to delete the ${suffix} file of a database: ${e instanceof Error ? e.message : String(e)}`,
           'database'
         )
       }
@@ -454,7 +454,7 @@ export async function deleteDbFile(
   removeManagedDatabaseArtifacts(canonicalPath, keyId, keyStore)
 
   manager.removeRecentDatabase(canonicalPath)
-  mainLogger.info(`Deleted database file: ${canonicalPath}`, 'database')
+  mainLogger.info('Deleted database file', 'database')
   return { success: true }
 }
 

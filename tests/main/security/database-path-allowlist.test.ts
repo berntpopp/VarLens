@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import {
   __resetDatabasePathAllowlistForTests,
   addAllowedDatabasePath,
+  assertNotDatabaseFile,
   isStrictlyEnrolledDatabasePath
 } from '../../../src/main/security/database-path-allowlist'
 
@@ -32,5 +33,18 @@ describe('database-path-allowlist', () => {
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
+  })
+  // The IPC layer logs the message, and a database may be named after a patient.
+  it('refuses a database as write target without naming the file', () => {
+    const target = join(tmpdir(), 'Jane Example.db')
+    const manager = { getCurrentPath: () => target, getRecentDatabases: () => [] }
+    let error: unknown
+    try {
+      assertNotDatabaseFile(target, () => manager as never)
+    } catch (thrown) {
+      error = thrown
+    }
+    expect(error).toBeInstanceOf(Error)
+    expect((error as Error).message).not.toContain('Example')
   })
 })

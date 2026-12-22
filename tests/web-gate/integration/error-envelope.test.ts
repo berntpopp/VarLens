@@ -78,6 +78,21 @@ describe.skipIf(!HAS_PG)('error envelope: name clashes are 409 CONFLICT (web/Pos
     }
   }, 60_000)
 
+  test('a missing case is a 404 and a NUL character a 400, without Postgres text', async () => {
+    const driver = await startWebDriver()
+    try {
+      const missing = (await driver.api('caseMetadata', 'upsert', 987654, { sex: 'male' })) as Res
+      expect(missing.statusCode, missing.body).toBe(404)
+      expect(missing.json()).toMatchObject({ code: 'NOT_FOUND' })
+      const nul = (await driver.api('tags', 'create', 'a\u0000b', '#336699')) as Res
+      expect(nul.statusCode, nul.body).toBe(400)
+      expect(nul.json()).toMatchObject({ code: 'INVALID_PARAMETERS' })
+      expect(missing.body + nul.body).not.toMatch(/constraint|encoding|case_metadata/)
+    } finally {
+      await driver.close()
+    }
+  }, 60_000)
+
   test('duplicate region file name', async () => {
     const driver = await startWebDriver()
     try {

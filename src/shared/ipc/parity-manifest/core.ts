@@ -16,14 +16,16 @@ const DB_FILES_UX = 'Hidden: the web version has one server-configured workspace
 const ENCRYPTION_UX = 'Hidden: encryption at rest is the server operator concern (disk / PG TDE).'
 const PG_PROFILE_UX = 'Hidden: the server owns its PostgreSQL connection (VARLENS_PG_URL).'
 
+const CASE_DELETE_AUDIT = 'the transaction that hides a case writes its api_write audit row'
+
 export const casesManifest = {
   list: sharedRead(),
   query: sharedRead(),
-  delete: sharedWrite(),
+  delete: sharedExempt(CASE_DELETE_AUDIT, { authz: 'analyst' }),
   // Web: deleting every case is admin-only (startDelete mode 'all' is checked server-side).
-  deleteAll: sharedWrite({ authz: 'admin' }),
-  deleteBatch: sharedWrite(),
-  startDelete: sharedWrite(),
+  deleteAll: sharedExempt(CASE_DELETE_AUDIT, { authz: 'admin' }),
+  deleteBatch: sharedExempt(CASE_DELETE_AUDIT, { authz: 'analyst' }),
+  startDelete: sharedExempt(CASE_DELETE_AUDIT, { authz: 'analyst' }),
   availableBuilds: sharedRead(),
   buildReviews: sharedRead(),
   resolveBuildReviews: sharedWrite()

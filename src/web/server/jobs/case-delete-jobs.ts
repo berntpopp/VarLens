@@ -138,10 +138,15 @@ export class PostgresCaseDeleteJobs {
     return this.start({ mode: 'ids', ids })
   }
 
-  /** Abort between purge batches and wait for the running job to stop. */
+  /** Abort between purge batches; `resumePending()` finishes the job at the next boot. */
+  interrupt(): void {
+    this.shutdown.abort()
+  }
+
+  /** {@link interrupt} and wait for the running job to stop. */
   async close(): Promise<void> {
     this.unsubscribePrune?.()
-    this.shutdown.abort()
+    this.interrupt()
     await Promise.all([...this.running])
   }
 

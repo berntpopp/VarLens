@@ -21,9 +21,10 @@ async function runCohort(msg: ExportMainMessage & { type: 'start-cohort' }): Pro
         postMsg({ type: 'progress', current, total })
       },
       msg.tempFilePath,
-      msg.tempFilePrecreated
+      msg.tempFilePrecreated,
+      { filters: msg.filters }
     )
-    postMsg({ type: 'complete', filePath: result.filePath, rowCount: result.rowCount })
+    postMsg({ type: 'complete', ...result })
   } catch (error) {
     const err = error instanceof Error ? error : new Error(String(error))
     postMsg({ type: 'error', error: err.message, stack: err.stack })
@@ -47,18 +48,13 @@ async function run(msg: ExportMainMessage & { type: 'start' }): Promise<void> {
       tempFilePrecreated: msg.tempFilePrecreated,
       format: msg.format,
       caseName: msg.caseName,
-      filterSummary: msg.filterSummary,
+      filters: msg.filters,
       onProgress: (current, total) => {
         postMsg({ type: 'progress', current, total })
       }
     })
 
-    postMsg({
-      type: 'complete',
-      filePath: result.filePath,
-      rowCount: result.rowCount,
-      ...(result.truncated !== undefined ? { truncated: result.truncated } : {})
-    })
+    postMsg({ type: 'complete', ...result })
   } catch (error) {
     const err = error instanceof Error ? error : new Error(String(error))
     postMsg({ type: 'error', error: err.message, stack: err.stack })

@@ -12,8 +12,9 @@
  * `application/json` + `nosniff` (see `applyJsonResponseHeaders`), so
  * exception text or an echoed argument can never be interpreted as HTML.
  */
-import type { FastifyReply } from 'fastify'
+import type { FastifyError, FastifyInstance, FastifyReply } from 'fastify'
 
+import { httpStatusForErrorCode } from '../../shared/errors/error-status'
 import { ErrorCode, isIpcError, type SerializableError } from '../../shared/types/errors'
 import { toSerializableError } from '../../main/ipc/serializable-error'
 
@@ -139,4 +140,38 @@ export function toSerializableWebError(error: unknown): SerializableError {
   const details = sanitizeErrorDetails(source.details)
   if (details !== undefined && Object.keys(details).length > 0) result.details = details
   return result
+}
+
+const SERVER_FAULT_MESSAGE = 'internal server error'
+const SERVER_FAULT_USER_MESSAGE = 'An unexpected error occurred. Please try again.'
+
+/**
+ * What the browser is told about a thrown error. A fault of the server (500)
+ * keeps its code and its user message only: the raw text can name tables,
+ * constraints and paths. It belongs in the server log, under the request id
+ * that the response carries in `x-request-id`.
+ */
+export function toThrownWebError(error: unknown): { status: number; body: SerializableError } {
+  const body = toSerializableWebError(error)
+  const status = httpStatusForErrorCode(body.code)
+  if (status !== 500) return { status, body }
+  return {
+    status,
+    body: {
+      code: body.code,
+      message: SERVER_FAULT_MESSAGE,
+      userMessage: body.userMessage === body.message ? SERVER_FAULT_USER_MESSAGE : body.userMessage
+    }
+  }
+}
+
+/** The same rule for routes outside the dispatcher (uploads, downloads, login). */
+export function registerErrorHandler(app: FastifyInstance): void {
+  app.setErrorHandler<FastifyError>((error, request, reply) => {
+    // Fastify and its plugins set a status on what the client did wrong.
+    if (error.statusCode !== undefined && error.statusCode < 500) return reply.send(error)
+    const { status, body } = toThrownWebError(error)
+    if (status >= 500) request.log.error({ err: error }, 'web route: handler threw')
+    return reply.code(status).send(body)
+  })
 }

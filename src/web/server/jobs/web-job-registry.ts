@@ -16,6 +16,7 @@ import { ForbiddenError } from '../../../main/ipc/errors'
 import type { JobRunner } from '../../../main/services/jobs/JobRunner'
 import { JOBS_CHANNELS } from '../../../shared/ipc/domains/jobs'
 import type { Job, JobKind, JobOwner, JobStatus } from '../../../shared/types/jobs'
+import { toThrownWebError } from '../dispatcher-errors'
 import type { WebEventHub } from '../events'
 import { currentJobActor, isAdminActor, type JobActor } from './job-actor'
 
@@ -141,6 +142,7 @@ export class WebJobRegistry {
       ...job,
       params: publicJobParams(job.params),
       progress: job.progress && { ...job.progress },
+      error: job.error && toThrownWebError(job.error).body,
       ...(owner !== undefined ? { owner } : {})
     }
   }

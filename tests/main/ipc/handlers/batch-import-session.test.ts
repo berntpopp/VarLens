@@ -175,6 +175,31 @@ describe('runSessionBatchImport', () => {
     expect(second.cases).toEqual([{ id: 5, name: 'broken' }])
   })
 
+  it('announces an imported case and the one it replaced before the file counts as done', async () => {
+    const { session, cases } = fakeSession([{ id: 5, name: 'HG001' }])
+    const onImported = vi.fn(async ({ replacedCaseId }: { replacedCaseId?: number }) =>
+      replacedCaseId === undefined ? 'no audit entry' : undefined
+    )
+    const onFileComplete = vi.fn()
+    const result = await runSessionBatchImport({
+      files: [file('HG001.json'), file('HG002.json')],
+      duplicateStrategy: 'overwrite',
+      session,
+      callbacks: { onImported, onFileComplete },
+      signal: new AbortController().signal
+    })
+    expect(onImported.mock.calls.map(([event]) => event)).toEqual([
+      { caseId: 100, replacedCaseId: 5 },
+      { caseId: 101, replacedCaseId: undefined }
+    ])
+    expect(result).toMatchObject({ succeeded: 1, failed: 1 })
+    expect(result.details[1]).toMatchObject({ status: 'failed', error: 'no audit entry' })
+    expect(onFileComplete).toHaveBeenLastCalledWith(
+      expect.objectContaining({ status: 'failed', error: 'no audit entry' })
+    )
+    expect(cases.map((item) => item.name)).toEqual(['HG001', 'HG002'])
+  })
+
   it('names VCF cases without the inner extension', async () => {
     const { session, importSingleFile } = fakeSession([])
     const result = await runSessionBatchImport({

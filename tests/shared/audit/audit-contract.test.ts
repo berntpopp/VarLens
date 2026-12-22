@@ -59,6 +59,37 @@ describe('audit contract', () => {
     ).toBe(JSON.stringify({ success: true, role: 'admin', method: 'cases:query', audited: true }))
   })
 
+  it('keeps the ids of what a call acted on, and nothing else under those keys', () => {
+    expect(
+      serializeAuditContractValue({
+        success: true,
+        method: 'case-comments:update',
+        case_id: 7,
+        variant_id: 9,
+        object_id: 11,
+        replaced_case_id: 5,
+        replacement_case_id: 8,
+        comment: 'clinical detail',
+        case_name: 'Jane Example'
+      })
+    ).toBe(
+      JSON.stringify({
+        success: true,
+        method: 'case-comments:update',
+        case_id: 7,
+        variant_id: 9,
+        object_id: 11,
+        replaced_case_id: 5,
+        replacement_case_id: 8
+      })
+    )
+    for (const value of ['Jane Example', '7', 0, -1, 1.5, [7], { id: 7 }, null]) {
+      expect(serializeAuditContractValue({ success: true, case_id: value })).toBe(
+        JSON.stringify({ success: true })
+      )
+    }
+  })
+
   it('keeps override_reason in clinical ACMG audit values', () => {
     expect(
       serializeAuditContractValue({

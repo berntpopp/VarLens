@@ -48,6 +48,11 @@ export interface SessionBatchCallbacks {
   /** One file is done (imported, skipped or failed); its case is visible now. */
   onFileComplete?: (event: BatchFileComplete) => void
   onCohortStale?: (data: { is_stale: boolean }) => void
+  /**
+   * A case was imported (`replacedCaseId`: in place of this one). A returned
+   * message is what went wrong afterwards; the file is reported as failed with it.
+   */
+  onImported?: (event: { caseId: number; replacedCaseId?: number }) => Promise<string | undefined>
 }
 
 const DELETE_CASE_TASK_TYPE = 'cases:delete'
@@ -248,8 +253,17 @@ export async function runSessionBatchImport(params: {
         return
       }
       if (existingId !== undefined) await swapIn(existingId, imported.caseId, caseName)
-      result.succeeded++
       existingIds.set(caseName, imported.caseId)
+      const problem = await callbacks.onImported?.({
+        caseId: imported.caseId,
+        replacedCaseId: existingId
+      })
+      if (problem !== undefined) {
+        result.failed++
+        finish({ ...base, status: 'failed', error: problem }, { error: problem })
+        return
+      }
+      result.succeeded++
       const unranked = importDataReport(imported)
       finish(
         { ...base, status: 'success', variantCount: imported.variantCount, ...unranked },

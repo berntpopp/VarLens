@@ -169,6 +169,7 @@ describe('web export: prepare + signed download', () => {
     const { app, execute } = buildApp(() => trackedRows(rows).iterable)
     openApp = app
 
+    // A page size must never cut an export: the desktop export ignores it too.
     const params = { gene_symbol: 'TP53', limit: 25 }
     const prepared = await prepare(app, { kind: 'cohort', params })
     const res = await app.inject({ method: 'GET', url: prepared.path! })
@@ -179,7 +180,10 @@ describe('web export: prepare + signed download', () => {
     )
     expect(res.body.split('\r\n')[0]).toMatch(/^Chromosome,Position,Reference,Alternate,Gene,/)
     expect(res.body).toContain('chr1,5,,,TP53')
-    expect(execute).toHaveBeenCalledWith({ type: 'export:cohort', params: [params] })
+    expect(execute).toHaveBeenCalledWith({
+      type: 'export:cohort',
+      params: [{ gene_symbol: 'TP53' }]
+    })
   })
 
   test('streams a valid XLSX workbook (data + info sheet)', async () => {
@@ -202,6 +206,49 @@ describe('web export: prepare + signed download', () => {
     const info = XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets['Export Info'], { header: 1 })
     expect(info).toContainEqual(['Total Variants', 2])
     expect(info).toContainEqual(['Gene', 'COMT'])
+  })
+
+  test.each([
+    ['variants', 'variants:query', { ...VARIANTS_REQUEST, format: 'xlsx' }],
+    ['cohort', 'cohort:query', { kind: 'cohort', format: 'xlsx', params: { cadd_min: 38 } }]
+  ])('announces an XLSX that Excel’s row limit will cut (%s)', async (_kind, count, request) => {
+    let matching = 1_200_000
+    const { app } = buildApp((type) =>
+      type === count ? { data: [], total_count: matching } : trackedRows(VARIANT_ROWS).iterable
+    )
+    openApp = app
+    expect((await prepare(app, request)).body).toMatchObject({
+      truncated: true,
+      rowCount: 1_048_575,
+      totalCount: 1_200_000
+    })
+    matching = 1_048_575
+    expect((await prepare(app, request)).body).not.toHaveProperty('truncated')
+    matching = 1_200_000
+    expect((await prepare(app, { ...request, format: 'csv' })).body).not.toHaveProperty('truncated')
+  })
+
+  test('a cohort workbook names its filters and holds every page', async () => {
+    const { app, execute } = buildApp(() => trackedRows(VARIANT_ROWS).iterable)
+    openApp = app
+    const params = {
+      genome_build: 'GRCh38',
+      limit: 50,
+      offset: 50,
+      column_filters: { cadd_phred: { operator: '>=', value: 38 } }
+    }
+    const prepared = await prepare(app, { kind: 'cohort', format: 'xlsx', params })
+    const res = await app.inject({ method: 'GET', url: prepared.path! })
+    const workbook = XLSX.read(res.rawPayload, { type: 'buffer' })
+    const info = XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets['Export Info'], { header: 1 })
+    expect(info).toContainEqual(['Unique Variants Exported', 2])
+    expect(info).toContainEqual(['Genome Build', 'GRCh38'])
+    expect(info).toContainEqual(['Column: CADD', '>= 38 (or no value)'])
+    const task = execute.mock.calls
+      .map(([t]) => t as { type: string; params: [Record<string, unknown>] })
+      .find((t) => t.type === 'export:cohort')
+    expect(task?.params[0].limit).toBeUndefined()
+    expect(task?.params[0].offset).toBeUndefined()
   })
 
   test('a download link is single-use (replay is refused)', async () => {

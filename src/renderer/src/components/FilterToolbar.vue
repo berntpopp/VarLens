@@ -174,6 +174,7 @@ import type { FilterDrawerState } from './filterDrawerTypes'
 import { ACMG_FILTER_OPTIONS, applyPresetStateToFilters, isPresetDiverged } from '../utils/filters'
 import { buildPresetFilterJson } from '../utils/filters/presetApplication'
 import { buildColumnFilterChips } from '../utils/filters/activeFilters'
+import type { ExportedFile } from '../utils/export-notice'
 import { isWebRuntime } from '../utils/runtime-mode'
 import { usePermissions } from '../composables/usePermissions'
 import type { ExportFormat } from '../../../shared/ipc/domains/export'
@@ -222,7 +223,7 @@ interface Emits {
   (e: 'clear-column-filter', columnKey: string): void
   (
     e: 'export-success',
-    data: { filePath: string; action?: { text: string; callback: () => void } }
+    data: ExportedFile & { action?: { text: string; callback: () => void } }
   ): void
   (e: 'export-error', error: string): void
 }
@@ -557,7 +558,7 @@ const exportToExcel = async (format?: ExportFormat) => {
     const action = canUse('revealInFolder')
       ? { text: 'Open folder', callback: () => api?.export.revealInFolder(filePath) }
       : undefined
-    emit('export-success', { filePath, action })
+    emit('export-success', { ...result, action })
   }
 }
 

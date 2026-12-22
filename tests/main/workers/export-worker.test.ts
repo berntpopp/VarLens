@@ -18,6 +18,7 @@ import Database from 'better-sqlite3-multiple-ciphers'
 import * as XLSX from 'xlsx'
 import { formatCellValue, csvEscape } from '../../../src/main/workers/export-renderer'
 import { DatabaseService } from '../../../src/main/database/DatabaseService'
+import type { CaseExportFilters } from '../../../src/shared/export/filter-summary'
 import type { ExportMainMessage } from '../../../src/shared/types/export-worker'
 
 // ---------------------------------------------------------------------------
@@ -184,7 +185,7 @@ function runXlsxExport(
   params: readonly unknown[],
   outputPath: string,
   caseName: string,
-  filterSummary: ExportMainMessage['filterSummary']
+  filterSummary: CaseExportFilters
 ): number {
   const db = new Database(dbPath, { readonly: true })
   db.pragma('journal_mode = WAL')
@@ -559,7 +560,7 @@ describe('ExportMainMessage format field', () => {
       compiledParams: [],
       outputFilePath: '/tmp/out.xlsx',
       caseName: 'Test',
-      filterSummary: {},
+      filters: {},
       format: 'xlsx'
     }
     expect(msg.format).toBe('xlsx')
@@ -573,7 +574,7 @@ describe('ExportMainMessage format field', () => {
       compiledParams: [],
       outputFilePath: '/tmp/out.csv',
       caseName: 'Test',
-      filterSummary: {},
+      filters: {},
       format: 'csv'
     }
     expect(msg.format).toBe('csv')

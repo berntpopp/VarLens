@@ -3,7 +3,7 @@
  * replay, heartbeat, revalidation and close-on-revoke, over a real socket
  * (inject() cannot observe a hijacked streaming response).
  */
-import { get, type IncomingMessage } from 'node:http'
+import { Agent, get, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
 import { afterEach, describe, expect, test } from 'vitest'
@@ -20,7 +20,7 @@ afterEach(async () => {
 interface Harness {
   hub: WebEventHub
   valid: { current: boolean }
-  open: (headers?: Record<string, string>) => Promise<Stream>
+  open: (headers?: Record<string, string>, agent?: Agent) => Promise<Stream>
 }
 
 interface Stream {
@@ -49,9 +49,9 @@ async function harness(heartbeatMs = 1000): Promise<Harness> {
   await app.listen({ port: 0, host: '127.0.0.1' })
   const { port } = app.server.address() as AddressInfo
 
-  const open = (headers: Record<string, string> = {}): Promise<Stream> =>
+  const open = (headers: Record<string, string> = {}, agent?: Agent): Promise<Stream> =>
     new Promise((resolve, reject) => {
-      const req = get({ host: '127.0.0.1', port, path: '/api/events', headers }, (res) => {
+      const req = get({ host: '127.0.0.1', port, path: '/api/events', headers, agent }, (res) => {
         let buffer = ''
         const waiters: Array<{ pattern: RegExp; done: () => void }> = []
         res.setEncoding('utf8')
@@ -134,6 +134,34 @@ describe('GET /api/events', () => {
     expect(mine.text()).toContain('event: session:revoked')
     expect(hub.subscriberCount()).toBe(1)
     other.res.destroy()
+  })
+
+  test('reopening a session ends its stream without revoking it', async () => {
+    const { hub, open } = await harness()
+    const mine = await open({ 'x-test-user': '1' })
+    const other = await open({ 'x-test-user': '2' })
+    await mine.waitFor(/: connected/)
+    await other.waitFor(/: connected/)
+
+    hub.reopenSession('sid-1')
+    await mine.ended
+    expect(mine.text()).not.toContain('session:revoked')
+    expect(hub.subscriberCount()).toBe(1)
+    other.res.destroy()
+  })
+
+  test('closeAll lets a server with open streams close', async () => {
+    const { hub, open } = await harness()
+    const agent = new Agent({ keepAlive: true })
+    const stream = await open({ 'x-test-user': '1' }, agent)
+    await stream.waitFor(/: connected/)
+
+    // The client keeps its socket for reuse, as a browser does.
+    hub.closeAll()
+    await app!.close()
+    await stream.ended
+    expect(stream.text()).not.toContain('session:revoked')
+    agent.destroy()
   })
 
   test('broadcast events are delivered to all connected users', async () => {

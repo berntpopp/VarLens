@@ -431,7 +431,7 @@ async function startMultiFileImportSqlite(
 /** A file of a multi-file case that was not appended, logged. */
 function appendFailure(spec: MultiFileImportSpec, error: unknown): MultiFileImportFileResult {
   const message = error instanceof Error ? error.message : String(error)
-  mainLogger.error(`Failed to import file ${spec.filePath}: ${message}`, 'import')
+  mainLogger.error(`Failed to import a ${spec.variantType} file: ${message}`, 'import')
   return { filePath: spec.filePath, variantType: spec.variantType, variantCount: 0, error: message }
 }
 
@@ -454,7 +454,7 @@ function recordImportFile(
     })
   } catch (e) {
     mainLogger.warn(
-      `Failed to record import file provenance for ${spec.filePath}: ${
+      `Failed to record the provenance of a ${spec.variantType} file: ${
         e instanceof Error ? e.message : String(e)
       }`,
       'import'
