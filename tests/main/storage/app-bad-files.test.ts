@@ -73,8 +73,11 @@ const BAD_FILES: Record<string, [content: string | Buffer, text: string, raw?: s
 const UNSTORABLE_GENES: Array<[file: string, gene: string, text: string]> = [
   ['nul.json', '\\u0000', UNSTORABLE],
   ['half-pair.json', '\\ud800', UNSTORABLE],
-  ['long-gene.json', randomBytes(6000).toString('base64'), TOO_LONG]
+  // 0.9 MB of distinct words: with their positions, too much for the full-text column.
+  ['many-genes.json', Array.from({ length: 90_000 }, (_, i) => `GENE${i}`).join(' '), TOO_LONG]
 ]
+/** Too long for an index entry, which holds a prefix of it. */
+const LONG_GENE = randomBytes(6000).toString('base64')
 const withGene = (gene: string): string =>
   `{"variants":[{"chr":"chr1","pos":1,"ref":"A","alt":"G","gene_symbol":"${gene}"}]}`
 
@@ -159,5 +162,10 @@ describe.each(APP_BACKENDS)('a bad file says what is wrong with it: %s', (name, 
     const error = await importError(write(file, withGene(gene)), file)
     if (isWeb) expect(error).toMatchObject({ code: 'INVALID_PARAMETERS', userMessage: text })
     else expect(error).toBe('imported')
+  })
+
+  it('imports a gene symbol longer than an index entry', async () => {
+    const file = write('long-gene.json', withGene(LONG_GENE))
+    expect(await app.importFile(file, 'long-gene')).toMatchObject({ variantCount: 1 })
   })
 })
