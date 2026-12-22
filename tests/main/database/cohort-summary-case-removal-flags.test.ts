@@ -48,7 +48,6 @@ describe('incremental case removal keeps per-case annotation flags exact', () =>
     const summary = openCaseSummaryRemoval(db())
     expect(summary).not.toBeNull()
     await deleteCasesIncrementally(db(), [caseId], {
-      deletingAll: false,
       isCancelled: () => false,
       onProgress: () => undefined,
       summary

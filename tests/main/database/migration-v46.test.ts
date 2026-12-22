@@ -54,7 +54,6 @@ describe('migration v46: summaries counted before the no-call rule are rebuilt',
     const summary = openSummaryRemovalForDelete(service.db, false)
     expect(summary).toBeNull()
     await deleteCasesIncrementally(service.db, [carrier], {
-      deletingAll: false,
       summary,
       isCancelled: () => false,
       onProgress: () => undefined

@@ -716,7 +716,6 @@ describe.skipIf(!RUN)('cohort backend-parity — Sprint A C7 / Gate 9', () => {
     // Removing the carrier that supplies the transcript of 3:300 and the CADD
     // maximum of 1:100.
     await deleteCasesIncrementally(sqlite.database, [third], {
-      deletingAll: false,
       isCancelled: () => false,
       onProgress: () => undefined,
       summary: openCaseSummaryRemoval(sqlite.database)
@@ -875,7 +874,6 @@ describe.skipIf(!RUN)('cohort backend-parity — Sprint A C7 / Gate 9', () => {
 
     // 3. Incremental removal of the carrier that supplies the representative of 3:300.
     await deleteCasesIncrementally(sqlite.database, [sqliteThird], {
-      deletingAll: false,
       isCancelled: () => false,
       onProgress: () => undefined,
       summary: openCaseSummaryRemoval(sqlite.database)

@@ -30,7 +30,8 @@
  * database (a case with a structure-bearing variant), network to the structure
  * hosts, and a working WebGL context. It is a LOCAL guard, not a CI gate.
  */
-import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
+import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
+import { launchSeededApp } from './helpers/seeded-app'
 
 function log(msg: string): void {
   process.stdout.write(`[csp-e2e] ${msg}\n`)
@@ -142,10 +143,7 @@ test('CSP guard: Mol* 3D viewer renders a structure under the shipped CSP', asyn
   let app: ElectronApplication | undefined
 
   try {
-    app = await electron.launch({
-      args: ['./out/main/index.js'],
-      env: { ...process.env, NODE_ENV: 'production' }
-    })
+    app = await launchSeededApp('cases')
     const window = await app.firstWindow()
     await window.waitForSelector('.v-application', { timeout: 30_000 })
 

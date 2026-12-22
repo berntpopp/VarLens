@@ -96,8 +96,7 @@ describe.skipIf(!RUN)('cached carrier-frequency denominators on a real PostgreSQ
           await new PostgresCohortSummaryRepository().incrementalAdd({
             schema,
             client: client as never,
-            caseId: id,
-            genomeBuild: 'GRCh38'
+            caseId: id
           })
           await client.query('COMMIT')
         } finally {

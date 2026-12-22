@@ -22,13 +22,6 @@ export type CaseDeleteTarget = { mode: 'ids'; ids: number[] } | { mode: 'all' }
 export type CaseDeletePhase =
   'deleting' | 'rebuilding-search-index' | 'rebuilding-cohort-summary' | 'finalizing'
 
-export const CASE_DELETE_PHASES: readonly CaseDeletePhase[] = [
-  'deleting',
-  'rebuilding-search-index',
-  'rebuilding-cohort-summary',
-  'finalizing'
-]
-
 export interface CaseDeleteProgress {
   phase: CaseDeletePhase
   current: number

@@ -138,8 +138,7 @@ describe.skipIf(!RUN)('variant filter backend parity — issue #447', () => {
         await summaryRepo.incrementalAdd({
           schema,
           client: client as never,
-          caseId,
-          genomeBuild: fixture.genomeBuild
+          caseId
         })
         await client.query('COMMIT')
       } finally {

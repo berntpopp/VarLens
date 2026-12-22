@@ -928,27 +928,6 @@ export const FilterPresetUpdateSchema = z.object({
   sortOrder: z.number().int().optional()
 })
 
-/**
- * Runtime schema for a normalized `FilterPreset` object (NOT a raw DB
- * row). Raw rows must first be passed through
- * `FilterPresetRepository.rowToPreset`, which applies the pre-v27
- * backfill (`kind` defaults to `'filter'` when the column is absent or
- * `NULL`). This schema validates the post-repository shape, including
- * the `kind` discriminator introduced by migration v27.
- */
-export const FilterPresetSchema = z.object({
-  id: z.number().int().positive(),
-  name: z.string().min(1).max(100),
-  description: z.string().nullable(),
-  filterJson: z.record(z.string(), z.unknown()),
-  kind: FilterPresetKindSchema,
-  isBuiltIn: z.boolean(),
-  isVisible: z.boolean(),
-  sortOrder: z.number().int(),
-  createdAt: z.number().int().nonnegative(),
-  updatedAt: z.number().int().nonnegative()
-})
-
 export const FilterPresetReorderSchema = z.array(
   z.object({
     id: z.number().int().positive(),

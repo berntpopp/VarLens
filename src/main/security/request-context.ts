@@ -11,7 +11,7 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 
-import { ROLE_ADMIN, type UserRole } from '../../shared/auth/auth-constants'
+import type { UserRole } from '../../shared/auth/auth-constants'
 
 export interface RequestActor {
   /** users.id; 0 for the desktop local principal. */
@@ -29,24 +29,10 @@ export interface RequestContext {
   operation?: string
 }
 
-/**
- * Desktop has no server boundary: the person at the machine owns the local
- * database, so the desktop principal holds every role.
- */
-export const LOCAL_DESKTOP_PRINCIPAL: Readonly<RequestActor> = Object.freeze({
-  id: 0,
-  username: 'local',
-  role: ROLE_ADMIN
-})
-
 const storage = new AsyncLocalStorage<RequestContext>()
 
 export function runWithRequestContext<T>(context: RequestContext, callback: () => T): T {
   return storage.run(context, callback)
-}
-
-export function getRequestContext(): RequestContext | undefined {
-  return storage.getStore()
 }
 
 /** The authenticated actor of the current request, if any. */

@@ -5,7 +5,7 @@
  *
  * Run with: npx playwright test tests/e2e/annotation-scope.e2e.ts
  */
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Locator, type Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import {
   launchElectronApp,
@@ -23,6 +23,23 @@ const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best
 
 let launched: LaunchElectronAppResult
 let window: Page
+
+/** Legacy mode runs axe in the window itself; Electron cannot open the extra page it wants. */
+const axe = (): AxeBuilder => new AxeBuilder({ page: window }).setLegacyMode(true)
+
+async function openFilterDrawer(): Promise<Locator> {
+  const toggle = window.locator('.annotation-scope-toggle')
+  const drawer = window.getByRole('navigation', { name: 'Filter options' })
+  if (!(await drawer.getByRole('button', { name: 'Close filters' }).isVisible()))
+    await window.getByRole('button', { name: 'Filters', exact: true }).click()
+  // Click until the panel is open: a click during the drawer animation can be lost.
+  await expect(async () => {
+    if (!(await toggle.isVisible()))
+      await drawer.getByRole('button', { name: /^Annotations/ }).click({ timeout: 1000 })
+    await expect(toggle).toBeVisible({ timeout: 1000 })
+  }).toPass({ timeout: 10_000 })
+  return toggle
+}
 
 async function ensureSnvTab(window: Page): Promise<void> {
   const tabs = window.locator('.variant-type-tabs .v-tab')
@@ -55,7 +72,7 @@ test.afterAll(async () => {
 
 test.describe('Annotation Scope Toggle - Case View', () => {
   // eslint-disable-next-line no-empty-pattern
-  test('scope toggle renders in filter toolbar when case is selected', async ({}, testInfo) => {
+  test('scope toggle renders in the filter drawer when a case is selected', async ({}, testInfo) => {
     // Ensure we're on case tab
     const caseBtn = window.locator('.mode-toggle .v-btn').nth(0)
     await caseBtn.click()
@@ -66,9 +83,7 @@ test.describe('Annotation Scope Toggle - Case View', () => {
     await ensureSnvTab(window)
     await window.waitForTimeout(500)
 
-    // The annotation scope toggle should be visible in the filter toolbar
-    const scopeToggle = window.locator('.annotation-scope-toggle')
-    await expect(scopeToggle).toBeVisible({ timeout: 5000 })
+    const scopeToggle = await openFilterDrawer()
 
     // Should have Case and All buttons
     const toggleBtns = scopeToggle.locator('.v-btn')
@@ -84,11 +99,7 @@ test.describe('Annotation Scope Toggle - Case View', () => {
 
   // eslint-disable-next-line no-empty-pattern
   test('scope toggle defaults to Case mode', async ({}, testInfo) => {
-    const scopeToggle = window.locator('.annotation-scope-toggle')
-    if ((await scopeToggle.count()) === 0) {
-      test.skip()
-      return
-    }
+    const scopeToggle = await openFilterDrawer()
 
     // The "Case" button should be selected (has v-btn--active class or similar)
     const caseButton = scopeToggle.locator('.v-btn').nth(0)
@@ -99,11 +110,7 @@ test.describe('Annotation Scope Toggle - Case View', () => {
 
   // eslint-disable-next-line no-empty-pattern
   test('clicking All switches scope', async ({}, testInfo) => {
-    const scopeToggle = window.locator('.annotation-scope-toggle')
-    if ((await scopeToggle.count()) === 0) {
-      test.skip()
-      return
-    }
+    const scopeToggle = await openFilterDrawer()
 
     // Click "All" button
     const allButton = scopeToggle.locator('.v-btn').nth(1)
@@ -125,26 +132,8 @@ test.describe('Annotation Scope Toggle - Case View', () => {
   })
 
   // eslint-disable-next-line no-empty-pattern
-  test('filter toolbar has star and comment toggle buttons', async ({}, testInfo) => {
-    // Verify star toggle and comment toggle buttons exist alongside scope toggle
-    const starBtn = window.locator('.v-btn:has(.mdi-star-outline), .v-btn:has(.mdi-star)')
-    const commentBtn = window.locator(
-      '.v-btn:has(.mdi-comment-text-outline), .v-btn:has(.mdi-comment-text)'
-    )
-
-    if ((await starBtn.count()) > 0) {
-      await expect(starBtn.first()).toBeVisible()
-    }
-    if ((await commentBtn.count()) > 0) {
-      await expect(commentBtn.first()).toBeVisible()
-    }
-
-    await window.screenshot({ path: testInfo.outputPath('filter-toolbar-controls.png') })
-  })
-
-  // eslint-disable-next-line no-empty-pattern
   test('variant table renders with annotations column', async ({}, testInfo) => {
-    const table = window.locator('.table-container > .v-data-table')
+    const table = window.locator('.v-main .v-data-table:visible')
     await expect(table).toBeVisible({ timeout: 5000 })
 
     // Check for annotations column header
@@ -157,21 +146,9 @@ test.describe('Annotation Scope Toggle - Case View', () => {
 
   // eslint-disable-next-line no-empty-pattern
   test('annotation cells show star/ACMG/comment icons', async ({}, testInfo) => {
-    const table = window.locator('.table-container > .v-data-table')
-    await expect(table).toBeVisible({ timeout: 5000 })
-
-    // Look for annotation cells containing star icons
-    const annotationCells = window.locator('.annotation-cell')
-    if ((await annotationCells.count()) > 0) {
-      // At least one annotation cell should be visible
-      await expect(annotationCells.first()).toBeVisible()
-
-      // Should have star icon buttons
-      const starIcons = annotationCells.first().locator('.mdi-star-outline, .mdi-star')
-      if ((await starIcons.count()) > 0) {
-        await expect(starIcons.first()).toBeVisible()
-      }
-    }
+    const row = window.locator('.v-main tbody tr.v-data-table__tr:visible').first()
+    for (const name of ['Star variant', 'Set ACMG classification', 'Add comment'])
+      await expect(row.getByRole('button', { name })).toBeVisible()
 
     await window.screenshot({ path: testInfo.outputPath('annotation-cells.png') })
   })
@@ -199,11 +176,8 @@ test.describe('Annotation Scope - Cohort View', () => {
   // eslint-disable-next-line no-empty-pattern
   test('cohort view has annotation columns in data table', async ({}, testInfo) => {
     const table = window.locator('.table-container > .v-data-table')
-    if ((await table.count()) > 0 && (await table.isVisible())) {
-      const headers = table.locator('th')
-      const headerCount = await headers.count()
-      expect(headerCount).toBeGreaterThan(2)
-    }
+    await expect(table).toBeVisible()
+    expect(await table.locator('th').count()).toBeGreaterThan(2)
 
     await window.screenshot({ path: testInfo.outputPath('cohort-table.png') })
   })
@@ -266,11 +240,7 @@ test.describe('Cross-view Navigation', () => {
     await caseBtn.click()
     await window.waitForTimeout(500)
 
-    const scopeToggle = window.locator('.annotation-scope-toggle')
-    if ((await scopeToggle.count()) === 0) {
-      test.skip()
-      return
-    }
+    const scopeToggle = await openFilterDrawer()
 
     // Switch to All
     const allButton = scopeToggle.locator('.v-btn').nth(1)
@@ -288,11 +258,12 @@ test.describe('Cross-view Navigation', () => {
     await window.waitForTimeout(500)
 
     await window.screenshot({ path: testInfo.outputPath('after-cohort-switch.png') })
+    await openFilterDrawer()
+    await expect(allButton).toHaveClass(/v-btn--active/)
 
-    // Switch back to Case for other tests
-    const caseButton = scopeToggle.locator('.v-btn').nth(0)
-    await caseButton.click()
-    await window.waitForTimeout(300)
+    // Switch back to Case and close the drawer (it covers the footer) for other tests
+    await scopeToggle.locator('.v-btn').nth(0).click()
+    await window.getByRole('button', { name: 'Close filters' }).click()
   })
 })
 
@@ -307,7 +278,7 @@ test.describe('A11y WCAG 2.2 A/AA Checks (#669)', () => {
     const dialog = window.locator('.v-overlay--active.v-dialog')
     await expect(dialog).toBeVisible({ timeout: 5000 })
 
-    const results = await new AxeBuilder({ page: window })
+    const results = await axe()
       .include('.v-overlay--active.v-dialog')
       .withTags(WCAG_TAGS)
       .analyze()
@@ -333,7 +304,7 @@ test.describe('A11y WCAG 2.2 A/AA Checks (#669)', () => {
     const dialog = window.getByRole('dialog', { name: 'Database Overview' })
     await expect(dialog).toBeVisible({ timeout: 5000 })
 
-    const results = await new AxeBuilder({ page: window })
+    const results = await axe()
       .include('.v-overlay--active.v-dialog[aria-label="Database Overview"]')
       .withTags(WCAG_TAGS)
       .analyze()
@@ -363,7 +334,7 @@ test.describe('A11y WCAG 2.2 A/AA Checks (#669)', () => {
     const dialog = window.getByRole('dialog', { name: 'Case Metadata' })
     await expect(dialog).toBeVisible({ timeout: 5000 })
 
-    const results = await new AxeBuilder({ page: window })
+    const results = await axe()
       .include('.v-overlay--active.v-dialog[aria-label="Case Metadata"]')
       .withTags(WCAG_TAGS)
       .analyze()
@@ -399,7 +370,7 @@ test.describe('A11y WCAG 2.2 A/AA Checks (#669)', () => {
     })
     await expect(shortlistPanel.locator('tbody tr').first()).toBeVisible({ timeout: 10000 })
 
-    const results = await new AxeBuilder({ page: window })
+    const results = await axe()
       .include('.shortlist-panel')
       .withTags(WCAG_TAGS)
       .analyze()

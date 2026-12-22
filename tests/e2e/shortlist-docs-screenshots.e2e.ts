@@ -17,17 +17,16 @@
 import {
   test,
   expect,
-  _electron as electron,
   type ElectronApplication,
   type Page
 } from '@playwright/test'
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'fs'
-import { join, resolve } from 'path'
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'fs'
+import { join } from 'path'
+import { enrollImportPaths, launchSeededApp } from './helpers/seeded-app'
 
 const DATA_DIR = process.env.SHORTLIST_MONKEY_DATA_DIR ?? ''
 const SCRATCH = '/tmp/varlens-monkey-test'
 const SHOTS = join(SCRATCH, 'docs-shots')
-const USER_DATA = join(SCRATCH, 'docs-userdata')
 
 function findFileBySuffix(dir: string, suffix: string): string | null {
   if (dir === '' || !existsSync(dir)) return null
@@ -65,17 +64,11 @@ test.beforeAll(async () => {
     return
   }
 
-  if (existsSync(USER_DATA)) {
-    rmSync(USER_DATA, { recursive: true, force: true })
-  }
-  mkdirSync(USER_DATA, { recursive: true })
   mkdirSync(SHOTS, { recursive: true })
 
-  app = await electron.launch({
-    args: [resolve('./out/main/index.js'), `--user-data-dir=${USER_DATA}`],
-    env: { ...process.env, NODE_ENV: 'production' }
-  })
+  app = await launchSeededApp('database', { defaultCaseTab: 'shortlist' })
   window = await app.firstWindow()
+  await enrollImportPaths(app, window, [SNV_VCF, SV_VCF, CNV_VCF, STR_VCF])
   await window.setViewportSize({ width: 1400, height: 900 })
   await window.waitForSelector('.v-application', { timeout: 15000 })
 

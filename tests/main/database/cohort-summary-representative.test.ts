@@ -289,7 +289,6 @@ describe('cohort summary representative: the most severe carrier row (#469)', ()
     ])
     const remove = (caseId: number): Promise<unknown> =>
       deleteCasesIncrementally(db(), [caseId], {
-        deletingAll: false,
         isCancelled: () => false,
         onProgress: () => undefined,
         summary: openCaseSummaryRemoval(db())

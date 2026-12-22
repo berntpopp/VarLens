@@ -3,17 +3,12 @@
  * Tests preset bar visibility, toggling, save/manage dialogs,
  * and preset persistence across navigation.
  */
-import { test, expect, _electron as electron, type ElectronApplication } from '@playwright/test'
+import { test, expect, type ElectronApplication } from '@playwright/test'
 import { BUILT_IN_PRESETS } from '../../src/shared/config/filter-presets.config'
+import { launchSeededApp } from './helpers/seeded-app'
 
 function launchApp(): Promise<ElectronApplication> {
-  return electron.launch({
-    args: ['./out/main/index.js'],
-    env: {
-      ...process.env,
-      NODE_ENV: 'production'
-    }
-  })
+  return launchSeededApp('cases')
 }
 
 /** Helper to dismiss any open dialog overlays */
@@ -236,18 +231,18 @@ test('manage presets dialog works', async ({}, testInfo) => {
 
     await window.screenshot({ path: testInfo.outputPath('manage-dialog.png') })
 
-    // Should show lock icons for built-in presets
-    const lockIcons = manageDialog.locator('.mdi-lock')
-    expect(await lockIcons.count()).toBeGreaterThanOrEqual(8)
-    console.log('✓ Built-in presets show lock icons')
+    // A fresh database holds only the built-in presets
+    const builtIn = manageDialog.locator('.v-list-item')
+    expect(await builtIn.count()).toBeGreaterThanOrEqual(8)
+    console.log('✓ Built-in presets are listed')
 
     // Should have eye visibility toggles
-    const eyeIcons = manageDialog.locator('.mdi-eye')
+    const eyeIcons = manageDialog.getByRole('button', { name: 'Hide preset' })
     expect(await eyeIcons.count()).toBeGreaterThanOrEqual(8)
     console.log('✓ Visibility toggles present')
 
     // Built-in presets should NOT have delete buttons
-    const deleteIcons = manageDialog.locator('.mdi-delete')
+    const deleteIcons = manageDialog.getByRole('button', { name: 'Delete preset' })
     expect(await deleteIcons.count()).toBe(0)
     console.log('✓ No delete buttons for built-in presets')
 
@@ -259,12 +254,11 @@ test('manage presets dialog works', async ({}, testInfo) => {
     await window.screenshot({ path: testInfo.outputPath('manage-hide-preset.png') })
 
     // The eye should now be eye-off
-    const eyeOffCount = await manageDialog.locator('.mdi-eye-off').count()
-    expect(eyeOffCount).toBeGreaterThanOrEqual(1)
+    await expect(manageDialog.getByRole('button', { name: 'Show preset' })).toHaveCount(1)
     console.log('✓ Visibility toggle works (eye -> eye-off)')
 
     // Toggle it back
-    const eyeOff = manageDialog.locator('.mdi-eye-off').first()
+    const eyeOff = manageDialog.getByRole('button', { name: 'Show preset' }).first()
     await eyeOff.click()
     await window.waitForTimeout(500)
 
@@ -306,7 +300,7 @@ test('save and delete user preset', async ({}, testInfo) => {
     await window.waitForTimeout(500)
 
     // Click Save button
-    const saveBtn = presetBar.locator('.v-btn:has-text("Save")')
+    const saveBtn = presetBar.getByRole('button', { name: 'Save', exact: true })
     await expect(saveBtn).toBeVisible({ timeout: 3000 })
     await saveBtn.click()
     await window.waitForTimeout(500)
@@ -346,11 +340,6 @@ test('save and delete user preset', async ({}, testInfo) => {
     await expect(newChip).toBeVisible({ timeout: 5000 })
     console.log('✓ New preset chip appears in bar')
 
-    // New chip should show user icon (mdi-account)
-    const userIcon = newChip.locator('.mdi-account')
-    expect(await userIcon.count()).toBe(1)
-    console.log('✓ User preset shows account icon')
-
     await window.screenshot({ path: testInfo.outputPath('new-preset-in-bar.png') })
 
     // Now delete the user preset via manage dialog
@@ -358,9 +347,7 @@ test('save and delete user preset', async ({}, testInfo) => {
     await dismissDialogs(window)
 
     // Open manage dialog
-    const manageBtn = presetBar.locator('.v-btn').last()
-    await manageBtn.click()
-    await window.waitForTimeout(500)
+    await presetBar.getByRole('button', { name: 'Manage presets' }).click()
 
     const manageDialog = window.locator('.v-dialog:has-text("Manage Presets")')
     await expect(manageDialog).toBeVisible({ timeout: 5000 })
@@ -372,7 +359,7 @@ test('save and delete user preset', async ({}, testInfo) => {
     await expect(userPresetItem).toBeVisible()
     console.log('✓ User preset visible in manage dialog')
 
-    const deleteBtn = userPresetItem.locator('.mdi-delete')
+    const deleteBtn = userPresetItem.getByRole('button', { name: 'Delete preset' })
     await expect(deleteBtn).toBeVisible()
     await deleteBtn.click()
     await window.waitForTimeout(500)

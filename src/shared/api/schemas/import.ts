@@ -54,11 +54,6 @@ const ImportMultiFileSpecOpenApiSchema = z.object({
   annotationFormat: z.string().nullable().optional()
 })
 
-export const ServerPathImportDisabledSchema = z.object({
-  error: z.literal('server-path-import-disabled'),
-  message: z.string()
-})
-
 export const ImportInvokeBodySchemas = {
   start: z.object({
     args: z.tuple([z.string().min(1), z.string().min(1), ImportVcfOptionsSchema.optional()])
