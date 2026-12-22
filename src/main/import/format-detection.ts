@@ -11,6 +11,11 @@ const MAX_FORMAT_DETECTION_KEY_BYTES = 16 * 1024
 const MAX_FORMAT_DETECTION_TOKENS = 250_000
 const MAX_FORMAT_DETECTION_DEPTH = 64
 
+const NO_KEYS_MESSAGE = 'Could not detect file format: no top-level keys found'
+const UNKNOWN_CONTENT_MESSAGE =
+  'Could not detect file format: the file is empty, or it is neither JSON nor a VCF ' +
+  '(whose first line is ##fileformat=VCFv4.x)'
+
 interface JsonToken {
   name?: string
   value?: unknown
@@ -246,7 +251,7 @@ export async function detectFormat(filePath: string): Promise<FormatInfo> {
       if (resolved) return
 
       if (topLevelKeyCount === 0) {
-        rejectFormat(new Error('Could not detect file format: no top-level keys found'))
+        rejectFormat(new Error(tokenCount === 0 ? UNKNOWN_CONTENT_MESSAGE : NO_KEYS_MESSAGE))
         return
       }
 
@@ -261,7 +266,11 @@ export async function detectFormat(filePath: string): Promise<FormatInfo> {
       }
     })
 
-    stream.on('error', rejectFormat)
+    stream.on('error', (error) => {
+      // The parser fails on the first character of anything that is not JSON.
+      const isParserError = tokenCount === 0 && error.name === 'Error' && !('code' in error)
+      rejectFormat(isParserError ? new Error(UNKNOWN_CONTENT_MESSAGE) : error)
+    })
   })
 }
 
