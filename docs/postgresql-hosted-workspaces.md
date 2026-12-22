@@ -104,8 +104,11 @@ Example schema restore:
 
 ```bash
 createdb varlens_restore
-pg_restore --dbname=varlens_restore --schema=workspace_a varlens-workspace-a.dump
+psql --dbname=varlens_restore --command='CREATE EXTENSION pgcrypto' --command='CREATE EXTENSION pg_trgm'
+pg_restore --exit-on-error --dbname=varlens_restore varlens-workspace-a.dump
 ```
+
+A schema dump does not contain the two extensions the workspace uses, so create them first. Do not pass `--schema` to `pg_restore`: it would leave out the schema definition itself and the `varlens_audit` schema. A dump of the full database contains the extensions and needs only the `createdb` and `pg_restore` steps.
 
 After restoring:
 
