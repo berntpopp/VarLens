@@ -6,6 +6,7 @@ import * as directives from 'vuetify/directives'
 import AcmgClassificationPanel from '../../../src/renderer/src/components/AcmgClassificationPanel.vue'
 import AcmgEvidenceGrid from '../../../src/renderer/src/components/acmg/AcmgEvidenceGrid.vue'
 import AcmgSummaryBar from '../../../src/renderer/src/components/acmg/AcmgSummaryBar.vue'
+import { AppStateKey } from '../../../src/renderer/src/composables/useAppState'
 import { isInputFocused } from '../../../src/renderer/src/composables/useTableKeyboardNav'
 
 const vuetify = createVuetify({ components, directives })
@@ -115,6 +116,53 @@ describe('AcmgClassificationPanel confirm step', () => {
     await wrapper.vm.$nextTick()
     grid.vm.$emit('code-click', 'PVS1')
     await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="acmg-apply-bar"]').exists()).toBe(false)
+  })
+
+  // The save itself explains a missing answer; "Failed" would be untrue.
+  it('a draft that is stored after all is no draft any more, and nothing is said to have failed', async () => {
+    const showSnack = vi.fn()
+    let sent: { classification: string; evidenceJson: string } | undefined
+    const wrapper = mount(AcmgClassificationPanel, {
+      props: {
+        evidenceJson: null,
+        storedClassification: null,
+        variantData: null,
+        save: async (draft: { classification: string; evidenceJson: string }) => {
+          sent = draft
+          return false
+        }
+      } as never,
+      global: { plugins: [vuetify], provide: { [AppStateKey as symbol]: { showSnack } } }
+    })
+    wrapper.findAllComponents(AcmgEvidenceGrid)[0].vm.$emit('code-click', 'PVS1')
+    await flushPromises()
+    await wrapper.find('[data-testid="acmg-apply"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="acmg-apply-bar"]').exists()).toBe(true)
+    expect(showSnack).not.toHaveBeenCalled()
+
+    await wrapper.setProps({
+      evidenceJson: sent!.evidenceJson,
+      storedClassification: sent!.classification
+    } as never)
+    expect(wrapper.find('[data-testid="acmg-apply-bar"]').exists()).toBe(false)
+  })
+
+  it('nor is a draft that was stored, and read again, before the save gave up', async () => {
+    const wrapper = mountPanel()
+    const save = async (d: { classification: string; evidenceJson: string }): Promise<boolean> => {
+      await wrapper.setProps({
+        evidenceJson: d.evidenceJson,
+        storedClassification: d.classification
+      } as never)
+      return false
+    }
+    await wrapper.setProps({ save } as never)
+    wrapper.findAllComponents(AcmgEvidenceGrid)[0].vm.$emit('code-click', 'PVS1')
+    await flushPromises()
+    await wrapper.find('[data-testid="acmg-apply"]').trigger('click')
+    await flushPromises()
     expect(wrapper.find('[data-testid="acmg-apply-bar"]').exists()).toBe(false)
   })
 

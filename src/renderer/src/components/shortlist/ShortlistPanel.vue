@@ -67,9 +67,10 @@ const annotations = useAnnotations()
 const annotationActions = { ...annotations, ...useAcmgUndo() }
 const annotationDialogsRef = ref<InstanceType<typeof AnnotationDialogs> | null>(null)
 
-// Also when the case's genome build becomes known: global annotations belong to one (#577).
+// Also when another session changed some, and when the case's genome build
+// becomes known: global annotations belong to one (#577).
 watch(
-  [() => result.value?.rows, annotations.build],
+  [() => result.value?.rows, annotations.build, annotations.outdatedCount],
   ([rows]) => {
     if (rows && rows.length > 0) {
       void annotations.loadAnnotationsBatch(props.caseId, rows)

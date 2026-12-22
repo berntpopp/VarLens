@@ -9,6 +9,8 @@ import { computed, ref, watch, type ComputedRef } from 'vue'
 import type { WindowAPI } from '../../../shared/types/api'
 import {
   isAnnotationKnown,
+  mustBeRead,
+  outdatedCount,
   readAnnotation,
   rowKey,
   type AnnotationRow,
@@ -25,7 +27,7 @@ export async function ensureStoredAnnotation(
   row: AnnotationRowRef
 ): Promise<boolean> {
   // A second read, should a write have settled during the first and outdated it.
-  for (let reads = 0; reads < 2 && !isAnnotationKnown(row); reads++) {
+  for (let reads = 0; reads < 2 && mustBeRead(row); reads++) {
     if (!(await loadAnnotationRow(api, row))) break
   }
   return isAnnotationKnown(row)
@@ -72,10 +74,11 @@ export function useStoredAnnotation(
     const r = row()
     const run = ++latest
     loading.value = r !== null && lastKnown.value === null
-    if (loading.value && r !== null) await ensureStoredAnnotation(api, r)
+    if (r !== null && mustBeRead(r)) await ensureStoredAnnotation(api, r)
     if (run === latest) loading.value = false
   }
-  watch(target, () => active() && void retry(), { immediate: true })
+  // Also when another session changed the row meanwhile.
+  watch([target, outdatedCount], () => active() && void retry(), { immediate: true })
 
   return {
     state: computed(() => {

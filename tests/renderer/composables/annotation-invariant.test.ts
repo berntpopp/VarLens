@@ -4,7 +4,8 @@
  *
  * Random sequences of what a user can do (open cases and the cohort, pick
  * classes, stars and comments, Undo, bulk triage) and of what a connection can
- * do to it (late, reordered, refused and lost answers, a late list of cases),
+ * do to it (late, reordered, refused and lost answers, a late list of cases,
+ * changes made in another tab),
  * against an in-memory database. A failure names its seed and its steps.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -22,6 +23,9 @@ import {
   caseRow,
   globalRow,
   hasUnansweredWrite,
+  mustBeRead,
+  outdateCase,
+  outdatedCount,
   readAnnotation,
   type AnnotationRowRef
 } from '@renderer/composables/annotation-cache'
@@ -119,7 +123,7 @@ async function run(seed: number): Promise<string[]> {
   )!
   scope.run(() =>
     watch(
-      [rows, build],
+      [rows, build, outdatedCount],
       () => {
         if ('caseId' in view.value)
           void annotations.loadAnnotationsBatch(openCase.value, rows.value)
@@ -195,6 +199,13 @@ async function run(seed: number): Promise<string[]> {
       const row = random() < 0.7 ? caseRow(v.case_id, v.id, v) : globalRow(build(), v)
       steps.push(`edit ${row === null ? null : row.kind === 'case' ? v.id : row.build}`)
       edited.value = row
+    },
+    () => {
+      const v = pick(VARIANTS)
+      const updates = pick([{ starred: true }, { acmg_classification: pick(CLASSES) }])
+      steps.push(`other tab ${v.id} ${JSON.stringify(updates)}`)
+      db.write(`${v.case_id}/${v.id}`, { case_id: v.case_id, variant_id: v.id }, updates)
+      outdateCase(v.case_id) // as the event of the server does
     }
   ]
   /** A table does not repeat a load that failed; what it does show must still be right. */
@@ -239,6 +250,8 @@ async function run(seed: number): Promise<string[]> {
     const read = readAnnotation(row) as Row | null | undefined
     const name = row.kind === 'case' ? row.variantId : `${row.build} ${row.chr}`
     if (hasUnansweredWrite(row)) wrong.push(`${where}: ${name} still waits for an answer`)
+    // Read again as soon as a view loads it.
+    if ((!mustBeKnown || hasLostRead) && mustBeRead(row)) return
     if (read === undefined ? mustBeKnown && !hasLostRead : shown(read) !== shown(stored)) {
       wrong.push(`${where}: ${name} shows ${shown(read)}, stored ${shown(stored)}`)
     }
@@ -263,7 +276,10 @@ async function run(seed: number): Promise<string[]> {
           : db.globalAnnotation(row.build, row)
       if (editor.state.value !== 'ready') {
         if (!hasLostRead) wrong.push(`${where}: editor ${editor.state.value}`)
-      } else if (shown(editor.stored.value as Row | null) !== shown(stored)) {
+      } else if (
+        !(hasLostRead && mustBeRead(row)) &&
+        shown(editor.stored.value as Row | null) !== shown(stored)
+      ) {
         wrong.push(`${where}: editor shows ${shown(editor.stored.value as Row | null)}`)
       }
     }
