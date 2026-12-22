@@ -148,7 +148,8 @@ import { mdiClose, mdiMagnify } from '@mdi/js'
 import { useApiService } from '../../composables/useApiService'
 import { useCapabilityStore } from '../../stores/capabilityStore'
 import type { PanelAppSearchResult } from '../../../../shared/types/api'
-import { isIpcError, unwrapIpcResult } from '../../../../shared/types/errors'
+import { unwrapIpcResult } from '../../../../shared/types/errors'
+import { formatError } from '../../utils/ipc-result'
 
 const props = defineProps<{
   modelValue: boolean
@@ -239,8 +240,7 @@ async function doSearch(keyword: string): Promise<void> {
     searchResults.value = unwrapIpcResult(await api.panels.searchPanelApp(keyword, region.value))
     hasSearched.value = true
   } catch (e) {
-    errorMessage.value =
-      e instanceof Error ? e.message : isIpcError(e) ? (e.userMessage ?? e.message) : String(e)
+    errorMessage.value = formatError(e)
     searchResults.value = []
   } finally {
     searching.value = false
@@ -268,8 +268,7 @@ async function doImport(): Promise<void> {
     emit('imported')
     close()
   } catch (e) {
-    errorMessage.value =
-      e instanceof Error ? e.message : isIpcError(e) ? (e.userMessage ?? e.message) : String(e)
+    errorMessage.value = formatError(e)
   } finally {
     importing.value = false
   }
