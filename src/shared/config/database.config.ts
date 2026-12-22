@@ -20,8 +20,15 @@ export const DATABASE_CONFIG = {
   CONTIG_MIGRATION_FREE_SPACE_RATIO: 2.7,
   /** The same when no row will be renamed: only the backup copy, with margin. */
   BACKUP_ONLY_FREE_SPACE_RATIO: 1.1,
-  /** Busy timeout in milliseconds */
+  /** Busy timeout in milliseconds of connections somebody waits on (main thread, read pool) */
   BUSY_TIMEOUT_MS: 5000,
+  /**
+   * Busy timeout of the bulk workers (import, delete, summary rebuild). They
+   * wait for each other off the main thread, and a rebuild is one write
+   * transaction: 9 s for 420,000 variants, minutes for a genome database.
+   * Failing the job after 5 s instead lost the user's import or delete.
+   */
+  BULK_WORKER_BUSY_TIMEOUT_MS: 600_000,
   /** Max rows sampled per table during ANALYZE (caps optimizer stat-gathering time) */
   ANALYSIS_LIMIT: 400,
   /** Batch insert size for variant imports */

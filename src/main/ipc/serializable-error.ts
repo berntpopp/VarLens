@@ -8,7 +8,7 @@ import {
 import { AppError, InvalidParametersError } from './errors'
 import { uniqueViolationFromDriverError } from './unique-violation'
 import { ColumnFilterValueError } from '../../shared/filters/column-filter-validation'
-import { PanelRegionsUnavailableError } from '../../shared/filters/panel-intervals'
+import { PanelFilterError } from '../../shared/filters/panel-intervals'
 
 function capitalize(value: string): string {
   return value.length === 0 ? value : value[0].toUpperCase() + value.slice(1)
@@ -30,9 +30,9 @@ export function toSerializableError(error: unknown): SerializableError {
     return { code: error.code, message: error.message, userMessage: error.userMessage }
   }
 
-  // Filter requests the backend refuses to run. Both carry a message written
+  // Filter requests the backend refuses to run. All carry a message written
   // for the user, so it is passed through instead of a generic fallback.
-  if (error instanceof PanelRegionsUnavailableError) {
+  if (error instanceof PanelFilterError) {
     return { code: ErrorCode.VALIDATION, message: error.message, userMessage: error.userMessage }
   }
   if (error instanceof ColumnFilterValueError) {

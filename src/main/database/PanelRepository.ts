@@ -2,6 +2,7 @@ import { BaseRepository } from './BaseRepository'
 import type { GeneReferenceDb } from './GeneReferenceDb'
 import { sqlPlaceholders } from './sql-utils'
 import {
+  assertPanelsExist,
   resolvePanelGeneRegions,
   resolvePanelGeneStatus,
   mergeOverlappingIntervals
@@ -181,7 +182,8 @@ export class PanelRepository extends BaseRepository {
   /**
    * Compute merged genomic intervals for gene panel filtering.
    *
-   * 1. Collects distinct HGNC IDs from the given panel IDs
+   * 1. Collects distinct HGNC IDs from the given panel IDs; a panel that does
+   *    not exist is an error, not a panel without genes
    * 2. Looks up coordinates from the gene reference database
    * 3. Applies padding and the build's contig names, sorts and merges overlapping intervals
    */
@@ -195,6 +197,11 @@ export class PanelRepository extends BaseRepository {
 
     // Get all distinct hgnc_ids from panel_genes for the given panel IDs
     const placeholders = sqlPlaceholders(panelIds.length)
+    const existing = this.db
+      .prepare(`SELECT id FROM panels WHERE id IN (${placeholders})`)
+      .pluck()
+      .all(...panelIds) as number[]
+    assertPanelsExist(panelIds, new Set(existing))
     const rows = this.db
       .prepare(`SELECT DISTINCT hgnc_id FROM panel_genes WHERE panel_id IN (${placeholders})`)
       .all(...panelIds) as Array<{ hgnc_id: string }>

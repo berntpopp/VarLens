@@ -75,7 +75,7 @@ export async function deleteCasesIncrementally(
     const changes = deleteCase.run(caseId).changes
     if (changes > 0) summary?.afterDelete()
     return changes
-  })
+  }).immediate // it reads first: a deferred BEGIN would not wait for an import's lock
 
   let deleted = 0
   let cancelled = false

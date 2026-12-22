@@ -17,7 +17,10 @@ import {
 } from './errors'
 import { AppError, ConflictError, ForbiddenError, InvalidParametersError } from '../ipc/errors'
 import { ColumnFilterValueError } from '../../shared/filters/column-filter-validation'
-import { PanelRegionsUnavailableError } from '../../shared/filters/panel-intervals'
+import {
+  PanelNotFoundError,
+  PanelRegionsUnavailableError
+} from '../../shared/filters/panel-intervals'
 import { ShortlistQueryError } from './ShortlistService'
 
 export interface EncodedWorkerError {
@@ -41,6 +44,7 @@ const KNOWN_CLASSES: Record<string, { prototype: Error }> = {
   ConflictError,
   ForbiddenError,
   ColumnFilterValueError,
+  PanelNotFoundError,
   PanelRegionsUnavailableError,
   ShortlistQueryError
 }

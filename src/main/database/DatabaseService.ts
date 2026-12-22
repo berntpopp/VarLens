@@ -297,12 +297,11 @@ export class DatabaseService {
   // ── Utility methods ─────────────────────────────────────────
 
   /**
-   * Execute a function within a transaction
+   * Execute a function within a write transaction (IMMEDIATE, see BaseRepository)
    */
   runTransaction<T>(fn: () => T): T {
     try {
-      const transactionFn = this.db.transaction(fn)
-      return transactionFn()
+      return this.db.transaction(fn).immediate()
     } catch (error) {
       throw new TransactionError('Transaction failed', error instanceof Error ? error : undefined)
     }

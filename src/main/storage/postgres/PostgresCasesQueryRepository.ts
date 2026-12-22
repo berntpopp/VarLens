@@ -2,6 +2,7 @@ import type { Pool } from 'pg'
 
 import type { CaseWithCohorts, PaginatedResult } from '../../../shared/types/database'
 import type { ValidatedCaseSearchParams } from '../../../shared/types/ipc-schemas'
+import { escapeLikePattern } from '../../database/search/search-clause-emitter'
 import { quoteIdentifier } from './identifiers'
 import { runNamed } from './named-query'
 
@@ -48,8 +49,8 @@ export class PostgresCasesQueryRepository {
     }
 
     if (searchTerm !== undefined && searchTerm !== '') {
-      values.push(`%${searchTerm}%`)
-      whereClauses.push(`c.name ILIKE $${values.length}`)
+      values.push(`%${escapeLikePattern(searchTerm)}%`)
+      whereClauses.push(`c.name ILIKE $${values.length} ESCAPE '\\'`)
     }
 
     const orderColumn =

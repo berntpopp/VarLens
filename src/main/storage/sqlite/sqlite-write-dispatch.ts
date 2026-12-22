@@ -10,6 +10,7 @@ import {
   globalAnnotationAuditEntries,
   perCaseAnnotationAuditEntries
 } from '../annotation-audit'
+import type { AuditAppendParams } from '../audit-log-types'
 
 function normalizeAnnotationUpdates<T extends { starred?: boolean }>(
   updates: T
@@ -41,6 +42,34 @@ export type SqliteWriteRepositories = Pick<
   | 'transcripts'
 >
 
+type StoredAnnotation = Record<string, unknown> | null
+
+function appendAuditEntries(
+  repos: Pick<SqliteWriteRepositories, 'auditLog'>,
+  entries: readonly AuditAppendParams[]
+): void {
+  for (const entry of entries) {
+    repos.auditLog.appendEntry({
+      ...entry,
+      old_value: serializeAuditValue(entry.old_value),
+      new_value: serializeAuditValue(entry.new_value),
+      user_name: entry.user_name ?? null
+    })
+  }
+}
+
+/** Check a per-case edit against the stored annotation and record its history. */
+function auditPerCaseUpdate(
+  repos: SqliteWriteRepositories,
+  caseId: number,
+  variantId: number,
+  updates: Parameters<typeof perCaseAnnotationAuditEntries>[2]
+): void {
+  const old = repos.annotations.getPerCaseAnnotation(caseId, variantId) as StoredAnnotation
+  assertOverrideReason(updates, old)
+  appendAuditEntries(repos, perCaseAnnotationAuditEntries(caseId, variantId, updates, old))
+}
+
 export async function executeSqliteWriteTask(
   repos: SqliteWriteRepositories,
   task: StorageWriteTask
@@ -51,10 +80,9 @@ export async function executeSqliteWriteTask(
       return undefined
 
     case 'cases:delete':
-      // Only the session batch import replaces a case; SQLite imports through its worker.
-      if (task.params[1]) throw new Error('cases:delete with a successor needs PostgreSQL')
-      repos.cases.deleteCase(task.params[0])
-      return undefined
+      // PostgreSQL only. SQLite deletes through the delete worker, which keeps
+      // the cohort summary exact; a bare delete here would leave it wrong.
+      throw new Error('cases:delete is not a SQLite write task')
 
     case 'cases:resolveBuildReviews':
       return repos.cases.resolveBuildReviews(task.params[0])
@@ -133,38 +161,17 @@ export async function executeSqliteWriteTask(
         normalizeAnnotationUpdates(task.params[1])
       )
 
+    // The audited writes read the old value, write, and append the history in
+    // ONE transaction: an audit row exists if and only if its edit committed.
     case 'annotations:upsertGlobalWithAudit': {
-      const coords = task.params[0]
-      const updates = task.params[1]
-      const oldAnnotation = repos.annotations.getGlobalAnnotation(
-        coords.chr,
-        coords.pos,
-        coords.ref,
-        coords.alt,
-        coords.genome_build
-      )
-      assertOverrideReason(updates, oldAnnotation as Record<string, unknown> | null)
-      const result = repos.annotations.upsertGlobalAnnotation(
-        coords.chr,
-        coords.pos,
-        coords.ref,
-        coords.alt,
-        coords.genome_build,
-        normalizeAnnotationUpdates(updates)
-      )
-      for (const entry of globalAnnotationAuditEntries(
-        coords,
-        updates,
-        oldAnnotation as Record<string, unknown> | null
-      )) {
-        repos.auditLog.appendEntry({
-          ...entry,
-          old_value: serializeAuditValue(entry.old_value),
-          new_value: serializeAuditValue(entry.new_value),
-          user_name: entry.user_name ?? null
-        })
-      }
-      return result
+      const [coords, updates] = task.params
+      const key = [coords.chr, coords.pos, coords.ref, coords.alt, coords.genome_build] as const
+      return repos.annotations.runInTransaction(() => {
+        const old = repos.annotations.getGlobalAnnotation(...key) as StoredAnnotation
+        assertOverrideReason(updates, old)
+        appendAuditEntries(repos, globalAnnotationAuditEntries(coords, updates, old))
+        return repos.annotations.upsertGlobalAnnotation(...key, normalizeAnnotationUpdates(updates))
+      })
     }
 
     case 'annotations:deleteGlobal':
@@ -186,27 +193,14 @@ export async function executeSqliteWriteTask(
 
     case 'annotations:upsertPerCaseWithAudit': {
       const [caseId, variantId, updates] = task.params
-      const oldAnnotation = repos.annotations.getPerCaseAnnotation(caseId, variantId)
-      assertOverrideReason(updates, oldAnnotation as Record<string, unknown> | null)
-      const result = repos.annotations.upsertPerCaseAnnotation(
-        caseId,
-        variantId,
-        normalizeAnnotationUpdates(updates)
-      )
-      for (const entry of perCaseAnnotationAuditEntries(
-        caseId,
-        variantId,
-        updates,
-        oldAnnotation as Record<string, unknown> | null
-      )) {
-        repos.auditLog.appendEntry({
-          ...entry,
-          old_value: serializeAuditValue(entry.old_value),
-          new_value: serializeAuditValue(entry.new_value),
-          user_name: entry.user_name ?? null
-        })
-      }
-      return result
+      return repos.annotations.runInTransaction(() => {
+        auditPerCaseUpdate(repos, caseId, variantId, updates)
+        return repos.annotations.upsertPerCaseAnnotation(
+          caseId,
+          variantId,
+          normalizeAnnotationUpdates(updates)
+        )
+      })
     }
 
     case 'annotations:batchUpsertPerCaseWithAudit': {
@@ -215,34 +209,9 @@ export async function executeSqliteWriteTask(
       if (uniqueIds.length === 0) {
         return { updatedCount: 0 }
       }
-
-      repos.annotations.validateVariantsBelongToCase(caseId, uniqueIds)
-
-      const oldAnnotations = new Map<number, Record<string, unknown> | null>()
-      for (const variantId of uniqueIds) {
-        const oldAnnotation = repos.annotations.getPerCaseAnnotation(caseId, variantId)
-        assertOverrideReason(updates, oldAnnotation as Record<string, unknown> | null)
-        oldAnnotations.set(variantId, oldAnnotation as Record<string, unknown> | null)
-      }
-
       return repos.annotations.runInTransaction(() => {
-        for (const variantId of uniqueIds) {
-          const oldAnnotation = oldAnnotations.get(variantId) ?? null
-          for (const entry of perCaseAnnotationAuditEntries(
-            caseId,
-            variantId,
-            updates,
-            oldAnnotation
-          )) {
-            repos.auditLog.appendEntry({
-              ...entry,
-              old_value: serializeAuditValue(entry.old_value),
-              new_value: serializeAuditValue(entry.new_value),
-              user_name: entry.user_name ?? null
-            })
-          }
-        }
-
+        repos.annotations.validateVariantsBelongToCase(caseId, uniqueIds)
+        for (const variantId of uniqueIds) auditPerCaseUpdate(repos, caseId, variantId, updates)
         return repos.annotations.batchUpsertPerCaseAnnotation(
           caseId,
           uniqueIds,
@@ -356,22 +325,7 @@ export async function executeSqliteWriteTask(
       if (task.params[0].metadata !== undefined) {
         throw new Error('SQLite audit append does not support metadata')
       }
-      repos.auditLog.appendEntry({
-        ...task.params[0],
-        old_value:
-          task.params[0].old_value === undefined || task.params[0].old_value === null
-            ? null
-            : typeof task.params[0].old_value === 'string'
-              ? task.params[0].old_value
-              : JSON.stringify(task.params[0].old_value),
-        new_value:
-          task.params[0].new_value === undefined || task.params[0].new_value === null
-            ? null
-            : typeof task.params[0].new_value === 'string'
-              ? task.params[0].new_value
-              : JSON.stringify(task.params[0].new_value),
-        user_name: task.params[0].user_name ?? null
-      })
+      appendAuditEntries(repos, [task.params[0]])
       return undefined
 
     // `cohortSummaryStale` is for the transport (transcripts-logic.ts), which

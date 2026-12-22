@@ -1,4 +1,4 @@
-import type { AstNode } from '../../../shared/utils/boolean-search'
+import { negatedMatchSql, type AstNode } from '../../../shared/utils/boolean-search'
 import { contigQueryNames } from '../../../shared/utils/contig'
 import type { ExtensionFtsTableEntry } from '../variant-extension-registry'
 
@@ -82,7 +82,7 @@ export function composeSearchClauses(
       case 'or':
         return `(${compose(node.left)} OR ${compose(node.right)})`
       case 'not':
-        return `(NOT (${compose(node.operand)}))`
+        return negatedMatchSql(compose(node.operand))
     }
   }
 

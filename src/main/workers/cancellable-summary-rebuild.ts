@@ -38,13 +38,16 @@ export async function rebuildCohortSummaryCancellable(
   if (exists.c === 0) return 'skipped'
   if (isCancelled()) return 'cancelled'
 
-  const chromosomes = (
-    db.prepare('SELECT DISTINCT chr FROM variants ORDER BY chr').all() as { chr: string }[]
-  ).map((row) => row.chr)
   const insertChromosome = db.prepare(variantSummaryInsertSql('\n      WHERE v.chr = ?'))
 
   db.exec('BEGIN IMMEDIATE')
   try {
+    // Under the write lock: an import may publish further chromosomes while
+    // this waits for it, and the summary must not be marked current without them.
+    const chromosomes = db
+      .prepare('SELECT DISTINCT chr FROM variants ORDER BY chr')
+      .pluck()
+      .all() as string[]
     db.exec('DELETE FROM cohort_variant_summary')
     for (const [index, chr] of chromosomes.entries()) {
       insertChromosome.run(chr)

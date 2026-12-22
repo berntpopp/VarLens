@@ -12,11 +12,7 @@ import {
   REBUILD_GENE_BURDEN_SQL,
   UPDATE_META_SQL,
   MARK_STALE_SQL,
-  TOUCH_SUMMARY_CONTENT_SQL,
-  UPDATE_PER_CASE_ANNOTATION_FLAGS_SQL,
-  INCREMENTAL_ADD_SQL,
-  INCREMENTAL_REMOVE_SQL,
-  CLEANUP_ZERO_CARRIERS_SQL
+  UPDATE_PER_CASE_ANNOTATION_FLAGS_SQL
 } from '../../shared/sql/cohort-summary-rebuild'
 
 export interface CohortSummaryStatus {
@@ -43,7 +39,7 @@ export class CohortSummaryService {
       this.db.exec(UPDATE_META_SQL)
     })
 
-    rebuildTransaction()
+    rebuildTransaction.immediate()
 
     // Update query planner statistics (outside transaction)
     try {
@@ -59,53 +55,6 @@ export class CohortSummaryService {
     } catch (e) {
       mainLogger.warn(
         'Failed to ANALYZE gene_burden_summary: ' + (e instanceof Error ? e.message : String(e)),
-        'CohortSummaryService'
-      )
-    }
-  }
-
-  /**
-   * Incrementally add a single case's variants to the summary.
-   * Much faster than full rebuild for single-case imports (~1,500 variants vs 200k).
-   */
-  incrementalAdd(caseId: number): void {
-    const addTransaction = this.db.transaction(() => {
-      this.db.prepare(INCREMENTAL_ADD_SQL).run(caseId)
-      this.db.exec(TOUCH_SUMMARY_CONTENT_SQL)
-      this.db.exec(MARK_STALE_SQL) // gene_burden_summary not updated
-    })
-    addTransaction()
-
-    try {
-      this.db.exec('ANALYZE cohort_variant_summary')
-    } catch (e) {
-      mainLogger.warn(
-        'Failed to ANALYZE cohort_variant_summary after incrementalAdd: ' +
-          (e instanceof Error ? e.message : String(e)),
-        'CohortSummaryService'
-      )
-    }
-  }
-
-  /**
-   * Incrementally remove a single case's variants from the summary.
-   * Must be called BEFORE the case is deleted (needs variants data).
-   */
-  incrementalRemove(caseId: number): void {
-    const removeTransaction = this.db.transaction(() => {
-      this.db.prepare(INCREMENTAL_REMOVE_SQL).run(caseId)
-      this.db.exec(CLEANUP_ZERO_CARRIERS_SQL)
-      this.db.exec(TOUCH_SUMMARY_CONTENT_SQL)
-      this.db.exec(MARK_STALE_SQL) // gene_burden_summary not updated
-    })
-    removeTransaction()
-
-    try {
-      this.db.exec('ANALYZE cohort_variant_summary')
-    } catch (e) {
-      mainLogger.warn(
-        'Failed to ANALYZE cohort_variant_summary after incrementalRemove: ' +
-          (e instanceof Error ? e.message : String(e)),
         'CohortSummaryService'
       )
     }

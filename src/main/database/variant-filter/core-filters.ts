@@ -1,4 +1,4 @@
-import { whereSeverity } from './severity-filter'
+import { whereFunc, whereSeverity } from './severity-filter'
 import { escapeLikePattern } from '../search/search-clause-emitter'
 import { contigQueryNames, intervalsForAllSpellings } from '../../../shared/utils/contig'
 import { sql, type Kysely } from 'kysely'
@@ -29,7 +29,7 @@ export function applyAnnotationValueFilters(
           filter.consequence !== '',
         (qb) => qb.where('consequence', '=', filter.consequence!)
       )
-      .$if((filter.funcs?.length ?? 0) > 0, (qb) => qb.where('func', 'in', filter.funcs!))
+      .$if((filter.funcs?.length ?? 0) > 0, (qb) => whereFunc(qb, filter.funcs!))
       .$if((filter.clinvars?.length ?? 0) > 0, (qb) =>
         whereSeverity(qb, 'clinvar', filter.clinvars!)
       )

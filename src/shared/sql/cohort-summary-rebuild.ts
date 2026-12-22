@@ -190,6 +190,18 @@ export const TOUCH_SUMMARY_CONTENT_SQL = `
 `
 
 /**
+ * Meta key of a token that changes whenever a stored variant row is edited in
+ * place (a transcript switch, a contig rename), whether or not the summary could be patched: the
+ * per-case column metadata cache (variant-column-meta.ts) checks it.
+ */
+export const VARIANT_EDIT_STAMP_KEY = 'variant_edit_stamp'
+
+export const TOUCH_VARIANT_EDIT_SQL = `
+  INSERT OR REPLACE INTO cohort_summary_meta (key, value)
+  VALUES ('${VARIANT_EDIT_STAMP_KEY}', lower(hex(randomblob(8))));
+`
+
+/**
  * Last step of every full rebuild, in its transaction.
  *
  * The rebuild made the summary match every variant committed so far, so it
@@ -215,66 +227,3 @@ export const MARK_STALE_SQL = `
 /** Check if summary tables exist (for workers on pre-v13 databases) */
 export const CHECK_TABLE_EXISTS_SQL =
   "SELECT COUNT(*) as c FROM sqlite_master WHERE type='table' AND name='cohort_variant_summary'"
-
-/**
- * Legacy per-case add of CohortSummaryService.incrementalAdd: counters only
- * for known variants, the case's best row for new ones. Its caller flags the
- * summary stale, so the next rebuild settles the representative.
- */
-export const INCREMENTAL_ADD_SQL = `
-  INSERT INTO cohort_variant_summary (
-    chr, pos, ref, alt, ${REPRESENTATIVE_COLUMNS.join(', ')},
-    carrier_count, het_count, hom_count,
-    has_star, has_comment, acmg_best,
-    variant_key, variant_type, genome_build
-  )
-  SELECT
-    d.chr, d.pos, d.ref, d.alt, ${representativeColumnList('d')},
-    1,
-    CASE WHEN d.gt_num IN ${HET} THEN 1 ELSE 0 END,
-    CASE WHEN d.gt_num IN ${HOM} THEN 1 ELSE 0 END,
-    0, 0, NULL,
-    d.chr || ':' || d.pos || ':' || d.ref || ':' || d.alt,
-    d.variant_type, d.genome_build
-  FROM (
-    SELECT v.chr, v.pos, v.ref, v.alt, v.variant_type, c.genome_build,
-      ${summaryColumnsOverWindow('v', 'case_key', 'sqlite')},
-      ${resolvedGtSql('v.gt_num', 'sqlite', ' OVER case_key')} AS gt_num,
-      ROW_NUMBER() OVER (case_key ORDER BY ${transcriptOrderBy('v', 'sqlite')}) AS rn
-    FROM variants v
-    JOIN cases c ON c.id = v.case_id
-    WHERE v.case_id = ? AND ${carrierRowSql('v')}
-    WINDOW case_key AS (PARTITION BY v.chr, v.pos, v.ref, v.alt, v.variant_type, c.genome_build)
-  ) d
-  WHERE d.rn = 1
-  ON CONFLICT(chr, pos, ref, alt, variant_type, genome_build) DO UPDATE SET
-    carrier_count = cohort_variant_summary.carrier_count + 1,
-    het_count = cohort_variant_summary.het_count + excluded.het_count,
-    hom_count = cohort_variant_summary.hom_count + excluded.hom_count;
-`
-
-export const INCREMENTAL_REMOVE_SQL = `
-  UPDATE cohort_variant_summary SET
-    carrier_count = cohort_variant_summary.carrier_count - 1,
-    het_count = cohort_variant_summary.het_count - sub.het_count,
-    hom_count = cohort_variant_summary.hom_count - sub.hom_count
-  FROM (
-    SELECT v.chr, v.pos, v.ref, v.alt, v.variant_type, c.genome_build,
-      CASE WHEN ${resolvedGtSql('v.gt_num', 'sqlite')} IN ${HET} THEN 1 ELSE 0 END AS het_count,
-      CASE WHEN ${resolvedGtSql('v.gt_num', 'sqlite')} IN ${HOM} THEN 1 ELSE 0 END AS hom_count
-    FROM variants v
-    JOIN cases c ON c.id = v.case_id
-    WHERE v.case_id = ? AND ${carrierRowSql('v')}
-    GROUP BY v.chr, v.pos, v.ref, v.alt, v.variant_type, c.genome_build
-  ) sub
-  WHERE cohort_variant_summary.chr = sub.chr
-    AND cohort_variant_summary.pos = sub.pos
-    AND cohort_variant_summary.ref = sub.ref
-    AND cohort_variant_summary.alt = sub.alt
-    AND cohort_variant_summary.variant_type = sub.variant_type
-    AND cohort_variant_summary.genome_build = sub.genome_build;
-`
-
-export const CLEANUP_ZERO_CARRIERS_SQL = `
-  DELETE FROM cohort_variant_summary WHERE carrier_count <= 0;
-`

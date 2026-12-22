@@ -43,7 +43,9 @@ export class AnalysisGroupRepository extends BaseRepository {
 
   getGroupForCase(caseId: number): AnalysisGroup | null {
     const member = this.db
-      .prepare('SELECT group_id FROM analysis_group_members WHERE case_id = ? LIMIT 1')
+      .prepare(
+        'SELECT group_id FROM analysis_group_members WHERE case_id = ? ORDER BY group_id LIMIT 1'
+      )
       .get(caseId) as { group_id: number } | undefined
     if (!member) return null
     return this.getGroup(member.group_id)

@@ -137,6 +137,15 @@ export function parse(tokens: Token[]): AstNode {
 
 // ── SQL emission ──
 
+/**
+ * "Does not match `operand`", for SQLite and PostgreSQL. A term over a column
+ * without a value (no gene, OMIM number or HGVS text) is NULL, not false, and
+ * a bare NOT keeps it NULL: the search then dropped every unannotated variant.
+ */
+export function negatedMatchSql(operand: string): string {
+  return `(NOT COALESCE((${operand}), FALSE))`
+}
+
 /** Render the AST as a SQL boolean expression; `emitTerm` renders one leaf. */
 export function emitBooleanSql(ast: AstNode, emitTerm: (term: string) => string): string {
   switch (ast.type) {
@@ -147,7 +156,7 @@ export function emitBooleanSql(ast: AstNode, emitTerm: (term: string) => string)
     case 'or':
       return `(${emitBooleanSql(ast.left, emitTerm)} OR ${emitBooleanSql(ast.right, emitTerm)})`
     case 'not':
-      return `(NOT (${emitBooleanSql(ast.operand, emitTerm)}))`
+      return negatedMatchSql(emitBooleanSql(ast.operand, emitTerm))
   }
 }
 

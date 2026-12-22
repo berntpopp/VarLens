@@ -74,10 +74,7 @@ import type { FilterPreset } from '../../shared/types/filter-presets'
 import type { HpoProfileTerm } from '../../shared/types/hpo-profile'
 import type { FilterState } from '../../shared/types/filters'
 import { ColumnFilterValueError } from '../../shared/filters/column-filter-validation'
-import {
-  DEFAULT_PANEL_GENOME_BUILD,
-  PanelRegionsUnavailableError
-} from '../../shared/filters/panel-intervals'
+import { DEFAULT_PANEL_GENOME_BUILD, PanelFilterError } from '../../shared/filters/panel-intervals'
 
 /**
  * Discriminated union for the shortlist request. `presetId` is the
@@ -124,8 +121,7 @@ export function throwShortlistQueryErrors(
   const detail = queryErrors.map((e) => `${e.type}: ${e.error.message}`).join('; ')
   mainLogger.warn(`${logLabel} query errors: ${detail}`, 'shortlist.service')
   const refusedFilter = queryErrors.find(
-    ({ error }) =>
-      error instanceof PanelRegionsUnavailableError || error instanceof ColumnFilterValueError
+    ({ error }) => error instanceof PanelFilterError || error instanceof ColumnFilterValueError
   )
   if (refusedFilter !== undefined) throw refusedFilter.error
   throw new ShortlistQueryError(

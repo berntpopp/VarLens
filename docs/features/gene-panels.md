@@ -94,6 +94,8 @@ When a panel is active, VarLens:
 
 The coordinates are matched to the case's genome build (GRCh37 or GRCh38). Panel filtering works in both **case view** and **cohort view**.
 
+If an active panel has been deleted in the meantime, VarLens reports this instead of showing unfiltered variants: clear the panel filter and select a panel again.
+
 ## Gene Reference Database
 
 VarLens ships with a bundled gene reference database containing:

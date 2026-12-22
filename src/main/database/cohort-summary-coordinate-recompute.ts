@@ -25,6 +25,7 @@ import {
   CHECK_TABLE_EXISTS_SQL,
   MARK_STALE_SQL,
   TOUCH_SUMMARY_CONTENT_SQL,
+  TOUCH_VARIANT_EDIT_SQL,
   geneBurdenInsertSql,
   perCaseAnnotationFlagsSql,
   variantSummaryInsertSql
@@ -49,12 +50,6 @@ const DELETE_COORDINATE_SQL = `
 const DELETE_GENE_SQL = 'DELETE FROM gene_burden_summary WHERE gene_symbol = @gene'
 
 const isCounted = (gene: string | null): gene is string => gene !== null && gene !== ''
-
-/** True when the summary tables exist and are current, i.e. worth maintaining. */
-export function isCohortSummaryMaintained(db: DatabaseType): boolean {
-  const tables = db.prepare(CHECK_TABLE_EXISTS_SQL).get() as { c: number }
-  return tables.c > 0 && !isCohortSummaryStale(db)
-}
 
 /** Recompute every summary row (all types and builds) of one coordinate. */
 export function recomputeSummaryCoordinate(db: DatabaseType, coordinate: SummaryCoordinate): void {
@@ -88,7 +83,10 @@ export function applyVariantAnnotationChange(
   geneBefore: string | null,
   geneAfter: string | null
 ): boolean {
-  if (!isCohortSummaryMaintained(db)) return false
+  const tables = db.prepare(CHECK_TABLE_EXISTS_SQL).get() as { c: number }
+  if (tables.c === 0) return false
+  db.exec(TOUCH_VARIANT_EDIT_SQL)
+  if (isCohortSummaryStale(db)) return false
   if (isImportSessionOpen(db)) {
     // An import session is writing (or died writing). Recomputing here would
     // (a) count the carriers of a half-inserted case, which the session then

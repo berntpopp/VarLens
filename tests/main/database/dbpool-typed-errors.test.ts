@@ -13,7 +13,10 @@ import { DatabaseService } from '../../../src/main/database/DatabaseService'
 import { DbPool } from '../../../src/main/database/DbPool'
 import { toSerializableError } from '../../../src/main/ipc/serializable-error'
 import { ColumnFilterValueError } from '../../../src/shared/filters/column-filter-validation'
-import { PanelRegionsUnavailableError } from '../../../src/shared/filters/panel-intervals'
+import {
+  PanelNotFoundError,
+  PanelRegionsUnavailableError
+} from '../../../src/shared/filters/panel-intervals'
 import { ErrorCode } from '../../../src/shared/types/errors'
 import { bundleWorker } from '../../utils/bundle-worker'
 
@@ -69,6 +72,20 @@ describe('DbPool typed error transport', () => {
     expect(envelope.code).toBe(ErrorCode.VALIDATION)
     expect(envelope.userMessage).toContain('The active gene panel cannot be applied')
     expect(envelope.userMessage).toContain('NO_SUCH_BUILD')
+  })
+
+  it('refuses a deleted panel with a user-facing error, in the case and the cohort view', async () => {
+    const reads = [
+      { type: 'variants:query', params: [{ case_id: caseId, active_panel_ids: [987] }, 10, 0] },
+      { type: 'cohort:variants', params: [{ active_panel_ids: [panelId, 987] }] }
+    ] as const
+    for (const read of reads) {
+      const error = await caught(pool.run(read as never))
+      expect(error).toBeInstanceOf(PanelNotFoundError)
+      const envelope = toSerializableError(error)
+      expect(envelope.code).toBe(ErrorCode.VALIDATION)
+      expect(envelope.userMessage).toContain('An active gene panel no longer exists')
+    }
   })
 
   it('restores the same error for the cohort listing', async () => {
