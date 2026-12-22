@@ -1,17 +1,14 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { Pool } from 'pg'
+import type { Pool } from 'pg'
 
 import type { DbKeyStore, DbKeyStoreLike } from './db-key-store'
 import type { DatabaseManager } from '../services/DatabaseManager'
 import { mainLogger } from '../services/MainLogger'
-import {
-  buildPostgresPoolConfig,
-  getPostgresStorageConfig,
-  type PostgresStorageConfig
-} from '../storage/config'
+import { getPostgresStorageConfig, type PostgresStorageConfig } from '../storage/config'
 import { PostgresStorageSession } from '../storage/postgres/PostgresStorageSession'
 import { PostgresMigrationRunner } from '../storage/postgres/migrations/PostgresMigrationRunner'
+import { createPostgresPool } from '../storage/postgres/postgres-pool'
 import type { StorageSession } from '../storage/session'
 import { removeRecoverySidecar } from './recovery-sidecar'
 
@@ -75,9 +72,7 @@ export async function openConfiguredDatabase(
       )
     }
 
-    const poolFactory =
-      options.createPostgresPool ??
-      ((pgConfig: PostgresStorageConfig) => new Pool(buildPostgresPoolConfig(pgConfig)))
+    const poolFactory = options.createPostgresPool ?? createPostgresPool
     const sessionFactory =
       options.createPostgresSession ??
       ((pgConfig: PostgresStorageConfig, pool: Pool) =>

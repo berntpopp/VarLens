@@ -55,8 +55,9 @@ export async function runOrDestroy(
 
 /**
  * Stream a query whose rows may take longer than both timeouts to consume.
- * A consumer that takes no row for `idleMs` loses the connection, and its
- * next read throws: the output it wrote so far is not the whole result.
+ * A consumer that takes no row for `idleMs` loses the connection, and so does
+ * everyone when the server closes it: the next read throws, because the output
+ * written so far is not the whole result.
  */
 export async function* streamLongQuery(
   pool: Pick<Pool, 'connect'>,
@@ -64,24 +65,50 @@ export async function* streamLongQuery(
   values: unknown[],
   idleMs: number = STREAM_IDLE_TIMEOUT_MS
 ): AsyncGenerator<Record<string, unknown>> {
-  const client: Pick<PoolClient, 'query' | 'release'> = await pool.connect()
+  const client: Pick<PoolClient, 'query' | 'release' | 'on' | 'off'> = await pool.connect()
   const restoreQueryTimeout = liftClientQueryTimeout(client)
   let abandoned: Error | undefined
-  // Runs while this generator is suspended at `yield`, where no `finally`
-  // can: destroying the connection is the only way to give its slot back.
-  const abandon = (): void => {
-    abandoned = new Error(`Export stream abandoned: no row was read for ${idleMs} ms`)
+  let rejectRead: (reason: Error) => void = () => undefined
+  // Runs from a timer or a connection event, also while this generator is
+  // suspended at `yield`, where no `finally` can: destroying the connection is
+  // the only way to give its slot back. A cursor read that is waiting for the
+  // connection never settles by itself, so the read is rejected here.
+  const abandon = (reason: Error): void => {
+    if (abandoned !== undefined) return
+    abandoned = reason
     restoreQueryTimeout()
-    client.release(abandoned)
+    client.off('error', onLoss)
+    client.off('end', onLoss)
+    client.release(reason)
+    rejectRead(reason)
   }
+  const onLoss = (error?: Error): void =>
+    abandon(
+      new Error(
+        `Export stream lost its database connection${error === undefined ? '' : `: ${error.message}`}`
+      )
+    )
+  client.on('error', onLoss)
+  client.on('end', onLoss)
+  const untilAbandoned = <T>(read: Promise<T>): Promise<T> =>
+    new Promise<T>((resolve, reject) => {
+      rejectRead = reject
+      if (abandoned !== undefined) reject(abandoned)
+      read.then(resolve, reject)
+    })
   let rows: AsyncIterator<Record<string, unknown>> | undefined
   try {
     // Session-level, not SET LOCAL: an open transaction would sit "idle in
     // transaction" while the consumer drains the last batch.
-    await client.query(`SET statement_timeout = ${STREAM_STATEMENT_TIMEOUT_MS}`)
+    await untilAbandoned(client.query(`SET statement_timeout = ${STREAM_STATEMENT_TIMEOUT_MS}`))
     rows = client.query(new QueryStream(sql, values))[Symbol.asyncIterator]()
-    for (let next = await rows.next(); next.done !== true; next = await rows.next()) {
-      const idle = setTimeout(abandon, idleMs)
+    for (;;) {
+      const next = await untilAbandoned(rows.next())
+      if (next.done === true) break
+      const idle = setTimeout(
+        () => abandon(new Error(`Export stream abandoned: no row was read for ${idleMs} ms`)),
+        idleMs
+      )
       try {
         yield next.value
       } finally {
@@ -92,12 +119,21 @@ export async function* streamLongQuery(
     }
   } finally {
     if (abandoned === undefined) {
-      // Closes the cursor when the consumer stopped early.
-      await rows?.return?.()
+      // Closes the cursor when the consumer stopped early. A connection lost
+      // here is already given back, and the consumer wants no more rows.
+      await untilAbandoned(Promise.resolve(rows?.return?.())).catch((error: unknown) => {
+        if (abandoned === undefined) throw error
+      })
+    }
+    if (abandoned === undefined) {
       // RESET returns to the value the pool connected with.
       const failure = await runOrDestroy(client, 'RESET statement_timeout')
-      restoreQueryTimeout()
-      client.release(failure)
+      if (abandoned === undefined) {
+        client.off('error', onLoss)
+        client.off('end', onLoss)
+        restoreQueryTimeout()
+        client.release(failure)
+      }
     }
   }
 }
