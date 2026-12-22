@@ -4,7 +4,7 @@
  * close and drop it (spec 2026-03-12-annotation-scope-unification-design.md).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineComponent, h, ref } from 'vue'
+import { defineComponent, h, provide, ref } from 'vue'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createVuetify } from 'vuetify'
@@ -12,7 +12,11 @@ import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
 
 import AnnotationDialogs from '@renderer/components/AnnotationDialogs.vue'
-import { _resetAnnotationsForTesting, useAnnotations } from '@renderer/composables/useAnnotations'
+import {
+  _resetAnnotationsForTesting,
+  AnnotationBuildKey,
+  useAnnotations
+} from '@renderer/composables/useAnnotations'
 import { AppStateKey, createAppState } from '@renderer/composables/useAppState'
 import type { AnnotationScope } from '../../../src/shared/types/annotations'
 import { installCapabilities } from '../helpers/capabilities'
@@ -26,6 +30,7 @@ async function openDialog(caseId: number | null, scope: AnnotationScope): Promis
   const dialogs = ref<InstanceType<typeof AnnotationDialogs> | null>(null)
   const Host = defineComponent({
     setup() {
+      provide(AnnotationBuildKey, 'GRCh38')
       const annotationActions = useAnnotations({ genomeBuild: 'GRCh38' })
       return () =>
         h(AnnotationDialogs, { ref: dialogs, caseId, annotationScope: scope, annotationActions })

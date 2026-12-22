@@ -8,6 +8,7 @@ import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
 import { installCapabilities } from '../helpers/capabilities'
+import { createMockApi } from '../../utils/mock-api'
 
 const mockRevelScore = ref<number | null>(null)
 const mockSpliceaiMaxDelta = ref<number | null>(null)
@@ -25,6 +26,7 @@ vi.mock('../../../src/renderer/src/composables/useVepEnrichment', async (importO
   }
 })
 
+import { _resetAnnotationsForTesting } from '../../../src/renderer/src/composables/useAnnotations'
 import VariantDetailsPanel from '../../../src/renderer/src/components/VariantDetailsPanel.vue'
 
 const vuetify = createVuetify({ components, directives })
@@ -108,6 +110,11 @@ describe('VariantDetailsPanel ACMG suggestions preview (#685, #660, #669)', () =
     pinia = createPinia()
     setActivePinia(pinia)
     installCapabilities({ runtime: 'desktop', role: 'user' })
+    // Nothing stored: the evidence editor only opens once that is known.
+    _resetAnnotationsForTesting()
+    const api = createMockApi()
+    api.annotations.batchGet = vi.fn(async () => ({}))
+    window.api = api as unknown as typeof window.api
     mockApplySuggestions.mockClear()
     mockConfirmLeave.mockClear()
     mockRevelScore.value = null
@@ -347,8 +354,6 @@ describe('VariantDetailsPanel ACMG suggestions preview (#685, #660, #669)', () =
   })
 
   it('does not leak sibling row ACMG classification, evidence, or per-case comment when selected row is not yet in perCaseByVariantId (#684)', async () => {
-    const { _resetAnnotationsForTesting } =
-      await import('../../../src/renderer/src/composables/useAnnotations')
     const { cacheSet, ensurePerCaseSlotOwner, setCachedVariantId, setPerCaseByVariantId } =
       await import('../../../src/renderer/src/composables/annotation-cache')
     const CommentsSection = (

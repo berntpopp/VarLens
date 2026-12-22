@@ -5,37 +5,28 @@
 
   <CommentDialog
     v-model="commentDialogOpen"
-    :global-comment="
-      selectedVariantForComment
-        ? getGlobalComment(
-            selectedVariantForComment.chr,
-            selectedVariantForComment.pos,
-            selectedVariantForComment.ref,
-            selectedVariantForComment.alt
-          )
-        : null
-    "
-    :per-case-comment="
-      canCommentPerCase && selectedVariantForComment
-        ? getPerCaseCommentFor(selectedVariantForComment)
-        : null
-    "
+    :global-comment="storedGlobalComment"
+    :per-case-comment="storedPerCaseComment"
+    :stored-state="commentState"
     :global-timestamps="getGlobalTimestamps(selectedVariantForComment)"
     :per-case-timestamps="
       canCommentPerCase ? getPerCaseTimestamps(selectedVariantForComment) : null
     "
     :per-case-editable="canCommentPerCase"
     @save="handleCommentSave"
+    @retry="retryComments"
   />
 
   <AcmgEvidenceDialog
     ref="acmgEvidenceDialogRef"
-    :evidence-json="acmgEvidenceJson"
+    :evidence-json="storedEvidenceJson"
+    :stored-state="evidenceState"
     :variant-data="acmgVariantData"
     :variant-label="acmgVariantLabel"
     :variant-cdna="selectedVariantForAcmg?.cdna ?? null"
     :variant-aa-change="selectedVariantForAcmg?.aa_change ?? null"
     :save="handleAcmgEvidenceChange"
+    @retry="retryEvidence"
   />
 </template>
 
@@ -45,6 +36,7 @@ import CommentDialog from './CommentDialog.vue'
 import AcmgEvidenceDialog from './AcmgEvidenceDialog.vue'
 import { useAnnotationDialogs } from '../composables/useAnnotationDialogs'
 import { useVariantLinks } from '../composables/useVariantLinks'
+import { storedTargetOf, useStoredAnnotations } from '../composables/useStoredAnnotations'
 import type { useAnnotations } from '../composables/useAnnotations'
 import type { AnnotationScope } from '../../../shared/types/annotations'
 
@@ -125,11 +117,32 @@ const {
   effectiveScope
 )
 
-// Re-export comment accessors for template
-const { getGlobalComment } = props.annotationActions
+// A dialog edits what is stored, so it stays closed to input until that is loaded.
+const {
+  state: commentState,
+  retry: retryComments,
+  keepKnown: keepComment
+} = useStoredAnnotations(
+  () => storedTargetOf(selectedVariantForComment.value, props.caseId, props.annotationScope),
+  { active: () => commentDialogOpen.value }
+)
+const storedGlobalComment = keepComment('global', () => {
+  const v = selectedVariantForComment.value
+  return v && props.annotationActions.getGlobalComment(v.chr, v.pos, v.ref, v.alt)
+})
+const storedPerCaseComment = keepComment('scoped', () =>
+  canCommentPerCase.value ? getPerCaseCommentFor(selectedVariantForComment.value) : null
+)
 
-// Suppress unused ref warning
-void acmgEvidenceDialogRef
+const {
+  state: evidenceState,
+  retry: retryEvidence,
+  keepKnown: keepEvidence
+} = useStoredAnnotations(
+  () => storedTargetOf(selectedVariantForAcmg.value, props.caseId, props.annotationScope),
+  { active: () => acmgEvidenceDialogRef.value?.isOpen === true }
+)
+const storedEvidenceJson = keepEvidence('scoped', () => acmgEvidenceJson.value)
 
 async function handleStarToggle(item: Parameters<typeof persistStarToggle>[0]): Promise<void> {
   await persistStarToggle(item)

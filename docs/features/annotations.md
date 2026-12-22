@@ -45,6 +45,8 @@ Add free-text comments to document your reasoning:
 - **Global comments** — Visible across all cases of the same genome build containing this variant
 - **Per-case comments** — Specific to the current case context; offered only where one case is open and the annotation scope is that case
 
+Comments and the evidence editor open for input once the stored values are loaded. If they cannot be loaded, VarLens says so and offers **Retry**; until then nothing can be saved over them.
+
 ## Tags
 
 Create and assign custom tags (e.g., "Review", "Report", "Candidate") to organize variants. Tags can be managed in Settings and filtered in the toolbar.

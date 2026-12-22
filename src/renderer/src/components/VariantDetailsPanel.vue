@@ -189,7 +189,13 @@
                     </div>
                   </v-expansion-panel-title>
                   <v-expansion-panel-text>
+                    <StoredAnnotationNotice
+                      v-if="storedState !== 'ready'"
+                      :state="storedState"
+                      @retry="retryStored"
+                    />
                     <AcmgClassificationPanel
+                      v-else
                       ref="acmgPanelRef"
                       :variant-key="variantKey"
                       :evidence-json="currentAcmgEvidence"
@@ -270,11 +276,13 @@ import { formatConsequence, variantHeading } from '../utils/formatters'
 import { AnnotationBuildKey, useAnnotations } from '../composables/useAnnotations'
 import { globalAnnotationEntityKey } from '../../../shared/audit/annotation-entity-key'
 import { useAcmgUndo } from '../composables/useAcmgUndo'
+import { storedTargetOf, useStoredAnnotations } from '../composables/useStoredAnnotations'
 import { hasDecidingAcmgEvidence, hasMeaningfulAcmgEvidence } from '../utils/acmg/acmg-undo'
 import { useVepEnrichment } from '../composables/useVepEnrichment'
 import VariantIdentitySection from './VariantIdentitySection.vue'
 import { consequenceChipColor } from '../config/displayConfig'
 import ClinGenSpecChips from './ClinGenSpecChips.vue'
+import StoredAnnotationNotice from './StoredAnnotationNotice.vue'
 import ProteinPreviewStrip from './protein/ProteinPreviewStrip.vue'
 import type { ProteinViewTab } from '../config/proteinViewConfig'
 import IconButton from './common/IconButton.vue'
@@ -368,8 +376,6 @@ const effectiveWidth = computed(() =>
 )
 
 const {
-  loadAnnotations,
-  loadGlobalAnnotations,
   getAcmgClassification,
   getGlobalAcmgClassification,
   getAcmgEvidence,
@@ -431,7 +437,17 @@ const auditEntityKeys = computed<string[]>(() => {
 
 const hasGlobalAcmg = computed(() => globalAcmgClassification.value !== null)
 
-const currentAcmgEvidence = computed(() => {
+// Loads the annotations when the variant changes; the editor waits for them.
+const {
+  state: storedState,
+  retry: retryStored,
+  keepKnown
+} = useStoredAnnotations(
+  () => storedTargetOf(props.variant, props.caseId, props.mode === 'case' ? 'case' : 'all'),
+  { genomeBuild }
+)
+
+const currentAcmgEvidence = keepKnown('scoped', () => {
   if (!props.variant) return null
   const { chr, pos, ref: r, alt: a } = props.variant
   const vid = 'id' in props.variant ? props.variant.id : undefined
@@ -515,27 +531,10 @@ const handleAcmgEvidenceChange = async (payload: {
       )
 }
 
-// Load annotations when variant changes
 watch(
   () => props.variant,
-  async (newVariant) => {
-    if (newVariant !== null) {
-      clearVepData()
-      const vid =
-        'id' in newVariant && typeof newVariant.id === 'number' ? newVariant.id : undefined
-      if (props.mode === 'case' && props.caseId !== null) {
-        await loadAnnotations(
-          props.caseId,
-          newVariant.chr,
-          newVariant.pos,
-          newVariant.ref,
-          newVariant.alt,
-          vid
-        )
-      } else {
-        await loadGlobalAnnotations(newVariant.chr, newVariant.pos, newVariant.ref, newVariant.alt)
-      }
-    }
+  (newVariant) => {
+    if (newVariant !== null) clearVepData()
   },
   { immediate: true }
 )

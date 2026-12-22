@@ -11,6 +11,8 @@ import { _resetAnnotationsForTesting, useAnnotations } from '@renderer/composabl
 import { AppStateKey, createAppState } from '@renderer/composables/useAppState'
 import { createMockApi } from '../../utils/mock-api'
 
+/** A note alone does not decide the class, so a quick class may replace it. */
+const NOTE = '{"notes":"segregates"}'
 const LOCUS = ['1', 5, 'A', 'G'] as const
 const EVIDENCE = '{"pathogenic":["PVS1","PS1"]}'
 type Row = Record<string, unknown>
@@ -75,6 +77,7 @@ afterEach(() => app.unmount())
 
 describe('undo before the annotations were loaded', () => {
   it('restores the stored global class', async () => {
+    stored.global.acmg_evidence = NOTE
     const acmg = setup()
     await acmg.setGlobalAcmgClassification(...LOCUS, 'Benign')
     expect(stored.global.acmg_classification).toBe('Benign')
@@ -96,16 +99,26 @@ describe('undo before the annotations were loaded', () => {
     )
   })
 
-  it.each(['class', 'evidence'])('offers no Undo of the %s when loading failed', async (kind) => {
-    api.annotations.getGlobal = vi.fn(async () => {
-      throw new Error('busy')
-    })
-    const acmg = setup()
-    if (kind === 'class') await acmg.setGlobalAcmgClassification(...LOCUS, 'Benign')
-    else await acmg.setGlobalAcmgClassificationWithEvidence(...LOCUS, 'Benign', '')
+  it.each(['class', 'evidence'])(
+    'writes no %s when loading the stored one failed',
+    async (kind) => {
+      api.annotations.getGlobal = vi.fn(async () => {
+        throw new Error('busy')
+      })
+      const acmg = setup()
+      const saved =
+        kind === 'class'
+          ? await acmg.setGlobalAcmgClassification(...LOCUS, 'Benign')
+          : await acmg.setGlobalAcmgClassificationWithEvidence(...LOCUS, 'Benign', '')
 
-    expect(snacks).toEqual([{ message: 'Classified as Benign', undo: undefined }])
-  })
+      expect(saved).toBe(false)
+      expect(stored.global).toMatchObject({
+        acmg_classification: 'Pathogenic',
+        acmg_evidence: EVIDENCE
+      })
+      expect(snacks).toEqual([{ message: expect.stringContaining('not changed'), undo: undefined }])
+    }
+  )
 
   it('does not take a pending star for a loaded per-case row', async () => {
     let landStar: () => void = () => undefined
@@ -114,6 +127,7 @@ describe('undo before the annotations were loaded', () => {
       if ('starred' in (args[2] as Row)) await new Promise<void>((resolve) => (landStar = resolve))
       return upsert(...args)
     })
+    stored.perCase.acmg_evidence = NOTE
     const acmg = setup()
     const star = acmg.annotations.toggleStar(7, 42, ...LOCUS)
     await acmg.setAcmgClassification(7, 42, ...LOCUS, 'Benign')
