@@ -117,6 +117,7 @@ export class PostgresShortlistService {
     let totalCandidates = 0
     const queryErrors: Array<{ type: VariantTypeKey; error: Error }> = []
 
+    const info = await this.caseInfo(this.options.pool, caseId, null)
     let starredVariantIds: Set<number> | null = null
     for (const type of scope) {
       try {
@@ -133,7 +134,10 @@ export class PostgresShortlistService {
           totalCandidates += page.length
           starredVariantIds ??= await this.loadStarredVariantIds(caseId, this.options.pool)
           const candidates = this.hydrateCandidates(page, starredVariantIds)
-          const scored = candidates.map((row) => ({ ...row, ...scoreRow(row, config.rankConfig) }))
+          const scored = candidates.map((row) => ({
+            ...row,
+            ...scoreRow(row, config.rankConfig, info)
+          }))
           kept = mergeTopScored(kept, scored, config.topN, config.tieBreakers)
           page = []
         }

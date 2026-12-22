@@ -40,7 +40,7 @@ import { clinvarCategory, type ClinvarCategoryId } from '../../../shared/config/
 import { SCORING_CONFIG } from './scoring-config'
 import { scoreSnv } from './score-snv'
 import { scoreSv } from './score-sv'
-import { scoreCnv } from './score-cnv'
+import { scoreCnv, type ScoringCaseInfo } from './score-cnv'
 import { scoreStr } from './score-str'
 
 export const ZERO_COMPONENTS: RankComponents = {
@@ -106,7 +106,11 @@ export function combine(components: RankComponents, weights: RankWeights): numbe
  * through mainLogger and fall back to ZERO_COMPONENTS so a single bad row
  * cannot crash the entire ranking pass.
  */
-export function scoreRow(row: ShortlistCandidate, config: RankConfig): ScoredRow {
+export function scoreRow(
+  row: ShortlistCandidate,
+  config: RankConfig,
+  caseInfo: ScoringCaseInfo
+): ScoredRow {
   let components: RankComponents
   try {
     switch (row.variant_type) {
@@ -118,7 +122,7 @@ export function scoreRow(row: ShortlistCandidate, config: RankConfig): ScoredRow
         components = scoreSv(row)
         break
       case 'cnv':
-        components = scoreCnv(row)
+        components = scoreCnv(row, caseInfo)
         break
       case 'str':
         components = scoreStr(row)

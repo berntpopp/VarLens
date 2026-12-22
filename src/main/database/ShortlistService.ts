@@ -51,7 +51,8 @@ import {
 import type { CaseRepository } from './CaseRepository'
 import type { MetadataRepository } from './MetadataRepository'
 import { compileEvidenceConfig, rankEvidenceSqlite, toCaseInfo } from './shortlist-evidence'
-import { openHpoGeneScorer } from '../services/phenotype/hpo-similarity-db'
+import { openHpoGeneScorer, type HpoGeneScorer } from '../services/phenotype/hpo-similarity-db'
+import type { CaseInfo } from '../services/scoring/evidence'
 import type { GeneReferenceDb } from './GeneReferenceDb'
 import {
   resolvePanelIntervalsInPlace,
@@ -270,13 +271,14 @@ export class ShortlistService {
     let kept: ScoredCandidate[] = []
     let totalCandidates = 0
     const queryErrors: Array<{ type: VariantTypeKey; error: Error }> = []
+    const info = this.caseInfo(caseId)
 
     for (const type of scope) {
       try {
         const filter = this.stage1Filter(caseId, type, config, getGeneReference)
         forEachCandidatePage(this.stage1Source, filter, SHORTLIST_PAGE_SIZE, (page) => {
           totalCandidates += page.length
-          const scored = page.map((row) => ({ ...row, ...scoreRow(row, config.rankConfig) }))
+          const scored = page.map((row) => ({ ...row, ...scoreRow(row, config.rankConfig, info) }))
           kept = mergeTopScored(kept, scored, limit, config.tieBreakers)
         })
       } catch (e) {
@@ -315,11 +317,7 @@ export class ShortlistService {
           .map((t) => ({ hpoId: t.hpo_id, excluded: t.excluded, key: t.key }))
       : []
     const hpo = compiled.usesHpoResnik ? openHpoGeneScorer(profile) : null
-    const info = toCaseInfo(
-      this.stage1.cases.getCase(caseId)?.genome_build,
-      this.stage1.metadata.getCaseMetadata(caseId)?.sex,
-      hpo
-    )
+    const info = this.caseInfo(caseId, hpo)
     const result = rankEvidenceSqlite({
       source: this.stage1Source,
       filters,
@@ -339,6 +337,14 @@ export class ShortlistService {
     })
     if (result.queryErrors.length > 0) throwShortlistQueryErrors(result.queryErrors, 'shortlist')
     return result
+  }
+
+  private caseInfo(caseId: number, hpo?: HpoGeneScorer | null): CaseInfo {
+    return toCaseInfo(
+      this.stage1.cases.getCase(caseId)?.genome_build,
+      this.stage1.metadata.getCaseMetadata(caseId)?.sex,
+      hpo
+    )
   }
 
   /** The type's merged Stage-1 filter with its gene panel resolved. */

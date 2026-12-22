@@ -32,6 +32,8 @@ Each preset defines:
 - A **weight vector** for the five score components (impact, pathogenicity, rarity, ClinVar, phenotype).
 - Optional **pin rules** (`clinvarPinTop`, `pinStarredTop`) and **tie-breakers** applied after the primary rank sort.
 
+For CNVs, the impact component compares the copy number with the normal one: 2, or 1 on chrX and chrY of a male outside the pseudoautosomal regions, taken from the sex recorded for the case. A deletion or duplication without a copy number counts as a partial loss or gain.
+
 The full heuristic, every numeric threshold, and every rationale is documented in the [Shortlist scoring heuristic reference](https://github.com/berntpopp/VarLens/blob/main/.planning/docs/shortlist-scoring-heuristic.md) (developer doc — useful if you want to understand exactly how a score is computed).
 
 ## How rows are ordered

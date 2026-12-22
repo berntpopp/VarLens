@@ -120,6 +120,12 @@ describe('CNV type', () => {
     expect(cnvType({ chr: 'X', pos: 100_000, cnv_copy_number: 1 }, male)).toBe('del')
     expect(cnvType({ chr: 'X', pos: 50_000_000, cnv_copy_number: 1 }, ctx())).toBe('del')
   })
+  it('expects no chrY in a female', () => {
+    const female = ctx({ sex: 'female' })
+    expect(cnvType({ chr: 'Y', pos: 12_000_000, cnv_copy_number: 0 }, female)).toBeNull()
+    expect(cnvType({ chr: 'Y', pos: 12_000_000, cnv_copy_number: 1 }, female)).toBe('dup')
+    expect(cnvType({ chr: 'X', pos: 50_000_000, cnv_copy_number: 1 }, female)).toBe('del')
+  })
   it.each(['INV', 'BND', 'INS'])('%s gives null', (sv_type) => {
     expect(cnvType({ ...base, sv_type, cnv_copy_number: 1 }, ctx())).toBeNull()
     expect(scoreCnv({ ...base, sv_type }, GENES, ctx())).toBeNull()
