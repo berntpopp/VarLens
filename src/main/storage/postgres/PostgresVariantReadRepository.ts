@@ -445,7 +445,7 @@ export class PostgresVariantReadRepository {
           : Promise.resolve(null),
         partnerParts !== null && phasingGenes !== null
           ? this.pool.query(
-              `SELECT v.chr, v.pos, v.ref, v.alt, v.gene_symbol, v.gt_num, v.ps ${partnerParts.fromAndWhereSql} AND ${GENE_PREFIX} = ANY(ARRAY(SELECT ${indexedPrefixSql('gene')} FROM unnest($${partnerParts.params.length + 1}::text[]) gene)) AND v.gene_symbol = ANY($${partnerParts.params.length + 1}::text[])`,
+              `SELECT v.chr, v.pos, v.ref, v.alt, v.gene_symbol, v.gt_num, v.ps ${partnerParts.fromAndWhereSql} AND ${GENE_PREFIX} = ANY(ARRAY(SELECT ${indexedPrefixSql('gene')} FROM unnest($${partnerParts.params.length + 1}::text[]) gene)) AND v.gene_symbol COLLATE "C" = ANY($${partnerParts.params.length + 1}::text[])`,
               [...partnerParts.params, phasingGenes]
             )
           : Promise.resolve(null)
