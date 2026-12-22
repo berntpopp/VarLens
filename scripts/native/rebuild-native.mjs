@@ -80,7 +80,10 @@ function compile(target, jobs) {
 export function rebuildNative(target) {
   const expectedAbi = abiFor(target)
 
-  if (restore(target)) {
+  const cacheEntry = restore(target)
+  let compileReason = cacheEntry.reason
+
+  if (cacheEntry.status === 'fresh') {
     const detected = detectOrUndetermined(MODULE_BINARY)
     if (restoreDecision(detected, expectedAbi) === 'restore') {
       process.stdout.write(`native: restored ${target} ABI ${expectedAbi} from .cache/native\n`)
@@ -104,6 +107,7 @@ export function rebuildNative(target) {
         'and recompiling.\n'
     )
     purge(target)
+    compileReason = 'purged an unusable cache entry'
   }
 
   const jobs = String(
@@ -111,7 +115,7 @@ export function rebuildNative(target) {
   )
 
   process.stdout.write(
-    `native: compiling ${target} ABI ${expectedAbi} (jobs=${jobs}) — no cache entry\n`
+    `native: compiling ${target} ABI ${expectedAbi} (jobs=${jobs}) — ${compileReason}\n`
   )
 
   let result = compile(target, jobs)
