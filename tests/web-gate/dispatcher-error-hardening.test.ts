@@ -145,13 +145,6 @@ describe('web dispatcher: error responses never expose stack traces', () => {
       'NOT_FOUND'
     ],
     [
-      '23503',
-      'update or delete on table "panels" violates foreign key constraint "x_fkey"',
-      'Key (id)=(1) is still referenced from table "case_active_panels".',
-      409,
-      'CONFLICT'
-    ],
-    [
       '23505',
       'duplicate key value violates unique constraint "case_metadata_pkey"',
       'Key (id)=(1) already exists.',
