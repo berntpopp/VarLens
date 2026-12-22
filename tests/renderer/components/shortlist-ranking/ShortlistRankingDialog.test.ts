@@ -121,6 +121,30 @@ describe('ShortlistRankingDialog', () => {
     expect(w.find('[data-testid="ranking-saved"]').text()).toContain('My lab')
   })
 
+  it('takes the gnomAD AF in percent, with a comma or a point, and saves the fraction', async () => {
+    const w = await mountDialog(3)
+    const field = w.find('[data-problem-key="baseFilters.maxGnomadAf"]')
+    const af = field.find('input')
+    expect(af.element.value).toBe('1') // stored 0.01
+    expect(field.find('.v-text-field__suffix').text()).toBe('%')
+
+    await af.setValue('0,5')
+    await w.find('[data-testid="ranking-save"]').trigger('click')
+    await flushPromises()
+    expect(updatePreset.mock.calls[0][1].filterJson.shortlist.baseFilters.maxGnomadAf).toBe(0.005)
+  })
+
+  it('takes rule points with a decimal comma', async () => {
+    const w = await mountDialog(3)
+    await w.findAll('[data-testid="ranking-group"] button')[0].trigger('click')
+    await flushPromises()
+    const points = w.find('.points-input input')
+    await points.setValue('-1,5')
+    expect(w.find('[data-testid="ranking-problems"]').exists()).toBe(false)
+    await points.trigger('blur')
+    expect((points.element as HTMLInputElement).value).toBe('-1.5')
+  })
+
   it('reorders rules with the keyboard-operable buttons and keeps the reference last', async () => {
     const w = await mountDialog(3)
     await w.findAll('[data-testid="ranking-group"] button')[0].trigger('click') // open "Population frequency"

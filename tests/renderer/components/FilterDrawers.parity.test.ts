@@ -17,6 +17,8 @@ import CohortTable from '../../../src/renderer/src/components/CohortTable.vue'
 import FilterToolbar from '../../../src/renderer/src/components/FilterToolbar.vue'
 import GroupedMultiSelect from '../../../src/renderer/src/components/GroupedMultiSelect.vue'
 import { FiltersKey, createFilters } from '../../../src/renderer/src/composables/useFilters'
+import { DOMAIN_CONFIG } from '../../../src/shared/config/domain.config'
+import { CohortSearchParamsSchema } from '../../../src/shared/types/ipc-schemas'
 import type { ColumnFilterMeta } from '../../../src/shared/types/column-filters'
 
 const vuetify = createVuetify({ components, directives })
@@ -156,6 +158,64 @@ describe.each([
     // The chip row of the toolbar and the hint name the same value.
     expect(host.text()).toContain('0.50%')
     expect(host.text()).toContain('= 0.005 in the gnomAD AF column')
+  })
+
+  it('reads a decimal comma as a decimal point', async () => {
+    await open()
+    await field('Max gnomAD AF').setValue('0,05')
+    await settle()
+    expect(params().gnomad_af_max).toBe(0.0005)
+  })
+
+  it('drops the filter for text that is no number, and says so', async () => {
+    await open()
+    await field('Max gnomAD AF').setValue('0.5')
+    await settle()
+    for (const text of ['1e', '1,000.5', '1.000,5']) {
+      await field('Max gnomAD AF').setValue(text)
+      await field('Max gnomAD AF').trigger('blur')
+      await settle()
+      expect(params().gnomad_af_max).toBeUndefined()
+      expect(field('Max gnomAD AF').element.value).toBe(text)
+      expect(host.text()).toContain('Enter a plain number')
+    }
+  })
+
+  it('never sends a CADD score the query refuses', async () => {
+    await open()
+    await field('Min CADD score').setValue('70')
+    await settle()
+    expect(params().cadd_min).toBe(DOMAIN_CONFIG.MAX_CADD_SCORE)
+    expect(CohortSearchParamsSchema.safeParse(params()).success).toBe(true)
+  })
+
+  it('highlights the impact chip of an applied preset', async () => {
+    const list = vi.fn(async () => [
+      {
+        id: 7,
+        name: 'High impact',
+        description: null,
+        filterJson: { consequences: ['HIGH'] },
+        kind: 'filter',
+        isBuiltIn: false,
+        isVisible: true,
+        sortOrder: 1,
+        createdAt: 0,
+        updatedAt: 0
+      }
+    ])
+    window.api.presets.list = list as never
+    await open()
+    await chip('High impact').trigger('click')
+    await settle()
+    expect(params().consequences).toEqual(['HIGH'])
+    expect(chip('HIGH').classes()).toContain('v-chip--variant-flat')
+    expect(chip('MOD').classes()).toContain('v-chip--variant-outlined')
+
+    await chip('High impact').trigger('click')
+    await settle()
+    expect(params().consequences).toBeUndefined()
+    expect(chip('HIGH').classes()).toContain('v-chip--variant-outlined')
   })
 
   it('shows a preset chip in the field, and turns it off again', async () => {

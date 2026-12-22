@@ -26,7 +26,7 @@ export {
   summarizeInternalFilters
 } from './activeFilters'
 export { activeMaxGnomadAf, activeMaxInternalAf, activeMinCadd } from './thresholds'
-export { activeMaxCarriers, maxCarriersLabel, parseMaxCarriers } from './maxCarriers'
+export { activeMaxCarriers, maxCarriersLabel } from './maxCarriers'
 
 // Custom input handlers
 export {

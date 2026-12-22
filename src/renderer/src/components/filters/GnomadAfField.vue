@@ -5,7 +5,7 @@
     :presets="AF_PRESETS"
     percent
     :max="100"
-    step="0.01"
+    :step="0.01"
     :hint="hint"
   />
 </template>

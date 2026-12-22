@@ -3,6 +3,7 @@
  * the query parameters, the chips, the badges and the drawer summaries of both
  * views ask. An emptied number field may hold '' or NaN; that is "off".
  */
+import { DOMAIN_CONFIG } from '../../../../shared/config/domain.config'
 
 function finiteAtLeastZero(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null
@@ -23,7 +24,8 @@ export function activeMaxInternalAf(value: unknown): number | null {
   return af === null || af === 0 ? null : Math.min(af, 1)
 }
 
-/** Min CADD score; 0 is a real limit. */
+/** Min CADD score; 0 is a real limit. Above the highest score the backends refuse the query. */
 export function activeMinCadd(value: unknown): number | null {
-  return finiteAtLeastZero(value)
+  const cadd = finiteAtLeastZero(value)
+  return cadd === null ? null : Math.min(cadd, DOMAIN_CONFIG.MAX_CADD_SCORE)
 }

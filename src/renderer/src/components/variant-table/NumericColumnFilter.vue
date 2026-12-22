@@ -15,14 +15,11 @@
           hide-details
           style="min-width: 80px; max-width: 100px"
         />
-        <v-text-field
-          v-model.number="filterValue"
+        <DecimalField
+          v-model="filterValue"
+          v-model:invalid="invalid"
           :placeholder="`${columnTitle} value`"
           :aria-label="`${columnTitle} filter value`"
-          type="number"
-          density="compact"
-          variant="outlined"
-          hide-details
         />
       </div>
       <div v-if="min != null && max != null" class="text-caption text-medium-emphasis">
@@ -41,7 +38,9 @@
     <v-card-actions class="pa-1 px-2">
       <v-btn size="x-small" variant="text" @click="onClear">Clear</v-btn>
       <v-spacer />
-      <v-btn size="x-small" variant="text" color="primary" @click="onApply">Apply</v-btn>
+      <v-btn size="x-small" variant="text" color="primary" :disabled="invalid" @click="onApply">
+        Apply
+      </v-btn>
     </v-card-actions>
   </v-card>
 </template>
@@ -56,6 +55,7 @@
  * that defaults to ON (preserving unannotated variants).
  */
 import { ref, computed } from 'vue'
+import DecimalField from '../filters/DecimalField.vue'
 import type { ColumnFilterOperator } from '../../../../shared/types/column-filters'
 
 interface Props {
@@ -90,8 +90,8 @@ const operators: ColumnFilterOperator[] = ['=', '!=', '<', '>', '<=', '>=']
 const RANGE_OPERATORS = new Set(['<', '>', '<=', '>='])
 
 const selectedOperator = ref<ColumnFilterOperator>(props.initialOperator)
-// An erased field holds '' (v-model.number) or null.
-const filterValue = ref<number | string | null | undefined>(props.initialValue)
+const filterValue = ref<number | null>(props.initialValue ?? null)
+const invalid = ref(false)
 const includeEmpty = ref(props.initialIncludeEmpty)
 
 const isRangeOperator = computed(() => RANGE_OPERATORS.has(selectedOperator.value))
@@ -99,7 +99,7 @@ const isRangeOperator = computed(() => RANGE_OPERATORS.has(selectedOperator.valu
 function onApply() {
   const value = filterValue.value
   // Applying an erased value removes the filter; it never means 0.
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
+  if (value === null) {
     emit('clear')
     return
   }

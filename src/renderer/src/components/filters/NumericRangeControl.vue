@@ -11,13 +11,10 @@
       style="max-width: 80px"
       @update:model-value="updateOperator"
     />
-    <v-text-field
+    <DecimalField
       :model-value="value"
-      type="number"
-      density="compact"
-      variant="outlined"
-      hide-details
       placeholder="Value"
+      :aria-label="`${meta?.key ?? 'Filter'} value`"
       style="max-width: 140px"
       @update:model-value="updateValue"
     />
@@ -54,6 +51,7 @@
  */
 import { ref, computed, watch } from 'vue'
 import { mdiClose } from '@mdi/js'
+import DecimalField from './DecimalField.vue'
 import type {
   ColumnFilter,
   ColumnFilterMeta,
@@ -95,11 +93,11 @@ watch(
   }
 )
 
-const value = computed<number | undefined>(() => {
+const value = computed<number | null>(() => {
   const v = props.modelValue?.value
   if (typeof v === 'number') return v
   if (typeof v === 'string' && v !== '' && !Number.isNaN(Number(v))) return Number(v)
-  return undefined
+  return null
 })
 
 function updateOperator(nextOp: ColumnFilterOperator | null): void {
@@ -108,7 +106,7 @@ function updateOperator(nextOp: ColumnFilterOperator | null): void {
     return
   }
   selectedOperator.value = nextOp
-  if (value.value !== undefined) {
+  if (value.value !== null) {
     emit('update:modelValue', {
       operator: nextOp,
       value: value.value,
@@ -117,13 +115,11 @@ function updateOperator(nextOp: ColumnFilterOperator | null): void {
   }
 }
 
-function updateValue(v: string | null): void {
-  if (v === null || v === '') {
+function updateValue(num: number | null | undefined): void {
+  if (num === null || num === undefined) {
     emit('update:modelValue', undefined)
     return
   }
-  const num = Number(v)
-  if (Number.isNaN(num)) return
   emit('update:modelValue', {
     operator: selectedOperator.value,
     value: num,

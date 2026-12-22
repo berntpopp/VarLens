@@ -55,54 +55,40 @@
       </v-chip>
     </div>
     <div v-if="filters.inheritanceModes.includes('de_novo')" class="de-novo-quality-grid mb-2">
-      <v-text-field
-        v-model.number="filters.deNovoMinGq"
+      <DecimalField
+        v-model="filters.deNovoMinGq"
         label="Min GQ"
         placeholder="20"
-        type="number"
-        min="0"
-        step="1"
-        density="compact"
-        variant="outlined"
-        hide-details
+        integer
+        :min="0"
+        :step="1"
         clearable
       />
-      <v-text-field
-        v-model.number="filters.deNovoMinDp"
+      <DecimalField
+        v-model="filters.deNovoMinDp"
         label="Min DP"
         placeholder="10"
-        type="number"
-        min="0"
-        step="1"
-        density="compact"
-        variant="outlined"
-        hide-details
+        integer
+        :min="0"
+        :step="1"
         clearable
       />
-      <v-text-field
-        v-model.number="filters.deNovoMinAb"
+      <DecimalField
+        v-model="filters.deNovoMinAb"
         label="Min Proband AB"
         placeholder="0.20"
-        type="number"
-        min="0"
-        max="1"
-        step="0.01"
-        density="compact"
-        variant="outlined"
-        hide-details
+        :min="0"
+        :max="1"
+        :step="0.01"
         clearable
       />
-      <v-text-field
-        v-model.number="filters.deNovoMaxParentAb"
+      <DecimalField
+        v-model="filters.deNovoMaxParentAb"
         label="Max Parent AB"
         placeholder="0.02"
-        type="number"
-        min="0"
-        max="1"
-        step="0.01"
-        density="compact"
-        variant="outlined"
-        hide-details
+        :min="0"
+        :max="1"
+        :step="0.01"
         clearable
       />
     </div>
@@ -124,6 +110,7 @@
 import { computed, onMounted } from 'vue'
 import { mdiDna } from '@mdi/js'
 import AnalysisGroupsDialog from '../../analysis-groups/AnalysisGroupsDialog.vue'
+import DecimalField from '../DecimalField.vue'
 import FilterDrawerPanel from './FilterDrawerPanel.vue'
 import {
   INHERITANCE_MODE_META,

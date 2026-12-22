@@ -42,9 +42,11 @@ Click **Filters** or press `Ctrl+Shift+F` to open the drawer. Filters are groupe
 ### Population & Scores
 
 - **Frequency** — Maximum gnomAD allele frequency (presets: ≤ 1%, ≤ 0.1%, ≤ 0.01%) or your own value. The field is in **percent**: type `0.5` for 0.5%, which is `0.005` in the gnomAD AF column. `0` keeps only variants without an allele in gnomAD.
-- **CADD** — Minimum CADD Phred score (presets: ≥ 10, ≥ 15, ≥ 20, ≥ 25) with custom input
+- **CADD** — Minimum CADD Phred score (presets: ≥ 10, ≥ 15, ≥ 20, ≥ 25) with custom input, up to 60
 - **Seen in at most N cases** — Keeps variants carried by at most N cases in the database (including the current case). In the cohort view, it can be combined with a minimum carrier count.
 - **Carrier frequency** — Maximum share of the cases in the database that carry the variant, in percent. `0` is not accepted, because every variant has at least one carrier.
+
+Number fields take a decimal point or a decimal comma (`0.05` or `0,05`), whatever the language of your system. Do not type thousands separators: `1,000` could mean 1000 or 1, so the field shows an error and the filter stays off until the number is clear.
 
 Numeric filters are **NULL-inclusive** by default: variants without annotation data (e.g., novel variants with no gnomAD entry) pass through frequency and CADD filters.
 
