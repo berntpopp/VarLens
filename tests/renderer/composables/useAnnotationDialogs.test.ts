@@ -21,7 +21,9 @@ const CHANGED = {
   globalComment: 'note',
   perCaseComment: 'note',
   globalChanged: true,
-  perCaseChanged: true
+  perCaseChanged: true,
+  globalSeen: new Set<string | null>(),
+  perCaseSeen: new Set([null])
 }
 
 describe('useAnnotationDialogs comment save', () => {
@@ -71,7 +73,7 @@ describe('useAnnotationDialogs comment save', () => {
 
       expect(annotations.upsertGlobalComment).toHaveBeenCalledTimes(1)
       expect(annotations.upsertPerCaseComment.mock.calls).toEqual([
-        [1, 11, 'chr1', 100, 'A', 'G', 'note']
+        [1, 11, 'chr1', 100, 'A', 'G', 'note', CHANGED.perCaseSeen]
       ])
       answers.forEach((answer) => answer(true))
       await saving

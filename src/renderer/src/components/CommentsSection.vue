@@ -101,6 +101,7 @@ import {
   type AnnotationRowRef
 } from '../composables/annotation-cache'
 import { useStoredAnnotation, type StoredAnnotation } from '../composables/useStoredAnnotation'
+import { normalizedComment, type SeenComments } from '../composables/useCommentDraft'
 import InlineEditableText from './InlineEditableText.vue'
 import StoredAnnotationNotice from './StoredAnnotationNotice.vue'
 import { COMMENT_PLACEHOLDERS } from '../config/commentConfig'
@@ -176,10 +177,10 @@ const saverOf =
     field: 'global_comment' | 'per_case_comment',
     saving: Ref<boolean>
   ) =>
-  async (text: string | null): Promise<boolean> => {
+  async (text: string | null, seen: SeenComments): Promise<boolean> => {
     saving.value = true
     try {
-      return await save(row, { [field]: text }, 'comment')
+      return await save(row, { [field]: text }, 'comment', { seen })
     } finally {
       saving.value = false
     }
@@ -200,7 +201,9 @@ const confirmDeletePerCase = () => {
 
 const executeDelete = async () => {
   deleteDialogOpen.value = false
-  await (deleteTarget.value === 'global' ? saveGlobal : savePerCase).value(null)
+  const [saver, shown] =
+    deleteTarget.value === 'global' ? [saveGlobal, globalComment] : [savePerCase, perCaseComment]
+  await saver.value(null, new Set([normalizedComment(shown.value)]))
 }
 
 // Format timestamp for display

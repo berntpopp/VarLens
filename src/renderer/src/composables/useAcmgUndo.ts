@@ -4,8 +4,8 @@
  * Each setter reads what is stored, writes, then shows "Classified as …" with
  * an Undo that restores exactly that class (and evidence, when the change
  * carried evidence). Nothing is written when it cannot be read ("not loaded" is
- * not "not classified"), or when another user changed it since it was shown:
- * the user then sees the stored class and decides again.
+ * not "not classified"), or when it was changed since it was shown (or, for
+ * Undo, since the change being undone): the user then sees the stored class.
  *
  * The row is fixed at the click, so the write and its Undo reach that row
  * whatever case, build or tab is open once they are sent. They only stop at
@@ -22,18 +22,22 @@ import {
   confirmedAnnotation,
   databaseSession,
   globalRow,
-  mustBeRead,
   readAnnotation,
   type AnnotationRow,
   type AnnotationRowRef
 } from './annotation-cache'
-import { rereadAnnotations } from './annotation-loads'
 import { NotSentError } from './annotation-messages'
 import { buildGetter, getUserName } from './annotation-scope'
+import { readStoredAgain } from './useStoredAnnotation'
 import { useApiService } from './useApiService'
 import { OtherDatabaseError } from './annotation-writes'
 import { AppStateKey } from './useAppState'
-import { hasDecidingAcmgEvidence, planAcmgUndo, type AcmgState } from '../utils/acmg/acmg-undo'
+import {
+  evidenceFingerprint,
+  hasDecidingAcmgEvidence,
+  planAcmgUndo,
+  type AcmgState
+} from '../utils/acmg/acmg-undo'
 import { logService } from '../services/LogService'
 import { formatError } from '../utils/ipc-result'
 
@@ -41,13 +45,22 @@ const UNDO_SNACKBAR_MS = 8000
 const NOT_LOADED =
   'The stored ACMG classification could not be loaded, so it was not changed. Try again.'
 
-/** Another user got there first. */
-const changedMeanwhile = (stored: AcmgClassification | null): string =>
-  `This variant was changed meanwhile: it is now stored ${stored === null ? 'without an ACMG class' : `as ${stored}`}. Your choice was not saved; choose again to replace it.`
+/** Another user got there first, or a later change of one's own. */
+const changedMeanwhile = (stored: AcmgClassification | null, whatNow: string): string =>
+  `This variant was changed meanwhile: it is now stored ${stored === null ? 'without an ACMG class' : `as ${stored}`}. ${whatNow}`
+const CHOOSE_AGAIN = 'Your choice was not saved; choose again to replace it.'
+const NOT_UNDONE = 'Nothing was undone.'
 
-const isSameAcmg = (a: AnnotationRow | null, b: AnnotationRow | null): boolean =>
-  (a?.acmg_classification ?? null) === (b?.acmg_classification ?? null) &&
-  (a?.acmg_evidence ?? null) === (b?.acmg_evidence ?? null)
+const stateOf = (row: AnnotationRow | null): AcmgState => ({
+  classification: row?.acmg_classification ?? null,
+  evidenceJson: row?.acmg_evidence ?? null
+})
+
+/** The stored state is this one; evidence counts where the change touched it. */
+const isStoredAs = (stored: AcmgState, { classification, evidenceJson }: AcmgState): boolean =>
+  stored.classification === classification &&
+  (evidenceJson === undefined ||
+    evidenceFingerprint(stored.evidenceJson) === evidenceFingerprint(evidenceJson))
 
 type Locus = [chr: string, pos: number, ref: string, alt: string]
 
@@ -58,48 +71,36 @@ export function useAcmgUndo(options: UseAnnotationsOptions = {}) {
   const appState = inject(AppStateKey, null)
 
   /**
-   * Reads the state a write is about to replace, in the write's turn. `seen`
-   * is what the row showed when the user decided: with and without the changes
-   * that were still unanswered then.
+   * Resolves to the class and evidence that were stored before, or null when
+   * nothing was saved. Refuses to replace a state other than `undone`, or
+   * without it, other than what the row shows now: with and without the
+   * changes that are still unanswered.
    */
-  async function readPrevious(
-    row: AnnotationRowRef,
-    seen: Array<AnnotationRow | null | undefined>
-  ): Promise<AnnotationRow | null> {
-    if (api === undefined) throw new NotSentError(NOT_LOADED)
-    const session = databaseSession()
-    // A second read, should an event have outdated the first.
-    for (let reads = 0; reads === 0 || (reads < 2 && mustBeRead(row)); reads++) {
-      const isRead = await rereadAnnotations(api, [row])
-      if (databaseSession() !== session) throw new OtherDatabaseError()
-      if (!isRead) throw new NotSentError(NOT_LOADED)
-    }
-    const stored = confirmedAnnotation(row)
-    if (stored === undefined) throw new NotSentError(NOT_LOADED)
-    const wasShown = seen.every((s) => s !== undefined)
-    if (wasShown && !seen.some((s) => isSameAcmg(s ?? null, stored))) {
-      throw new NotSentError(changedMeanwhile(stored?.acmg_classification ?? null))
-    }
-    return stored
-  }
-
-  /** Resolves to the class and evidence that were stored before, or null when nothing was saved. */
-  async function write(row: AnnotationRowRef | null, state: AcmgState): Promise<AcmgState | null> {
+  async function write(
+    row: AnnotationRowRef | null,
+    state: AcmgState,
+    undone?: AcmgState
+  ): Promise<AcmgState | null> {
     const { classification, evidenceJson } = state
     const withEvidence = evidenceJson !== undefined
-    const seen = row === null ? [] : [readAnnotation(row), confirmedAnnotation(row)]
+    const shown = row === null ? [] : [readAnnotation(row), confirmedAnnotation(row)]
+    const wasShown = shown.every((s) => s !== undefined)
+    const seen = undone === undefined ? shown.map((s) => stateOf(s ?? null)) : [undone]
     let previous: AcmgState = { classification: null }
     const beforeSend = async (): Promise<void> => {
-      if (row === null) return
-      const stored = await readPrevious(row, seen)
-      const storedEvidence = stored?.acmg_evidence ?? null
+      if (row === null || api === undefined) return
+      const stored = stateOf(await readStoredAgain(api, row, NOT_LOADED))
+      if ((undone !== undefined || wasShown) && !seen.some((s) => isStoredAs(stored, s))) {
+        const whatNow = undone === undefined ? CHOOSE_AGAIN : NOT_UNDONE
+        throw new NotSentError(changedMeanwhile(stored.classification, whatNow))
+      }
       // A class without evidence would contradict it.
-      if (!withEvidence && hasDecidingAcmgEvidence(storedEvidence)) {
+      if (!withEvidence && hasDecidingAcmgEvidence(stored.evidenceJson)) {
         throw new NotSentError(ACMG_EVIDENCE_LOCK_HINT)
       }
       previous = {
-        classification: stored?.acmg_classification ?? null,
-        ...(withEvidence ? { evidenceJson: storedEvidence } : {})
+        classification: stored.classification,
+        ...(withEvidence ? { evidenceJson: stored.evidenceJson } : {})
       }
     }
     const isSaved = await save(
@@ -124,7 +125,7 @@ export function useAcmgUndo(options: UseAnnotationsOptions = {}) {
         return appState.showSnack(new OtherDatabaseError().message, 'error')
       }
       // A failed undo was taken back and reported.
-      if ((await write(row, plan.restore)) !== null)
+      if ((await write(row, plan.restore, next)) !== null)
         appState.showSnack('ACMG change undone', 'info')
     }
     appState.showSnack(plan.message, 'success', {

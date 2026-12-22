@@ -105,6 +105,24 @@ describe('buildVariantRenderRows row identity', () => {
   })
 })
 
+describe('buildVariantRenderRows after a reload', () => {
+  // The table skips a row whose object is the same: bulk tags stayed invisible.
+  it('makes a new object for a row with other tags, and only for that one', () => {
+    const cache = new Map()
+    const load = (tagsOf1: number[]): Variant[] => [
+      { ...makeVariant('1', 100, 'A', 'T'), tag_ids: tagsOf1 },
+      { ...makeVariant('1', 200, 'A', 'T'), tag_ids: [7] },
+      makeVariant('1', 300, 'A', 'T')
+    ]
+    const before = buildVariantRenderRows(load([]), new Map(), cache)
+    const after = buildVariantRenderRows(load([5]), new Map(), cache)
+    expect(after.map((row, i) => row === before[i])).toEqual([false, true, true])
+    expect(after[0].tag_ids).toEqual([5])
+    const again = buildVariantRenderRows(load([5]), new Map(), cache)
+    expect(again.map((row, i) => row === after[i])).toEqual([true, true, true])
+  })
+})
+
 describe('useVariantRenderRows', () => {
   it('recomputes rows when the row-view-model map changes', () => {
     const variants = ref([makeVariant('3', 300, 'C', 'A')])

@@ -21,12 +21,18 @@
           <!-- Global comment tab -->
           <v-window-item value="global">
             <v-textarea
-              v-model="localGlobalComment"
+              v-model="globalDraft.text.value"
               :disabled="!editable"
               label="Global comment (visible across all cases)"
               rows="4"
               variant="outlined"
               class="mt-4"
+            />
+            <CommentConflictNotice
+              v-if="globalDraft.isConflict.value"
+              :stored="globalComment"
+              @replace="globalDraft.markSeen(globalComment)"
+              @keep="globalDraft.open()"
             />
             <div v-if="globalTimestamps" class="text-body-small text-muted mt-1">
               Created: {{ formatTimestamp(globalTimestamps.created_at) }}
@@ -39,12 +45,18 @@
           <!-- Per-case comment tab -->
           <v-window-item v-if="perCaseEditable" value="perCase">
             <v-textarea
-              v-model="localPerCaseComment"
+              v-model="perCaseDraft.text.value"
               :disabled="!editable"
               label="Case-specific comment"
               rows="4"
               variant="outlined"
               class="mt-4"
+            />
+            <CommentConflictNotice
+              v-if="perCaseDraft.isConflict.value"
+              :stored="perCaseComment"
+              @replace="perCaseDraft.markSeen(perCaseComment)"
+              @keep="perCaseDraft.open()"
             />
             <div v-if="perCaseTimestamps" class="text-body-small text-muted mt-1">
               Created: {{ formatTimestamp(perCaseTimestamps.created_at) }}
@@ -63,7 +75,7 @@
           v-if="canWrite"
           color="primary"
           variant="flat"
-          :disabled="!editable"
+          :disabled="!editable || hasConflict"
           @click="handleSave"
         >
           Save
@@ -74,10 +86,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { mdiCommentTextOutline } from '@mdi/js'
 import { usePermissions } from '../composables/usePermissions'
 import type { StoredAnnotationState } from '../composables/useStoredAnnotation'
+import { useCommentDraft, type SeenComments } from '../composables/useCommentDraft'
+import CommentConflictNotice from './CommentConflictNotice.vue'
 import StoredAnnotationNotice from './StoredAnnotationNotice.vue'
 
 interface Props {
@@ -107,28 +121,22 @@ const emit = defineEmits<{
       perCaseComment: string | null
       globalChanged: boolean
       perCaseChanged: boolean
+      globalSeen: SeenComments
+      perCaseSeen: SeenComments
     }
   ]
 }>()
 
 // Local state for editing
 const activeTab = ref<'global' | 'perCase'>('global')
-const localGlobalComment = ref<string>('')
-const localPerCaseComment = ref<string>('')
-
-// Track initial values for change detection
-const initialGlobalComment = ref<string | null>(null)
-const initialPerCaseComment = ref<string | null>(null)
+const globalDraft = useCommentDraft(() => props.globalComment)
+const perCaseDraft = useCommentDraft(() => props.perCaseComment)
+const hasConflict = computed(
+  () => globalDraft.isConflict.value || (props.perCaseEditable && perCaseDraft.isConflict.value)
+)
 
 /** The fields hold this opening's stored comments. */
 const editable = ref(false)
-
-function fillFields(globalComment: string | null, perCaseComment: string | null): void {
-  localGlobalComment.value = globalComment ?? ''
-  localPerCaseComment.value = perCaseComment ?? ''
-  initialGlobalComment.value = globalComment
-  initialPerCaseComment.value = perCaseComment
-}
 
 // Filled once per opening, as soon as the stored comments are known: a later
 // load must not replace what the user is typing.
@@ -139,10 +147,12 @@ watch(
     if (old?.[0] !== true) {
       activeTab.value = 'global'
       editable.value = false
-      fillFields(null, null)
+      globalDraft.open(null)
+      perCaseDraft.open(null)
     }
     if (editable.value || state !== 'ready') return
-    fillFields(props.globalComment, props.perCaseComment)
+    globalDraft.open()
+    perCaseDraft.open()
     editable.value = true
   },
   { immediate: true }
@@ -160,23 +170,19 @@ const handleCancel = () => {
 
 // Handle save - emit changes and close dialog
 const handleSave = () => {
-  if (!editable.value) return
-  // Normalize empty strings to null
-  const finalGlobalComment =
-    localGlobalComment.value.trim() === '' ? null : localGlobalComment.value.trim()
-  const finalPerCaseComment =
-    localPerCaseComment.value.trim() === '' ? null : localPerCaseComment.value.trim()
-
-  // Detect changes
-  const globalChanged = finalGlobalComment !== initialGlobalComment.value
-  const perCaseChanged =
-    props.perCaseEditable && finalPerCaseComment !== initialPerCaseComment.value
-
-  emit('save', {
-    globalComment: finalGlobalComment,
-    perCaseComment: finalPerCaseComment,
+  if (!editable.value || hasConflict.value) return
+  const globalChanged = !globalDraft.isUntouched.value
+  const perCaseChanged = props.perCaseEditable && !perCaseDraft.isUntouched.value
+  const data = {
+    globalComment: globalDraft.value.value,
+    perCaseComment: perCaseDraft.value.value,
     globalChanged,
-    perCaseChanged
-  })
+    perCaseChanged,
+    globalSeen: globalDraft.seen.value,
+    perCaseSeen: perCaseDraft.seen.value
+  }
+  if (globalChanged) globalDraft.markSeen(data.globalComment)
+  if (perCaseChanged) perCaseDraft.markSeen(data.perCaseComment)
+  emit('save', data)
 }
 </script>

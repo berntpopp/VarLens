@@ -34,6 +34,7 @@ import {
   type VariantCoords
 } from './annotation-cache'
 import { errorText, loadAnnotationRows, type LoadVariant } from './annotation-loads'
+import { requireSeenComment, type SeenComments } from './useCommentDraft'
 import { buildGetter, type UseAnnotationsOptions } from './annotation-scope'
 import { lateMessage, NotSentError } from './annotation-messages'
 import { OtherDatabaseError, WriteNotAnsweredError, writeAnnotations } from './annotation-writes'
@@ -67,6 +68,8 @@ export interface SaveOptions {
   logSource?: string
   /** Runs before the save is sent, in its turn; a `NotSentError` calls it off. */
   beforeSend?: () => Promise<void>
+  /** Of a comment: the save is called off when another one is stored by then. */
+  seen?: SeenComments
 }
 
 export type SaveAnnotation = (
@@ -81,7 +84,7 @@ export type SaveAnnotation = (
 export function useAnnotationSaver(): SaveAnnotation {
   const { api } = useApiService()
   const appState = hasInjectionContext() ? inject(AppStateKey, null) : null
-  return async (row, updates, what, { logSource = 'annotations', beforeSend } = {}) => {
+  return async (row, updates, what, { logSource = 'annotations', beforeSend, seen } = {}) => {
     if (api === undefined) return false
     try {
       if (row === null) throw new Error('genome build unknown; global annotation not saved')
@@ -93,7 +96,16 @@ export function useAnnotationSaver(): SaveAnnotation {
         change: storedChange(updates),
         send: async () => unwrapIpcResult(await send(api, row, updates)),
         storedRow: (stored) => stored,
-        beforeSend,
+        beforeSend:
+          seen === undefined
+            ? beforeSend
+            : () =>
+                requireSeenComment(
+                  api,
+                  row,
+                  'global_comment' in updates ? 'global_comment' : 'per_case_comment',
+                  seen
+                ),
         onLate: (outcome) => appState?.showSnack(...lateMessage(outcome))
       })
       return true
@@ -144,13 +156,17 @@ function bindSaves(save: SaveAnnotation, build: () => string | null) {
     ) => toggle(inCase(caseId, variantId, [chr, pos, ref, alt]), opts),
     toggleGlobalStar: (...locus: Locus) => toggle(everywhere(locus)),
 
-    upsertGlobalComment: (...[chr, pos, ref, alt, text]: [...Locus, string | null]) =>
-      save(everywhere([chr, pos, ref, alt]), { global_comment: text }, comment),
+    upsertGlobalComment: (
+      ...[chr, pos, ref, alt, text, seen]: [...Locus, string | null, SeenComments?]
+    ) => save(everywhere([chr, pos, ref, alt]), { global_comment: text }, comment, { seen }),
     upsertPerCaseComment: (
       caseId: number,
       variantId: number,
-      ...[chr, pos, ref, alt, text]: [...Locus, string | null]
-    ) => save(inCase(caseId, variantId, [chr, pos, ref, alt]), { per_case_comment: text }, comment)
+      ...[chr, pos, ref, alt, text, seen]: [...Locus, string | null, SeenComments?]
+    ) =>
+      save(inCase(caseId, variantId, [chr, pos, ref, alt]), { per_case_comment: text }, comment, {
+        seen
+      })
   }
 }
 

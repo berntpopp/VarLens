@@ -8,6 +8,8 @@
 import { computed, ref, watch, type ComputedRef } from 'vue'
 import type { WindowAPI } from '../../../shared/types/api'
 import {
+  confirmedAnnotation,
+  databaseSession,
   isAnnotationKnown,
   mustBeRead,
   outdatedCount,
@@ -16,7 +18,9 @@ import {
   type AnnotationRow,
   type AnnotationRowRef
 } from './annotation-cache'
-import { loadAnnotationRow } from './annotation-loads'
+import { loadAnnotationRow, rereadAnnotations } from './annotation-loads'
+import { NotSentError } from './annotation-messages'
+import { OtherDatabaseError } from './annotation-writes'
 import { useApiService } from './useApiService'
 
 export type StoredAnnotationState = 'loading' | 'ready' | 'failed'
@@ -31,6 +35,24 @@ export async function ensureStoredAnnotation(
     if (!(await loadAnnotationRow(api, row))) break
   }
   return isAnnotationKnown(row)
+}
+
+/** What is stored now, read in a write's turn; a `NotSentError` when that failed. */
+export async function readStoredAgain(
+  api: WindowAPI,
+  row: AnnotationRowRef,
+  failure: string
+): Promise<AnnotationRow | null> {
+  const session = databaseSession()
+  // A second read, should an event have outdated the first.
+  for (let reads = 0; reads === 0 || (reads < 2 && mustBeRead(row)); reads++) {
+    const isRead = await rereadAnnotations(api, [row])
+    if (databaseSession() !== session) throw new OtherDatabaseError()
+    if (!isRead) throw new NotSentError(failure)
+  }
+  const stored = confirmedAnnotation(row)
+  if (stored === undefined) throw new NotSentError(failure)
+  return stored
 }
 
 export interface StoredAnnotation {

@@ -274,6 +274,28 @@ describe('another user changed the row', () => {
     expect(snacks).toHaveLength(2)
   })
 
+  // The user saw Benign, but Undo belongs to the change before it.
+  it.each(['own bulk', 'another tab'])('Undo does not replace a later class (%s)', async (by) => {
+    const { annotations, acmg, bulk } = setup()
+    await annotations.loadAnnotationsBatch(CASE, [ROW])
+    await acmg.setAcmgClassification(CASE, 11, ...AT, 'Pathogenic')
+    if (by === 'own bulk') {
+      bulk.toggleSelectAll(true)
+      await bulk.applyBulkTriage({ acmg_classification: 'Benign' })
+    } else {
+      byOther({ acmg_classification: 'Benign' })
+      outdateCase(CASE)
+      await annotations.loadAnnotationsBatch(CASE, [ROW])
+    }
+    expect(annotations.getCaseAnnotation(CASE, 11)?.acmg_classification).toBe('Benign')
+    snacks[0].undo!()
+    await settle()
+    expect(classInDb()).toBe('Benign')
+    expect(snacks.at(-1)!.message).toBe(
+      'This variant was changed meanwhile: it is now stored as Benign. Nothing was undone.'
+    )
+  })
+
   it('another field of the row is no reason to ask again', async () => {
     const { annotations, acmg } = setup()
     await annotations.loadAnnotationsBatch(CASE, [ROW])

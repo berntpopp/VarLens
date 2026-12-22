@@ -20,6 +20,7 @@ import {
 } from './annotation-cache'
 import type { useAnnotations } from './useAnnotations'
 import type { useAcmgUndo } from './useAcmgUndo'
+import type { SeenComments } from './useCommentDraft'
 import { useStoredAnnotation, type StoredAnnotationState } from './useStoredAnnotation'
 
 type DialogVariant = Variant | AnnotationTarget
@@ -204,6 +205,8 @@ export function useAnnotationDialogs(
     perCaseComment: string | null
     globalChanged: boolean
     perCaseChanged: boolean
+    globalSeen: SeenComments
+    perCaseSeen: SeenComments
   }): Promise<void> => {
     if (!selectedVariantForComment.value) return
     const v = selectedVariantForComment.value
@@ -213,7 +216,9 @@ export function useAnnotationDialogs(
     // Both are sent now: after an answer another case or database may be open.
     const saves: Array<Promise<boolean>> = []
     if (data.globalChanged) {
-      saves.push(annotations.upsertGlobalComment(chr, pos, r, alt, data.globalComment))
+      saves.push(
+        annotations.upsertGlobalComment(chr, pos, r, alt, data.globalComment, data.globalSeen)
+      )
     }
     if (data.perCaseChanged) {
       saves.push(
@@ -226,7 +231,8 @@ export function useAnnotationDialogs(
               pos,
               r,
               alt,
-              data.perCaseComment
+              data.perCaseComment,
+              data.perCaseSeen
             )
           : Promise.resolve(false)
       )
