@@ -78,6 +78,15 @@ const QUESTIONS: Record<string, Question> = {
     expected: [200, 300, 400, 500, 600],
     stated: /NOT GENEA/
   },
+  'quoted word': { state: { searchQuery: '"GENEA"' }, expected: [100] },
+  'NOT with a quoted word': {
+    state: { searchQuery: 'NOT "GENEA"' },
+    expected: [200, 300, 400, 500, 600]
+  },
+  'quoted position': {
+    state: { searchQuery: 'NOT "chr1:100"' },
+    expected: [200, 300, 400, 500, 600]
+  },
   'gnomAD limit 0 and NOT search': {
     state: { maxGnomadAf: 0, searchQuery: 'NOT GENEB' },
     expected: [300, 400, 500, 600]

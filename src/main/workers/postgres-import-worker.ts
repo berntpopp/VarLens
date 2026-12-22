@@ -27,6 +27,8 @@ import {
   profileCount
 } from '../storage/postgres/postgres-import-profile'
 import { quoteIdentifier } from '../storage/postgres/identifiers'
+import { errorForLog, errorStackForLog } from '../ipc/error-for-log'
+import { ImportFileError } from '../ipc/errors'
 import { classifyWorkerError } from '../storage/import-worker-errors'
 import { lockSummaryForWrite } from '../storage/postgres/cohort-summary-lock'
 import { resetImportDataReport, takeImportDataReport } from '../import/import-data-report'
@@ -200,7 +202,6 @@ export async function runImport(
     // A cancelled import has no case, so it is not "empty" either.
     const report = takeImportDataReport(
       'postgres-import-worker',
-      start.caseName ?? start.filePath ?? 'import',
       msg.result.caseId > 0 ? msg.result.variantCount : undefined
     )
     // With the result too: the log alone never reaches the user.
@@ -515,7 +516,7 @@ export async function runImport(
             : formatInfo.format === 'columnar'
               ? 'columnar'
               : (() => {
-                  throw new Error(`Unsupported JSON format: ${formatInfo.format}`)
+                  throw new ImportFileError(`Unsupported JSON format: ${formatInfo.format}`)
                 })()
 
       const { caseId, variantCount } = await repo.writeJsonImport(
@@ -568,6 +569,7 @@ export async function runImport(
           variantType: string
           variantCount: number
           error?: string
+          errorCode?: string
         }> = []
         let caseId = 0
         let totalVariantCount = 0
@@ -736,10 +738,7 @@ export async function runImport(
             caseId = caseIdBeforeFile
             endImportFile('', null)
 
-            console.warn(
-              `[postgres-import-worker] file ${i} (${fileSpec.filePath}) failed:`,
-              err instanceof Error ? err.message : String(err)
-            )
+            console.warn(`[postgres-import-worker] file ${i} failed:`, errorForLog(err))
             // A superseded operation fails as a whole: no next file, and its
             // rows belong to the recovery that replaced it (outer handler).
             if (err instanceof ImportSupersededError) throw err
@@ -765,18 +764,20 @@ export async function runImport(
               )
               throw Object.assign(
                 new Error(
-                  `Failed to clean partial PostgreSQL rows for ${fileSpec.filePath}; import remains hidden for recovery`
+                  `Failed to clean partial PostgreSQL rows of file ${i + 1}; import remains hidden for recovery`
                 ),
                 { cause: rollbackErr }
               )
             }
             const message = err instanceof Error ? err.message : String(err)
             if (message === POSTGRES_IMPORT_CANCELLATION_MESSAGE) break
+            const typed = classifyWorkerError(err)
             fileResults.push({
               filePath: fileSpec.filePath,
               variantType: fileSpec.variantType,
               variantCount: 0,
-              error: message
+              error: typed.userMessage ?? message,
+              errorCode: typed.code
             })
           }
         }
@@ -885,10 +886,7 @@ export async function runImport(
     // Diagnostic: surface the actual worker error so failed perf runs are
     // analysable. The renderer test only sees an opaque IpcResult.
     if (message !== POSTGRES_IMPORT_CANCELLATION_MESSAGE) {
-      console.warn('[postgres-import-worker] runImport failed:', message)
-      if (err instanceof Error && err.stack !== undefined && err.stack !== '') {
-        console.warn(err.stack)
-      }
+      console.warn('[postgres-import-worker] runImport failed:', errorStackForLog(err))
     }
     if (message === POSTGRES_IMPORT_CANCELLATION_MESSAGE) {
       post({

@@ -37,10 +37,11 @@ export interface PanelResolutionScope {
 /** View model of the warning; `null` when there is nothing to warn about. */
 export interface PanelUnmappedGenesWarning {
   /**
-   * `unmapped`: some panel genes are not applied. `unverified`: the check
+   * `unmapped`: some panel genes are not applied. `empty`: the active panels
+   * have no genes at all, so nothing is restricted. `unverified`: the check
    * itself failed, so it is unknown whether the whole panel is applied.
    */
-  kind: 'unmapped' | 'unverified'
+  kind: 'unmapped' | 'empty' | 'unverified'
   /** The sentence without the gene list. */
   summary: string
   /** The first symbols, named inline. */
@@ -63,12 +64,23 @@ export interface PanelResolutionState {
 const UNVERIFIED_SUMMARY =
   'Could not check whether every gene of the active panel has coordinates for this genome build'
 
+const EMPTY_SUMMARY = 'Not filtered by gene panel: the active panel has no genes'
+
+function warningWithoutGenes(
+  kind: 'empty' | 'unverified',
+  summary: string
+): PanelUnmappedGenesWarning {
+  return { kind, summary, inlineSymbols: [], hiddenCount: 0, allSymbols: [], text: summary }
+}
+
 /** Build the warning for a resolution status (pure; `null` = no warning). */
 export function buildPanelUnmappedGenesWarning(
   status: PanelResolutionStatus | null,
   maxInline: number = MAX_INLINE_UNMAPPED_GENES
 ): PanelUnmappedGenesWarning | null {
-  if (status === null || status.unmappedCount === 0) return null
+  if (status === null) return null
+  if (status.totalGenes === 0) return warningWithoutGenes('empty', EMPTY_SUMMARY)
+  if (status.unmappedCount === 0) return null
   const allSymbols = status.unmappedGenes.map((gene) => gene.symbol)
   const inlineSymbols = allSymbols.slice(0, maxInline)
   const hiddenCount = allSymbols.length - inlineSymbols.length
@@ -118,23 +130,15 @@ export function usePanelResolutionStatus(scope: PanelResolutionScope): PanelReso
   }
   watch(panels, refresh)
   onActivated(refresh)
-  // The usual cause is a panel deleted elsewhere (web): the fresh list lets
-  // `usePanelFilterSync` take it out of the filter.
-  watch(failed, (isFailed) => {
-    if (isFailed) void loadPanels()
+  // The usual cause is a panel deleted elsewhere (web), which has no genes
+  // either: the fresh list lets `usePanelFilterSync` take it out of the filter.
+  const isEmpty = computed(() => status.value?.totalGenes === 0)
+  watch([failed, isEmpty], ([isFailed, hasNoGenes]) => {
+    if (isFailed || hasNoGenes) void loadPanels()
   })
 
   const warning = computed<PanelUnmappedGenesWarning | null>(() => {
-    if (failed.value) {
-      return {
-        kind: 'unverified',
-        summary: UNVERIFIED_SUMMARY,
-        inlineSymbols: [],
-        hiddenCount: 0,
-        allSymbols: [],
-        text: UNVERIFIED_SUMMARY
-      }
-    }
+    if (failed.value) return warningWithoutGenes('unverified', UNVERIFIED_SUMMARY)
     return buildPanelUnmappedGenesWarning(status.value)
   })
 

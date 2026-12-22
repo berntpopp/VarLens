@@ -380,7 +380,7 @@ describe('overlapping mutations and rollback', () => {
     expect(annotationCache.value.get(KEY)?.perCase?.acmg_classification).toBe('Benign')
   })
 
-  it('keeps newer classification when second write resolves first and older write rejects second', async () => {
+  it('keeps the newer classification when the older write fails', async () => {
     seedEntry()
     let deferred1!: { resolve: (v: unknown) => void; reject: (e: unknown) => void }
     let deferred2!: { resolve: (v: unknown) => void; reject: (e: unknown) => void }
@@ -402,7 +402,13 @@ describe('overlapping mutations and rollback', () => {
 
     expect(annotationCache.value.get(KEY)?.perCase?.acmg_classification).toBe('Likely pathogenic')
 
-    // M2 resolves first
+    // M2 is sent only once M1 was answered
+    expect(call).toBe(1)
+    deferred1.reject(new Error('M1 failed'))
+    await p1
+    expect(annotationCache.value.get(KEY)?.perCase?.acmg_classification).toBe('Likely pathogenic')
+
+    await vi.waitFor(() => expect(call).toBe(2))
     deferred2.resolve({
       id: 6,
       case_id: CASE_ID,
@@ -415,12 +421,6 @@ describe('overlapping mutations and rollback', () => {
       updated_at: 0
     })
     await p2
-
-    expect(annotationCache.value.get(KEY)?.perCase?.acmg_classification).toBe('Likely pathogenic')
-
-    // M1 rejects second
-    deferred1.reject(new Error('M1 failed late'))
-    await p1
 
     // Classification MUST stay 'Likely pathogenic', not rolled back to 'Benign'
     expect(annotationCache.value.get(KEY)?.perCase?.acmg_classification).toBe('Likely pathogenic')

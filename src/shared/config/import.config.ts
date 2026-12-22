@@ -76,6 +76,12 @@ export const IMPORT_MESSAGES = {
     `not importable (${IMPORTABLE_VARIANT_EXTENSIONS.map((ext) => `.${ext}`).join(', ')}) and ` +
     `${count === 1 ? 'was' : 'were'} ignored: ${names.join(', ')}` +
     `${count > names.length ? ` and ${count - names.length} more` : ''}`,
+  /** What an overwrite costs: everything stored under the old case's id (ON DELETE CASCADE). */
+  overwriteWarning:
+    'The existing case is deleted with everything recorded for it: its own ACMG ' +
+    'classifications, stars and comments, tags, transcript choices, case details, data notes, ' +
+    'HPO terms, metrics, external IDs, case comments, active gene panels, and its membership in ' +
+    'cohort groups and families / analysis groups. Global classifications, stars and comments stay with their variants.',
   /** An overwrite whose file yields nothing must not cost the existing case. */
   emptyReplacement: (caseName: string): string =>
     `Case "${caseName}" was not overwritten and is unchanged.`

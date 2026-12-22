@@ -8,7 +8,7 @@ export const mockPanelResolutionStatus: WindowAPI['panels']['resolutionStatus'] 
   request
 ) => ({
   genomeBuild: request.genomeBuild ?? 'GRCh38',
-  totalGenes: 0,
+  totalGenes: 1,
   unmappedCount: 0,
   unmappedGenes: []
 })

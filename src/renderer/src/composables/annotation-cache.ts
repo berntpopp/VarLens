@@ -355,6 +355,7 @@ function clearEntries(): void {
   awaitedKeys.case.clear()
   awaitedKeys.global.clear()
   triggerRef(annotationCache)
+  triggerRef(loadingStates)
 }
 
 /**
@@ -436,7 +437,7 @@ function dropKeyMetadata(key: string): void {
   }
   cachedVariantIds.delete(key)
   deleteLoadingVariantId(key)
-  loadingStates.value.delete(key)
+  if (loadingStates.value.delete(key)) triggerRef(loadingStates)
   loadingTokens.delete(key)
   unloadedSlots.delete(key)
   globalOnlyLoading.delete(key)

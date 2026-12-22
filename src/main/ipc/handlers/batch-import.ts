@@ -4,6 +4,7 @@ import { readdir } from 'fs/promises'
 import type { HandlerDependencies } from '../types'
 import { mainLogger } from '../../services/MainLogger'
 import { wrapHandler } from '../errorHandler'
+import { errorForLog } from '../error-for-log'
 import { InvalidParametersError } from '../errors'
 import { loadSettings, saveSettings } from '../utils/settings-io'
 import { safeEmit } from '../utils/safeEmit'
@@ -281,7 +282,7 @@ export function registerBatchImportHandlers({
         const { isEncrypted } = await inspectZip(filePath)
         return { filePath, isEncrypted }
       } catch (error) {
-        mainLogger.error(`batch-import:selectZip error: ${error}`, 'import')
+        mainLogger.error(`batch-import:selectZip error: ${errorForLog(error)}`, 'import')
         throw error
       }
     })

@@ -5,6 +5,7 @@
  * Pure string operations — no complex parsing needed.
  */
 
+import { ImportFileError } from '../../ipc/errors'
 import type { VcfRawRecord } from './types'
 import {
   MAX_VCF_ALT_ALLELES,
@@ -41,11 +42,11 @@ export function resolveVcfSelectedSampleColumn(
   const name =
     requestedSample !== undefined && requestedSample !== '' ? requestedSample : sampleNames[0]
   if (sampleNames.length === 0 || name === undefined || name === '')
-    throw new Error('VCF has no #CHROM header line or no sample column')
+    throw new ImportFileError('VCF has no #CHROM header line or no sample column')
   const index = loneSampleIsCase && sampleNames.length === 1 ? 0 : sampleNames.indexOf(name)
   if (index < 0) {
     const listed = sampleNames.slice(0, 10).join(', ') + (sampleNames.length > 10 ? ', ...' : '')
-    throw new Error(
+    throw new ImportFileError(
       `Selected VCF sample "${name}" is not present in the header (samples: ${listed})`
     )
   }

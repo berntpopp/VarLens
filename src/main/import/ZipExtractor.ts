@@ -3,6 +3,7 @@ import { statSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { resolve, relative, basename, dirname, sep } from 'node:path'
 import { isImportableArchiveEntry, type IgnoredFiles } from '../../shared/utils/importable-file'
+import { ImportFileError } from '../ipc/errors'
 import { mainLogger } from '../services/MainLogger'
 
 export interface ZipExtractionResult {
@@ -39,7 +40,17 @@ const DEFAULT_ZIP_RESOURCE_LIMITS: ZipResourceLimits = {
 type ZipArchive = Pick<AdmZip, 'getEntries'>
 type OpenZipArchive = (zipPath: string) => ZipArchive
 
-class ZipResourceLimitError extends Error {}
+class ZipResourceLimitError extends ImportFileError {}
+
+function isFileSystemError(error: unknown): boolean {
+  return error instanceof Error && 'syscall' in error
+}
+
+/** The archive cannot be read: the user's to fix, unless the file system refused it. */
+function archiveError(message: string, cause: unknown): Error {
+  if (isFileSystemError(cause)) return new Error(message, { cause })
+  return Object.assign(new ImportFileError(message), { cause })
+}
 
 interface ZipExtractionCandidate {
   entry: AdmZip.IZipEntry
@@ -76,7 +87,7 @@ export class ZipExtractor {
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e)
       mainLogger.error(`Failed to inspect ZIP archive encryption: ${message}`, 'ZipExtractor')
-      throw new Error(`Failed to inspect ZIP archive: ${message}`, { cause: e })
+      throw archiveError(`Failed to inspect ZIP archive: ${message}`, e)
     }
   }
 
@@ -99,8 +110,13 @@ export class ZipExtractor {
     password?: string
   ): Promise<ZipExtractionResult> {
     this.assertArchiveSizeWithinLimit(zipPath)
-    const zip = this.openArchive(zipPath)
-    const entries = zip.getEntries()
+    let entries: AdmZip.IZipEntry[]
+    try {
+      entries = this.openArchive(zipPath).getEntries()
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e)
+      throw archiveError(`Failed to open ZIP archive: ${message}`, e)
+    }
     this.assertEntryCountWithinLimit(entries.length)
     const result: ZipExtractionResult = {
       extractedFiles: [],
@@ -130,6 +146,8 @@ export class ZipExtractor {
         await writeFile(extractedPath, data)
         result.extractedFiles.push(resolve(extractedPath))
       } catch (error) {
+        // No space, no permission: the disk's fault, not the archive's.
+        if (isFileSystemError(error)) throw error
         const errorMsg = error instanceof Error ? error.message : String(error)
         result.errors.push(
           `Failed to extract ${entryName}: ${this.redactSecret(errorMsg, password ?? '')}`
@@ -170,7 +188,7 @@ export class ZipExtractor {
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e)
       mainLogger.error(`Failed to open ZIP archive for password test: ${message}`, 'ZipExtractor')
-      throw new Error(`Failed to open ZIP archive: ${message}`, { cause: e })
+      throw archiveError(`Failed to open ZIP archive: ${message}`, e)
     }
 
     let encryptedEntryCount = 0
@@ -221,7 +239,7 @@ export class ZipExtractor {
     operation: 'password validation' | 'extraction'
   ): asserts size is number {
     if (!Number.isSafeInteger(size) || (size as number) < 0) {
-      throw new Error(`Invalid uncompressed size for ZIP archive entry "${entryName}"`)
+      throw new ImportFileError(`Invalid uncompressed size for ZIP archive entry "${entryName}"`)
     }
     if ((size as number) > this.resourceLimits.maxEntryUncompressedBytes) {
       throw new ZipResourceLimitError(
@@ -244,7 +262,7 @@ export class ZipExtractor {
   private assertArchiveSizeWithinLimit(zipPath: string): void {
     const size = this.archiveSize(zipPath)
     if (!Number.isSafeInteger(size) || size < 0) {
-      throw new ZipResourceLimitError(`Invalid ZIP archive size for ${zipPath}`)
+      throw new ZipResourceLimitError('Invalid ZIP archive size')
     }
     if (size > this.resourceLimits.maxArchiveBytes) {
       throw new ZipResourceLimitError(
@@ -272,9 +290,10 @@ export class ZipExtractor {
     // Entry names often carry a patient or sample name: the caller shows them, the log must not.
     mainLogger.error('ZIP archive entry is corrupt', 'ZipExtractor')
     const sanitizedMessage = this.redactSecret(message, password)
-    throw new Error(`Corrupt ZIP archive entry "${entryName}": ${sanitizedMessage}`, {
-      cause: new Error(sanitizedMessage)
-    })
+    throw archiveError(
+      `Corrupt ZIP archive entry "${entryName}": ${sanitizedMessage}`,
+      new Error(sanitizedMessage)
+    )
   }
 
   private preflightExtraction(

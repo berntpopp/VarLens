@@ -12,7 +12,7 @@ const vuetify = createVuetify({ components, directives })
 
 function mountPanel() {
   return mount(AcmgClassificationPanel, {
-    props: { evidenceJson: null, variantData: null },
+    props: { evidenceJson: null, storedClassification: null, variantData: null },
     global: { plugins: [vuetify] }
   })
 }
@@ -76,7 +76,7 @@ describe('AcmgClassificationPanel confirm step', () => {
       is_override: false
     })
     const wrapper = mountPanel()
-    await wrapper.setProps({ evidenceJson })
+    await wrapper.setProps({ evidenceJson, storedClassification: 'Pathogenic' })
     expect(wrapper.find('[data-testid="acmg-contradictory"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="acmg-apply-bar"]').exists()).toBe(false)
     expect(wrapper.emitted('change')).toBeUndefined()
@@ -86,6 +86,17 @@ describe('AcmgClassificationPanel confirm step', () => {
     await wrapper.vm.$nextTick()
     expect(wrapper.find('[data-testid="acmg-contradictory"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="acmg-apply-bar"]').text()).toContain('Pathogenic')
+  })
+
+  it('an unsaved note keeps a class picked by its chip meanwhile', async () => {
+    const wrapper = mountPanel()
+    await wrapper.setProps({ storedClassification: 'Pathogenic' })
+    await wrapper.findAll('textarea:not([aria-hidden])').at(-1)!.setValue('discussed')
+    await wrapper.setProps({ storedClassification: 'Benign' })
+
+    expect(wrapper.find('[data-testid="acmg-class-change"]').exists()).toBe(false)
+    await wrapper.find('[data-testid="acmg-apply"]').trigger('click')
+    expect(wrapper.emitted('change')?.[0]?.[0]).toMatchObject({ classification: 'Benign' })
   })
 
   it('Discard reverts the draft without writing', async () => {
@@ -134,7 +145,7 @@ describe('AcmgClassificationPanel confirm step', () => {
 
     async function draftPanel(save?: () => Promise<boolean>) {
       const wrapper = mount(AcmgClassificationPanel, {
-        props: { evidenceJson: null, variantData: null, save },
+        props: { evidenceJson: null, storedClassification: null, variantData: null, save },
         global: { plugins: [vuetify] },
         attachTo: document.body
       })

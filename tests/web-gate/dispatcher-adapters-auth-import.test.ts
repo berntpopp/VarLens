@@ -662,7 +662,8 @@ describe('web dispatcher adapters: auth and import', () => {
         userMessage: "case 'SAMPLE' already exists"
       })
       const { overrides } = buildDispatcher(deps)
-      const request = { session: { user: { id: 7, username: 'admin', role: 'admin' } } }
+      const log = { error: vi.fn(), warn: vi.fn(), info: vi.fn() }
+      const request = { log, session: { user: { id: 7, username: 'admin', role: 'admin' } } }
 
       const { accepted, result: batchResult } = await startBatchAndAwaitResult(
         overrides,

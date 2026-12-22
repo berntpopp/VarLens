@@ -20,7 +20,7 @@ export interface AuditTarget {
   object_id?: number
 }
 
-/** One audit row is written per returned target. */
+/** One audit row is written per returned target, none for an empty list. */
 type TargetOf = (args: readonly unknown[], result: unknown) => AuditTarget | AuditTarget[]
 
 const num = (value: unknown): number | undefined => (typeof value === 'number' ? value : undefined)
@@ -44,7 +44,14 @@ const caseVariantObject: TargetOf = ([caseId, variantId, id]) => ({
 })
 const variantArg: TargetOf = ([variantId]) => ({ variant_id: num(variantId) })
 const created: TargetOf = (_args, result) => ({ object_id: field(result, 'id') })
-const importedCase: TargetOf = (_args, result) => ({ case_id: field(result, 'caseId') })
+/**
+ * Cancelled, or every file failed: the import resolves with case 0 and stored
+ * nothing. No row then, as for an import that is refused or throws.
+ */
+const importedCase: TargetOf = (_args, result) => {
+  const caseId = field(result, 'caseId')
+  return caseId === 0 ? [] : { case_id: caseId }
+}
 
 const OWN_ROW = 'The write adds its own audit row that names the variant.'
 const NO_OBJECT = 'Affects no stored object.'
@@ -52,7 +59,9 @@ const CACHE = 'Empties a whole cache of public reference data.'
 
 export const AUDIT_TARGETS: Readonly<Record<string, TargetOf | string>> = Object.freeze({
   'cases:resolveBuildReviews': ([choices]) =>
-    (Array.isArray(choices) ? choices : []).map((choice) => ({ case_id: field(choice, 'caseId') })),
+    Array.isArray(choices) && choices.length > 0
+      ? choices.map((choice) => ({ case_id: field(choice, 'caseId') }))
+      : {},
 
   'case-metadata:upsert': caseArg,
   'case-metadata:createCohort': created,
@@ -98,7 +107,8 @@ export const AUDIT_TARGETS: Readonly<Record<string, TargetOf | string>> = Object
   'import:start': importedCase,
   'import:startMultiFile': importedCase,
   'import:cancel': NO_OBJECT,
-  'batch-import:start': 'Runs in the background and adds one row per imported case.',
+  // Accepting the batch stores nothing: it adds one row per imported case itself.
+  'batch-import:start': () => [],
   'batch-import:cancel': NO_OBJECT,
   'batch-import:extractZip': NO_OBJECT,
   'batch-import:cleanupZipTemp': NO_OBJECT,
@@ -146,7 +156,7 @@ export const AUDIT_TARGETS: Readonly<Record<string, TargetOf | string>> = Object
   'export:variants': caseArg
 } satisfies Record<string, TargetOf | string>)
 
-/** The targets of one successful call; a single empty target when none is known. */
+/** The targets of one successful call: a single empty one when none is known, [] for no row. */
 export function auditTargets(
   key: string,
   args: readonly unknown[],
@@ -154,6 +164,5 @@ export function auditTargets(
 ): AuditTarget[] {
   const target = AUDIT_TARGETS[key]
   if (typeof target !== 'function') return [{}]
-  const targets = [target(args, result)].flat()
-  return targets.length > 0 ? targets : [{}]
+  return [target(args, result)].flat()
 }

@@ -25,7 +25,9 @@ The class comes from the combination rules of the ACMG/AMP 2015 guideline (Richa
 
 When the selected criteria meet both a pathogenic and a benign rule, the evidence is contradictory and the class is Uncertain significance, as the guideline says. A single strong or supporting benign criterion meets no benign rule, so it does not change a pathogenic class by itself. BA1 is stand-alone: with BA1 the class is Benign whatever else is selected. If you judge the evidence differently, use an override.
 
-A class that is already saved never changes by itself. If its evidence counts as contradictory, the editor shows Uncertain significance; the saved class changes only when you apply the evidence again.
+A class that is already saved never changes by itself, and editing only the note keeps it. If the current rules give another class for its criteria (for example because the evidence now counts as contradictory), the editor names both classes. The saved class changes only when you change a criterion or its strength, set an override, or choose the class the criteria give. Before you apply such a change, the editor shows the saved class and the class that will replace it.
+
+**Undo** after a change restores the previous class and evidence, also where the current rules would give another class. A class that is kept or restored in this way is saved with an automatic reason saying that it was not reassessed; the reason appears in the activity log and in exports.
 
 Classifications can exist at both per-case and global levels.
 

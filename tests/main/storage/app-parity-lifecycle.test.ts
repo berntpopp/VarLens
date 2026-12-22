@@ -248,6 +248,27 @@ describe.each(APP_BACKENDS)('a case from import to deletion: %s', (_name, start)
     expect(burden.results.map((r) => r.gene_symbol).sort()).toEqual(['GMULTI', 'GTX'])
   })
 
+  it('an allele over the Excel cell limit is marked as shortened, never just cut', async () => {
+    const alt = `A${bases(40_000)}`
+    const file = write('huge.json', json([{ ...JSON_VARIANTS[2], pos: 7000, alt }]))
+    const { caseId } = await app.importFile(file, 'huge')
+    const only: Filter = { gene_symbol: 'GLONG' }
+    const cells = (sheet: Awaited<ReturnType<AppBackend['exportCase']>>) => {
+      const row = sheet.rows.find((r) => Number(r['Position']) === 7000)
+      return [row?.['Alternate'], sheet.info['Shortened Cells']].map(String)
+    }
+
+    for (const sheet of [
+      await app.exportCase(caseId, only),
+      await app.exportCohort({ gene_symbol: 'GLONG', genome_build: 'GRCh38' })
+    ]) {
+      const [cell, note] = cells(sheet)
+      expect(cell).toMatch(/^\[Shortened from 40,001 characters\] A[ACGT]+$/)
+      expect(cell).toHaveLength(32_767)
+      expect(note).toMatch(/^1 cell\(s\)/)
+    }
+  })
+
   it('an overwritten case keeps what belongs to the variant, not to the case', async () => {
     const { api } = app
     const file = write('Fam1.json', json(JSON_VARIANTS))

@@ -1,5 +1,6 @@
 import type { SerializableError } from '../../shared/types/errors'
 import { mainLogger } from '../services/MainLogger'
+import { errorForLog } from './error-for-log'
 import { toSerializableError } from './serializable-error'
 
 export { toSerializableError }
@@ -12,8 +13,7 @@ export async function wrapHandler<T>(handler: () => Promise<T>): Promise<T | Ser
   try {
     return await handler()
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    mainLogger.error(`IPC handler error: ${message}`, 'ipc')
+    mainLogger.error(`IPC handler error: ${errorForLog(error)}`, 'ipc')
     return toSerializableError(error)
   }
 }

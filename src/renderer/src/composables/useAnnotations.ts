@@ -9,9 +9,8 @@
  * `annotation-scoped-ops.ts` and bound here to the per-case / global pairs.
  */
 
-import { hasInjectionContext, inject, toValue, type InjectionKey, type MaybeRefOrGetter } from 'vue'
+import { hasInjectionContext, inject } from 'vue'
 import type { AcmgClassification } from '../../../shared/config/domain.config'
-import { useSettingsStore } from '../stores/settingsStore'
 import { useApiService } from './useApiService'
 import { AppStateKey } from './useAppState'
 import {
@@ -26,41 +25,13 @@ import {
   type VariantCoords
 } from './annotation-cache'
 import { createScopedAnnotationOps, globalScope } from './annotation-scoped-ops'
+import { buildGetter, getUserName, type UseAnnotationsOptions } from './annotation-write-scope'
 
 export { MAX_CACHE_SIZE, annotationCache } from './annotation-cache'
-
-// Get current user name for audit trail
-function getUserName(): string | undefined {
-  try {
-    const settings = useSettingsStore()
-    return settings.userName || undefined
-  } catch {
-    // Pinia not available (e.g. in unit tests without store setup)
-    return undefined
-  }
-}
+export { AnnotationBuildKey, type UseAnnotationsOptions } from './annotation-write-scope'
 
 function coordsOf(chr: string, pos: number, ref: string, alt: string): VariantCoords {
   return { chr, pos, ref, alt }
-}
-
-/**
- * Genome build of the variants a view shows: global annotations are keyed by
- * it (#577). The case and cohort views provide it; a component outside them
- * (the details panel) passes `useAnnotations({ genomeBuild })`.
- */
-export const AnnotationBuildKey: InjectionKey<MaybeRefOrGetter<string | null>> =
-  Symbol('annotationBuild')
-
-export interface UseAnnotationsOptions {
-  genomeBuild?: MaybeRefOrGetter<string | null>
-}
-
-/** The build of this caller: its option, else the view's, else unknown. */
-function buildGetter(options: UseAnnotationsOptions): () => string | null {
-  const source =
-    options.genomeBuild ?? (hasInjectionContext() ? inject(AnnotationBuildKey, null) : null)
-  return () => (source === null ? null : (toValue(source) ?? null))
 }
 
 /** Synchronous cache readers for both scopes. */
@@ -294,7 +265,7 @@ function bindAcmg(ops: ScopedOps, build: () => string | null) {
     ref: string,
     alt: string,
     classification: AcmgClassification | null,
-    evidenceJson: string
+    evidenceJson: string | null
   ): Promise<boolean> {
     return ops.setAcmgClassificationWithEvidence(
       { kind: 'case', caseId, variantId, build: build() },
@@ -311,7 +282,7 @@ function bindAcmg(ops: ScopedOps, build: () => string | null) {
     ref: string,
     alt: string,
     classification: AcmgClassification | null,
-    evidenceJson: string
+    evidenceJson: string | null
   ): Promise<boolean> {
     return ops.setAcmgClassificationWithEvidence(
       globalScope(build()),

@@ -47,12 +47,13 @@ interface Repair {
  * Joined numbers are the values of several records at one position. The highest
  * score is safe for a minimum filter, but the highest frequency may belong to
  * another allele and would hide a rare variant: differing frequencies are
- * unknown. A comma is a decimal comma only when it is the only one.
+ * unknown. A comma is a decimal comma only when it is the only one, and `1,234` may
+ * still be a thousand: the text is kept.
  */
 export function repairedNumber(column: NumberColumn, text: string): Repair {
   if (isBlank(text)) return { value: null, lossy: false }
   const trimmed = text.trim()
-  if (/^\d+,\d+$/.test(trimmed)) return { value: Number(trimmed.replace(',', '.')), lossy: false }
+  if (/^\d+,\d+$/.test(trimmed)) return { value: Number(trimmed.replace(',', '.')), lossy: true }
 
   const numbers = trimmed
     .split('&')

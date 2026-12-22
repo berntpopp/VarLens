@@ -6,9 +6,12 @@
 import { logService } from '../services/LogService'
 import { BUILD_COPY, GENOME_BUILDS } from '../../../shared/config/genome-builds.config'
 import type { WindowAPI, BatchAnnotationKey } from '../../../shared/types/api'
-import type { CaseVariantAnnotation } from '../../../shared/types/database-entities'
+import type {
+  CaseVariantAnnotation,
+  VariantAnnotation
+} from '../../../shared/types/database-entities'
 import type { AcmgClassification } from '../../../shared/config/domain.config'
-import { isIpcError, unwrapIpcResult } from '../../../shared/types/errors'
+import { isIpcError, unwrapIpcResult, type IpcResult } from '../../../shared/types/errors'
 // prettier-ignore
 import {
   allocateLoadSeq, allocateMutationId, annotationCache, applyConfirmedFieldPatches, beginAnnotationRequest,
@@ -29,6 +32,7 @@ import {
   type SlotValue, type ToggleStarOptions, type VariantCoords,
   extractFieldGroupPatch, toggleStarPlan, acmgPlan, commentPlan, acmgWithEvidencePlan
 } from './annotation-cache'
+import { inWriteOrder } from './annotation-write-order'
 
 /** Scope of a load: one case, or global. */
 export type AnnotationLoadScope =
@@ -64,7 +68,7 @@ const leftScope = (scope: AnnotationWriteScope, requestDbPath: string | null): b
 }
 
 // prettier-ignore
-function upsert(client: WindowAPI, scope: AnnotationWriteScope, { chr, pos, ref, alt }: VariantCoords, updates: AnnotationUpdates) {
+export function upsert(client: WindowAPI, scope: AnnotationWriteScope, { chr, pos, ref, alt }: VariantCoords, updates: AnnotationUpdates): Promise<IpcResult<CaseVariantAnnotation | VariantAnnotation>> {
   if (scope.kind === 'case') return client.annotations.upsertPerCase(scope.caseId, scope.variantId, updates)
   if (scope.build === null) throw new Error('genome build unknown; global annotation not saved')
   if (!GENOME_BUILDS.some((b) => b.id === scope.build)) throw new UnconfirmedBuildError(BUILD_COPY.globalNotesNeedBuild)
@@ -137,7 +141,9 @@ async function mutate(
 
   beginMutationRpc(slotKey)
   try {
-    const updated = unwrapIpcResult<SlotValue>(await upsert(api, scope, coords, plan.updates))
+    const updated = unwrapIpcResult<SlotValue>(
+      await inWriteOrder(scope, coords, fieldGroup, () => upsert(api, scope, coords, plan.updates))
+    )
     const confirmedVer = getConfirmedWriteVersion(key, vSlot)
     if (epoch === getAnnotationCacheEpoch()) endMutationRpc(slotKey)
     const buildSwitched = scope.build === null && getCachedBuild() !== startBuild
@@ -569,6 +575,6 @@ export function createScopedAnnotationOps(api: WindowAPI | undefined, getUserNam
     toggleStar: (s: AnnotationWriteScope, c: VariantCoords, opts?: ToggleStarOptions) => mutate(api, onWriteFailed, s, c, 'star', (cur, base) => toggleStarPlan(s, cur, base, opts)),
     setAcmgClassification: (s: AnnotationWriteScope, c: VariantCoords, cl: AcmgClassification | null) => mutate(api, onWriteFailed, s, c, 'acmg', (_c, base) => acmgPlan(s, base, cl)),
     upsertComment: (s: AnnotationWriteScope, c: VariantCoords, comment: string | null) => mutate(api, onWriteFailed, s, c, 'comment', (_c, base) => commentPlan(s, base, comment)),
-    setAcmgClassificationWithEvidence: (s: AnnotationWriteScope, c: VariantCoords, cl: AcmgClassification | null, ev: string) => mutate(api, onWriteFailed, s, c, 'acmg', () => acmgWithEvidencePlan(s, cl, ev, getUserName()))
+    setAcmgClassificationWithEvidence: (s: AnnotationWriteScope, c: VariantCoords, cl: AcmgClassification | null, ev: string | null) => mutate(api, onWriteFailed, s, c, 'acmg', () => acmgWithEvidencePlan(s, cl, ev, getUserName()))
   }
 }

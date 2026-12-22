@@ -17,9 +17,15 @@ import {
   hasPerCaseByVariantId,
   variantKey
 } from './annotation-cache'
-import type { CaseVariantAnnotation } from '../../../shared/types/database-entities'
+import type {
+  CaseVariantAnnotation,
+  VariantAnnotation
+} from '../../../shared/types/database-entities'
 
 type DialogVariant = Variant | AnnotationTarget
+
+type StoredRow = Pick<VariantAnnotation, 'created_at' | 'updated_at'> &
+  Partial<Pick<VariantAnnotation, 'acmg_classification'>>
 
 /** The annotation composable return type (subset used here) */
 interface AnnotationFunctions {
@@ -74,8 +80,8 @@ interface AnnotationFunctions {
     alt: string
   ) =>
     | {
-        global: { created_at: number; updated_at: number } | null
-        perCase: { created_at: number; updated_at: number } | null
+        global: StoredRow | null
+        perCase: StoredRow | null
       }
     | undefined
   // Global variants (used when scope === 'all' or in cohort mode)
@@ -144,6 +150,16 @@ export function useAnnotationDialogs(
     return v === null ? null : evidenceFor(v)
   })
 
+  /** The class stored with that evidence. */
+  const acmgStoredClassification = computed(() => {
+    const v = selectedVariantForAcmg.value
+    if (v === null) return null
+    const pc = (scope?.value ?? 'case') === 'case' ? perCaseOf(v) : undefined
+    const cached = annotations.getAnnotations(v.chr, v.pos, v.ref, v.alt)
+    const row = pc !== undefined ? pc : scope?.value === 'all' ? cached?.global : cached?.perCase
+    return row?.acmg_classification ?? null
+  })
+
   /** Stored evidence decides the class: a quick class would contradict it. */
   const hasAcmgEvidence = (v: DialogVariant): boolean => hasDecidingAcmgEvidence(evidenceFor(v))
 
@@ -163,8 +179,12 @@ export function useAnnotationDialogs(
     return `${v.chr}:${v.pos} ${v.ref}>${v.alt}${v.gene_symbol != null ? ` (${v.gene_symbol})` : ''}`
   })
 
+  /** Counts openings: a save must not close the dialog of a later one. */
+  let commentOpening = 0
+
   /** Open comment dialog for a variant */
   const openCommentDialog = (item: DialogVariant) => {
+    commentOpening++
     selectedVariantForComment.value = item
     commentDialogOpen.value = true
   }
@@ -263,30 +283,33 @@ export function useAnnotationDialogs(
   }): Promise<void> => {
     if (!selectedVariantForComment.value) return
     const v = selectedVariantForComment.value
-    const caseIdNow = caseId.value
+    const { chr, pos, ref: r, alt } = v
+    const opening = commentOpening
 
-    // A failed save keeps the dialog open, so the typed comment is not lost (#486).
-    if (
-      data.globalChanged &&
-      !(await annotations.upsertGlobalComment(v.chr, v.pos, v.ref, v.alt, data.globalComment))
-    ) {
-      return
+    // Both are sent now: after an answer another case or database may be open.
+    const saves: Array<Promise<boolean>> = []
+    if (data.globalChanged) {
+      saves.push(annotations.upsertGlobalComment(chr, pos, r, alt, data.globalComment))
     }
     if (data.perCaseChanged) {
-      // Never close as if saved: without a case there is nowhere to store it.
-      if (!canCommentPerCase.value || caseIdNow === null || v.id === undefined) return
-      const saved = await annotations.upsertPerCaseComment(
-        caseIdNow,
-        v.id,
-        v.chr,
-        v.pos,
-        v.ref,
-        v.alt,
-        data.perCaseComment
+      saves.push(
+        // Never close as if saved: without a case there is nowhere to store it.
+        canCommentPerCase.value && caseId.value !== null && v.id !== undefined
+          ? annotations.upsertPerCaseComment(
+              caseId.value,
+              v.id,
+              chr,
+              pos,
+              r,
+              alt,
+              data.perCaseComment
+            )
+          : Promise.resolve(false)
       )
-      if (!saved) return
     }
 
+    // A failed save keeps the dialog open, so the typed comment is not lost (#486).
+    if ((await Promise.all(saves)).includes(false) || opening !== commentOpening) return
     commentDialogOpen.value = false
   }
 
@@ -327,6 +350,7 @@ export function useAnnotationDialogs(
     selectedVariantForAcmg,
     acmgEvidenceDialogRef,
     acmgEvidenceJson,
+    acmgStoredClassification,
     acmgVariantData,
     acmgVariantLabel,
     openCommentDialog,

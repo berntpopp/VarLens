@@ -370,6 +370,19 @@ function contract(open: () => Promise<ImportTarget>): void {
     expect(row).toMatchObject({ gene_symbol: 'HIT', consequence: 'HIGH', func: 'stop_gained' })
   })
 
+  it.each(['nonsense_mediated_decay', 'IG_V_gene', 'protein_coding_LoF', 'mRNA'])(
+    'counts a %s transcript as one whose protein changes',
+    async (biotype) => {
+      const neighbour = 'T|upstream_gene_variant|MODIFIER|NEXTDOOR|ENST1|NM_1||||protein_coding'
+      const change = `T|stop_gained|HIGH|HIT|ENST2|||||${biotype}`
+      const [row] = await variantsOf(
+        'P1.vcf',
+        vcf([CSQ_HEAD], `chr1 100 . A T 50 PASS CSQ=${neighbour},${change} GT 0/1`)
+      )
+      expect(row).toMatchObject({ gene_symbol: 'HIT', consequence: 'HIGH' })
+    }
+  )
+
   it.each([
     // The variant lies in the MANE transcript: MANE decides, as documented.
     ['T|intron_variant|MODIFIER|MAIN|ENST1|NM_1|||', 'T|stop_gained|HIGH|OTHER|ENST2||||'],

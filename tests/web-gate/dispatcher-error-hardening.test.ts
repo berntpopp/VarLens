@@ -11,7 +11,7 @@
  *  - the 404 body only echoes route params that are plain identifiers.
  */
 import { afterEach, describe, expect, test } from 'vitest'
-import fastify, { type FastifyInstance } from 'fastify'
+import fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify'
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod'
 
 import { buildDispatcher, registerDispatcher } from '../../src/web/server/dispatcher'
@@ -20,6 +20,7 @@ import {
   sanitizeErrorDetails,
   toSerializableWebError
 } from '../../src/web/server/dispatcher-errors'
+import { serializeErrorForTechnicalLog } from '../../src/web/server/request-logging'
 import { makeDeps } from './helpers/dispatcher-adapters'
 
 const STACK_FRAME = /\n\s+at\s/
@@ -31,8 +32,11 @@ afterEach(async () => {
   app = undefined
 })
 
-function buildApp(deps: ReturnType<typeof makeDeps>['deps']): FastifyInstance {
-  const instance = fastify()
+function buildApp(
+  deps: ReturnType<typeof makeDeps>['deps'],
+  logger: FastifyServerOptions['logger'] = false
+): FastifyInstance {
+  const instance: FastifyInstance = fastify({ logger })
   instance.setValidatorCompiler(validatorCompiler)
   instance.setSerializerCompiler(serializerCompiler)
   instance.addHook('preHandler', async (request) => {
@@ -176,6 +180,45 @@ describe('web dispatcher: error responses never expose stack traces', () => {
     expect(res.statusCode, res.body).toBe(status)
     expect(res.json()).toMatchObject({ code: errorCode })
     expect(res.body).not.toMatch(/constraint "|relation "|encoding|_fkey|_pkey|cases_all/)
+  })
+
+  test.each([
+    [
+      Object.assign(new Error('violates foreign key constraint "x_fkey"'), {
+        code: '23503',
+        table: 'case_metadata',
+        constraint: 'x_fkey',
+        detail: 'Key (name)=(Mustermann) is not present'
+      }),
+      { code: 'NOT_FOUND', err: { code: '23503', table: 'case_metadata', constraint: 'x_fkey' } }
+    ],
+    [
+      Object.assign(new Error("ENOENT: no such file, open '/srv/Mustermann.vcf'"), {
+        code: 'ENOENT',
+        path: '/srv/Mustermann.vcf'
+      }),
+      { code: 'FILE_NOT_FOUND', err: { message: "ENOENT: no such file, open '[REDACTED:PATH]'" } }
+    ]
+  ])('a mapped driver error is a 404 without its text, which is logged', async (error, line) => {
+    const { deps, writeExecute } = makeDeps()
+    writeExecute.mockRejectedValueOnce(error)
+    const lines: string[] = []
+    app = buildApp(deps, {
+      stream: { write: (text: string) => lines.push(text) },
+      serializers: { err: (err: unknown) => serializeErrorForTechnicalLog(err) }
+    })
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/caseMetadata/upsert',
+      payload: { args: [99, {}] }
+    })
+
+    expect(res.statusCode).toBe(404)
+    expect(res.body).not.toMatch(/srv|Mustermann|x_fkey/)
+    const logged = lines.map((text) => JSON.parse(text)).find((entry) => entry.err !== undefined)
+    expect(logged).toMatchObject(line)
+    expect(lines.join('')).not.toContain('Mustermann')
   })
 
   test('routes outside the dispatcher follow the same rule', async () => {

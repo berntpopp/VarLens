@@ -1,6 +1,6 @@
 import { isAbsolute } from 'node:path'
 
-import type { FastifyReply, FastifyRequest } from 'fastify'
+import type { FastifyBaseLogger, FastifyReply, FastifyRequest } from 'fastify'
 
 import {
   assertNoActiveImport,
@@ -9,7 +9,8 @@ import {
   getVcfPreview,
   startImport,
   startMultiFileImport,
-  type ImportCallbacks
+  type ImportCallbacks,
+  type MultiFileImportFileResult
 } from '../../../main/ipc/handlers/import-logic'
 import {
   ImportCaseNameArgSchema,
@@ -24,6 +25,7 @@ import {
 } from '../../../shared/api/schemas/import'
 import { getJsonFieldPreview } from '../../../main/import/json-preview'
 import type { MultiFileImportSpec } from '../../../shared/types/api'
+import { logThrownError, toThrownWebError } from '../dispatcher-errors'
 import type { WebEventHub } from '../events'
 import { WEB_EVENT_COHORT_SUMMARY_REBUILT, WEB_EVENT_IMPORT_PROGRESS } from '../web-event-types'
 import { serverPathImportDisabled, serverPathImportDisabledResponse } from './server-path-import'
@@ -213,7 +215,9 @@ export function buildImportOverrides(): Record<string, OverrideHandler> {
         )
         return {
           ...result,
-          files: result.files.map((file) => replaceWebUploadPathWithRef(file, pathToRef))
+          files: result.files.map((file) =>
+            replaceWebUploadPathWithRef(withoutRawError(file, request.log), pathToRef)
+          )
         }
       }
     },
@@ -260,6 +264,18 @@ function requireImportFile(
   }
   reply.code(403)
   return { refusal: serverPathImportDisabledResponse() }
+}
+
+/** An error that is not written for the user goes to the log; the browser gets the general one. */
+function withoutRawError(
+  { errorCode, ...file }: MultiFileImportFileResult,
+  log: FastifyBaseLogger
+): MultiFileImportFileResult {
+  if (file.error === undefined || errorCode !== undefined) return file
+  const error = new Error(file.error)
+  const answer = toThrownWebError(error)
+  logThrownError(log, error, answer, 'import: file')
+  return { ...file, error: answer.body.userMessage }
 }
 
 function progressCallbacks(events: WebEventHub, request: FastifyRequest): ImportCallbacks {

@@ -163,6 +163,8 @@ export function applyConfirmedFieldPatches(slotKey: string, base: SlotValue | nu
 }
 
 export const confirmedBases = new Map<string, VariantAnnotation | CaseVariantAnnotation | null>()
+/** The last write sent for each field of a row (annotation-write-order.ts). */
+export const lastWrites = new Map<string, Promise<unknown>>()
 export const inFlightMutations = new Map<string, InFlightMutation[]>()
 export const perCaseSlotOwners = new Map<string, { caseId: number; variantId: number }>()
 
@@ -368,6 +370,7 @@ export function clearMutationTracker(): void {
 }
 
 export function resetMutationTracker(): void {
+  lastWrites.clear()
   issuedWriteVersions.clear()
   maxVariantWriteVersions.clear()
   nextLoadSeq = 0
@@ -451,7 +454,7 @@ export function commentPlan(scope: AnnotationWriteScope, base: SlotValue | null,
 }
 
 // prettier-ignore
-export function acmgWithEvidencePlan(scope: AnnotationWriteScope, classification: AcmgClassification | null, evidenceJson: string, userName: string | undefined): MutationPlan {
+export function acmgWithEvidencePlan(scope: AnnotationWriteScope, classification: AcmgClassification | null, evidenceJson: string | null, userName: string | undefined): MutationPlan {
   return {
     optimistic: { acmg_classification: classification, acmg_evidence: evidenceJson },
     updates: { acmg_classification: classification, acmg_evidence: evidenceJson, user_name: userName },

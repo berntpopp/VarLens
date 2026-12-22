@@ -1,115 +1,45 @@
-/* eslint-disable vue/one-component-per-file */
 /**
  * A stored comment or ACMG evidence that is not loaded yet, or failed to load,
  * is unknown, not empty. Every editor used to open on it as if it were empty,
  * and saving then replaced the stored value.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineComponent, h, provide, ref } from 'vue'
-import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { flushPromises, type VueWrapper } from '@vue/test-utils'
 import type { Pinia } from 'pinia'
-import { createVuetify } from 'vuetify'
-import * as components from 'vuetify/components'
-import * as directives from 'vuetify/directives'
 
-import AnnotationDialogs from '@renderer/components/AnnotationDialogs.vue'
-import VariantDetailsPanel from '@renderer/components/VariantDetailsPanel.vue'
 import AcmgEvidenceGrid from '@renderer/components/acmg/AcmgEvidenceGrid.vue'
-import { useAcmgUndo } from '@renderer/composables/useAcmgUndo'
-import {
-  _resetAnnotationsForTesting,
-  AnnotationBuildKey,
-  useAnnotations
-} from '@renderer/composables/useAnnotations'
-import { AppStateKey, createAppState } from '@renderer/composables/useAppState'
+import { _resetAnnotationsForTesting, useAnnotations } from '@renderer/composables/useAnnotations'
 import type { AnnotationScope } from '../../../src/shared/types/annotations'
 import {
   CASE_ID,
   installStoredAnnotations,
-  LOCUS,
   STORED_EVIDENCE,
-  VARIANT_ID,
   type StoredAnnotations
 } from '../helpers/stored-annotations'
-import { createQueryPinia, queryPlugins } from '../helpers/with-queries'
+import { createQueryPinia } from '../helpers/with-queries'
+import {
+  CASE_ROW,
+  COHORT_ROW,
+  mountAnnotationDialogs,
+  mountDetailsPanel,
+  type Dialogs
+} from '../helpers/annotation-editors'
 
 type Slot = 'global' | 'perCase'
-type Dialogs = InstanceType<typeof AnnotationDialogs>
 
 let store: StoredAnnotations
 let wrapper: VueWrapper
 let snacks: string[]
+const onSnack = (message: string): void => void snacks.push(message)
 let pinia: Pinia
 
-const CASE_ROW = { id: VARIANT_ID, ...LOCUS, genome_build: 'GRCh38', gene_symbol: 'BRCA1' }
-const COHORT_ROW = { ...LOCUS, genome_build: 'GRCh38', gene_symbol: 'BRCA1' }
-
-function appState(): ReturnType<typeof createAppState> {
-  const state = createAppState()
-  state.setSnackbarHandler((message) => snacks.push(message))
-  return state
+const mountDialogs = (caseId: number | null, scope: AnnotationScope): (() => Dialogs) => {
+  const mounted = mountAnnotationDialogs(caseId, scope, { pinia, onSnack })
+  wrapper = mounted.wrapper
+  return mounted.dialogs
 }
-
-/** The dialogs as the tables mount them: real composables under a known build. */
-function mountDialogs(caseId: number | null, annotationScope: AnnotationScope): () => Dialogs {
-  const dialogs = ref<Dialogs | null>(null)
-  const Inner = defineComponent({
-    setup() {
-      const annotationActions = { ...useAnnotations(), ...useAcmgUndo() }
-      return () =>
-        h(AnnotationDialogs, { ref: dialogs, caseId, annotationScope, annotationActions })
-    }
-  })
-  const Host = defineComponent({
-    setup() {
-      provide(AnnotationBuildKey, () => 'GRCh38')
-      return () => h(Inner)
-    }
-  })
-  wrapper = mount(Host, {
-    global: {
-      plugins: [...queryPlugins(pinia), createVuetify({ components, directives })],
-      provide: { [AppStateKey as symbol]: appState() }
-    },
-    attachTo: document.body
-  })
-  return () => dialogs.value!
-}
-
-async function mountPanel(mode: 'case' | 'cohort'): Promise<void> {
-  const props = {
-    open: true,
-    variant: mode === 'case' ? CASE_ROW : COHORT_ROW,
-    caseId: mode === 'case' ? CASE_ID : null,
-    mode
-  }
-  const Layout = defineComponent({
-    setup: () => () =>
-      h(components.VLayout, null, () => h(VariantDetailsPanel, { ...props } as never))
-  })
-  const stub = { template: '<div />' }
-  wrapper = mount(Layout, {
-    global: {
-      plugins: [...queryPlugins(pinia), createVuetify({ components, directives })],
-      provide: { [AppStateKey as symbol]: appState() },
-      stubs: {
-        VariantIdentitySection: stub,
-        ProteinPreviewStrip: stub,
-        ExtensionDetailsSection: stub,
-        TranscriptSection: stub,
-        ScoresSection: stub,
-        InfoFieldsSection: stub,
-        ClinGenSpecChips: stub,
-        TagsSection: stub,
-        ActivityLogPanel: stub,
-        ExternalLinksSection: stub
-      }
-    },
-    attachTo: document.body
-  })
-  // The sections are split chunks.
-  await vi.waitFor(() => expect(wrapper.find('.comments-section').exists()).toBe(true))
-  await flushPromises()
+const mountPanel = async (mode: 'case' | 'cohort'): Promise<void> => {
+  wrapper = await mountDetailsPanel(mode, { pinia, onSnack })
 }
 
 const button = (text: RegExp): HTMLButtonElement | undefined =>

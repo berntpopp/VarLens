@@ -6,6 +6,13 @@ import { getCsqField, type CsqFieldIndices } from './vcf-csq-extractor'
 const NEIGHBOUR_TERMS = new Set(['upstream_gene_variant', 'downstream_gene_variant'])
 
 /**
+ * Ensembl and RefSeq biotypes of transcripts without a reading frame. Named instead of
+ * the coding ones, because those are many: `nonsense_mediated_decay`, `IG_V_gene`, ...
+ */
+const NON_CODING_BIOTYPE =
+  /^(?!mRNA$).*RNA$|pseudogene|^(antisense|artifact|non_coding|processed_transcript|protein_coding_CDS_not_defined|retained_intron|ribozyme|sense_intronic|sense_overlapping|TEC)$/
+
+/**
  * Select the best CSQ transcript using priority:
  * MANE Select > Canonical > highest IMPACT > first protein_coding,
  * or highest IMPACT > named gene > MANE ... when `impactFirst` (SV/CNV rows).
@@ -26,7 +33,7 @@ export function selectBestTranscript(
   const changedGenes = new Set<string>()
   for (const { parts } of transcripts) {
     const impact = getCsqField(parts, indices.impact)
-    const isCoding = (getCsqField(parts, indices.biotype) ?? 'protein_coding') === 'protein_coding'
+    const isCoding = !NON_CODING_BIOTYPE.test(getCsqField(parts, indices.biotype) ?? '')
     if (isCoding && (impact === 'HIGH' || impact === 'MODERATE')) changedGenes.add(geneOf(parts))
   }
 

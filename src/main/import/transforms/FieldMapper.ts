@@ -1,4 +1,5 @@
 import { Transform, TransformCallback } from 'node:stream'
+import { ImportFileError } from '../../ipc/errors'
 import type { Variant } from '../../database/types'
 import {
   COLUMN_INDICES,
@@ -118,7 +119,7 @@ export class FieldMapper extends Transform {
       const recordBytes = this.takeRecordBytes?.()
       const row = chunk.value
       if (this.columnCount !== undefined && row.length !== this.columnCount) {
-        throw new Error(
+        throw new ImportFileError(
           IMPORT_MESSAGES.rowWidthMismatch(chunk.key + 1, row.length, this.columnCount)
         )
       }
