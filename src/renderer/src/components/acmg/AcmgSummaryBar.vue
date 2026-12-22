@@ -33,6 +33,13 @@
         </div>
       </v-tooltip>
     </div>
+    <div
+      v-if="classificationResult.contradictory"
+      class="text-caption mt-1"
+      data-testid="acmg-contradictory"
+    >
+      Contradictory evidence: the criteria meet both a pathogenic and a benign rule (ACMG/AMP 2015).
+    </div>
     <div v-if="isOverride" class="text-caption mt-1">
       <v-icon size="x-small" color="warning" :icon="mdiAlert" />
       Override — calculated: {{ classificationResult.classification ?? 'none' }}
@@ -104,6 +111,7 @@ interface ClassificationResult {
   pathogenicPoints: number
   benignPoints: number
   netPoints: number
+  contradictory?: true
 }
 
 defineProps<{

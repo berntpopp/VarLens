@@ -61,6 +61,33 @@ describe('AcmgClassificationPanel confirm step', () => {
     })
   })
 
+  it('a stored class survives opening contradictory evidence; the new class is only a draft', async () => {
+    const code = (name: string, strength: string) => ({
+      code: name,
+      strength,
+      confirmed: true,
+      auto_suggested: false
+    })
+    const evidenceJson = JSON.stringify({
+      pathogenic: [code('PVS1', 'very_strong'), code('PS1', 'strong')],
+      benign: [code('BP4', 'supporting'), code('BP7', 'supporting')],
+      notes: '',
+      calculated_classification: 'Pathogenic', // saved before contradictory evidence was VUS
+      is_override: false
+    })
+    const wrapper = mountPanel()
+    await wrapper.setProps({ evidenceJson })
+    expect(wrapper.find('[data-testid="acmg-contradictory"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="acmg-apply-bar"]').exists()).toBe(false)
+    expect(wrapper.emitted('change')).toBeUndefined()
+
+    // Removing one of the two benign criteria resolves the contradiction.
+    wrapper.findAllComponents(AcmgEvidenceGrid)[1].vm.$emit('code-click', 'BP7')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="acmg-contradictory"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="acmg-apply-bar"]').text()).toContain('Pathogenic')
+  })
+
   it('Discard reverts the draft without writing', async () => {
     const wrapper = mountPanel()
     wrapper.findAllComponents(AcmgEvidenceGrid)[0].vm.$emit('code-click', 'PVS1')

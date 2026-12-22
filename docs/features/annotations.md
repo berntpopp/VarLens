@@ -23,6 +23,10 @@ Classify variants using the ACMG/AMP framework:
 
 The class comes from the combination rules of the ACMG/AMP 2015 guideline (Richards et al. 2015, Table 5), for example PVS1 with one strong criterion is Pathogenic. The editor also shows the points of the ClinGen Bayesian point system for the same criteria. The points are for orientation only and do not set the class, so the two can disagree.
 
+When the selected criteria meet both a pathogenic and a benign rule, the evidence is contradictory and the class is Uncertain significance, as the guideline says. A single strong or supporting benign criterion meets no benign rule, so it does not change a pathogenic class by itself. BA1 is stand-alone: with BA1 the class is Benign whatever else is selected. If you judge the evidence differently, use an override.
+
+A class that is already saved never changes by itself. If its evidence counts as contradictory, the editor shows Uncertain significance; the saved class changes only when you apply the evidence again.
+
 Classifications can exist at both per-case and global levels.
 
 **Override** sets a class other than the one the evidence gives. An override is saved only with a reason, which is shown in the editor and in the activity log.
