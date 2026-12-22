@@ -44,7 +44,7 @@ export function triggerBrowserDownload(url: string, fileName: string): void {
   }
 }
 
-interface PreparedDownload {
+interface PreparedDownload extends Pick<ExportResult, 'truncated' | 'rowCount' | 'totalCount'> {
   downloadPath: string
   expiresAt: number
 }
@@ -75,7 +75,12 @@ export async function prepareAndDownload(
     return { success: false, error: 'The server did not return a download link.' }
   }
   triggerBrowserDownload(`${apiBase}/${prepared.downloadPath}`, fileName)
-  return { success: true, filePath: fileName }
+  const { truncated, rowCount, totalCount } = prepared
+  return {
+    success: true,
+    filePath: fileName,
+    ...(truncated === true ? { truncated, rowCount, totalCount } : {})
+  }
 }
 
 function formatOf(options: ExportOptions | undefined): 'csv' | 'xlsx' {

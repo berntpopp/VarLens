@@ -16,6 +16,7 @@ import { APP_CONFIG } from '../../../shared/config/app.config'
 import { isIpcError, unwrapIpcResult } from '../../../shared/types/errors'
 import { logService } from '../services/LogService'
 import { formatError } from '../utils/ipc-result'
+import { exportNotice, type ExportedFile } from '../utils/export-notice'
 import { useApiService } from '../composables/useApiService'
 import { useSettingsStore } from '../stores/settingsStore'
 import { useCaseTabUrlParam } from '../composables/useViewUrlBindings'
@@ -350,14 +351,11 @@ function handleDeselect(): void {
   }
 }
 
-function handleExportSuccess(data: {
-  filePath: string
-  action?: { text: string; callback: () => void }
-}): void {
-  showSnack(`Exported to ${data.filePath}`, 'success', {
-    timeout: APP_CONFIG.SNACKBAR_SUCCESS_MS,
-    action: data.action
-  })
+function handleExportSuccess(
+  data: ExportedFile & { action?: { text: string; callback: () => void } }
+): void {
+  const { message, color, timeout } = exportNotice(data)
+  showSnack(message, color, { timeout, action: data.action })
 }
 
 function handleExportError(error: string): void {

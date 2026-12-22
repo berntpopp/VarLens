@@ -74,7 +74,7 @@ describe('cohort export worker', () => {
         params: { genome_build: 'GRCh38' } as never,
         outputFilePath,
         onProgress: (current, total) => progress.push([current, total]),
-        onComplete: (_filePath, rows) => resolvePromise(rows),
+        onComplete: ({ rowCount }) => resolvePromise(rowCount),
         onError: (error) => reject(new Error(error))
       })
     })
@@ -85,7 +85,8 @@ describe('cohort export worker', () => {
     expect(workbook.SheetNames).toEqual(['Cohort Variants', 'Export Info'])
     const rows = XLSX.utils.sheet_to_json(workbook.Sheets['Cohort Variants'])
     expect(rows).toHaveLength(rowCount)
-    expect(progress[0]).toEqual([0, 0])
+    // The matching rows are counted up front, so progress has a total.
+    expect(progress[0]).toEqual([0, rowCount])
     expect(progress.at(-1)).toEqual([rowCount, rowCount])
   })
 
@@ -101,7 +102,7 @@ describe('cohort export worker', () => {
         } as never,
         outputFilePath,
         onProgress: () => undefined,
-        onComplete: (_filePath, rows) => resolvePromise(rows),
+        onComplete: ({ rowCount }) => resolvePromise(rowCount),
         onError: (error) => reject(new Error(error))
       })
     })

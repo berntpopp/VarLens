@@ -4,8 +4,9 @@ import { closeSync, fchmodSync, fstatSync, openSync, rmSync, statSync } from 'no
 import type {
   ExportMainMessage,
   ExportWorkerMessage,
-  ExportFilterSummary
+  ExportCompletion
 } from '../../shared/types/export-worker'
+import type { CaseExportFilters } from '../../shared/export/filter-summary'
 import type { CohortSearchParams } from '../../shared/types/cohort'
 import { mainLogger } from '../services/MainLogger'
 import { defaultExportTempFilePath, isDevicePath } from './export-pipeline'
@@ -13,7 +14,7 @@ import { defaultExportTempFilePath, isDevicePath } from './export-pipeline'
 /** Outcome hooks shared by every export kind. */
 export interface ExportWorkerHooks {
   onProgress: (current: number, total: number) => void
-  onComplete: (filePath: string, rowCount: number) => void
+  onComplete: (result: ExportCompletion) => void
   onError: (error: string) => void
   /** Fired instead of onComplete/onError when {@link ExportWorkerClient.cancel} ran. */
   onCancelled?: () => void
@@ -27,13 +28,15 @@ export interface ExportWorkerCallbacks extends ExportWorkerHooks {
   outputFilePath: string
   tempFilePath?: string
   caseName: string
-  filterSummary: ExportFilterSummary
+  filters: CaseExportFilters
 }
 
 export interface CohortExportWorkerParams extends ExportWorkerHooks {
   dbPath: string
   encryptionKey?: string
   params: CohortSearchParams
+  /** The filters as the user set them, for the info sheet. */
+  filters: CohortSearchParams
   outputFilePath: string
   tempFilePath?: string
 }
@@ -64,7 +67,7 @@ export class ExportWorkerClient {
         outputFilePath: callbacks.outputFilePath,
         tempFilePath: callbacks.tempFilePath,
         caseName: callbacks.caseName,
-        filterSummary: callbacks.filterSummary,
+        filters: callbacks.filters,
         format: callbacks.outputFilePath.toLowerCase().endsWith('.csv') ? 'csv' : 'xlsx'
       },
       callbacks
@@ -79,6 +82,7 @@ export class ExportWorkerClient {
         dbPath: options.dbPath,
         encryptionKey: options.encryptionKey,
         params: options.params,
+        filters: options.filters,
         outputFilePath: options.outputFilePath,
         tempFilePath: options.tempFilePath
       },
@@ -135,7 +139,11 @@ export class ExportWorkerClient {
           case 'complete':
             this.currentTempFilePath = null
             this.cleanup()
-            hooks.onComplete(msg.filePath, msg.rowCount)
+            hooks.onComplete({
+              filePath: msg.filePath,
+              rowCount: msg.rowCount,
+              ...(msg.truncated === true ? { truncated: true, totalCount: msg.totalCount } : {})
+            })
             break
           case 'error':
             this.cleanup()

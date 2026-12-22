@@ -120,7 +120,7 @@ import type { HpoDataApi } from '../ipc/domains/hpo-data'
 import type { CaseMetadataDomainContract } from '../ipc/domains/case-metadata'
 import type { ImportDomainContract } from '../ipc/domains/import'
 import type { AuthDomainContract } from '../ipc/domains/auth'
-import type { ExportOptions, ExportProgress } from '../ipc/domains/export'
+import type { ExportOptions, ExportProgress, ExportResult } from '../ipc/domains/export'
 export type { DatabaseInfo, DatabaseOpenResult, RecentDatabase } from '../ipc/domains/database'
 
 // Re-export for convenience
@@ -288,14 +288,6 @@ export interface ShellOpenExternalResult {
 export interface ShellAPI {
   openExternal: (url: string) => Promise<IpcResult<ShellOpenExternalResult>>
   updateDomains: (domains: string[]) => Promise<IpcResult<void>>
-}
-
-/** Successful export result */
-export interface ExportResult {
-  success: boolean
-  filePath?: string
-  error?: string
-  cancelled?: boolean
 }
 
 export interface ExportAPI {

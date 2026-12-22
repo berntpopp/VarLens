@@ -74,7 +74,8 @@ export function useFilterExport(
       )
 
       if (result !== null && result !== undefined && result.success === true) {
-        return { success: true, filePath: result.filePath }
+        const { filePath, truncated, rowCount, totalCount } = result
+        return { success: true, filePath, truncated, rowCount, totalCount }
       } else if (
         result !== null &&
         result !== undefined &&

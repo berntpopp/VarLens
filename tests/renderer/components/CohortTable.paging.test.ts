@@ -174,6 +174,25 @@ describe('CohortTable paging', () => {
     expect(exportCohort.mock.calls[0][0]).toEqual(tableFilters)
   })
 
+  it('reports a cut export as incomplete, with the number of missing rows', async () => {
+    window.api.export.cohort = vi.fn(async () => ({
+      success: true,
+      filePath: '/tmp/cohort.xlsx',
+      truncated: true,
+      rowCount: 1_048_575,
+      totalCount: 1_200_000
+    })) as never
+
+    await wrapper.findComponent({ name: 'CohortFilterBar' }).vm.$emit('export')
+    await flushPromises()
+
+    const snackbar = wrapper.findComponent({ name: 'VSnackbar' })
+    expect(snackbar.props()).toMatchObject({ modelValue: true, color: 'warning', timeout: -1 })
+    const text = document.body.textContent ?? ''
+    expect(text).toContain('Incomplete export')
+    expect(text).toContain('first 1,048,575 of 1,200,000 variants')
+  })
+
   it('protein view: the gene carriers query keeps the active filters but not the search', async () => {
     filtersCtx.filters.value.starredOnly = true
     filtersCtx.searchTerm.value = 'chr22:29539391'

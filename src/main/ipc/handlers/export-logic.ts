@@ -5,6 +5,7 @@
  * and never touch IPC/Electron APIs directly. This makes them testable
  * without mocking Electron internals.
  */
+import { extname } from 'node:path'
 import { mainLogger } from '../../services/MainLogger'
 import { jobRunner } from '../../services/jobs/runner'
 import type { JobContext } from '../../services/jobs/JobRunner'
@@ -18,7 +19,8 @@ import {
   CohortSummaryRefreshingError,
   waitForCurrentCohortSummary
 } from '../../../shared/errors/cohort-summary-refreshing'
-import type { ExportFilterSummary } from '../../../shared/types/export-worker'
+import type { ExportCompletion } from '../../../shared/types/export-worker'
+import type { ExportResult } from '../../../shared/ipc/domains/export'
 import {
   EXPORT_COLUMNS,
   getExportColumns,
@@ -36,14 +38,6 @@ const EXPORT_HARD_LIMIT = 100_000
 /** Callbacks for emitting events to the renderer during export. */
 export interface ExportCallbacks {
   onProgress?: (data: { current: number; total: number }) => void
-}
-
-/** Result type for export operations. */
-export interface ExportResult {
-  success: boolean
-  filePath?: string
-  error?: string
-  cancelled?: boolean
 }
 
 const CANCELLED_RESULT: ExportResult = {
@@ -75,6 +69,24 @@ export async function cancelActiveExport(): Promise<boolean> {
   return running.length > 0
 }
 
+/** Never log the path: the default file name contains the case name. */
+function logExportComplete(label: string, rowCount: number, filePath: string): void {
+  const type = extname(filePath).slice(1).toLowerCase()
+  const format = type === 'csv' || type === 'xlsx' ? type : 'other'
+  mainLogger.info(`${label} complete: ${rowCount} rows (${format})`, 'export')
+}
+
+/**
+ * A failed export for the user, whose message may name the file ("EACCES …
+ * open '/x/Name_variants.xlsx'"). The technical message, which the IPC layer
+ * logs, does not.
+ */
+function exportFailure(label: string, message: string): AppError {
+  const withoutPaths = message.replace(/'.*[\\/].*'/g, "'<path>'")
+  mainLogger.error(`${label} error: ${withoutPaths}`, 'export')
+  return new AppError(ErrorCode.UNKNOWN, withoutPaths, message)
+}
+
 /** Bridge an export worker into a job: progress, cancel and completion. */
 function runWorkerExport(
   ctx: JobContext,
@@ -89,13 +101,12 @@ function runWorkerExport(
         ctx.reportProgress(current, total)
         callbacks.onProgress?.({ current, total })
       },
-      onComplete: (filePath, rowCount) => {
-        mainLogger.info(`Export complete: ${rowCount} rows to ${filePath}`, 'export')
-        resolve({ success: true, filePath })
+      onComplete: (completion) => {
+        logExportComplete('Export', completion.rowCount, completion.filePath)
+        resolve({ success: true, ...completion })
       },
       onError: (error) => {
-        mainLogger.error(`Export worker error: ${error}`, 'export')
-        reject(new AppError(ErrorCode.UNKNOWN, error, error))
+        reject(exportFailure('Export worker', error))
       },
       onCancelled: () => {
         mainLogger.info('Export cancelled by user', 'export')
@@ -107,7 +118,7 @@ function runWorkerExport(
 
 interface WorkerExportHooks {
   onProgress: (current: number, total: number) => void
-  onComplete: (filePath: string, rowCount: number) => void
+  onComplete: (completion: ExportCompletion) => void
   onError: (error: string) => void
   onCancelled: () => void
 }
@@ -149,50 +160,6 @@ export async function prepareVariantExport(
 }
 
 /**
- * Build filter summary for metadata sheet from variant filters.
- */
-export function buildFilterSummary(filters: Partial<VariantFilter>): ExportFilterSummary {
-  return {
-    ...(filters.variant_type !== undefined && filters.variant_type !== ''
-      ? { variant_type: filters.variant_type }
-      : {}),
-    ...(filters.gene_symbol !== undefined && filters.gene_symbol !== ''
-      ? { gene_symbol: filters.gene_symbol }
-      : {}),
-    ...(filters.consequences !== undefined && filters.consequences.length > 0
-      ? { consequences: filters.consequences }
-      : {}),
-    ...(filters.funcs !== undefined && filters.funcs.length > 0 ? { funcs: filters.funcs } : {}),
-    ...(filters.clinvars !== undefined && filters.clinvars.length > 0
-      ? { clinvars: filters.clinvars }
-      : {}),
-    ...(filters.gnomad_af_max !== undefined ? { gnomad_af_max: filters.gnomad_af_max } : {}),
-    ...(filters.max_internal_af !== undefined ? { max_internal_af: filters.max_internal_af } : {}),
-    ...(filters.cadd_min !== undefined ? { cadd_min: filters.cadd_min } : {}),
-    ...(filters.carrier_count_max !== undefined
-      ? { carrier_count_max: filters.carrier_count_max }
-      : {}),
-    ...(filters.inheritance_modes !== undefined && filters.inheritance_modes.length > 0
-      ? { inheritance_modes: filters.inheritance_modes }
-      : {}),
-    ...(filters.active_panel_ids !== undefined && filters.active_panel_ids.length > 0
-      ? { active_panel_ids: filters.active_panel_ids }
-      : {}),
-    ...(filters.acmg_classifications !== undefined && filters.acmg_classifications.length > 0
-      ? { acmg_classifications: filters.acmg_classifications }
-      : {}),
-    ...(filters.tag_ids !== undefined && filters.tag_ids.length > 0
-      ? { tag_ids: filters.tag_ids }
-      : {}),
-    ...(filters.starred_only === true ? { starred_only: true } : {}),
-    ...(filters.has_comment === true ? { has_comment: true } : {}),
-    ...(filters.search_query !== undefined && filters.search_query !== ''
-      ? { search_query: filters.search_query }
-      : {})
-  }
-}
-
-/**
  * Export variants to XLSX via worker thread.
  *
  * Callers must run {@link prepareVariantExport} first (before showing any
@@ -209,7 +176,6 @@ export function exportVariants(
   callbacks: ExportCallbacks
 ): Promise<ExportResult> {
   const db = getDb()
-  const filterSummary = buildFilterSummary(filters)
 
   return runExportJob('variants', (ctx) =>
     runWorkerExport(ctx, callbacks, (client, hooks) =>
@@ -220,7 +186,7 @@ export function exportVariants(
         compiledParams: compiled.parameters,
         outputFilePath,
         caseName,
-        filterSummary,
+        filters,
         ...hooks
       })
     )
@@ -270,18 +236,16 @@ async function exportRowsToCsv(
 
   try {
     await streamToExportFile(csvLines(), { outputFilePath, encoding: 'utf8' })
-    mainLogger.info(`${label} complete: ${rowCount} rows to ${outputFilePath}`, 'export')
-    return { success: true, filePath: outputFilePath }
+    logExportComplete(label, rowCount, outputFilePath)
+    return { success: true, filePath: outputFilePath, rowCount }
   } catch (error) {
     if (error instanceof ExportCancelledError) {
       mainLogger.info(`${label} cancelled after ${error.rowCount} rows`, 'export')
       return CANCELLED_RESULT
     }
-    const message = error instanceof Error ? error.message : String(error)
-    mainLogger.error(`${label} error: ${message}`, 'export')
     // Typed, user-facing: reported as it is rather than as a failed export.
     if (error instanceof CohortSummaryRefreshingError) throw error
-    throw new AppError(ErrorCode.UNKNOWN, message, message)
+    throw exportFailure(label, error instanceof Error ? error.message : String(error))
   }
 }
 
@@ -335,7 +299,7 @@ export function prepareCohortExportParams(
 }
 
 /**
- * Export cohort variants to XLSX. The cohort query (≤100k rows) and the
+ * Export cohort variants to XLSX. The cohort query and the
  * workbook build run in the export worker; progress is relayed and the job
  * can be cancelled.
  */
@@ -361,6 +325,8 @@ export async function exportCohort(
         dbPath: db.getPath(),
         encryptionKey: db.getEncryptionKey(),
         params,
+        // `params` holds the panel as regions; the info sheet names the panel.
+        filters: { ...requestedParams, genome_build: params.genome_build },
         outputFilePath,
         ...hooks
       })

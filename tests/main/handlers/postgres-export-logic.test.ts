@@ -54,7 +54,7 @@ describe('postgres export logic', () => {
         {}
       )
 
-      expect(result).toEqual({ success: true, filePath: outputFilePath })
+      expect(result).toEqual({ success: true, filePath: outputFilePath, rowCount: 1 })
 
       const { readFile } = await import('node:fs/promises')
       const csv = await readFile(outputFilePath, 'utf8')

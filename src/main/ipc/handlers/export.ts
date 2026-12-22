@@ -71,7 +71,7 @@ export function registerExportHandlers({
       }
       if (!isAllowedExportRevealPath(validated.data)) {
         throw new InvalidParametersError(
-          `export:revealInFolder: path has no successful export authority: ${validated.data}`,
+          'export:revealInFolder: path has no successful export authority',
           'The exported file is no longer available to reveal.'
         )
       }
@@ -91,10 +91,7 @@ export function registerExportHandlers({
           throw new Error('Invalid parameters')
         }
 
-        mainLogger.debug(
-          `Export handler called with caseId=${validated.data.caseId}, caseName=${validated.data.caseName}`,
-          'export'
-        )
+        mainLogger.debug(`Export handler called with caseId=${validated.data.caseId}`, 'export')
 
         const session = getDbManager().getCurrentSession()
         const isPostgres = session.capabilities.backend === 'postgres'
@@ -199,10 +196,7 @@ export function registerExportHandlers({
         throw new Error('Invalid parameters')
       }
 
-      mainLogger.debug(
-        `Cohort export handler called with params: ${JSON.stringify(validated.data)}`,
-        'export'
-      )
+      mainLogger.debug('Cohort export handler called', 'export')
       const session = getDbManager().getCurrentSession()
       const isPostgres = session.capabilities.backend === 'postgres'
       const defaultFileName = `cohort_variants_${new Date().toISOString().slice(0, 10)}.${isPostgres ? 'csv' : 'xlsx'}`
