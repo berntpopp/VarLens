@@ -5,7 +5,7 @@
     :presets="CARRIER_FREQUENCY_PRESETS"
     percent
     :max="100"
-    step="0.1"
+    :step="0.1"
     :hint="CARRIER_FREQUENCY_COPY.hint"
     :zero-error="CARRIER_FREQUENCY_COPY.zero"
   />

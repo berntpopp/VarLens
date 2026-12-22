@@ -40,6 +40,7 @@ describe('MaxCarriersField', () => {
     expect(await type(wrapper, '3')).toBe(3)
     expect(await type(wrapper, '2.7')).toBe(2)
     expect(await type(wrapper, '0')).toBeNull()
+    expect(wrapper.text()).toContain('Enter a number of 1 or more.')
     expect(await type(wrapper, '-4')).toBeNull()
     expect(await type(wrapper, '')).toBeNull()
   })

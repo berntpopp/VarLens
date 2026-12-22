@@ -116,5 +116,5 @@ export const SHORTLIST_RANKING_EDITOR = {
   exportFormat: 'varlens-shortlist-ranking',
   previewRows: 10,
   impactLevels: TRANSCRIPT_IMPACT_VALUES,
-  afStep: 0.001
+  afStep: 0.1
 } as const

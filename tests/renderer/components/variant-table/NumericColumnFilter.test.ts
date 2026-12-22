@@ -67,9 +67,9 @@ describe('NumericColumnFilter', () => {
       const wrapper = mountFilter({ initialValue: 25 })
       // Find standalone VTextField (not the one inside VSelect)
       const textFields = wrapper.findAllComponents({ name: 'VTextField' })
-      const valueField = textFields.find((tf) => tf.props('type') === 'number')
+      const valueField = textFields.find((tf) => tf.find('input[inputmode="decimal"]').exists())
       expect(valueField).toBeDefined()
-      expect(valueField!.props('modelValue')).toBe(25)
+      expect(valueField!.props('modelValue')).toBe('25')
     })
 
     it('defaults operator to = when not provided', () => {
@@ -104,7 +104,7 @@ describe('NumericColumnFilter', () => {
 
     async function typeAndApply(typed: string) {
       const wrapper = mountFilter({ initialOperator: '<=', initialValue: 20 })
-      await wrapper.find('input[type="number"]').setValue(typed)
+      await wrapper.find('input[inputmode="decimal"]').setValue(typed)
       await wrapper
         .findAllComponents({ name: 'VBtn' })
         .find((b) => b.text() === 'Apply')!
@@ -116,6 +116,17 @@ describe('NumericColumnFilter', () => {
       const wrapper = await typeAndApply('')
       expect(wrapper.emitted('apply')).toBeFalsy()
       expect(wrapper.emitted('clear')).toHaveLength(1)
+    })
+
+    it('applies a decimal comma, and nothing while the text is no number', async () => {
+      const comma = await typeAndApply('0,05')
+      expect(comma.emitted('apply')).toEqual([
+        [{ operator: '<=', value: 0.05, includeEmpty: true }]
+      ])
+      const junk = await typeAndApply('1.000,5')
+      expect(junk.emitted('apply')).toBeFalsy()
+      expect(junk.emitted('clear')).toBeFalsy()
+      expect(junk.text()).toContain('Enter a plain number')
     })
 
     it('applies a typed 0', async () => {

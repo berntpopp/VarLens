@@ -33,6 +33,7 @@ const CohortDataTableStub = defineComponent({
   props: {
     variants: { type: Array, default: () => [] },
     page: { type: Number, default: 1 },
+    totalCount: { type: Number, default: 0 },
     sortBy: { type: Array, default: () => [] }
   },
   emits: ['update:options', 'update:page', 'update:sortBy'],
@@ -271,6 +272,32 @@ describe('CohortTable paging', () => {
     await sortBy('gene_symbol')
 
     expect(queries().length - before).toBe(1)
+  })
+
+  // The filter bar reports a typed filter 250 ms later; the table may ask before that.
+  it.each([
+    ['page', () => goToPage(5)],
+    ['sort', () => sortBy('pos')],
+    [
+      'live refresh',
+      () => (wrapper.vm as unknown as { softRefresh(): Promise<void> }).softRefresh()
+    ]
+  ])('a %s change right after a filter change shows page 1 with the new total', async (_, act) => {
+    await goToPage(4)
+    getVariants.mockImplementation(async (params: Query) => ({
+      data: params.offset === undefined ? [row('v0')] : [],
+      total_count: 3
+    }))
+    filtersCtx.filters.value.starredOnly = true
+    await nextTick()
+
+    await act()
+    await flushPromises()
+
+    expect(queries().at(-1)).toMatchObject({ starred_only: true, _count_needed: true })
+    expect(table().props('page')).toBe(1)
+    expect(table().props('totalCount')).toBe(3)
+    expect(shownRows()).toEqual(['v0'])
   })
 
   it('prefetches the adjacent page with the cursor too', async () => {

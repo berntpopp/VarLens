@@ -105,7 +105,7 @@ test.describe('Enhanced Case Metadata', () => {
 
     // Select the first suggestion, enter a value and save
     await window.locator('.v-overlay--active [role="option"]').first().click()
-    await dialog.getByRole('spinbutton', { name: 'Value (cm)' }).fill('175')
+    await dialog.getByRole('textbox', { name: 'Value (cm)' }).fill('175')
     await dialog.locator('button:has-text("Save")').click()
 
     await expect(dialog.getByText('175').first()).toBeVisible()

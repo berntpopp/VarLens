@@ -41,14 +41,10 @@
         <template v-if="selectedDefinition">
           <div class="d-flex align-center ga-2">
             <!-- Numeric -->
-            <v-text-field
+            <DecimalField
               v-if="selectedDefinition.value_type === 'numeric'"
-              v-model.number="numericInput"
+              v-model="numericInput"
               :label="selectedDefinition.unit ? `Value (${selectedDefinition.unit})` : 'Value'"
-              type="number"
-              density="compact"
-              variant="outlined"
-              hide-details
               style="max-width: 200px"
             />
 
@@ -186,6 +182,7 @@
 
 <script setup lang="ts">
 import { ref, computed } from 'vue'
+import DecimalField from './filters/DecimalField.vue'
 import { useCaseMetrics } from '../composables/useCaseMetrics'
 import type { MetricDefinition, CaseMetricWithDefinition } from '../../../shared/types/api'
 

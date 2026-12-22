@@ -18,8 +18,7 @@ import {
 } from '../../../../src/renderer/src/utils/filters/filterSerialization'
 import {
   activeMaxCarriers,
-  maxCarriersLabel,
-  parseMaxCarriers
+  maxCarriersLabel
 } from '../../../../src/renderer/src/utils/filters/maxCarriers'
 import {
   applyPresetStateToFilters,
@@ -32,23 +31,6 @@ import type { FilterState } from '../../../../src/shared/types/filters'
 const RARE_NOT_RECURRENT: Partial<FilterState> = { maxGnomadAf: 0.01, maxCarriers: 3 }
 
 describe('carrier cap value', () => {
-  // Review Focus 1
-  it.each([
-    ['3', 3],
-    [3, 3],
-    ['2.7', 2],
-    ['1', 1],
-    ['0', null],
-    ['-4', null],
-    ['0.9', null],
-    ['', null],
-    ['abc', null],
-    [null, null],
-    [undefined, null]
-  ])('parseMaxCarriers(%j) is %j', (raw, expected) => {
-    expect(parseMaxCarriers(raw)).toBe(expected)
-  })
-
   // Review Focus 2
   it.each([
     [3, 3],

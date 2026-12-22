@@ -8,6 +8,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { withSetup } from '../../utils/test-helpers'
 import { createMockApi } from '../../utils/mock-api'
 import { useAssociation } from '@renderer/composables/useAssociation'
+import { UNGROUPED_CONSEQUENCE_TERMS } from '@renderer/utils/filters/offeredValues'
 import { ErrorCode } from '../../../src/shared/types/errors'
 import { installCapabilities } from '../helpers/capabilities'
 
@@ -278,7 +279,8 @@ describe('useAssociation', () => {
       .mockResolvedValueOnce([{ key: 'func', dataType: 'text', distinctCount: 51 }])
       .mockRejectedValue(new Error('no metadata'))
     Object.assign(window.api.cohort, { getColumnMeta })
-    expect(await result.loadConsequenceTerms()).toContain('intron_variant')
-    expect(await result.loadConsequenceTerms()).toContain('intron_variant')
+    // The list of the filter drawers.
+    expect(await result.loadConsequenceTerms()).toEqual(UNGROUPED_CONSEQUENCE_TERMS)
+    expect(await result.loadConsequenceTerms()).toEqual(UNGROUPED_CONSEQUENCE_TERMS)
   })
 })

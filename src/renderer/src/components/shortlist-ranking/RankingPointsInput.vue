@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** Signed points stepper on the configured scale (half steps, ±limit). */
 import { computed } from 'vue'
+import DecimalField from '../filters/DecimalField.vue'
 import { SHORTLIST_EVIDENCE_CONFIG } from '../../../../shared/config/shortlist-evidence.config'
 
 const props = defineProps<{
@@ -11,12 +12,12 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ 'update:modelValue': [value: number] }>()
 
-const { min, max, step } = SHORTLIST_EVIDENCE_CONFIG.points
+const { step } = SHORTLIST_EVIDENCE_CONFIG.points
 
 const value = computed({
-  get: () => props.modelValue,
-  // An empty field is NaN; the schema then reports it at the field.
-  set: (v: string | number) => emit('update:modelValue', Number(v === '' ? NaN : v))
+  get: () => (Number.isNaN(props.modelValue) ? null : props.modelValue),
+  // An empty field is NaN; the schema then reports it, and the range, at the field.
+  set: (v: number | null | undefined) => emit('update:modelValue', v ?? NaN)
 })
 </script>
 
@@ -24,17 +25,13 @@ const value = computed({
   <span v-if="readonly" class="points-text">
     {{ modelValue > 0 ? `+${modelValue}` : modelValue }}
   </span>
-  <v-text-field
+  <DecimalField
     v-else
     v-model="value"
-    type="number"
-    :min="min"
-    :max="max"
     :step="step"
     :aria-label="label"
     :error-messages="errorMessages"
     :prefix="modelValue > 0 ? '+' : undefined"
-    hide-details="auto"
     class="points-input"
     :class="{ 'points-input--negative': modelValue < 0 }"
   />

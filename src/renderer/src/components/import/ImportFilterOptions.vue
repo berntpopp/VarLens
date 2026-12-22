@@ -53,38 +53,32 @@
         hide-details
         @update:model-value="update('passOnly', $event === true)"
       />
-      <v-text-field
+      <DecimalField
         :model-value="filters.minQual"
         label="Min QUAL"
-        type="number"
-        variant="outlined"
-        density="compact"
-        hide-details
+        :min="0"
+        :max="MAX_THRESHOLD"
         clearable
         style="max-width: 120px"
-        @update:model-value="update('minQual', toNumberOrNull($event))"
+        @update:model-value="update('minQual', $event ?? null)"
       />
-      <v-text-field
+      <DecimalField
         :model-value="filters.minGq"
         label="Min GQ"
-        type="number"
-        variant="outlined"
-        density="compact"
-        hide-details
+        :min="0"
+        :max="MAX_THRESHOLD"
         clearable
         style="max-width: 120px"
-        @update:model-value="update('minGq', toNumberOrNull($event))"
+        @update:model-value="update('minGq', $event ?? null)"
       />
-      <v-text-field
+      <DecimalField
         :model-value="filters.minDp"
         label="Min DP"
-        type="number"
-        variant="outlined"
-        density="compact"
-        hide-details
+        :min="0"
+        :max="MAX_THRESHOLD"
         clearable
         style="max-width: 120px"
-        @update:model-value="update('minDp', toNumberOrNull($event))"
+        @update:model-value="update('minDp', $event ?? null)"
       />
     </div>
 
@@ -153,23 +147,23 @@
     </div>
 
     <!-- BED padding -->
-    <v-text-field
+    <DecimalField
       :model-value="filters.bedPadding"
       label="Region padding (bp)"
-      type="number"
-      variant="outlined"
-      density="compact"
-      hide-details
+      integer
+      :min="0"
+      :max="MAX_THRESHOLD"
       style="max-width: 200px"
       hint="Bases to add on each side of BED intervals"
       :disabled="filters.bedPath === undefined || filters.bedPath === ''"
-      @update:model-value="update('bedPadding', toNumberOrZero($event, 50))"
+      @update:model-value="$event != null && update('bedPadding', $event)"
     />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import DecimalField from '../filters/DecimalField.vue'
 import { useApiService } from '../../composables/useApiService'
 import { logService } from '../../services/LogService'
 import { fileName, fileTitle } from '../../utils/file-path'
@@ -203,6 +197,9 @@ const emit = defineEmits<{
   'update:filters': [filters: ImportFilterState]
 }>()
 
+/** Highest value the import accepts (import-schemas.ts). */
+const MAX_THRESHOLD = 1_000_000
+
 const { api } = useApiService()
 const browsing = ref(false)
 
@@ -212,18 +209,6 @@ const availableSuggestions = computed(() =>
 
 function update<K extends keyof ImportFilterState>(key: K, value: ImportFilterState[K]): void {
   emit('update:filters', { ...props.filters, [key]: value })
-}
-
-function toNumberOrNull(value: unknown): number | null {
-  if (value === null || value === undefined || value === '') return null
-  const num = Number(value)
-  return Number.isFinite(num) ? num : null
-}
-
-function toNumberOrZero(value: unknown, fallback: number): number {
-  if (value === null || value === undefined || value === '') return fallback
-  const num = Number(value)
-  return Number.isFinite(num) ? num : fallback
 }
 
 async function browseBed(): Promise<void> {
