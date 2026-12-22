@@ -104,7 +104,7 @@ A flat array of variant objects:
 - **Several values joined by `&`.** VEP joins the values of all records that match one allele. The gnomAD and CADD columns take the highest value, so a common variant is never shown as rare; the additional fields keep the original text.
 - **Decimal `GQ` and `DP`** (freeBayes and others) are rounded down. A call without `GQ` or `DP` passes the corresponding import filter.
 - **Transcript.** With VEP annotation the row shows the MANE Select transcript, then the canonical one, then the one with the highest impact. A gene the variant only lies next to (upstream or downstream) gives way to a protein-coding gene whose protein it changes (`HIGH` or `MODERATE` impact). All transcripts are listed in the variant details.
-- **CNV callers.** `<DEL>` and `<DUP>` calls of Spectre, CNVkit, ExomeDepth and GATK gCNV are imported as CNVs with their copy number, those of other callers as structural variants. `<CNV>` and `SVTYPE=CNV` are always CNVs. The caller is taken from the `##source` header line.
+- **CNV callers.** `<DEL>` and `<DUP>` calls of Spectre, CNVkit, ExomeDepth and GATK gCNV are imported as CNVs with their copy number, those of other callers as structural variants. `<CNV>` and `SVTYPE=CNV` are always CNVs. The caller is taken from the tool name in the `##source` or `##command` header line.
 - **Reference FASTA (optional).** With the environment variable `VARLENS_REFERENCE_FASTA` set to a FASTA file that has a `.fai` index, indels are left-aligned on import. It must be the genome build of the imported files: an indel whose REF allele differs from the FASTA is left where it is, and the summary counts such indels.
 
 ## Compression
