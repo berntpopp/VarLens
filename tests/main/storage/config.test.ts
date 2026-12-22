@@ -175,13 +175,13 @@ describe('buildPostgresPoolConfig', () => {
     expect(buildPostgresPoolConfig(config!).keepAlive).toBe(true)
   })
 
-  it('turns JIT off for pooled queries only', () => {
+  it('sends no startup options: PgBouncer refuses them, and they would replace PGOPTIONS', () => {
     const config = getPostgresStorageConfig({
       VARLENS_PG_URL: 'postgres://varlens:secret@127.0.0.1:55432/varlens_dev'
     })!
 
-    expect(buildPostgresPoolConfig(config).options).toBe('-c jit=off')
-    expect(buildPostgresClientConfig(config).options).toBeUndefined()
+    expect(buildPostgresPoolConfig(config)).not.toHaveProperty('options')
+    expect(buildPostgresClientConfig(config)).not.toHaveProperty('options')
   })
 
   it('rejects ssl mode prefer until fallback semantics are implemented correctly', () => {

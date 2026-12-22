@@ -130,6 +130,14 @@ Suggested starting points:
 
 If PgBouncer or another pooler is used, prefer session pooling unless VarLens has been verified in your environment with transaction pooling. Transaction pooling can break workflows that depend on session state, temporary settings, prepared statements, advisory locks, or per-session timeouts.
 
+VarLens sends its timeouts as connection parameters, which PgBouncer refuses unless they are listed:
+
+```ini
+ignore_startup_parameters = statement_timeout,lock_timeout,idle_in_transaction_session_timeout
+```
+
+PgBouncer then drops them, so set the same limits for the application role on the server, for example with `ALTER ROLE varlens_app SET statement_timeout = '30s'`. VarLens also turns JIT compilation off with a `SET` when it opens a pooled connection. With transaction pooling that setting can stay on another server connection; this affects speed only, never results.
+
 Set conservative timeouts so stuck queries fail predictably:
 
 - `connectionTimeoutMillis`: fail quickly when the server is unavailable.

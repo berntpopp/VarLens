@@ -217,16 +217,9 @@ export function buildPostgresClientConfig(config: PostgresStorageConfig): Client
   }
 }
 
-/**
- * Pooled queries read one page or one aggregate: compiling them costs hundreds
- * of milliseconds and saves none. `options` in the connection URL overrides it.
- */
-export const POOL_SESSION_OPTIONS = '-c jit=off'
-
 export function buildPostgresPoolConfig(config: PostgresStorageConfig): PoolConfig {
   return {
     ...buildPostgresClientConfig(config),
-    options: POOL_SESSION_OPTIONS,
     max: config.poolMax
   }
 }
