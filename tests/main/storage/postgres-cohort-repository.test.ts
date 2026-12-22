@@ -243,7 +243,9 @@ describe('PostgresCohortRepository', () => {
     await repository.queryVariants({ search_term: 'BRCA1 OR NOT c.68_69del', limit: 10, offset: 0 })
 
     const dataSql = normalizeSql(callText(query.mock.calls[2]))
-    expect(dataSql).toContain("OR (NOT COALESCE(((cvs.cdna ILIKE $4 ESCAPE '\\' OR cvs.aa_change ILIKE $4")
+    expect(dataSql).toContain(
+      "OR (NOT COALESCE(((cvs.cdna ILIKE $4 ESCAPE '\\' OR cvs.aa_change ILIKE $4"
+    )
     expect(callParams(query.mock.calls[2]).slice(0, 4)).toEqual([
       '%BRCA1%',
       '%BRCA1%',
@@ -322,7 +324,7 @@ describe('PostgresCohortRepository', () => {
     )
     const query = vi
       .fn()
-      .mockResolvedValueOnce({ rows: [{ hgnc_id: 'HGNC:1100' }] })
+      .mockResolvedValueOnce({ rows: [{ panel_id: '3', hgnc_id: 'HGNC:1100' }] })
       .mockResolvedValueOnce({ rows: [{ total_cases: '10' }] })
       .mockResolvedValueOnce({ rows: [{ total_count: '1' }] })
       .mockResolvedValueOnce({ rows: [] })
@@ -339,7 +341,7 @@ describe('PostgresCohortRepository', () => {
     const dataSql = normalizeSql(callText(query.mock.calls[3]))
     const dataParams = callParams(query.mock.calls[3])
 
-    expect(panelSql).toContain('FROM "public"."panel_genes"')
+    expect(panelSql).toContain('JOIN "public"."panel_genes"')
     expect(panelParams).toEqual([[3]])
     expect(geneReferenceMocks.getCoordinatesForGenes).toHaveBeenCalledWith(['HGNC:1100'], 'GRCh38')
     expect(dataSql).toContain('(cvs.chr = $')

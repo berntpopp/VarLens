@@ -15,6 +15,7 @@
  * Contract (defined once in `shared/filters/panel-intervals.ts`, same as
  * `panelIntervalHelper.ts`):
  * - No panel requested → the filter is returned without panel fields.
+ * - A requested panel does not exist → `PanelNotFoundError`, as on SQLite.
  * - Panel requested but the panel(s) contain no genes → no restriction,
  *   exactly as on SQLite.
  * - Panel has genes but none has coordinates in that build →
@@ -26,6 +27,7 @@
 import type { Pool } from 'pg'
 
 import {
+  assertPanelsExist,
   DEFAULT_PANEL_GENOME_BUILD,
   DEFAULT_PANEL_PADDING_BP,
   panelStatusGenomeBuild,
@@ -179,17 +181,18 @@ export class PostgresPanelIntervalResolver {
     genomeBuild: string,
     paddingBp: number
   ): Promise<GenomicInterval[]> {
-    const panelResult = await this.pool.query<{ hgnc_id: string }>(
-      `SELECT DISTINCT hgnc_id
-       FROM ${this.schemaName}."panel_genes"
-       WHERE panel_id = ANY($1::bigint[])`,
+    // One row per panel gene; a panel without genes has one row, without a gene.
+    const { rows } = await this.pool.query<{ panel_id: string; hgnc_id: string | null }>(
+      `SELECT p.id AS panel_id, pg.hgnc_id
+       FROM ${this.schemaName}."panels" p
+       LEFT JOIN ${this.schemaName}."panel_genes" pg ON pg.panel_id = p.id
+       WHERE p.id = ANY($1::bigint[])`,
       [panelIds]
     )
-    return resolvePanelGeneRegions(
-      panelResult.rows.map((row) => row.hgnc_id),
-      genomeBuild,
-      paddingBp,
-      (hgncIds, build) => getGeneReferenceDb().getCoordinatesForGenes(hgncIds, build)
+    assertPanelsExist(panelIds, new Set(rows.map((row) => Number(row.panel_id))))
+    const hgncIds = new Set(rows.flatMap((row) => (row.hgnc_id === null ? [] : [row.hgnc_id])))
+    return resolvePanelGeneRegions([...hgncIds], genomeBuild, paddingBp, (hgncIds, build) =>
+      getGeneReferenceDb().getCoordinatesForGenes(hgncIds, build)
     )
   }
 }

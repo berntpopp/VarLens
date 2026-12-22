@@ -418,6 +418,36 @@ describe.skipIf(!RUN)('variant filter backend parity — issue #447', () => {
     await expectAll(casePaths(1, both), ok([B.sharedHom, B.padding]))
   }, 120_000)
 
+  it('a panel that does not exist is refused on every path (deleted while active)', async () => {
+    const DELETED = 987_654
+    const gone = { errorMatching: new RegExp(`^Active gene panel\\(s\\) not found: ${DELETED}$`) }
+    const saved = [sqliteEmptyPanelId, pgEmptyPanelId]
+    ;[sqliteEmptyPanelId, pgEmptyPanelId] = [DELETED, DELETED]
+    try {
+      for (const ids of [[2], [1, 2]]) {
+        await expectAll(casePaths(0, { active_panel_ids: ids }), gone)
+        await expectAll(cohortPaths({ active_panel_ids: ids, genome_build: 'GRCh38' }), gone)
+      }
+      await expectAll(shortlistPaths(0, { activePanelIds: [2] }), gone)
+    } finally {
+      ;[sqliteEmptyPanelId, pgEmptyPanelId] = saved
+    }
+  }, 120_000)
+
+  it('NOT searches keep variants without a gene on every path', async () => {
+    const notOther = A_ALL.filter((v) => v !== A.otherChr)
+    await expectAll(casePaths(0, { search_query: 'NOT OTHER' }), ok(notOther))
+    await expectAll(casePaths(0, { search_query: 'NOT p.Val600Glu' }), ok(A_ALL))
+    await expectAll(
+      cohortPaths({ search_term: 'NOT OTHER', genome_build: 'GRCh38' }),
+      ok([...notOther, B.padding, B.unrelated])
+    )
+    await expectAll(
+      cohortPaths({ search_term: 'NOT (OTHER OR p.Val600Glu)', genome_build: 'GRCh38' }),
+      ok([...notOther, B.padding, B.unrelated])
+    )
+  }, 120_000)
+
   it('a panel with SOME unmapped genes still filters, and both backends name the same unmapped genes', async () => {
     const PARTIAL = { active_panel_ids: [3], panel_padding_bp: 5000 }
     await expectAll(casePaths(0, PARTIAL), ok(PANEL_A))
