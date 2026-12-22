@@ -16,6 +16,8 @@ Select panels from the **Gene Panels** section in the filter drawer. Active pane
 
 Multiple panels can be active simultaneously — their regions are merged (union).
 
+If an active panel is deleted, VarLens removes it from the filter of the case and cohort views and tells you, because the results are no longer restricted to it.
+
 ## Panel Manager
 
 Access via **Settings > Gene Panels** or **Manage Panels** in the filter drawer.
