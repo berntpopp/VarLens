@@ -16,14 +16,15 @@
         : null
     "
     :per-case-comment="
-      effectiveScope === 'case' && selectedVariantForComment
+      canCommentPerCase && selectedVariantForComment
         ? getPerCaseCommentFor(selectedVariantForComment)
         : null
     "
     :global-timestamps="getGlobalTimestamps(selectedVariantForComment)"
     :per-case-timestamps="
-      effectiveScope === 'case' ? getPerCaseTimestamps(selectedVariantForComment) : null
+      canCommentPerCase ? getPerCaseTimestamps(selectedVariantForComment) : null
     "
+    :per-case-editable="canCommentPerCase"
     @save="handleCommentSave"
   />
 
@@ -97,6 +98,7 @@ const {
   handleStarToggle: persistStarToggle,
   handleQuickAcmgSelect: persistQuickAcmgSelect,
   hasAcmgEvidence,
+  canCommentPerCase,
   handleAcmgEvidenceChange: persistAcmgEvidenceChange,
   handleCommentSave: persistCommentSave,
   getPerCaseCommentFor,

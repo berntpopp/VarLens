@@ -43,7 +43,7 @@ The evidence editor can auto-suggest applicable criteria based on:
 Add free-text comments to document your reasoning:
 
 - **Global comments** — Visible across all cases of the same genome build containing this variant
-- **Per-case comments** — Specific to the current case context
+- **Per-case comments** — Specific to the current case context; offered only where one case is open and the annotation scope is that case
 
 ## Tags
 

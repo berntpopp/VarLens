@@ -13,7 +13,7 @@
       <v-card-text>
         <v-tabs v-model="activeTab">
           <v-tab value="global">Global</v-tab>
-          <v-tab value="perCase">This Case</v-tab>
+          <v-tab v-if="perCaseEditable" value="perCase">This Case</v-tab>
         </v-tabs>
 
         <v-window v-model="activeTab">
@@ -35,7 +35,7 @@
           </v-window-item>
 
           <!-- Per-case comment tab -->
-          <v-window-item value="perCase">
+          <v-window-item v-if="perCaseEditable" value="perCase">
             <v-textarea
               v-model="localPerCaseComment"
               label="Case-specific comment"
@@ -73,6 +73,11 @@ interface Props {
   perCaseComment: string | null
   globalTimestamps: { created_at: number; updated_at: number } | null
   perCaseTimestamps: { created_at: number; updated_at: number } | null
+  /**
+   * The comment can be stored for one case: false in the cohort view and in
+   * the "All" annotation scope, which write global annotations only.
+   */
+  perCaseEditable: boolean
 }
 
 const props = defineProps<Props>()
@@ -134,7 +139,8 @@ const handleSave = () => {
 
   // Detect changes
   const globalChanged = finalGlobalComment !== initialGlobalComment.value
-  const perCaseChanged = finalPerCaseComment !== initialPerCaseComment.value
+  const perCaseChanged =
+    props.perCaseEditable && finalPerCaseComment !== initialPerCaseComment.value
 
   emit('save', {
     globalComment: finalGlobalComment,

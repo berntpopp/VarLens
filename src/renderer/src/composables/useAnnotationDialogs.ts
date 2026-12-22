@@ -246,6 +246,14 @@ export function useAnnotationDialogs(
     return false
   }
 
+  /** The selected variant's comment can be stored for one case (else: global only). */
+  const canCommentPerCase = computed(
+    () =>
+      (scope?.value ?? 'case') === 'case' &&
+      caseId.value !== null &&
+      selectedVariantForComment.value?.id !== undefined
+  )
+
   /** Handle comment save */
   const handleCommentSave = async (data: {
     globalComment: string | null
@@ -255,7 +263,7 @@ export function useAnnotationDialogs(
   }): Promise<void> => {
     if (!selectedVariantForComment.value) return
     const v = selectedVariantForComment.value
-    const effectiveScope = scope?.value ?? 'case'
+    const caseIdNow = caseId.value
 
     // A failed save keeps the dialog open, so the typed comment is not lost (#486).
     if (
@@ -264,14 +272,11 @@ export function useAnnotationDialogs(
     ) {
       return
     }
-    if (
-      data.perCaseChanged &&
-      effectiveScope === 'case' &&
-      caseId.value !== null &&
-      v.id !== undefined
-    ) {
+    if (data.perCaseChanged) {
+      // Never close as if saved: without a case there is nowhere to store it.
+      if (!canCommentPerCase.value || caseIdNow === null || v.id === undefined) return
       const saved = await annotations.upsertPerCaseComment(
-        caseId.value,
+        caseIdNow,
         v.id,
         v.chr,
         v.pos,
@@ -329,6 +334,7 @@ export function useAnnotationDialogs(
     handleStarToggle,
     handleQuickAcmgSelect,
     hasAcmgEvidence,
+    canCommentPerCase,
     handleAcmgEvidenceChange,
     handleCommentSave,
     getPerCaseCommentFor,
