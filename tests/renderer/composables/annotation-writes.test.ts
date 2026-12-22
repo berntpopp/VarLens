@@ -9,11 +9,12 @@ import { createPinia, setActivePinia } from 'pinia'
 import { useAcmgUndo } from '@renderer/composables/useAcmgUndo'
 import { _resetAnnotationsForTesting, useAnnotations } from '@renderer/composables/useAnnotations'
 import { useBulkTriageSelection } from '@renderer/composables/useBulkTriageSelection'
-import { WRITE_TIMEOUT_MS } from '@renderer/composables/annotation-writes'
+import { ANNOTATION_WRITE_TIMEOUT_MS as WRITE_TIMEOUT_MS } from '../../../src/shared/config/annotation-writes.config'
 import { AppStateKey, createAppState } from '@renderer/composables/useAppState'
 import { logService } from '@renderer/services/LogService'
 import { useDatabaseStore } from '@renderer/stores/databaseStore'
-import { AnnotationDatabase, type OpenRequest } from '../helpers/annotation-database'
+import { outdateCase } from '@renderer/composables/annotation-cache'
+import { AnnotationDatabase, type OpenRequest, type Row } from '../helpers/annotation-database'
 
 const L = { chr: 'chr1', pos: 100, ref: 'A', alt: 'G' }
 const AT = ['chr1', 100, 'A', 'G'] as const
@@ -24,7 +25,7 @@ let db: AnnotationDatabase
 let snacks: Array<{ message: string; undo?: () => void }>
 const build = ref<string | null>('GRCh38')
 
-function setup() {
+function setup(selectable = [ROW]) {
   const state = createAppState()
   state.setSnackbarHandler((message, _type, options) =>
     snacks.push({
@@ -37,7 +38,7 @@ function setup() {
   return app.runWithContext(() => ({
     annotations: useAnnotations({ genomeBuild: build }),
     acmg: useAcmgUndo({ genomeBuild: build }),
-    bulk: useBulkTriageSelection({ items: () => [ROW], getItemId: (v) => v.id, caseId: CASE })
+    bulk: useBulkTriageSelection({ items: () => selectable, getItemId: (v) => v.id, caseId: CASE })
   }))
 }
 
@@ -177,8 +178,53 @@ describe('a write without an answer', () => {
       await settle(60_000)
       expect(classInDb()).toBe('Pathogenic')
       expect(annotations.getCaseAnnotation(CASE, 11)?.acmg_classification).toBe('Pathogenic')
+      expect(snacks.map((s) => s.message)).toEqual([
+        NOT_ANSWERED,
+        'Classified as Benign',
+        'An earlier change arrived after your last one and replaced it. Stored now: Pathogenic. Please check it.'
+      ])
     }
   )
+
+  it.each(['answer', 'land'] as const)(
+    'is reported as saved once it is stored (%s)',
+    async (end) => {
+      const { annotations, acmg } = setup()
+      await annotations.loadAnnotationsBatch(CASE, [ROW])
+      holdWrites()
+      const slow = acmg.setAcmgClassification(CASE, 11, ...AT, 'Pathogenic')
+      await settle(WRITE_TIMEOUT_MS)
+      expect(await slow).toBe(false)
+      openWrites()[0][end]()
+      await settle(60_000)
+      expect(snacks.map((s) => s.message)).toEqual([NOT_ANSWERED, 'Saved after all: Pathogenic'])
+    }
+  )
+
+  // The web client gives a request up at the timeout; that is not a refusal.
+  it('that the client gave up is reported as not answered', async () => {
+    const { annotations } = setup()
+    db.api.annotations.upsertPerCase = vi.fn(() =>
+      Promise.reject(new DOMException('gave up', 'TimeoutError'))
+    ) as never
+    expect(await annotations.upsertPerCaseComment(CASE, 11, ...AT, 'x')).toBe(false)
+    expect(snacks).toEqual([{ message: NOT_ANSWERED }])
+  })
+
+  it('has more time the more rows a bulk write has', async () => {
+    const { bulk } = setup(Array.from({ length: 101 }, (_, i) => ({ ...ROW, id: 100 + i })))
+    holdWrites()
+    bulk.toggleSelectAll(true)
+    const applied = bulk.applyBulkTriage({ starred: true })
+    await settle(WRITE_TIMEOUT_MS + 100 * 20 - 1)
+    expect(snacks).toEqual([])
+    await settle(1)
+    expect(await applied).toBe(0)
+    expect(snacks).toEqual([{ message: NOT_ANSWERED }])
+    openWrites()[0].answer()
+    await settle()
+    expect(snacks.at(-1)!.message).toBe('Saved after all: starred')
+  })
 
   it('of a broken connection may still have been carried out: the row is read again', async () => {
     const { annotations } = setup()
@@ -192,6 +238,92 @@ describe('a write without an answer', () => {
     request.land()
     await settle(6000)
     expect(annotations.getCaseAnnotation(CASE, 11)?.per_case_comment).toBe('landed')
+  })
+})
+
+describe('another user changed the row', () => {
+  const byOther = (updates: Row): unknown =>
+    db.write(`${CASE}/11`, { case_id: CASE, variant_id: 11 }, updates)
+
+  it('a pick does not replace a class the user never saw, but the next one may', async () => {
+    const { annotations, acmg } = setup()
+    await annotations.loadAnnotationsBatch(CASE, [ROW])
+    byOther({ acmg_classification: 'Pathogenic' })
+
+    expect(await acmg.setAcmgClassification(CASE, 11, ...AT, 'Benign')).toBe(false)
+    expect(classInDb()).toBe('Pathogenic')
+    expect(annotations.getCaseAnnotation(CASE, 11)?.acmg_classification).toBe('Pathogenic')
+    expect(snacks.map((s) => s.message)).toEqual([
+      expect.stringContaining('it is now stored as Pathogenic. Your choice was not saved')
+    ])
+
+    expect(await acmg.setAcmgClassification(CASE, 11, ...AT, 'Benign')).toBe(true)
+    snacks.at(-1)!.undo!()
+    await settle()
+    expect(classInDb()).toBe('Pathogenic')
+  })
+
+  it('Undo does not replace their class either', async () => {
+    const { annotations, acmg } = setup()
+    await annotations.loadAnnotationsBatch(CASE, [ROW])
+    await acmg.setAcmgClassification(CASE, 11, ...AT, 'Benign')
+    byOther({ acmg_classification: 'Pathogenic' })
+    snacks[0].undo!()
+    await settle()
+    expect(classInDb()).toBe('Pathogenic')
+    expect(snacks).toHaveLength(2)
+  })
+
+  it('another field of the row is no reason to ask again', async () => {
+    const { annotations, acmg } = setup()
+    await annotations.loadAnnotationsBatch(CASE, [ROW])
+    byOther({ per_case_comment: 'seen in the parents' })
+    expect(await acmg.setAcmgClassification(CASE, 11, ...AT, 'Benign')).toBe(true)
+  })
+
+  it('a change between a save and its answer is shown', async () => {
+    const { annotations } = setup()
+    await annotations.loadAnnotationsBatch(CASE, [ROW])
+    holdWrites()
+    const saved = annotations.toggleStar(CASE, 11, ...AT)
+    await settle()
+    openWrites()[0].land()
+    byOther({ acmg_classification: 'Pathogenic' })
+    outdateCase(CASE)
+    openWrites()[0].answer()
+    expect(await saved).toBe(true)
+    await settle()
+    expect(annotations.getCaseAnnotation(CASE, 11)).toEqual(db.caseAnnotation(CASE, 11))
+    expect(classInDb()).toBe('Pathogenic')
+  })
+
+  it('an announced change is read when the row is loaded again', async () => {
+    const { annotations } = setup()
+    await annotations.loadAnnotationsBatch(CASE, [ROW])
+    byOther({ acmg_classification: 'Pathogenic' })
+    outdateCase(2)
+    await annotations.loadAnnotationsBatch(CASE, [ROW])
+    expect(annotations.getCaseAnnotation(CASE, 11)).toBeNull()
+    outdateCase(CASE)
+    await annotations.loadAnnotationsBatch(CASE, [ROW])
+    expect(annotations.getCaseAnnotation(CASE, 11)?.acmg_classification).toBe('Pathogenic')
+  })
+})
+
+describe('a read without an answer', () => {
+  it('stops holding up its view, and its late answer is shown', async () => {
+    db.seedCase(CASE, 11, { acmg_classification: 'Benign' })
+    const { annotations } = setup()
+    db.hold = () => true
+    let isLoaded = false
+    void annotations.loadAnnotationsBatch(CASE, [ROW]).then(() => (isLoaded = true))
+    await settle(14_999)
+    expect(isLoaded).toBe(false)
+    await settle(1)
+    expect(isLoaded).toBe(true)
+    db.open[0].answer()
+    await settle()
+    expect(annotations.getCaseAnnotation(CASE, 11)?.acmg_classification).toBe('Benign')
   })
 })
 
@@ -261,6 +393,22 @@ describe('another database is opened', () => {
     await settle(60_000)
     expect(annotations.getCaseAnnotation(CASE, 11)).toBeNull()
     expect([db.writes.length, other.writes.length]).toEqual([end === 'answer' ? 1 : 0, 0])
+  })
+
+  it('a bulk write that still waits is not sent to it', async () => {
+    const { annotations, bulk } = setup()
+    holdWrites()
+    void annotations.toggleStar(CASE, 11, ...AT)
+    bulk.toggleSelectAll(true)
+    const applied = bulk.applyBulkTriage({ acmg_classification: 'Benign' })
+    await settle()
+    const other = openOther()
+    await setup().annotations.loadAnnotationsBatch(CASE, [ROW])
+    openWrites()[0].answer()
+    expect(await applied).toBe(0)
+    await settle(60_000)
+    expect([other.writes, db.writes.length]).toEqual([[], 1])
+    expect(snacks.at(-1)!.message).toBe('Not changed: another database is open now.')
   })
 
   it('does not wait for, or take over, a load of the first', async () => {

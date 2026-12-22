@@ -12,7 +12,10 @@ vi.mock('../../../src/renderer/src/composables/usePermissions', () => ({
 
 import CommentsSection from '../../../src/renderer/src/components/CommentsSection.vue'
 import InlineEditableText from '../../../src/renderer/src/components/InlineEditableText.vue'
-import { resetAnnotationCache } from '../../../src/renderer/src/composables/annotation-cache'
+import {
+  outdateCase,
+  resetAnnotationCache
+} from '../../../src/renderer/src/composables/annotation-cache'
 import { AnnotationBuildKey } from '../../../src/renderer/src/composables/useAnnotations'
 import { AnnotationDatabase } from '../helpers/annotation-database'
 
@@ -66,6 +69,50 @@ describe('CommentsSection inline comment save', () => {
     )
     expect(wrapper.find('textarea').exists()).toBe(true)
     expect(wrapper.find('textarea').element.value).toBe('likely causal')
+    wrapper.unmount()
+  })
+
+  it('keeps text typed on while the save is on its way', async () => {
+    db.hold = (name) => name === 'upsertGlobal'
+    const wrapper = await typeGlobalComment('first part')
+    const textarea = wrapper.find('textarea')
+    await textarea.trigger('focus')
+    await textarea.setValue('first part and second part')
+    db.open[0].answer()
+    await flushPromises()
+    expect(wrapper.find('textarea').element.value).toBe('first part and second part')
+
+    await textarea.trigger('blur')
+    await flushPromises()
+    db.open[0].answer()
+    await flushPromises()
+    expect(wrapper.find('textarea').exists()).toBe(false)
+    expect(wrapper.text()).toContain('first part and second part')
+    wrapper.unmount()
+  })
+
+  it('closes the editor once a save that got no answer turns out to be stored', async () => {
+    vi.useFakeTimers()
+    db.hold = (name) => name === 'upsertGlobal'
+    const wrapper = await typeGlobalComment('slow comment')
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(wrapper.find('textarea').element.value).toBe('slow comment')
+    db.open[0].answer()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(wrapper.find('textarea').exists()).toBe(false)
+    vi.useRealTimers()
+    wrapper.unmount()
+  })
+
+  it('closes the editor when the comment was stored, and read again, before the save gave up', async () => {
+    vi.useFakeTimers()
+    db.hold = (name) => name === 'upsertGlobal'
+    const wrapper = await typeGlobalComment('slow comment')
+    db.open[0].land()
+    outdateCase(null) // announced by the server
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(wrapper.find('textarea').exists()).toBe(false)
+    vi.useRealTimers()
     wrapper.unmount()
   })
 

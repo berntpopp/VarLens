@@ -17,6 +17,7 @@ import { unwrapIpcResult } from '../../../shared/types/errors'
 import type { BatchPerCaseAnnotationUpdates } from '../../../shared/types/api'
 import { caseRow, databaseSession, type VariantCoords } from './annotation-cache'
 import { errorText } from './annotation-loads'
+import { lateMessage } from './annotation-messages'
 import { writeAnnotations } from './annotation-writes'
 import { invalidateTags } from '../queries/tags'
 import { logService } from '../services/LogService'
@@ -222,7 +223,15 @@ export function useBulkTriageSelection<T>(options: UseBulkTriageSelectionOptions
       const isTagOnly = Object.keys(change).length === 0
       const { updatedCount } = await (isTagOnly
         ? send()
-        : writeAnnotations(api, { rows, change, send }))
+        : writeAnnotations(api, {
+            rows,
+            change,
+            send,
+            onLate: (outcome) => {
+              appState?.showSnack(...lateMessage(outcome))
+              for (const reload of openTables) void reload(cid)
+            }
+          }))
       if (databaseSession() !== session) return updatedCount
       if (tagId !== undefined && getActivePinia()) await invalidateTags(true)
       // Unless the user went on selecting meanwhile.

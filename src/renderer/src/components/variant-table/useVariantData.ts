@@ -47,6 +47,7 @@ export function useVariantData(options: UseVariantDataOptions) {
     loadAnnotationsBatch,
     clearCache: clearAnnotationCache,
     build: annotationBuild,
+    outdatedCount,
     ...annotationMethods
   } = useAnnotations()
 
@@ -261,10 +262,11 @@ export function useVariantData(options: UseVariantDataOptions) {
     debouncedColumnFilterReload()
   })
 
-  // Load annotations when the rows change, and when the case's genome build
-  // becomes known: the global annotations belong to one build (#577).
+  // Load annotations when the rows change, when another session changed some,
+  // and when the case's genome build becomes known: the global annotations
+  // belong to one build (#577).
   watch(
-    [variants, annotationBuild],
+    [variants, annotationBuild, outdatedCount],
     async ([newVariants]) => {
       if (!active.value) return
       if (newVariants.length > 0 && caseId.value !== undefined && caseId.value !== 0) {

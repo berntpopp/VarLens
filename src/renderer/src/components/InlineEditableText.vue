@@ -34,14 +34,15 @@
       density="compact"
       hide-details
       :loading="loading"
-      @blur="saveEdit"
+      @focus="isFocused = true"
+      @blur="handleBlur"
       @keydown.escape.stop="cancelEdit"
     />
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, nextTick } from 'vue'
+import { ref, nextTick, watch } from 'vue'
 import { mdiPencil } from '@mdi/js'
 import { COMMENT_PLACEHOLDERS } from '../config/commentConfig'
 import { EMPTY_VALUE_PLACEHOLDER } from '../config/displayConfig'
@@ -73,6 +74,7 @@ const emit = defineEmits<{
 const isEditing = ref(false)
 const editValue = ref('')
 const inputRef = ref<HTMLTextAreaElement | null>(null)
+const isFocused = ref(false)
 const triggerRef = ref<HTMLElement | null>(null)
 
 const startEdit = () => {
@@ -84,18 +86,40 @@ const startEdit = () => {
   })
 }
 
+const typedValue = (): string | null => editValue.value.trim() || null
+let savesRunning = 0
+
 const saveEdit = async () => {
   // Escape cancels before the textarea unmounts; its blur must not save the discarded text
   if (!isEditing.value) return
-  const trimmed = editValue.value.trim()
-  const value = trimmed.length > 0 ? trimmed : null
+  const value = typedValue()
   if (props.save) {
-    if (!(await props.save(value))) return
+    savesRunning++
+    const isSaved = await props.save(value).finally(() => savesRunning--)
+    await nextTick()
+    // Not answered in time, but stored all the same?
+    if (!isSaved && props.modelValue !== value) return
+    // Typed on meanwhile: the next blur saves that.
+    if (typedValue() !== value) return
   } else {
     emit('update:modelValue', value)
   }
   isEditing.value = false
 }
+
+const handleBlur = () => {
+  isFocused.value = false
+  void saveEdit()
+}
+
+// A save that was not answered in time turned out to be stored.
+watch(
+  () => props.modelValue,
+  (stored) => {
+    if (!isEditing.value || savesRunning > 0 || stored !== typedValue()) return
+    if (!isFocused.value) isEditing.value = false
+  }
+)
 
 // Escape only cancels the edit (.stop keeps it from closing the panel) and hands focus back
 const cancelEdit = () => {

@@ -24,6 +24,7 @@ import {
   caseRow,
   clearAnnotationCache,
   globalRow,
+  outdatedCount,
   readAnnotation,
   readCaseAnnotation,
   readGlobalAnnotation,
@@ -34,16 +35,14 @@ import {
 } from './annotation-cache'
 import { errorText, loadAnnotationRows, type LoadVariant } from './annotation-loads'
 import { buildGetter, type UseAnnotationsOptions } from './annotation-scope'
-import { WriteNotAnsweredError, writeAnnotations } from './annotation-writes'
+import { lateMessage, NotSentError } from './annotation-messages'
+import { OtherDatabaseError, WriteNotAnsweredError, writeAnnotations } from './annotation-writes'
 
 export { AnnotationBuildKey, type UseAnnotationsOptions } from './annotation-scope'
 
 export type AnnotationUpdates = GlobalAnnotationUpdates & PerCaseAnnotationUpdates
 
 const NOT_SAVED = 'Annotation not saved. The change was reverted.'
-
-/** A global note of a case whose build the user still has to confirm. */
-class UnconfirmedBuildError extends Error {}
 
 /** The updates as they are stored. */
 export function storedChange({ starred, ...rest }: AnnotationUpdates): AnnotationRow {
@@ -64,37 +63,47 @@ function send(
   return api.annotations.upsertGlobal(chr, pos, ref, alt, updates, build)
 }
 
+export interface SaveOptions {
+  logSource?: string
+  /** Runs before the save is sent, in its turn; a `NotSentError` calls it off. */
+  beforeSend?: () => Promise<void>
+}
+
 export type SaveAnnotation = (
   /** Null: a global annotation while the genome build is unknown. */
   row: AnnotationRowRef | null,
   updates: AnnotationUpdates,
   what: string,
-  logSource?: string
+  options?: SaveOptions
 ) => Promise<boolean>
 
 /** Saves one row; resolves false when nothing was saved, after telling the user (#486). */
 export function useAnnotationSaver(): SaveAnnotation {
   const { api } = useApiService()
   const appState = hasInjectionContext() ? inject(AppStateKey, null) : null
-  return async (row, updates, what, logSource = 'annotations') => {
+  return async (row, updates, what, { logSource = 'annotations', beforeSend } = {}) => {
     if (api === undefined) return false
     try {
       if (row === null) throw new Error('genome build unknown; global annotation not saved')
       if (row.kind === 'global' && !GENOME_BUILDS.some((b) => b.id === row.build)) {
-        throw new UnconfirmedBuildError(BUILD_COPY.globalNotesNeedBuild)
+        throw new NotSentError(BUILD_COPY.globalNotesNeedBuild)
       }
       await writeAnnotations(api, {
         rows: [row],
         change: storedChange(updates),
         send: async () => unwrapIpcResult(await send(api, row, updates)),
-        storedRow: (stored) => stored
+        storedRow: (stored) => stored,
+        beforeSend,
+        onLate: (outcome) => appState?.showSnack(...lateMessage(outcome))
       })
       return true
     } catch (error) {
       const scope = row?.kind === 'case' ? '' : 'global '
       logService.error(`Failed to save ${scope}${what}: ` + errorText(error), logSource)
       const isExplained =
-        error instanceof UnconfirmedBuildError || error instanceof WriteNotAnsweredError
+        error instanceof NotSentError ||
+        error instanceof OtherDatabaseError ||
+        error instanceof WriteNotAnsweredError
       appState?.showSnack(isExplained ? error.message : NOT_SAVED, 'error')
       return false
     }
@@ -123,7 +132,7 @@ function bindSaves(save: SaveAnnotation, build: () => string | null) {
     const stored = row === null ? null : readAnnotation(row)
     const isStarred =
       stored?.starred === undefined ? opts.initialStarred === true : stored.starred === 1
-    return save(row, { starred: !isStarred }, 'star', opts.logSource)
+    return save(row, { starred: !isStarred }, 'star', { logSource: opts.logSource })
   }
   const comment = 'comment'
 
@@ -171,6 +180,8 @@ export function useAnnotations(options: UseAnnotationsOptions = {}) {
       void (await loadAnnotationRows(api, { caseId, build: build() }, variants)),
     loadGlobalAnnotationsBatch: async (variants: VariantCoords[]): Promise<void> =>
       void (await loadAnnotationRows(api, { caseId: null, build: build() }, variants)),
+    /** Rises when loaded rows were changed elsewhere: load the shown ones again. */
+    outdatedCount,
     clearCache: clearAnnotationCache,
     ...saves
   }

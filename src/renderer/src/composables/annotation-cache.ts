@@ -36,11 +36,18 @@ export type AnnotationRow = Partial<CaseVariantAnnotation> & Partial<VariantAnno
 export const MAX_CACHED_ROWS = 10_000
 
 /** What the database confirmed; `null` where it stores nothing. */
-const confirmed = new LruMap<string, AnnotationRow | null>(MAX_CACHED_ROWS)
+const confirmed = new LruMap<string, AnnotationRow | null>(MAX_CACHED_ROWS, (key) =>
+  outdated.delete(key)
+)
 /** Changes the database has not answered yet, oldest first. */
 const unanswered = new Map<string, AnnotationRow[]>()
 /** Triggered after every change of the two maps above; read it to depend on them. */
 const changes = shallowRef(0)
+
+/** Rows the cache still shows although another session may have changed them. */
+const outdated = new Set<string>()
+/** Rises whenever rows become outdated: views then load what they show again. */
+export const outdatedCount = shallowRef(0)
 
 const coordsOf = ({ chr, pos, ref, alt }: VariantCoords): VariantCoords => ({ chr, pos, ref, alt })
 
@@ -93,11 +100,21 @@ export function readGlobalAnnotation(
   return row === null ? undefined : (readAnnotation(row) as VariantAnnotation | null | undefined)
 }
 
+/** The stored value without unanswered changes; `undefined`: not loaded. */
+export function confirmedAnnotation(row: AnnotationRowRef): AnnotationRow | null | undefined {
+  void changes.value
+  return confirmed.get(rowKey(row))
+}
+
 /** The stored value is known. A write on a row that was never loaded shows only its own fields. */
 export function isAnnotationKnown(row: AnnotationRowRef): boolean {
   void changes.value
   return confirmed.has(rowKey(row))
 }
+
+/** Unknown, or changed elsewhere since it was read. */
+export const mustBeRead = (row: AnnotationRowRef): boolean =>
+  !isAnnotationKnown(row) || outdated.has(rowKey(row))
 
 export const hasUnansweredWrite = (row: AnnotationRowRef): boolean => unanswered.has(rowKey(row))
 
@@ -114,6 +131,8 @@ export const annotationTimestamps = (
 let clock = 0
 /** Clock time of the newest value of a row: its read's start, or its write's answer. */
 const valueTime = new Map<string, number>()
+/** Clock time of the last change by another session, by case (null: of any row). */
+const elsewhereTime = new Map<number | null, number>()
 
 export const nextClockTime = (): number => ++clock
 
@@ -122,7 +141,12 @@ export const forgetValueTimes = (): void => valueTime.clear()
 
 /** No newer value than one read since `startedAt` is known. */
 export const isCurrentRead = (row: AnnotationRowRef, startedAt: number): boolean =>
-  startedAt >= (valueTime.get(rowKey(row)) ?? 0)
+  startedAt >=
+  Math.max(
+    valueTime.get(rowKey(row)) ?? 0,
+    elsewhereTime.get(null) ?? 0,
+    (row.kind === 'case' ? elsewhereTime.get(row.caseId) : undefined) ?? 0
+  )
 
 /** Stores a value read since `startedAt`, unless a newer one is known. */
 export function storeRead(
@@ -134,12 +158,21 @@ export function storeRead(
   const key = rowKey(row)
   valueTime.set(key, startedAt)
   confirmed.set(key, value)
+  outdated.delete(key)
 }
 
 /** Reads started before now may have missed a write that has just settled. */
 export function outdateReads(rows: AnnotationRowRef[]): void {
   const now = nextClockTime()
   for (const row of rows) valueTime.set(rowKey(row), now)
+}
+
+/** Another session changed rows of this case (null: of any); reads under way may have missed it. */
+export function outdateCase(caseId: number | null): void {
+  elsewhereTime.set(caseId, nextClockTime())
+  const prefix = caseId === null ? '' : `case:${caseId}:`
+  for (const key of confirmed.keys()) if (key.startsWith(prefix)) outdated.add(key)
+  outdatedCount.value++
 }
 
 /** Stores what a write left in the database. A row never loaded needs the `whole` row. */
@@ -202,6 +235,7 @@ export function databaseSession(): number {
 /** Forget the loaded rows (case switch: read them anew). Unanswered writes stay visible. */
 export function clearAnnotationCache(): void {
   confirmed.clear()
+  outdated.clear()
   annotationsChanged()
 }
 
@@ -211,5 +245,6 @@ export function resetAnnotationCache(): void {
   session++
   unanswered.clear()
   valueTime.clear()
+  elsewhereTime.clear()
   clearAnnotationCache()
 }

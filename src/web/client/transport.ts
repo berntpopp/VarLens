@@ -3,6 +3,10 @@
  * with `{ args }`. Application errors come back as `SerializableError` JSON and
  * are returned as IPC error envelopes; transport failures throw.
  */
+import {
+  ANNOTATION_NOT_ANSWERED,
+  annotationWriteTimeoutMs
+} from '../../shared/config/annotation-writes.config'
 import { ErrorCode, isIpcError } from '../../shared/types/errors'
 
 // Vite's `base` config materialises here at build time. The browser
@@ -14,17 +18,47 @@ interface InvokeBody {
   args: unknown[]
 }
 
+/** Only annotation writes: a later one of the same row must not be overtaken. */
+function timeoutMsOf(domain: string, method: string, args: unknown[]): number | null {
+  if (domain !== 'annotations') return null
+  if (method === 'upsertPerCase' || method === 'upsertGlobal') return annotationWriteTimeoutMs()
+  return method === 'batchUpsertPerCase' && Array.isArray(args[1])
+    ? annotationWriteTimeoutMs(args[1].length)
+    : null
+}
+
 export async function httpInvoke(
   domain: string,
   method: string,
   args: unknown[]
+): Promise<unknown> {
+  const ms = timeoutMsOf(domain, method, args)
+  if (ms === null) return post(domain, method, args)
+  const request = new AbortController()
+  const timer = setTimeout(
+    () => request.abort(new DOMException(ANNOTATION_NOT_ANSWERED, 'TimeoutError')),
+    ms
+  )
+  try {
+    return await post(domain, method, args, request.signal)
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function post(
+  domain: string,
+  method: string,
+  args: unknown[],
+  signal?: AbortSignal
 ): Promise<unknown> {
   const body: InvokeBody = { args }
   const res = await fetch(`${API_BASE}/${domain}/${method}`, {
     method: 'POST',
     credentials: 'include',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body)
+    body: JSON.stringify(body),
+    signal
   })
   // Server returns JSON for both success and application errors
   // (SerializableError). Non-2xx with non-JSON body is a transport

@@ -429,6 +429,12 @@ function emitChange(): void {
 }
 
 let variantEpoch = 0
+let isSaving = false
+
+/** Also true once a save that was not answered in time turned out to be stored. */
+const isStored = (draft: AcmgDraft): boolean =>
+  draft.classification === props.storedClassification &&
+  evidenceFingerprint(draft.evidenceJson) === evidenceFingerprint(props.evidenceJson)
 
 async function applyPending(): Promise<void> {
   emitChange()
@@ -442,16 +448,16 @@ async function applyPending(): Promise<void> {
   const takesDerived = useDerived.value
   if (props.save) {
     const epochAtStart = variantEpoch
-    const saved = await props.save(draft)
+    isSaving = true
+    const saved = await props.save(draft).finally(() => (isSaving = false))
     await nextTick()
     // Another variant was opened while saving (including A -> B -> A): its state is already loaded.
     if (variantEpoch !== epochAtStart) return
-    if (!saved) {
+    if (!saved && !isStored(draft)) {
       // The failed write's rollback reloaded the saved evidence: put the draft back.
       loadDraft(draft.evidenceJson, takesDerived)
       pending.value = draft
-      appState?.showSnack('Failed to save ACMG classification', 'error')
-      return
+      return // the save has told the user why
     }
   } else {
     emit('change', draft)
@@ -535,7 +541,9 @@ watch(
       emitChange()
       if (props.evidenceJson === old[0] && props.storedClassification === old[3]) return
     }
-    const draft = isSameVariant ? pending.value : null
+    // While it is being saved, the draft is only shown as if it were stored.
+    const isDraft = pending.value !== null && (isSaving || !isStored(pending.value))
+    const draft = isSameVariant && isDraft ? pending.value : null
     const takesDerived = useDerived.value
     loadSaved(props.evidenceJson, props.storedClassification)
     baselineJson = evidenceFingerprint(serialize())

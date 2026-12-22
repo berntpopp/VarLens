@@ -7,12 +7,22 @@
  * - Whenever an answer does not say what is stored (failure, no answer, bulk)
  *   the rows are read again. So once every write is settled, each row shows
  *   what the database holds, whichever view is open by then.
+ * - The server may still carry out a write it did not answer in time, even
+ *   after the next one. Reading again finds that out, and the writer is told.
  */
+import {
+  ANNOTATION_NOT_ANSWERED,
+  annotationWriteTimeoutMs
+} from '../../../shared/config/annotation-writes.config'
 import type { WindowAPI } from '../../../shared/types/api'
 import { isIpcError } from '../../../shared/types/errors'
 import {
   annotationsChanged,
+  confirmedAnnotation,
   databaseSession,
+  hasUnansweredWrite,
+  isCurrentRead,
+  nextClockTime,
   outdateReads,
   rowKey,
   showUnanswered,
@@ -22,18 +32,61 @@ import {
 } from './annotation-cache'
 import { answeredWithin, rereadAnnotations } from './annotation-loads'
 
-/** How long a write may hold up the next one of its row (a bulk write takes longer). */
-export const WRITE_TIMEOUT_MS = 5000
-const WRITE_TIMEOUT_PER_ROW_MS = 20
 /** When to look whether an unanswered write reached the database after all. */
 const REREAD_DELAYS_MS = [0, 5000, 15_000, 60_000]
 
 export class WriteNotAnsweredError extends Error {
   constructor() {
-    super(
-      'The database did not answer in time. The change may not be saved; the table shows what is stored.'
-    )
+    super(ANNOTATION_NOT_ANSWERED)
   }
+}
+
+/** The write was still waiting when the database was closed. */
+export class OtherDatabaseError extends Error {
+  constructor() {
+    super('Not changed: another database is open now.')
+  }
+}
+
+/** What became of a write that was not answered: stored after all, or stored over a later one. */
+export interface LateOutcome {
+  kind: 'saved' | 'overruled'
+  /** The changed fields as they are stored now. */
+  stored: AnnotationRow
+}
+
+interface UnansweredWrite {
+  rows: AnnotationRowRef[]
+  change: AnnotationRow
+  /** What was saved after it, by row. */
+  later: Map<string, AnnotationRow>
+}
+const unansweredWrites = new Set<UnansweredWrite>()
+
+function noteLaterWrite(rows: AnnotationRowRef[], change: AnnotationRow): void {
+  for (const { later } of unansweredWrites) {
+    for (const key of rows.map(rowKey)) later.set(key, { ...later.get(key), ...change })
+  }
+}
+
+/** Judges by what was read last; null while there is nothing (new) to tell. */
+function lateOutcome({ rows, change, later }: UnansweredWrite): LateOutcome | null {
+  const fields = Object.keys(change) as Array<keyof AnnotationRow>
+  let isSaved = true
+  for (const row of rows) {
+    const read = confirmedAnnotation(row)
+    const since = later.get(rowKey(row)) ?? {}
+    const stored = Object.fromEntries(fields.map((f) => [f, read?.[f] ?? null])) as AnnotationRow
+    for (const f of fields) {
+      const isStored = stored[f] === (change[f] ?? null)
+      if (isStored && f in since && (since[f] ?? null) !== stored[f]) {
+        return { kind: 'overruled', stored }
+      }
+      if (!isStored || f in since) isSaved = false
+    }
+  }
+  // A newer change is already on its way: its own outcome is what counts.
+  return isSaved && !rows.some(hasUnansweredWrite) ? { kind: 'saved', stored: change } : null
 }
 
 /** The last write of each row of the open database: resolves once the next one may be sent. */
@@ -45,7 +98,8 @@ const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 async function showStored(
   api: WindowAPI,
   rows: AnnotationRowRef[],
-  request?: Promise<unknown>
+  request?: Promise<unknown>,
+  onRead: () => void = () => {}
 ): Promise<void> {
   const session = databaseSession()
   let isAnswered = request === undefined
@@ -61,11 +115,33 @@ async function showStored(
     if (ms > 0) await (isAnswered ? delay(ms) : Promise.race([answered, delay(ms)]))
     if (databaseSession() !== session) return
     const wasAnswered = isAnswered
-    if ((await rereadAnnotations(api, rows)) && wasAnswered) return
+    const isRead = await rereadAnnotations(api, rows)
+    if (isRead) onRead()
+    if (isRead && wasAnswered) return
   }
   if (isAnswered) return
-  await answered
-  if (databaseSession() === session) await rereadAnnotations(api, rows)
+  await Promise.allSettled([request])
+  if (databaseSession() === session && (await rereadAnnotations(api, rows))) onRead()
+}
+
+/** Follows a write that was not answered until it is known what became of it. */
+async function followUp(
+  api: WindowAPI,
+  { rows, change, onLate }: Pick<AnnotationWrite<unknown>, 'rows' | 'change' | 'onLate'>,
+  request: Promise<unknown>
+): Promise<void> {
+  const write: UnansweredWrite = { rows, change, later: new Map() }
+  unansweredWrites.add(write)
+  try {
+    await showStored(api, rows, request, () => {
+      const outcome = unansweredWrites.has(write) ? lateOutcome(write) : null
+      if (outcome === null) return
+      unansweredWrites.delete(write)
+      onLate?.(outcome)
+    })
+  } finally {
+    unansweredWrites.delete(write)
+  }
 }
 
 export interface AnnotationWrite<T> {
@@ -76,13 +152,19 @@ export interface AnnotationWrite<T> {
   send: () => Promise<T>
   /** The stored row, when the answer contains it. */
   storedRow?: (answer: T) => AnnotationRow | null | undefined
+  /** Runs in the write's turn, before it is sent; calls it off by throwing. */
+  beforeSend?: () => Promise<void>
+  /** A write that was rejected as not answered turned out to be stored. */
+  onLate?: (outcome: LateOutcome) => void
 }
 
+/** The web client gives up at the same time as we do. */
+const isTimeout = (error: unknown): boolean =>
+  error instanceof DOMException && error.name === 'TimeoutError'
+
 /** Sends a write in its turn; rejects when it failed or was not answered. */
-export async function writeAnnotations<T>(
-  api: WindowAPI,
-  { rows, change, send, storedRow }: AnnotationWrite<T>
-): Promise<T> {
+export async function writeAnnotations<T>(api: WindowAPI, write: AnnotationWrite<T>): Promise<T> {
+  const { rows, change, send, storedRow, beforeSend } = write
   const session = databaseSession()
   const keys = rows.map((row) => `${session}:${rowKey(row)}`)
   const earlier = keys.flatMap((key) => lastTurns.get(key) ?? [])
@@ -93,29 +175,32 @@ export async function writeAnnotations<T>(
 
   let request: Promise<T> | undefined
   try {
-    if (earlier.length > 0) {
-      await Promise.all(earlier)
-      if (databaseSession() !== session) throw new Error('another database was opened')
-    }
+    if (earlier.length > 0) await Promise.all(earlier)
+    if (databaseSession() === session) await beforeSend?.()
+    if (databaseSession() !== session) throw new OtherDatabaseError()
+    const sentAt = nextClockTime()
     request = send()
     const answer = await answeredWithin(
       request,
-      WRITE_TIMEOUT_MS + WRITE_TIMEOUT_PER_ROW_MS * (rows.length - 1),
+      annotationWriteTimeoutMs(rows.length),
       () => new WriteNotAnsweredError()
     )
     if (databaseSession() === session) {
       const stored = storedRow?.(answer) ?? undefined
+      // Another session may have changed the row after this write and before its answer.
+      const isCurrent = rows.every((row) => isCurrentRead(row, sentAt))
       outdateReads(rows)
       for (const row of rows) storeWritten(row, { ...change, ...stored }, stored !== undefined)
-      if (stored === undefined) void showStored(api, rows)
+      noteLaterWrite(rows, change)
+      if (stored === undefined || !isCurrent) void showStored(api, rows)
     }
     return answer
   } catch (error) {
     if (request !== undefined && databaseSession() === session) {
       outdateReads(rows)
-      void showStored(api, rows, request)
+      void (isIpcError(error) ? showStored(api, rows) : followUp(api, write, request))
     }
-    throw error
+    throw isTimeout(error) ? new WriteNotAnsweredError() : error
   } finally {
     takeBack()
     annotationsChanged()

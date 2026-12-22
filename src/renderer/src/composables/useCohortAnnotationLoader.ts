@@ -3,7 +3,7 @@
  * is debounced so rapid paging does not issue overlapping IPC calls.
  */
 
-import { getCurrentInstance, onActivated } from 'vue'
+import { getCurrentInstance, onActivated, watch } from 'vue'
 import { useAnnotations, type UseAnnotationsOptions } from './useAnnotations'
 import { useDebounce } from './useDebounce'
 import type { VariantCoords } from './annotation-cache'
@@ -13,7 +13,7 @@ const HYDRATE_DEBOUNCE_MS = 150
 export function useCohortAnnotationLoader(options: UseAnnotationsOptions = {}): {
   hydrate: (rows: VariantCoords[]) => void
 } {
-  const { loadGlobalAnnotationsBatch } = useAnnotations(options)
+  const { loadGlobalAnnotationsBatch, outdatedCount } = useAnnotations(options)
 
   const { debouncedFn: debouncedLoad } = useDebounce((rows: VariantCoords[]) => {
     if (rows.length > 0) void loadGlobalAnnotationsBatch(rows)
@@ -28,6 +28,8 @@ export function useCohortAnnotationLoader(options: UseAnnotationsOptions = {}): 
   // Back from the case view (KeepAlive): opening a case emptied the cache, so
   // the rows still shown are loaded again (known ones are skipped).
   if (getCurrentInstance() !== null) onActivated(() => hydrate(shownRows))
+
+  watch(outdatedCount, () => hydrate(shownRows))
 
   return { hydrate }
 }

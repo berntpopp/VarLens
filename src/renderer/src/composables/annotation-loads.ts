@@ -11,6 +11,7 @@ import {
   hasUnansweredWrite,
   isAnnotationKnown,
   isCurrentRead,
+  mustBeRead,
   nextClockTime,
   readCaseAnnotation,
   rowKey,
@@ -185,7 +186,7 @@ export async function loadAnnotationRows(
     const rows = rowsOf(scope, v)
     if (rows.length === 0) continue
     if (!again && !isOutdated(scope, v)) {
-      const missing = rows.filter((row) => !isAnnotationKnown(row))
+      const missing = rows.filter(mustBeRead)
       const inFlight = missing.flatMap((row) => {
         const read = reading.get(readingKey(row))
         return read !== undefined && isCurrentRead(row, read.startedAt) ? [read.isDone] : []
