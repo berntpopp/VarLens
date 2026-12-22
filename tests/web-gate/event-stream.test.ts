@@ -110,7 +110,31 @@ describe('GET /api/events', () => {
     const { open } = await harness()
     const stream = await open({ 'x-test-user': '1', 'last-event-id': 'previous-boot.7' })
     await stream.waitFor(/event: events:resync/)
+    // The next reconnect starts from here, not from the id of the previous boot.
+    await stream.waitFor(/id: (?!previous-boot)\S+\n\n/)
     stream.res.destroy()
+  })
+
+  test('replays the reconnect gap of a stream that had no event yet', async () => {
+    const { hub, open } = await harness()
+    hub.publish(1, 'jobs:changed', { n: 1 })
+    const quiet = await open({ 'x-test-user': '1' })
+    // Id only, no data: the browser keeps the id and fires nothing.
+    await quiet.waitFor(/\n\nid: \S+\n\n/)
+    const id = /\n\nid: (\S+)\n\n/.exec(quiet.text())![1]
+    expect(quiet.text()).not.toContain('event:')
+
+    hub.reopenSession('sid-1')
+    await quiet.ended
+    hub.publish(1, 'jobs:changed', { n: 2 })
+
+    const resumed = await open({ 'x-test-user': '1', 'last-event-id': id })
+    await resumed.waitFor(/"n":2/)
+    expect(resumed.text()).not.toContain('"n":1')
+    expect(resumed.text()).not.toContain('events:resync')
+    // Replayed events first: the closing id must not skip them.
+    await resumed.waitFor(/"n":2\}\n\nid: \S+\n\n/)
+    resumed.res.destroy()
   })
 
   test('heartbeats, and closes the stream once the session is no longer valid', async () => {
