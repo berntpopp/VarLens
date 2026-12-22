@@ -60,6 +60,10 @@ export function whereFunc(
     bound.push(value)
     return PLACEHOLDER
   }
-  const text = funcTermFilterSql(values, { column: 'variants.func', dialect: 'sqlite', bind }, negate)
+  const text = funcTermFilterSql(
+    values,
+    { column: 'variants.func', dialect: 'sqlite', bind },
+    negate
+  )
   return text === null ? query : query.where(boundPredicate(text, bound))
 }
