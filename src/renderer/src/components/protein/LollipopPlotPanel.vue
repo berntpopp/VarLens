@@ -110,7 +110,8 @@ import {
 import { useApiService } from '../../composables/useApiService'
 import { useCapabilityStore } from '../../stores/capabilityStore'
 import { logService } from '../../services/LogService'
-import { isIpcError, unwrapIpcResult } from '../../../../shared/types/errors'
+import { unwrapIpcResult } from '../../../../shared/types/errors'
+import { formatError } from '../../utils/ipc-result'
 import { downloadBlob } from '../../utils/download'
 import { PROTEIN_VIEW_COPY } from '../../config/uiCopyConfig'
 
@@ -254,16 +255,7 @@ async function fetchGnomad(gene: string, generation?: number): Promise<void> {
       logService.warn(`gnomAD fetch failed: ${result.error}`, 'LollipopPlotPanel')
     }
   } catch (err) {
-    logService.error(
-      `gnomAD fetch error: ${
-        err instanceof Error
-          ? err.message
-          : isIpcError(err)
-            ? (err.userMessage ?? err.message)
-            : 'Unknown'
-      }`,
-      'LollipopPlotPanel'
-    )
+    logService.error(`gnomAD fetch error: ${formatError(err)}`, 'LollipopPlotPanel')
   } finally {
     gnomadLoading.value = false
   }

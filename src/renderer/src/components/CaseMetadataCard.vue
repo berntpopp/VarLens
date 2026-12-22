@@ -103,7 +103,7 @@ import HpoTermSelector from './HpoTermSelector.vue'
 import type { HpoTermChange } from '../utils/hpo-term-status'
 import { useCaseMetadata } from '../composables/useCaseMetadata'
 import { useAppState } from '../composables/useAppState'
-import { formatErrorMessage } from '../../../shared/errors/format-error-message'
+import { formatError } from '../utils/ipc-result'
 import { logService } from '../services/LogService'
 import { APP_CONFIG } from '../../../shared/config/app.config'
 import type { AffectedStatus, CaseSex, CohortGroup } from '../../../shared/types/api'
@@ -174,7 +174,7 @@ async function runMutation(
     await mutation()
     if (emitChange) emit('changed')
   } catch (error) {
-    const message = formatErrorMessage(error, `Failed to ${label}.`)
+    const message = formatError(error, `Failed to ${label}.`)
     logService.error(`Failed to ${label}: ${message}`, 'CaseMetadataCard')
     showSnack(message, 'error', { timeout: APP_CONFIG.SNACKBAR_ERROR_MS })
   }
