@@ -40,6 +40,15 @@ export function compareCounts(current, baseline) {
   }
 }
 
+/**
+ * After a syntax error (TS1xxx) tsc stops before checking types, so every count
+ * would read 0 and `--update` would empty the baseline.
+ */
+export function stoppedAtSyntax(output) {
+  const codes = [...output.matchAll(/\berror TS(\d+):/g)].map(([, code]) => code)
+  return codes.length > 0 && codes.every((code) => /^1\d{3}$/.test(code))
+}
+
 function runTsc() {
   const tsc = createRequire(join(ROOT, 'package.json')).resolve('typescript/bin/tsc')
   const result = spawnSync(
@@ -56,6 +65,8 @@ function runTsc() {
     (result.status !== 0 && !/error TS/.test(result.stdout))
   )
     throw new Error(`tsc did not run: ${unlocated?.[0] ?? result.stderr}`)
+  if (stoppedAtSyntax(result.stdout))
+    throw new Error(`tsc stopped at a syntax error:\n${result.stdout.slice(0, 500)}`)
   return result.stdout
 }
 

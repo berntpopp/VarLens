@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { compareCounts, countErrors } from '../../scripts/typecheck-tests.mjs'
+import { compareCounts, countErrors, stoppedAtSyntax } from '../../scripts/typecheck-tests.mjs'
 
 describe('test typecheck ratchet', () => {
   it('counts located errors per test file and leaves sources to their own project', () => {
@@ -23,5 +23,12 @@ describe('test typecheck ratchet', () => {
 
     expect(grown.map(({ file }) => file)).toEqual(['added', 'more'])
     expect(shrunk).toEqual([{ file: 'fixed', now: 0, known: 3 }])
+  })
+
+  it('tells a run that stopped at a syntax error from one that checked types', () => {
+    const syntax = 'src/a.ts(2,1): error TS1185: Merge conflict marker encountered.'
+    expect(stoppedAtSyntax(syntax)).toBe(true)
+    expect(stoppedAtSyntax(`${syntax}\ntests/b.test.ts(1,1): error TS2305: No export.`)).toBe(false)
+    expect(stoppedAtSyntax('')).toBe(false)
   })
 })
