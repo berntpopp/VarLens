@@ -22,7 +22,9 @@ interface InvokeBody {
 function timeoutMsOf(domain: string, method: string, args: unknown[]): number | null {
   if (domain !== 'annotations') return null
   if (method === 'upsertPerCase' || method === 'upsertGlobal') return annotationWriteTimeoutMs()
-  return method === 'batchUpsertPerCase' && Array.isArray(args[1])
+  // Tags have no later write to protect and are not read again: their answer is waited for.
+  const isTagOnly = Object.keys((args[2] ?? {}) as object).every((field) => field === 'tag_id')
+  return method === 'batchUpsertPerCase' && Array.isArray(args[1]) && !isTagOnly
     ? annotationWriteTimeoutMs(args[1].length)
     : null
 }

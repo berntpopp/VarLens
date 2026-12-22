@@ -161,6 +161,74 @@ describe('comments of a case row', () => {
     wrapper.unmount()
   })
 
+  describe('while another tab stores a newer comment', () => {
+    const NEWER = 'NEWER from tab 2'
+    const inDb = (): unknown => db.caseAnnotation(1, 11)?.per_case_comment
+    const notice = (wrapper: VueWrapper) => wrapper.find('[data-testid="comment-conflict"]')
+
+    async function storeNewer({ announced = true } = {}): Promise<void> {
+      db.write('1/11', { case_id: 1, variant_id: 11 }, { per_case_comment: NEWER })
+      if (announced) outdateCase(1)
+      await flushPromises()
+    }
+    async function typeCaseComment(text: string | null) {
+      const wrapper = await openCaseComment()
+      const editor = editors(wrapper)[1]
+      await editor.find('.editable-text').trigger('click')
+      if (text !== null) await editor.find('textarea').setValue(text)
+      const blur = async (): Promise<void> => {
+        await editor.find('textarea').trigger('blur')
+        await flushPromises()
+      }
+      return { wrapper, editor, blur }
+    }
+
+    it.each([true, false])(
+      'untouched text is not saved over it (announced: %s)',
+      async (announced) => {
+        const { wrapper, editor, blur } = await typeCaseComment(null)
+        await storeNewer({ announced })
+        await blur()
+        expect(db.writes).toHaveLength(1) // the other tab's
+        expect(inDb()).toBe(NEWER)
+        expect(editor.find('textarea').exists()).toBe(false)
+        wrapper.unmount()
+      }
+    )
+
+    it('a draft kept open by a failed save is not saved over it until the user says so', async () => {
+      const { wrapper, editor, blur } = await typeCaseComment('mine')
+      db.refuse = (name) => name === 'upsertPerCase'
+      await blur()
+      db.refuse = () => false
+      await storeNewer()
+      await blur()
+      expect(inDb()).toBe(NEWER)
+      expect(editor.find('textarea').element.value).toBe('mine')
+      expect(notice(wrapper).text()).toContain(NEWER)
+
+      await notice(wrapper).findAll('button')[0].trigger('click')
+      await flushPromises()
+      expect(inDb()).toBe('mine')
+      expect(editor.find('textarea').exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    // Without an event the save itself finds out.
+    it('changed text is not saved over one that was not announced', async () => {
+      const { wrapper, editor, blur } = await typeCaseComment('mine')
+      await storeNewer({ announced: false })
+      await blur()
+      expect(inDb()).toBe(NEWER)
+      expect(editor.find('textarea').element.value).toBe('mine')
+      expect(notice(wrapper).text()).toContain(NEWER)
+      await notice(wrapper).findAll('button')[1].trigger('click')
+      expect(editor.text()).toContain(NEWER)
+      expect(inDb()).toBe(NEWER)
+      wrapper.unmount()
+    })
+  })
+
   // Two rows of one case can share chr:pos:ref:alt; only their ids differ.
   it('a comment left for a sibling row is saved on its own row, never on the sibling', async () => {
     const wrapper = await openCaseComment()

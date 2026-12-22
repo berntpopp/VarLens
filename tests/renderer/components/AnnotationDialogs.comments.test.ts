@@ -18,6 +18,7 @@ import {
   AnnotationBuildKey,
   useAnnotations
 } from '@renderer/composables/useAnnotations'
+import { outdateCase } from '@renderer/composables/annotation-cache'
 import { useAcmgUndo } from '@renderer/composables/useAcmgUndo'
 import { AppStateKey, createAppState } from '@renderer/composables/useAppState'
 import type { AnnotationScope } from '../../../src/shared/types/annotations'
@@ -25,6 +26,7 @@ import { installCapabilities } from '../helpers/capabilities'
 import { AnnotationDatabase } from '../helpers/annotation-database'
 
 const VARIANT = { id: 42, chr: '1', pos: 5, ref: 'A', alt: 'G' }
+let db: AnnotationDatabase
 let api: AnnotationDatabase['api']
 let wrapper: VueWrapper
 
@@ -75,7 +77,8 @@ beforeEach(() => {
   setActivePinia(createPinia())
   installCapabilities()
   _resetAnnotationsForTesting()
-  ;({ api } = new AnnotationDatabase())
+  db = new AnnotationDatabase()
+  api = db.api
 })
 
 afterEach(() => {
@@ -113,3 +116,26 @@ describe('comment dialog', () => {
     expect(dialogIsOpen()).toBe(false)
   })
 })
+
+it.each([true, false])(
+  'a comment stored by another tab meanwhile is replaced only on request (announced: %s)',
+  async (announced) => {
+    const inDb = (): unknown => db.globalAnnotation('GRCh38', VARIANT)?.global_comment
+    db.seedGlobal('GRCh38', VARIANT, { global_comment: 'old' })
+    await openDialog(null, 'all')
+    await db.api.annotations.upsertGlobal('1', 5, 'A', 'G', { global_comment: 'newer' }, 'GRCh38')
+    if (announced) outdateCase(null)
+    await flushPromises()
+
+    await typeAndSave('mine')
+    expect(inDb()).toBe('newer')
+    expect(dialogIsOpen()).toBe(true)
+    expect(document.body.querySelector('[data-testid="comment-conflict"]')?.textContent).toContain(
+      'newer'
+    )
+    element('button', /Replace with my text/)!.click()
+    await flushPromises()
+    await typeAndSave('mine')
+    expect(inDb()).toBe('mine')
+  }
+)

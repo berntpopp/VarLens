@@ -59,7 +59,7 @@ Add free-text comments to document your reasoning:
 
 Comments and the evidence editor open for input once the stored values are loaded. If they cannot be loaded, VarLens says so and offers **Retry**; until then nothing can be saved over them.
 
-A save that is not answered within a few seconds is reported as "may not be saved"; the message is replaced as soon as VarLens finds out that the change was stored after all. If another user changed the ACMG class of a variant since you opened it, your choice is not saved at first: VarLens shows the class that is stored now, and you choose again to replace it.
+A save that is not answered within a few seconds is reported as "may not be saved"; the message is replaced as soon as VarLens finds out that the change was stored after all. If another user changed the ACMG class of a variant since you opened it, your choice is not saved at first: VarLens shows the class that is stored now, and you choose again to replace it. **Undo** likewise restores nothing once a later change is stored. A comment that was changed while you were editing it is not overwritten either: both texts are shown, and you decide which one to keep.
 
 ## Tags
 

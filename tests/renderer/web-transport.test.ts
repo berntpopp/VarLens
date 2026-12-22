@@ -60,7 +60,7 @@ describe('httpInvoke of an annotation write', () => {
   test.each([
     ['upsertPerCase', [1, 2, {}], 5000],
     ['upsertGlobal', ['1', 5, 'A', 'G', {}, 'GRCh38'], 5000],
-    ['batchUpsertPerCase', [1, Array.from({ length: 101 }, (_, i) => i), {}], 7000]
+    ['batchUpsertPerCase', [1, Array.from({ length: 101 }, (_, i) => i), { starred: true }], 7000]
   ])('gives %s up at the timeout', async (method, args, ms) => {
     stubSilence()
     const ended = vi.fn()
@@ -76,6 +76,8 @@ describe('httpInvoke of an annotation write', () => {
     const ended = vi.fn()
     httpInvoke('annotations', 'batchGet', [1, []]).finally(ended)
     httpInvoke('cases', 'delete', [1]).finally(ended)
+    // Tags are not read again, so a timeout could only guess what is stored.
+    httpInvoke('annotations', 'batchUpsertPerCase', [1, [1, 2], { tag_id: 5 }]).finally(ended)
     await vi.advanceTimersByTimeAsync(600_000)
     expect(ended).not.toHaveBeenCalled()
   })

@@ -24,26 +24,35 @@
     </div>
 
     <!-- Edit mode -->
-    <v-textarea
-      v-else
-      ref="inputRef"
-      v-model="editValue"
-      auto-grow
-      rows="2"
-      variant="outlined"
-      density="compact"
-      hide-details
-      :loading="loading"
-      @focus="isFocused = true"
-      @blur="handleBlur"
-      @keydown.escape.stop="cancelEdit"
-    />
+    <template v-else>
+      <v-textarea
+        ref="inputRef"
+        v-model="text"
+        auto-grow
+        rows="2"
+        variant="outlined"
+        density="compact"
+        hide-details
+        :loading="loading"
+        @focus="isFocused = true"
+        @blur="handleBlur"
+        @keydown.escape.stop="cancelEdit"
+      />
+      <CommentConflictNotice
+        v-if="isConflict"
+        :stored="modelValue"
+        @replace="replaceStored"
+        @keep="cancelEdit"
+      />
+    </template>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, nextTick, watch } from 'vue'
 import { mdiPencil } from '@mdi/js'
+import { useCommentDraft, type SeenComments } from '../composables/useCommentDraft'
+import CommentConflictNotice from './CommentConflictNotice.vue'
 import { COMMENT_PLACEHOLDERS } from '../config/commentConfig'
 import { EMPTY_VALUE_PLACEHOLDER } from '../config/displayConfig'
 
@@ -56,7 +65,7 @@ interface Props {
   /** Cannot be opened for editing now (e.g. the stored text is not loaded yet). */
   disabled?: boolean
   /** Saves the value; the editor stays open, text kept, unless it resolves true. */
-  save?: (value: string | null) => Promise<boolean>
+  save?: (value: string | null, seen: SeenComments) => Promise<boolean>
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -72,7 +81,15 @@ const emit = defineEmits<{
 }>()
 
 const isEditing = ref(false)
-const editValue = ref('')
+const {
+  text,
+  value: typed,
+  seen,
+  isUntouched,
+  isConflict,
+  open,
+  markSeen
+} = useCommentDraft(() => props.modelValue)
 const inputRef = ref<HTMLTextAreaElement | null>(null)
 const isFocused = ref(false)
 const triggerRef = ref<HTMLElement | null>(null)
@@ -80,27 +97,39 @@ const triggerRef = ref<HTMLElement | null>(null)
 const startEdit = () => {
   if (props.disabled) return
   isEditing.value = true
-  editValue.value = props.modelValue ?? ''
+  open()
   nextTick(() => {
     inputRef.value?.focus()
   })
 }
 
-const typedValue = (): string | null => editValue.value.trim() || null
-let savesRunning = 0
+/** Texts on their way to the database. */
+const saving: Array<string | null> = []
+const isBeingSaved = (value: string | null): boolean =>
+  saving.length > 0 && saving[saving.length - 1] === value
 
 const saveEdit = async () => {
   // Escape cancels before the textarea unmounts; its blur must not save the discarded text
   if (!isEditing.value) return
-  const value = typedValue()
+  const value = typed.value
+  // The save on its way closes the editor once it succeeded; a conflict is for the user to solve.
+  if (isBeingSaved(value) || isConflict.value) return
+  if (saving.length === 0 && isUntouched.value) {
+    isEditing.value = false
+    return
+  }
   if (props.save) {
-    savesRunning++
-    const isSaved = await props.save(value).finally(() => savesRunning--)
+    const known = seen.value
+    markSeen(value)
+    saving.push(value)
+    const isSaved = await props
+      .save(value, known)
+      .finally(() => saving.splice(saving.indexOf(value), 1))
     await nextTick()
     // Not answered in time, but stored all the same?
     if (!isSaved && props.modelValue !== value) return
     // Typed on meanwhile: the next blur saves that.
-    if (typedValue() !== value) return
+    if (typed.value !== value) return
   } else {
     emit('update:modelValue', value)
   }
@@ -116,10 +145,15 @@ const handleBlur = () => {
 watch(
   () => props.modelValue,
   (stored) => {
-    if (!isEditing.value || savesRunning > 0 || stored !== typedValue()) return
+    if (!isEditing.value || saving.length > 0 || stored !== typed.value) return
     if (!isFocused.value) isEditing.value = false
   }
 )
+
+const replaceStored = () => {
+  markSeen(props.modelValue)
+  void saveEdit()
+}
 
 // Escape only cancels the edit (.stop keeps it from closing the panel) and hands focus back
 const cancelEdit = () => {
