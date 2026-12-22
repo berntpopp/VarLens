@@ -17,7 +17,6 @@ import { join } from 'node:path'
 import { createGzip, gzipSync } from 'node:zlib'
 import { createInterface } from 'node:readline'
 import { once } from 'node:events'
-import { performance } from 'node:perf_hooks'
 import {
   createCappedLineStream,
   LineTooLongError,
