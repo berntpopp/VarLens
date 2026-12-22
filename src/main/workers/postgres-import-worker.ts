@@ -30,7 +30,7 @@ import { quoteIdentifier } from '../storage/postgres/identifiers'
 import { classifyWorkerError } from '../storage/import-worker-errors'
 import { lockSummaryForWrite } from '../storage/postgres/cohort-summary-lock'
 import { resetImportDataReport, takeImportDataReport } from '../import/import-data-report'
-import { noteRowSkipped } from '../import/import-outcome'
+import { endImportFile, noteRowSkipped } from '../import/import-outcome'
 import { publishDerivedDataForImport } from './postgres-import-publication'
 import {
   acquireWorkspaceImportLock,
@@ -197,13 +197,11 @@ export async function runImport(
   // are reported just before it is sent.
   const post = (msg: PostgresImportWorkerOutboundMessage): void => {
     if (msg.type !== 'complete') return postMessage(msg)
-    // A cancelled import has no case, a failed file its own error: neither is "empty".
-    const { caseId, variantCount, files } = msg.result
-    const failedFile = files?.some((file) => file.error !== undefined) ?? false
+    // A cancelled import has no case, so it is not "empty" either.
     const report = takeImportDataReport(
       'postgres-import-worker',
       start.caseName ?? start.filePath ?? 'import',
-      caseId > 0 && (variantCount > 0 || !failedFile) ? variantCount : undefined
+      msg.result.caseId > 0 ? msg.result.variantCount : undefined
     )
     // With the result too: the log alone never reaches the user.
     postMessage({ ...msg, result: { ...msg.result, ...report } })
@@ -721,6 +719,7 @@ export async function runImport(
             if (isCancelled()) throw new Error(POSTGRES_IMPORT_CANCELLATION_MESSAGE)
             caseId = fileCaseId
             totalVariantCount += fileVariantCount
+            endImportFile(start.files.length > 1 ? fileName : '', fileVariantCount)
             firstImportedFileName ||= fileName
             fileResults.push({
               filePath: fileSpec.filePath,
@@ -735,6 +734,7 @@ export async function runImport(
             })
           } catch (err) {
             caseId = caseIdBeforeFile
+            endImportFile('', null)
 
             console.warn(
               `[postgres-import-worker] file ${i} (${fileSpec.filePath}) failed:`,
