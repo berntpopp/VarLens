@@ -21,7 +21,9 @@ Classify variants using the ACMG/AMP framework:
 1. **Quick classify** — Click P, LP, VUS, LB, or B chips for a fast classification
 2. **Evidence editor** — Open the detailed editor to select specific ACMG evidence codes (PVS1, PS1-PS4, PM1-PM6, PP1-PP5, BA1, BS1-BS4, BP1-BP7) and add notes
 
-Classifications are scored using the Bayesian point-based system and can exist at both per-case and global levels.
+The class comes from the combination rules of the ACMG/AMP 2015 guideline (Richards et al. 2015, Table 5), for example PVS1 with one strong criterion is Pathogenic. The editor also shows the points of the ClinGen Bayesian point system for the same criteria. The points are for orientation only and do not set the class, so the two can disagree.
+
+Classifications can exist at both per-case and global levels.
 
 **Override** sets a class other than the one the evidence gives. An override is saved only with a reason, which is shown in the editor and in the activity log.
 
