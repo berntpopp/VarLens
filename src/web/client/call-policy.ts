@@ -22,10 +22,6 @@ export function setCapabilityDocument(document: CapabilityDocument | null): void
   currentDocument = document
 }
 
-export function getCapabilityDocument(): CapabilityDocument | null {
-  return currentDocument
-}
-
 export class WebCallRefusedError extends Error implements SerializableError {
   readonly code: ErrorCode
   readonly userMessage: string

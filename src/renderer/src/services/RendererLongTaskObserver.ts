@@ -20,10 +20,6 @@ export function isRendererLongTaskObserverSupported(): boolean {
   )
 }
 
-export function getRendererLongTaskSummary(): PerfLongTaskSummary {
-  return { ...summary }
-}
-
 export function resetRendererLongTaskObserver(): void {
   summary = {
     count: 0,

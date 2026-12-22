@@ -115,6 +115,3 @@ export function proteinCaption(gene: string, length: number, cohort: boolean): s
 export function geneCaption(gene: string, exons: number, transcript: string): string {
   return `${gene} (${transcript}, ${exons} exons): boxes are exons, the line is introns (arrows = strand); ★ variant of interest; ClinVar row: shape and colour = class (see legend).`
 }
-
-/** "±25 aa: 3 Pathogenic, 1 VUS · 4 cohort variants, 9 carriers" header unit. */
-export const unitOf = (view: 'protein' | 'gene'): string => (view === 'protein' ? 'aa' : 'bp')

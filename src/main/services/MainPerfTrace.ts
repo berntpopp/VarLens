@@ -18,11 +18,6 @@ export function getElapsedMs(): number {
   return Math.round((performance.now() - appStartTime) * 100) / 100
 }
 
-/** Get all recorded milestones. */
-export function getMilestones(): ReadonlyMap<string, number> {
-  return marks
-}
-
 export function getMainPerfSnapshot(): MainPerfSnapshot {
   return {
     elapsedMs: getElapsedMs(),

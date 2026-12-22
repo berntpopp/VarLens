@@ -12,6 +12,4 @@ export const DatabaseInfoSchema = z.object({
   encrypted: z.boolean()
 })
 
-export const DatabaseRecentListSchema = z.array(z.unknown())
-
 export const DatabaseUnknownResponseSchema = z.unknown()
