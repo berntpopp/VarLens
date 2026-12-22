@@ -84,7 +84,8 @@ describe.each(EDITORS)('%s', (_name, slot, editor, caseId, scope) => {
       wrapper = await mountDetailsPanel(caseId === null ? 'cohort' : 'case', host)
       await wrapper.find('.v-expansion-panel-title').trigger('click')
     }
-    await expect.poll(() => panel().exists()).toBe(true)
+    // The editor is a lazy chunk; one second is too short on a busy machine.
+    await expect.poll(() => panel().exists(), { timeout: 15_000 }).toBe(true)
     await flushPromises()
   }
   async function writeNote(text: string): Promise<void> {
