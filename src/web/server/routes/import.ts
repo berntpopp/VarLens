@@ -98,7 +98,7 @@ export function buildImportOverrides(): Record<string, OverrideHandler> {
         const validatedCaseName = ImportCaseNameArgSchema.safeParse(caseName)
         if (!validatedCaseName.success) {
           reply.code(400)
-          return { error: 'invalid-case-name', message: 'caseName must be a non-empty string' }
+          return { error: 'invalid-case-name', message: 'caseName must be 1 to 255 characters' }
         }
         if (hasInvalidImportGenomeBuild(vcfOptions)) {
           reply.code(400)
@@ -135,7 +135,7 @@ export function buildImportOverrides(): Record<string, OverrideHandler> {
         const validatedCaseName = ImportCaseNameArgSchema.safeParse(caseName)
         if (!validatedCaseName.success) {
           reply.code(400)
-          return { error: 'invalid-case-name', message: 'caseName must be a non-empty string' }
+          return { error: 'invalid-case-name', message: 'caseName must be 1 to 255 characters' }
         }
         if (hasInvalidImportGenomeBuild(vcfOptions)) {
           reply.code(400)

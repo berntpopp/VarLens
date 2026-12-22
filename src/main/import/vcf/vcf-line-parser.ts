@@ -6,6 +6,7 @@
  */
 
 import { ImportFileError } from '../../ipc/errors'
+import { CONTIG_NAME_TOO_LONG, MAX_CONTIG_NAME_CHARS } from '../../../shared/utils/contig'
 import type { VcfRawRecord } from './types'
 import {
   MAX_VCF_ALT_ALLELES,
@@ -113,6 +114,11 @@ export function parseVcfLine(
   const rawQual = cols[5]
   const filter = cols[6]
   const rawInfo = cols[7]
+
+  if (chrom.length > MAX_CONTIG_NAME_CHARS) {
+    onSkip?.(CONTIG_NAME_TOO_LONG)
+    return null
+  }
 
   // Parse POS: must be a positive integer per the VCF spec. A malformed POS
   // (non-numeric, zero, negative, or fractional) is rejected outright rather

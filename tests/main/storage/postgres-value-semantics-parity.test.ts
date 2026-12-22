@@ -27,6 +27,7 @@ import {
   PostgresVariantReadRepository
 } from '../../../src/main/storage/postgres/PostgresVariantReadRepository'
 import { buildSummaryQueryParts } from '../../../src/main/storage/postgres/postgres-cohort-summary-query'
+import { buildVariantOrderTerms } from '../../../src/shared/sql/chromosome-order'
 import type { VariantFilter } from '../../../src/shared/types/database'
 
 const RUN = process.env.VARLENS_RUN_POSTGRES_E2E === '1'
@@ -250,16 +251,22 @@ describe.skipIf(!RUN)('value semantics: PostgreSQL equals SQLite', () => {
   })
 
   it('the case and cohort gene sorts read their index', async () => {
+    const byGene = (column: string): string =>
+      buildVariantOrderTerms(
+        [{ key: column, column: `${column} COLLATE "C"`, order: 'asc' }],
+        '',
+        'postgres'
+      ).join(', ')
     expect(
       await plan(
         `SELECT id FROM "${schema}".variants_all WHERE case_id = ${pgCase}
-         ORDER BY gene_symbol COLLATE "C" LIMIT 5`
+         ORDER BY ${byGene('gene_symbol')} LIMIT 5`
       )
     ).toContain('idx_variants_case_gene')
     expect(
       await plan(
         `SELECT chr FROM "${schema}".cohort_variant_summary
-         ORDER BY gene_symbol COLLATE "C" LIMIT 5`
+         ORDER BY ${byGene('gene_symbol')} LIMIT 5`
       )
     ).toContain('idx_cvs_gene_covering')
   })

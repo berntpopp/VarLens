@@ -57,12 +57,15 @@ import {
 import type { VariantPageRequest, VariantPageResult } from '../../../shared/types/variant-paging'
 import { attachCaseTagIds, caseTagIdsSql } from '../../../shared/sql/variant-tag-ids-sql'
 import { attachCasePhenotype, casePhenotypePageSql } from '../../../shared/sql/phenotype-score-sql'
+import { indexedPrefixSql } from '../../../shared/sql/indexed-text'
 import { attachFamilyCalls, familyCallsPageSql } from '../../../shared/sql/family-calls-sql'
 import {
   attachCaseCompHetPhase,
   compHetPartnerGenes,
   type CompHetCandidateRow
 } from '../../../shared/utils/phasing'
+
+const GENE_PREFIX = indexedPrefixSql('v.gene_symbol COLLATE "C"')
 
 // The column definitions' SQL: `sv_length` sorts unsigned, as displayed.
 // Includes all sortable extension columns (sv.*, cnv.*, str.*) and `filter`.
@@ -322,8 +325,9 @@ export class PostgresVariantReadRepository {
 
   async getGeneSymbols(caseId: number, query: string, limit: number): Promise<string[]> {
     const result = await runNamed<{ gene_symbol: string }>(this.pool as Pool, {
-      name: 'variants:gene_symbols:v3',
-      text: `SELECT DISTINCT gene_symbol COLLATE "C" AS gene_symbol FROM ${this.schemaName}."variants" WHERE case_id = $1 AND gene_symbol IS NOT NULL AND gene_symbol ILIKE $2 ESCAPE '\\' ORDER BY 1 LIMIT $3`,
+      name: 'variants:gene_symbols:v4',
+      // Led by the indexed prefix: the index delivers the order, and LIMIT ends the scan.
+      text: `SELECT DISTINCT ${GENE_PREFIX} AS gene_prefix, v.gene_symbol COLLATE "C" AS gene_symbol FROM ${this.schemaName}."variants" v WHERE case_id = $1 AND gene_symbol IS NOT NULL AND gene_symbol ILIKE $2 ESCAPE '\\' ORDER BY 1, 2 LIMIT $3`,
       values: [caseId, `${escapeLikePattern(query)}%`, limit],
       schema: this.schema
     })
@@ -441,7 +445,7 @@ export class PostgresVariantReadRepository {
           : Promise.resolve(null),
         partnerParts !== null && phasingGenes !== null
           ? this.pool.query(
-              `SELECT v.chr, v.pos, v.ref, v.alt, v.gene_symbol, v.gt_num, v.ps ${partnerParts.fromAndWhereSql} AND v.gene_symbol COLLATE "C" = ANY($${partnerParts.params.length + 1}::text[])`,
+              `SELECT v.chr, v.pos, v.ref, v.alt, v.gene_symbol, v.gt_num, v.ps ${partnerParts.fromAndWhereSql} AND ${GENE_PREFIX} = ANY(ARRAY(SELECT ${indexedPrefixSql('gene')} FROM unnest($${partnerParts.params.length + 1}::text[]) gene)) AND v.gene_symbol = ANY($${partnerParts.params.length + 1}::text[])`,
               [...partnerParts.params, phasingGenes]
             )
           : Promise.resolve(null)

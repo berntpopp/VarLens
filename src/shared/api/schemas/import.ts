@@ -21,7 +21,11 @@ export interface ImportMultiFileSpec {
 }
 
 export const ImportServerPathArgSchema = z.string().refine((value) => value.trim() !== '')
-export const ImportCaseNameArgSchema = z.string().refine((value) => value.trim() !== '')
+/** The desktop import's limit (import-schemas.ts); an unbounded name fits no unique index. */
+export const ImportCaseNameArgSchema = z
+  .string()
+  .max(255)
+  .refine((value) => value.trim() !== '')
 export const ImportVariantTypeArgSchema = z.string().refine((value) => value.trim() !== '')
 
 export const ImportVcfOptionsSchema = z

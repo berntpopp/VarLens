@@ -71,7 +71,6 @@ describe.skipIf(!RUN)('cohort_summary migration — Sprint A C1', () => {
     for (const expected of [
       'idx_cvs_carrier',
       'idx_cvs_filters',
-      'idx_cvs_covering_common',
       'idx_cvs_gene_covering',
       'idx_cvs_type_build'
     ]) {
@@ -79,6 +78,8 @@ describe.skipIf(!RUN)('cohort_summary migration — Sprint A C1', () => {
     }
     // 0022: cohort frequency is derived at read time, so nothing indexes it.
     expect(indexNames).not.toContain('idx_cvs_cohort_freq')
+    // 0043: impact filters read impact_rank, so nothing used this one.
+    expect(indexNames).not.toContain('idx_cvs_covering_common')
   }, 60_000)
 
   it('leaves free space on the counter tables so their updates stay heap-only (0024)', async () => {

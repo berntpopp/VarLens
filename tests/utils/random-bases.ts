@@ -1,14 +1,19 @@
 /**
- * `length` reproducible pseudo-random bases (Park-Miller). A repeated single
- * base compresses to a few bytes inside PostgreSQL, so it never exercises the
- * size limits that a real long allele hits.
+ * `length` reproducible pseudo-random characters of `alphabet` (Park-Miller).
+ * A repeat compresses to a few bytes inside PostgreSQL, so it never exercises
+ * the size limits that a real long text hits.
  */
-export function randomBases(length: number, seed = 1): string {
+export function randomText(length: number, alphabet: string, seed = 1): string {
   let state = seed
-  let bases = ''
+  let text = ''
   for (let i = 0; i < length; i++) {
     state = (state * 48271) % 2147483647
-    bases += 'ACGT'[Math.floor(state / 65536) % 4]
+    text += alphabet[Math.floor(state / 65536) % alphabet.length]
   }
-  return bases
+  return text
+}
+
+/** A long allele. */
+export function randomBases(length: number, seed = 1): string {
+  return randomText(length, 'ACGT', seed)
 }

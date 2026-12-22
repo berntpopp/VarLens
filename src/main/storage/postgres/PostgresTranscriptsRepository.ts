@@ -14,6 +14,7 @@ import { addVariantToGeneSummary, beginVariantGeneChange } from './cohort-gene-s
 import { lockSummaryForWrite, lockSummaryForWriteWithin } from './cohort-summary-lock'
 import { recomputeSummaryForVariant } from './cohort-summary-representative-sql'
 import { requestSummaryRebuildForVariant } from './cohort-summary-state-sql'
+import { textKeySql } from './allele-key-sql'
 import { quoteIdentifier } from './identifiers'
 import { offerColumnValues } from './postgres-column-meta-cache'
 import { toBoolean, toNullableBoolean, toNumber } from './row-values'
@@ -34,12 +35,15 @@ export class PostgresTranscriptsRepository {
 
   private readonly summaryLockWaitMs: number
 
+  private readonly transcriptKey: string
+
   constructor(
     private readonly pool: QueryablePool,
     private readonly schema: string,
     options: { summaryLockWaitMs?: number } = {}
   ) {
     this.schemaName = quoteIdentifier(schema)
+    this.transcriptKey = textKeySql((name) => `${this.schemaName}."${name}"`, 'transcript_id')
     this.summaryLockWaitMs = options.summaryLockWaitMs ?? SUMMARY_LOCK_WAIT_MS
   }
 
@@ -107,7 +111,7 @@ export class PostgresTranscriptsRepository {
            (variant_id, transcript_id, gene_symbol, consequence, func, cdna, aa_change,
             hpo_sim_score, moi, is_selected, is_mane_select, is_canonical)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, NULL, NULL)
-         ON CONFLICT (variant_id, transcript_id) DO UPDATE
+         ON CONFLICT (variant_id, ${this.transcriptKey}) DO UPDATE
          SET cdna = COALESCE(variant_transcripts.cdna, EXCLUDED.cdna),
              aa_change = COALESCE(variant_transcripts.aa_change, EXCLUDED.aa_change),
              hpo_sim_score = COALESCE(variant_transcripts.hpo_sim_score, EXCLUDED.hpo_sim_score),
@@ -147,7 +151,7 @@ export class PostgresTranscriptsRepository {
               hpo_sim_score, moi, 0
          FROM ${this.schemaName}.variants
         WHERE id = $1 AND transcript IS NOT NULL AND transcript <> ''
-       ON CONFLICT (variant_id, transcript_id) DO NOTHING`,
+       ON CONFLICT (variant_id, ${this.transcriptKey}) DO NOTHING`,
       [variantId]
     )
   }

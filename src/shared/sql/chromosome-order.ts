@@ -19,6 +19,7 @@
  * Changing the expression means a new migration on both backends that rebuilds
  * those indexes; otherwise ORDER BY no longer matches them and falls back to a sort.
  */
+import { hasPrefixIndex, indexedPrefixSql } from './indexed-text'
 import { severitySortTerms, type SeverityRankSql } from './severity-sort'
 
 /** Rank shared by every contig that is not 1..22, X, Y or MT. */
@@ -122,6 +123,20 @@ export function genomicVariantOrderTerms(alias: string, dialect: SqlDialect = 's
   ]
 }
 
+/** `column DIR NULLS LAST`, led by the indexed prefix where PostgreSQL has one. */
+function columnOrderTerms(
+  key: string,
+  column: string,
+  order: 'asc' | 'desc',
+  dialect: SqlDialect
+): string[] {
+  const direction = `${order === 'desc' ? 'DESC' : 'ASC'} NULLS LAST`
+  const whole = `${column} ${direction}`
+  return dialect === 'postgres' && hasPrefixIndex(key)
+    ? [`${indexedPrefixSql(column)} ${direction}`, whole]
+    : [whole]
+}
+
 /** A user sort already resolved to a whitelisted SQL column reference. */
 export interface ResolvedVariantSort {
   key: string
@@ -137,7 +152,7 @@ export interface ResolvedVariantSort {
  * - `chr` → natural chromosome order, then `pos ASC` unless pos is sorted too;
  * - `consequence` (impact) / `clinvar` → the stored severity rank, then the
  *   text (severity-sort.ts);
- * - anything else → `column DIR NULLS LAST`.
+ * - anything else → `column DIR NULLS LAST` (columnOrderTerms).
  */
 export function buildVariantOrderTerms(
   sorts: ResolvedVariantSort[],
@@ -150,7 +165,7 @@ export function buildVariantOrderTerms(
   return sorts.flatMap((s) => {
     const bySeverity = severitySortTerms(s.key, alias, s.column, s.order, ranks)
     if (bySeverity !== null) return bySeverity
-    if (s.key !== 'chr') return [`${s.column} ${s.order === 'desc' ? 'DESC' : 'ASC'} NULLS LAST`]
+    if (s.key !== 'chr') return columnOrderTerms(s.key, s.column, s.order, dialect)
     const terms = chromosomeOrderTerms(s.column, s.order, dialect)
     return hasPosSort ? terms : [...terms, `${qualify(alias, 'pos')} ASC`]
   })
@@ -183,9 +198,8 @@ export function cohortOrderByClause(
     sortKey === 'chr'
       ? [...chromosomeOrderTerms(chr, direction, dialect), ...withinChromosome]
       : [
-          ...(severitySortTerms(sortKey, alias, sortColumn, direction) ?? [
-            `${sortColumn} ${direction === 'asc' ? 'ASC' : 'DESC'} NULLS LAST`
-          ]),
+          ...(severitySortTerms(sortKey, alias, sortColumn, direction) ??
+            columnOrderTerms(sortKey, sortColumn, direction, dialect)),
           ...chromosomeOrderTerms(chr, 'asc', dialect),
           ...withinChromosome
         ]
