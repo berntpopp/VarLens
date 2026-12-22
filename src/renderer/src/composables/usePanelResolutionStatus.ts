@@ -15,11 +15,11 @@
  */
 import { computed, inject, onActivated, provide, toValue, watch } from 'vue'
 import type { ComputedRef, InjectionKey, MaybeRefOrGetter } from 'vue'
-import { useQuery, useQueryCache } from '@pinia/colada'
+import { useQuery } from '@pinia/colada'
 import type { PanelResolutionRequest, PanelResolutionStatus } from '../../../shared/types/panels'
-import { queryKeys } from '../queries/keys'
-import { panelResolutionQuery } from '../queries/panels'
+import { panelResolutionQuery, refetchPanelResolution } from '../queries/panels'
 import { usePanelManager } from './usePanelManager'
+import { bumpPanelRevision } from './usePanelRevision'
 
 /** Unmapped gene symbols named inline before the list is cut with "+N more". */
 export const MAX_INLINE_UNMAPPED_GENES = 5
@@ -119,22 +119,33 @@ function toRequest(scope: PanelResolutionScope): PanelResolutionRequest | null {
  * again.
  */
 export function usePanelResolutionStatus(scope: PanelResolutionScope): PanelResolutionState {
-  const cache = useQueryCache()
   const { panels, loadPanels } = usePanelManager()
   const query = useQuery(() => panelResolutionQuery(toRequest(scope)))
   const failed = computed(() => query.status.value === 'error')
   const status = computed(() => (failed.value ? null : (query.data.value ?? null)))
 
-  function refresh(): void {
-    void cache.invalidateQueries({ key: queryKeys.panelResolutionRoot() }).catch(() => undefined)
-  }
-  watch(panels, refresh)
-  onActivated(refresh)
+  watch(panels, refetchPanelResolution)
+
+  // Another answer for the same panels: their genes were changed elsewhere, so
+  // the tables must follow (`panelRevision`), or notice and rows disagree.
+  let lastAnswer = { scope: '', answer: '' }
+  watch(status, (now) => {
+    if (now === null) return
+    const next = { scope: JSON.stringify(toRequest(scope)), answer: JSON.stringify(now) }
+    const changed = next.scope === lastAnswer.scope && next.answer !== lastAnswer.answer
+    lastAnswer = next
+    if (changed) bumpPanelRevision()
+  })
   // The usual cause is a panel deleted elsewhere (web), which has no genes
   // either: the fresh list lets `usePanelFilterSync` take it out of the filter.
   const isEmpty = computed(() => status.value?.totalGenes === 0)
   watch([failed, isEmpty], ([isFailed, hasNoGenes]) => {
     if (isFailed || hasNoGenes) void loadPanels()
+  })
+  onActivated(() => {
+    refetchPanelResolution()
+    // An empty panel deleted meanwhile gives the same answer again.
+    if (isEmpty.value) void loadPanels()
   })
 
   const warning = computed<PanelUnmappedGenesWarning | null>(() => {

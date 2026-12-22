@@ -131,10 +131,8 @@ export function buildCasesOverrides(): Record<string, OverrideHandler> {
         const result = await deps.session
           .getWriteExecutor()
           .execute({ type: 'cases:delete', params: [validated.data] } as StorageWriteTask)
-        if (userId !== undefined) {
-          deps.events.publish(userId, WEB_EVENT_COHORT_SUMMARY_REBUILT, { is_stale: true })
-          deps.events.publish(userId, WEB_EVENT_COHORT_SUMMARY_REBUILT, { is_stale: false })
-        }
+        deps.events.publish(undefined, WEB_EVENT_COHORT_SUMMARY_REBUILT, { is_stale: true })
+        deps.events.publish(undefined, WEB_EVENT_COHORT_SUMMARY_REBUILT, { is_stale: false })
         return result
       }
     },

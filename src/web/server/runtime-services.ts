@@ -86,16 +86,15 @@ export function createWebRuntimeServices(options: {
     runner,
     logger: options.logger,
     batchSize: resolveCaseDeleteBatchSize(env),
-    onJobChanged: (job, ownerUserId) => {
+    onJobChanged: (job) => {
       // `jobs:changed` itself is pushed by the registry (owner + admins).
-      if (ownerUserId === undefined) return
-      // Cohort views refresh around a delete, as with the old synchronous path.
+      // Cases are shared: every open cohort view refreshes, as after an import.
       if (job.status === 'running' && !staleAnnounced.has(job.id)) {
         staleAnnounced.add(job.id)
-        options.events.publish(ownerUserId, WEB_EVENT_COHORT_SUMMARY_REBUILT, { is_stale: true })
+        options.events.publish(undefined, WEB_EVENT_COHORT_SUMMARY_REBUILT, { is_stale: true })
       } else if (job.status === 'completed' || job.status === 'cancelled') {
         staleAnnounced.delete(job.id)
-        options.events.publish(ownerUserId, WEB_EVENT_COHORT_SUMMARY_REBUILT, { is_stale: false })
+        options.events.publish(undefined, WEB_EVENT_COHORT_SUMMARY_REBUILT, { is_stale: false })
       } else if (job.status === 'failed') {
         staleAnnounced.delete(job.id)
       }

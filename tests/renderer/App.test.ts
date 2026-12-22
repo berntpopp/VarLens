@@ -262,6 +262,15 @@ describe('App.vue', () => {
       expect(state.panelOpen.value).toBe(false)
     })
 
+    it('tells the views that data changed when a deletion is settled, not when it starts', async () => {
+      const { caseList } = await mountWithDraft(Promise.resolve(true))
+      const before = state.dataGeneration.value
+      caseList.vm.$emit('case-deleted', 1)
+      expect(state.dataGeneration.value).toBe(before)
+      caseList.vm.$emit('deletion-settled')
+      expect(state.dataGeneration.value).toBe(before + 1)
+    })
+
     it('Cancel puts the sidebar highlight back on the open case', async () => {
       const { caseList, guard } = await mountWithDraft(Promise.resolve(false))
       caseList.vm.$emit('case-selected', 2, 'B', 0, 0)

@@ -10,6 +10,7 @@ import { useDeferredReload } from '../../composables/useDeferredReload'
 import { useApiService } from '../../composables/useApiService'
 import { activeMaxInternalAf } from '../../utils/filters/thresholds'
 import { panelRevisionKey } from '../../composables/usePanelRevision'
+import { recheckPanelsAfterRows } from '../../queries/panels'
 import { useCohortSummaryStale } from '../../composables/useSummaryFreshness'
 import { stripVueProxies } from '../../utils/stripVueProxies'
 import { traceStart, traceEnd } from '../../services/PerfTrace'
@@ -164,7 +165,8 @@ export function useVariantData(options: UseVariantDataOptions) {
     onDataChanged: () => {
       cursorGeneration++
       pageCursors.clear()
-    }
+    },
+    onPageSettled: () => recheckPanelsAfterRows(filters.value.active_panel_ids)
   })
 
   // Use external columnMeta if provided (from useFilterState), otherwise internal ref

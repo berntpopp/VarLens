@@ -191,6 +191,7 @@ const PAGE_SIZE = 50
 const emit = defineEmits<{
   'case-selected': [caseId: number, caseName: string, variantCount: number, createdAt: number]
   'case-deleted': [caseId: number]
+  'deletion-settled': []
   'cases-loaded': [count: number]
   'cases-load-failed': []
   'edit-case': [caseId: number, caseName: string, variantCount: number, createdAt: number]
@@ -441,8 +442,7 @@ const handleDelete = async (): Promise<void> => {
   // from the list now, fire the IPC async, and re-insert it with an error
   // snackbar on failure.
   const deleteGen = generation
-  const deletedId = caseToDelete.id
-  const deletedName = caseToDelete.name
+  const { id: deletedId, name: deletedName } = caseToDelete
   const priorIndex = cases.value.findIndex((c) => c.id === deletedId)
   const priorSnapshot = priorIndex >= 0 ? cases.value[priorIndex] : null
 
@@ -481,6 +481,7 @@ const handleDelete = async (): Promise<void> => {
       }
       snackbarRef.value?.show(`Failed to delete "${deletedName}": ${formatError(error)}`)
     })
+    .finally(() => emit('deletion-settled'))
 }
 
 const handleDeleteSelected = async (): Promise<void> => {
@@ -534,9 +535,7 @@ const handleDeleteSelected = async (): Promise<void> => {
   multiSelected.value = new Set()
 
   // Emit so the parent clears routing state for any currently-selected case.
-  for (const id of ids) {
-    emit('case-deleted', id)
-  }
+  ids.forEach((id) => emit('case-deleted', id))
   snackbarRef.value?.show(`Deleting ${ids.length} ${ids.length === 1 ? 'case' : 'cases'}…`)
 
   deleteCases(ids)
@@ -556,6 +555,7 @@ const handleDeleteSelected = async (): Promise<void> => {
       }
       snackbarRef.value?.show(`Failed to delete cases: ${formatError(error)}`)
     })
+    .finally(() => emit('deletion-settled'))
 }
 
 // Expose methods for parent to call after import/delete/db-switch

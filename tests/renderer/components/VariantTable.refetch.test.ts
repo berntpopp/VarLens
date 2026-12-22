@@ -13,6 +13,7 @@ import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
 import { createMockApi } from '../../utils/mock-api'
 import { installCapabilities } from '../helpers/capabilities'
+import { mountPanelNotice } from '../helpers/panel-status'
 import VariantTable from '../../../src/renderer/src/components/VariantTable.vue'
 import { AppStateKey, type AppStateReturn } from '../../../src/renderer/src/composables/useAppState'
 import { bumpPanelRevision } from '../../../src/renderer/src/composables/usePanelRevision'
@@ -163,6 +164,20 @@ describe('VariantTable refetching', () => {
     bumpPanelRevision()
 
     await expectRefetched()
+  })
+
+  it('reloads together with the panel notice when another user emptied the panel (web)', async () => {
+    installCapabilities({ runtime: 'web' })
+    const notice = mountPanelNotice({ panelIds: [7], caseId: 1 }, pinia)
+    await mountTable({ active_panel_ids: [7] })
+    await visitTwoPages()
+
+    // Emptied by another user: the cached page 2 is not what the panel holds now.
+    notice.setGenes(0)
+    await goToPage(2)
+    expect(query).toHaveBeenCalledTimes(1)
+    expect(rows()).toEqual(['after'])
+    notice.unmount()
   })
 
   it('edited genes do not reload a table without a panel filter', async () => {

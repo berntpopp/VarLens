@@ -17,6 +17,7 @@ import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
 import { createMockApi } from '../../utils/mock-api'
 import { installCapabilities } from '../helpers/capabilities'
+import { mountPanelNotice } from '../helpers/panel-status'
 import CohortTable from '../../../src/renderer/src/components/CohortTable.vue'
 import { FiltersKey, createFilters } from '../../../src/renderer/src/composables/useFilters'
 import { bumpPanelRevision } from '../../../src/renderer/src/composables/usePanelRevision'
@@ -437,5 +438,24 @@ describe('CohortTable paging', () => {
     expect(queries()).toHaveLength(3)
     expect(queries()[2]).toMatchObject({ active_panel_ids: [7], _count_needed: true })
     expect(queries()[2]).not.toHaveProperty('cursor')
+  })
+
+  it('reloads together with the panel notice when another user emptied the panel (web)', async () => {
+    setActivePinia(pinia) // a table of an earlier test may have switched it
+    installCapabilities({ runtime: 'web' })
+    const notice = mountPanelNotice({ panelIds: [7], genomeBuild: 'GRCh38' }, pinia)
+    filtersCtx.filters.value.activePanelIds = [7]
+    await wrapper.findComponent({ name: 'CohortFilterBar' }).vm.$emit('filter-change')
+    await flushPromises()
+    getVariants.mockClear()
+
+    notice.setGenes(0)
+    await goToPage(2) // these rows are no longer restricted
+    await vi.waitFor(() => expect(queries()).toHaveLength(2))
+    await flushPromises()
+    expect(queries()[0].offset).toBe(queries()[0].limit)
+    expect(queries()[1]).not.toHaveProperty('offset') // page 1
+    expect(shownRows()).toEqual(['v0'])
+    notice.unmount()
   })
 })

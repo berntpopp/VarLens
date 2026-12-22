@@ -4,7 +4,7 @@
       <v-select
         v-model="genomeBuild"
         :items="availableBuilds"
-        :item-title="(b) => `${b.build} (${b.caseCount} cases)`"
+        :item-title="buildTitle"
         item-value="build"
         density="compact"
         variant="outlined"
@@ -77,6 +77,7 @@ import { useAppState } from '../composables/useAppState'
 import { useDatabaseStore } from '../stores/databaseStore'
 import { useLiveDataSignal } from '../composables/useLiveDataSignal'
 import type { CohortVariant } from '../../../shared/types/cohort'
+import type { AvailableBuild } from '../../../shared/types/database'
 import type { GeneCarriers } from '../config/proteinViewConfig'
 import { logService } from '../services/LogService'
 import { formatError } from '../utils/ipc-result'
@@ -129,6 +130,10 @@ useUrlParam({
     selectedVariantType.value = type
   }
 })
+
+// Vuetify passes the bare value of a selected build that has no case left.
+const buildTitle = (item: AvailableBuild | string): string =>
+  typeof item === 'string' ? item : `${item.build} (${item.caseCount} cases)`
 
 const variantTypeOptions = [
   { value: 'snv', label: 'SNV/Indel' },
@@ -222,6 +227,12 @@ watch(liveDataGeneration, () => {
   if (viewActive.value) void softRefresh()
 })
 
+// Cases imported or deleted, also in another session: the event that reloads
+// the table announces it. A hidden view does not hear it and asks when shown.
+watch(cohortDataInstance.summaryStale, (stale, wasStale) => {
+  if (wasStale && !stale) void loadAvailableBuilds()
+})
+
 // The user's filters, genome build and variant type survive an import or a
 // deleted case; they are only dropped with the database they were chosen in.
 const databaseStore = useDatabaseStore()
@@ -269,6 +280,8 @@ onActivated(async () => {
     await resetAndReloadForDataChange()
   } else if (liveDataGeneration.value !== lastSeenLiveGeneration.value) {
     await softRefresh()
+  } else {
+    await loadAvailableBuilds()
   }
 })
 

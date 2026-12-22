@@ -39,7 +39,7 @@ describe('tokenize', () => {
   })
 
   it('takes a quoted word as the word, and a quoted operator as a term', () => {
-    expect(tokenize(`NOT "TTN" OR 'TTN' OR “AND”`)).toEqual([
+    expect(tokenize(`NOT "TTN" OR „TTN“ OR “AND”`)).toEqual([
       { type: 'NOT' },
       { type: 'TERM', value: 'TTN' },
       { type: 'OR' },

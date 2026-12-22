@@ -71,6 +71,8 @@ export interface UseOffsetPaginationOptions<T> {
    * keyset cursors.
    */
   onDataChanged?: () => void
+  /** Called when the requested page is on screen, or its request has failed. */
+  onPageSettled?: () => void
 }
 
 export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
@@ -240,7 +242,10 @@ export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
       // would surface "[object Object]" in the table's error banner.
       error.value = err instanceof Error ? err : new Error(formatError(err, 'Failed to load data.'))
     } finally {
-      if (isCurrent()) loading.value = false
+      if (isCurrent()) {
+        loading.value = false
+        options.onPageSettled?.()
+      }
     }
   }
 

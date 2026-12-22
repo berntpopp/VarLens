@@ -122,6 +122,7 @@ import type { PerfBudgetKey } from '../../../shared/config/perf-budgets'
 import { useDebounce } from '../composables/useDebounce'
 import { useDeferredReload } from '../composables/useDeferredReload'
 import { panelRevision, panelRevisionKey } from '../composables/usePanelRevision'
+import { recheckPanelsAfterRows } from '../queries/panels'
 // Sub-components
 import CohortFilterBar from './cohort/CohortFilterBar.vue'
 import CohortDataTable from './cohort/CohortDataTable.vue'
@@ -337,20 +338,19 @@ const {
       panelRevisionKey(filters.value.activePanelIds)
     ])
   ),
-  onDataChanged: dropPageCursors
+  onDataChanged: dropPageCursors,
+  onPageSettled: () => recheckPanelsAfterRows(filters.value.activePanelIds)
 })
 
 // Reloads requested while KeepAlive-deactivated are replayed on activation (P0-3 parity).
 const { requestReload } = useDeferredReload(isActive, refetchFromFirstPage)
 
-// The genes of an active panel were edited (also from the case view or the shell).
 watch(panelRevision, () => {
   if (filters.value.activePanelIds.length > 0) void requestReload()
 })
 
-// Cases were added while the table is on screen (batch import): refetch the
-// current page and the column metadata in one go, keeping
-// the page, sort and filters. Deferred like any reload while hidden.
+// Cases were added while the table is on screen (batch import): refetch the current
+// page and the column metadata, keeping page, sort and filters.
 const { requestReload: softRefresh } = useDeferredReload(isActive, async () => {
   await Promise.all([fetchSupportedCohortColumnMeta(), refetchCurrentPage()])
 })
