@@ -6,6 +6,7 @@ import {
   WrongPasswordError
 } from '../database/errors'
 import { AppError, InvalidParametersError } from './errors'
+import { importInputError } from './import-input-error'
 import { postgresInputError } from './postgres-input-error'
 import { uniqueViolationFromDriverError } from './unique-violation'
 import { ColumnFilterValueError } from '../../shared/filters/column-filter-validation'
@@ -109,7 +110,8 @@ export function toSerializableError(error: unknown): SerializableError {
   ) {
     return {
       code: ErrorCode.FILE_NOT_FOUND,
-      message: error.message,
+      // The driver's message holds the full path: wrapHandler and the web server log it.
+      message: 'file not found',
       userMessage: 'File not found. Please check the path and try again.'
     }
   }
@@ -121,6 +123,9 @@ export function toSerializableError(error: unknown): SerializableError {
       userMessage: error.userMessage
     }
   }
+
+  const fileError = importInputError(error)
+  if (fileError !== undefined) return fileError
 
   if (isParseError(error)) {
     return {

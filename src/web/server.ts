@@ -50,7 +50,10 @@ import { PlatformIdentityService } from './server/platform-identity'
 import { readPlatformIdentityConfig } from './server/platform-identity-config'
 import { registerPlatformIdentityRoutes } from './server/platform-identity-routes'
 import { registerWebRateLimit } from './server/rate-limit'
-import { serializeRequestForTechnicalLog } from './server/request-logging'
+import {
+  serializeErrorForTechnicalLog,
+  serializeRequestForTechnicalLog
+} from './server/request-logging'
 import { registerExportDownloadRoutes } from './server/routes/export-download'
 import { clearStagedUploads, registerImportUploadRoutes } from './server/routes/upload-staging'
 import { registerOpenApi } from './server/routes/openapi'
@@ -141,7 +144,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     logger: {
       level: process.env.VARLENS_LOG_LEVEL ?? 'info',
       serializers: {
-        req: serializeRequestForTechnicalLog
+        req: serializeRequestForTechnicalLog,
+        err: (error) => serializeErrorForTechnicalLog(error)
       }
     }
   })
