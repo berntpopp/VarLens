@@ -43,7 +43,10 @@ const formatRegions = (
   f: PanelFilters
 ): string | null => (hasPanel(f) || regions.length === 0 ? null : `${regions.length} region(s)`)
 
-/** 0 means "no frequency filter" in every query builder. */
+/**
+ * For filters where 0 restricts nothing: carrier frequency and least carrier
+ * count. Not for gnomAD, where 0 keeps only variants gnomAD has not seen.
+ */
 const positive = (value: number): number | null => (value > 0 ? value : null)
 
 const formatPercent = (value: number): string | null =>
@@ -115,7 +118,7 @@ const COHORT_FILTER_LABELS: FilterLabels<CohortSearchParams> = {
   consequences: { label: 'Impact Levels' },
   funcs: { label: 'Consequences' },
   clinvars: { label: 'ClinVar' },
-  gnomad_af_max: { label: 'Max gnomAD AF', format: positive },
+  gnomad_af_max: { label: 'Max gnomAD AF' },
   cadd_min: { label: 'Min CADD' },
   max_internal_af: { label: 'Max Internal Frequency', format: formatPercent },
   carrier_count_min: { label: 'Min Carrier Count', format: positive },

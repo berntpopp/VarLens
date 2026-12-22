@@ -171,8 +171,9 @@ describe('cohortFilterRows', () => {
     ])
   })
 
-  it('leaves out a gnomAD limit of 0, which the cohort query ignores', () => {
-    expect(cohortFilterRows({ gnomad_af_max: 0 })).toEqual([])
+  it('lists a gnomAD limit of 0, but not a carrier frequency of 0, which is no filter', () => {
+    expect(cohortFilterRows({ gnomad_af_max: 0 })).toEqual([['Max gnomAD AF', 0]])
+    expect(cohortFilterRows({ max_internal_af: 0 })).toEqual([])
   })
 })
 
