@@ -111,7 +111,7 @@ export class PostgresAnalysisGroupsRepository {
 
   async getGroupForCase(caseId: number): Promise<AnalysisGroup | null> {
     const result = await this.pool.query<GroupIdRow>(
-      `SELECT group_id FROM ${this.membersTable()} WHERE case_id = $1 LIMIT 1`,
+      `SELECT group_id FROM ${this.membersTable()} WHERE case_id = $1 ORDER BY group_id LIMIT 1`,
       [caseId]
     )
     const row = result.rows[0]
