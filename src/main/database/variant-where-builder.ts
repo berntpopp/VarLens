@@ -5,6 +5,7 @@ import {
   severityFilterSql,
   type SeverityFilterTarget
 } from '../../shared/filters/severity-filter'
+import { funcTermFilterSql } from '../../shared/filters/func-term-filter'
 import type { ColumnFilter, ColumnFiltersParam } from '../../shared/types/column-filters'
 import { isExtensionColumnKey } from './variant-extension-registry'
 import { comparedColumnSql } from '../../shared/sql/unsigned-columns'
@@ -150,9 +151,15 @@ export function buildBaseWhere(
   }
   bySeverity('consequence', filters.consequences)
   if (filters.funcs !== undefined && filters.funcs.length > 0) {
-    const ph = filters.funcs.map(() => '?').join(', ')
-    conditions.push(`${q('func')} IN (${ph})`)
-    params.push(...filters.funcs)
+    const byTerm = funcTermFilterSql(filters.funcs, {
+      column: q('func'),
+      dialect: ctx.dialect ?? 'sqlite',
+      bind: (value) => {
+        params.push(value)
+        return '?'
+      }
+    })
+    if (byTerm !== null) conditions.push(byTerm)
   }
   bySeverity('clinvar', filters.clinvars)
   if (

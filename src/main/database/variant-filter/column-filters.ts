@@ -1,6 +1,7 @@
 import { isSeverityKey } from '../../../shared/config/severity.config'
 import { severityFilterOperands } from '../../../shared/filters/severity-filter'
-import { boundPredicate, PLACEHOLDER, whereSeverity } from './severity-filter'
+import { boundPredicate, PLACEHOLDER, whereFunc, whereSeverity } from './severity-filter'
+import { funcTermFilterSql, isFuncColumn } from '../../../shared/filters/func-term-filter'
 import { infoFieldFilterSql, infoFieldKey } from '../../../shared/filters/info-field-filter'
 import { sql } from 'kysely'
 import { escapeLikePattern } from '../search/search-clause-emitter'
@@ -136,6 +137,18 @@ export function translateBareColumnFilter(
   filterDef: { operator: string; value: unknown; includeEmpty?: boolean },
   options: ColumnFilterTranslationOptions
 ): string | null {
+  // `func` holds one or more consequence terms: matched by term (func-term-filter.ts).
+  const funcOperands = isFuncColumn(sqlColumn)
+    ? severityFilterOperands(filterDef.operator, filterDef.value)
+    : null
+  if (funcOperands !== null) {
+    return funcTermFilterSql(
+      funcOperands.values,
+      { column: sqlColumn, dialect: options.dialect, bind: options.bind },
+      funcOperands.negate
+    )
+  }
+
   const parsed = parseBareColumnFilter(
     filterDef,
     options.numericColumn,
@@ -292,10 +305,15 @@ export function applyBareColumnFilters(
     }
     const baseColumn = BASE_FILTERABLE_COLUMNS[column]
     if (baseColumn === undefined) continue
-    // Impact and ClinVar match by normalised category, like the cohort view.
-    const severity = isSeverityKey(column)
-      ? severityFilterOperands(filterDef.operator, filterDef.value)
-      : null
+    // Impact and ClinVar match by normalised category, func by term, like the cohort view.
+    const severity =
+      isSeverityKey(column) || column === 'func'
+        ? severityFilterOperands(filterDef.operator, filterDef.value)
+        : null
+    if (column === 'func' && severity !== null) {
+      filtered = whereFunc(filtered, severity.values, severity.negate)
+      continue
+    }
     if (isSeverityKey(column) && severity !== null) {
       filtered = whereSeverity(filtered, column, severity.values, severity.negate)
       continue
