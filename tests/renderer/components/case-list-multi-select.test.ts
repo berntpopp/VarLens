@@ -114,6 +114,29 @@ describe('CaseList multi-selection', () => {
     expect(selectedCount()).toBe(0)
   })
 
+  it('follows a deletion in another session, but not while deleting itself', async () => {
+    const changed = vi.mocked(api.cohort.onSummaryRebuilt).mock.calls[0][0]
+    let settle!: () => void
+    api.cases.deleteBatch = vi.fn(() => new Promise((resolve) => (settle = () => resolve(1))))
+    rows = [caseRow(1, 'Alpha'), caseRow(2, 'Beta'), caseRow(3, 'Gamma')]
+    changed({ is_stale: true })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('Gamma')
+
+    contextMenu().vm.$emit('delete-selected')
+    await flushPromises()
+    changed({ is_stale: false })
+    await flushPromises()
+    // Alpha is still stored, but the user has just seen it go.
+    expect(wrapper.text()).not.toContain('Alpha')
+
+    rows = [caseRow(3, 'Gamma')]
+    settle()
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Gamma'), { timeout: 3000 })
+    expect(wrapper.text()).not.toMatch(/Alpha|Beta/)
+    expect(wrapper.emitted('cases-loaded')?.at(-1)).toEqual([1])
+  })
+
   it('deletes nothing when the list was replaced while the user was asked', async () => {
     showBatch.mockImplementationOnce(async () => {
       await wrapper.vm.refreshCases()
@@ -148,14 +171,18 @@ describe('CaseList multi-selection', () => {
 
       contextMenu().vm.$emit(event)
       await flushPromises()
+      expect(wrapper.emitted('cases-loaded')?.at(-1)).toEqual([1])
       expect(wrapper.emitted('case-deleted')?.at(-1)).toEqual([1])
       expect(wrapper.emitted('deletion-settled')?.length ?? 0).toBe(settledBefore)
 
+      if (succeeds) rows = [caseRow(2, 'Beta')]
       settle()
       await flushPromises()
       expect(wrapper.emitted('deletion-settled')).toHaveLength(settledBefore + 1)
       // A failed delete brings the case back; the list then holds it for good.
       expect(wrapper.text().includes('Alpha')).toBe(!succeeds)
+      expect(wrapper.emitted('cases-loaded')?.at(-1)).toEqual([succeeds ? 1 : 2])
+      rows = [caseRow(1, 'Alpha'), caseRow(2, 'Beta')]
       await wrapper.vm.refreshCases()
       await flushPromises()
     }
