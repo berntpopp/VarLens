@@ -15,13 +15,14 @@ export type ScoringCaseInfo = Pick<CnvScoreContext, 'build' | 'sex'>
  *
  * Formula:
  *
- *   ref = referenceCopyNumber(row, case)     // 2; 1 on a male's chrX/chrY
- *                                            // outside the PARs; 0 on a female's chrY
+ *   type = cnvType(row, case)                // the caller's DEL / DUP, else the copy
+ *                                            // number against the normal one (2; 1 on a
+ *                                            // male's chrX/chrY outside the PARs; 0 on a
+ *                                            // female's chrY); shared with the evidence ranking
  *   impact =
- *     cn == null, DEL or DUP by sv_type      → partialLossOrGainImpact
- *     cn == null, any other sv_type          → neutralOrUnknownImpact
- *     cn === ref                             → neutralOrUnknownImpact
- *     cn <= homozygousDeletionCnCutoff       → homozygousDeletionImpact
+ *     type == null                           → neutralOrUnknownImpact
+ *     loss of every normal copy              → homozygousDeletionImpact
+ *       (del, cn <= homozygousDeletionCnCutoff, cn != normal copy number)
  *     otherwise (partial loss, or gain)      → partialLossOrGainImpact
  *
  *   pathogenicity = cnv_copy_number_quality == null
@@ -32,7 +33,7 @@ export type ScoringCaseInfo = Pick<CnvScoreContext, 'build' | 'sex'>
  *   phenotype     = hpo_sim_score ?? defaults.nullPhenotypeScore
  *
  * Null-value contracts:
- *   - cnv_copy_number null         → the call's sv_type decides (see above)
+ *   - cnv_copy_number null         → only the caller's DEL / DUP counts
  *   - case sex null                → ref 2 on every chromosome
  *   - cnv_copy_number_quality null → pathogenicity 0
  *   - clinvar null                 → clinvar 0
@@ -56,14 +57,13 @@ export function scoreCnv(row: ShortlistCandidate, caseInfo: ScoringCaseInfo): Ra
 
 function copyNumberImpact(row: ShortlistCandidate, caseInfo: ScoringCaseInfo): number {
   const { cnv } = SCORING_CONFIG
+  const type = cnvType(row, caseInfo)
+  if (type === null) return cnv.neutralOrUnknownImpact
   const cn = row.cnv_copy_number
-  if (cn == null) {
-    return cnvType(row, caseInfo) === null
-      ? cnv.neutralOrUnknownImpact
-      : cnv.partialLossOrGainImpact
-  }
-  if (cn === referenceCopyNumber(row, caseInfo)) return cnv.neutralOrUnknownImpact
-  return cn <= cnv.homozygousDeletionCnCutoff
-    ? cnv.homozygousDeletionImpact
-    : cnv.partialLossOrGainImpact
+  const completeLoss =
+    type === 'del' &&
+    cn != null &&
+    cn <= cnv.homozygousDeletionCnCutoff &&
+    cn !== referenceCopyNumber(row, caseInfo)
+  return completeLoss ? cnv.homozygousDeletionImpact : cnv.partialLossOrGainImpact
 }

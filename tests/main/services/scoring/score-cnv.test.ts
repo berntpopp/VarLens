@@ -83,6 +83,31 @@ describe('scoreCnv()', () => {
     ).toEqual(impacts)
   })
 
+  // sv_type, chr, pos, end, sex, CN, impact
+  it.each([
+    ['DUP', 'chrX', 50_000_000, 55_000_000, null, 2, 0.66], // sex not recorded
+    ['DUP', 'chrX', 2_700_000, 8_500_000, 'male', 2, 0.66], // starts in PAR1, mostly outside
+    ['CNV', 'chrX', 2_700_000, 8_500_000, 'male', 2, 0.66],
+    ['CNV', 'chrX', 2_700_000, 8_500_000, 'male', 1, 0],
+    ['CNV', 'chrX', 1_000_000, 3_000_000, 'male', 2, 0], // mostly inside PAR1: diploid
+    ['DEL', 'chrX', 50_000_000, 55_000_000, 'male', 0, 1],
+    ['DEL', 'chr7', 50_000_000, 55_000_000, 'male', 0, 1],
+    ['DEL', 'chrY', 12_000_000, 13_000_000, 'female', 0, 0.66]
+  ] as const)(
+    '%s %s:%i-%i, sex %s, CN %i -> impact %d',
+    (sv_type, chr, pos, end_pos, sex, cn, x) => {
+      const row = buildShortlistCandidate({
+        variant_type: 'cnv',
+        sv_type,
+        chr,
+        pos,
+        end_pos,
+        cnv_copy_number: cn
+      })
+      expect(scoreCnv(row, { build: 'GRCh38', sex }).impact).toBe(x)
+    }
+  )
+
   it('null CN -> impact 0', () => {
     const row = buildShortlistCandidate({
       variant_type: 'cnv',
