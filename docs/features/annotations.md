@@ -38,9 +38,13 @@ Case and cohort exports (CSV and XLSX) include the ACMG class, its evidence poin
 ### Auto-Suggest
 
 The evidence editor can auto-suggest applicable criteria based on:
-- gnomAD allele frequency (BA1, BS1, PM2)
-- CADD score (PP3, BP4)
-- ClinVar significance
+- gnomAD allele frequency: BA1 above 5 %, BS1 from 1 %, PM2 below 0.001 %
+- Protein predictors: PP3 for CADD ≥ 25.3 or REVEL ≥ 0.7, BP4 for CADD < 15 or REVEL ≤ 0.29
+- SpliceAI: PP3 for a score ≥ 0.2; a score above 0.1 prevents BP4
+
+PP3 and BP4 are never suggested together. When CADD and REVEL disagree, neither is suggested, unless SpliceAI predicts a splicing effect (PP3). ClinVar is shown but does not suggest criteria: ClinGen retired PP5 and BP6.
+
+A suggestion is a starting point. Do not count PP3 for a splicing effect that you already count as PVS1.
 
 ## Comments
 

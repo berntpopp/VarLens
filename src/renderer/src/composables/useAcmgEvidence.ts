@@ -68,11 +68,20 @@ export function useAcmgEvidence() {
 
   function applySuggestions(data: VariantAnnotationData): void {
     const suggestions = generateSuggestions(data)
+    // Scores can load between two runs: replace the earlier computational suggestion.
+    const isStale = (c: AcmgEvidenceCode): boolean =>
+      !c.confirmed && (c.code === 'PP3' || c.code === 'BP4')
+    pathogenicCodes.value = pathogenicCodes.value.filter((c) => !isStale(c))
+    benignCodes.value = benignCodes.value.filter((c) => !isStale(c))
     for (const suggestion of suggestions) {
       const isPathogenic = (PATHOGENIC_CODES as readonly string[]).includes(suggestion.code)
       const list = isPathogenic ? pathogenicCodes : benignCodes
       const existing = list.value.find((c) => c.code === suggestion.code)
-      if (!existing) {
+      // PP3 and BP4 exclude each other: a confirmed one stands.
+      const opposed =
+        (suggestion.code === 'PP3' && benignCodes.value.some((c) => c.code === 'BP4')) ||
+        (suggestion.code === 'BP4' && pathogenicCodes.value.some((c) => c.code === 'PP3'))
+      if (!existing && !opposed) {
         list.value.push(suggestion)
       }
     }
