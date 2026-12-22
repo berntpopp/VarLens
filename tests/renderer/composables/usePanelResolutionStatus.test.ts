@@ -58,6 +58,13 @@ describe('buildPanelUnmappedGenesWarning', () => {
     expect(warning?.allSymbols).toEqual(symbols)
   })
 
+  it('says that a panel without genes filters nothing', () => {
+    expect(buildPanelUnmappedGenesWarning(statusOf([], 0))).toMatchObject({
+      kind: 'empty',
+      text: 'Not filtered by gene panel: the active panel has no genes'
+    })
+  })
+
   it('is null when every gene is mapped or there is no status', () => {
     expect(buildPanelUnmappedGenesWarning(statusOf([]))).toBeNull()
     expect(buildPanelUnmappedGenesWarning(null)).toBeNull()
@@ -105,6 +112,18 @@ describe('usePanelResolutionStatus', () => {
 
     expect(resolutionStatus).toHaveBeenCalledWith({ panelIds: [3, 7], caseId: 4 })
     expect(state.warning.value?.text).toContain('2 of 120 panel genes')
+  })
+
+  it('reads the panel list again when no genes are left: the panel may be gone', async () => {
+    resolutionStatus.mockResolvedValue(statusOf([], 0))
+    const list = vi.mocked(window.api.panels.list)
+    const [, mounted] = withSetup(() =>
+      usePanelResolutionStatus({ panelIds: ref([3]), caseId: ref(4) })
+    )
+    app = mounted
+    await flushPromises()
+
+    expect(list).toHaveBeenCalledTimes(1)
   })
 
   it('asks for the selected build in the cohort view', async () => {

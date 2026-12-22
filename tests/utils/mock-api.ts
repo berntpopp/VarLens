@@ -363,7 +363,7 @@ export function createMockApi(): MockApi {
       activeForCase: vi.fn().mockResolvedValue([]),
       resolutionStatus: vi.fn().mockResolvedValue({
         genomeBuild: 'GRCh38',
-        totalGenes: 0,
+        totalGenes: 1,
         unmappedCount: 0,
         unmappedGenes: []
       }),
