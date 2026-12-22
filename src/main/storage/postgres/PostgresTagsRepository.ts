@@ -3,6 +3,7 @@ import type { Pool } from 'pg'
 import { DatabaseError, NotFoundError, UniqueConstraintError } from '../../database/errors'
 import type { Tag } from '../../database/types'
 import { quoteIdentifier } from './identifiers'
+import { isUniqueViolation } from './row-values'
 import { withTransaction, type TransactionCapablePool } from './transaction'
 
 interface TagRow {
@@ -210,13 +211,4 @@ function toTag(row: TagRow): Tag {
     color: String(row.color),
     created_at: Number(row.created_at)
   }
-}
-
-function isUniqueViolation(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    (error as { code?: unknown }).code === '23505'
-  )
 }

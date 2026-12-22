@@ -1,4 +1,4 @@
-import type { Pool, QueryResult } from 'pg'
+import type { Pool } from 'pg'
 
 import type {
   CohortUpdateParams,
@@ -9,6 +9,7 @@ import type {
 import type { HpoTermFlags } from '../../../shared/types/hpo-profile'
 import { resolveHpoTermFlags } from '../../../shared/utils/hpo-term-flags'
 import { quoteIdentifier } from './identifiers'
+import { rowReaders, type Row } from './row-values'
 import { withTransaction } from './transaction'
 import {
   readPostgresPhenotypeProfiles,
@@ -25,7 +26,6 @@ import {
 } from '../../../shared/filters/case-filter-snapshot'
 
 type Queryable = Pick<Pool, 'query' | 'connect'>
-type Row = Record<string, unknown>
 
 const integerFields = new Set([
   'id',
@@ -39,25 +39,7 @@ const integerFields = new Set([
   'region_file_id'
 ])
 
-function normalizeRow<T extends Row>(row: T): Row {
-  const normalized: Row = { ...row }
-  for (const field of integerFields) {
-    const value = normalized[field]
-    if (typeof value === 'string') {
-      normalized[field] = Number(value)
-    }
-  }
-  return normalized
-}
-
-function firstNormalized(result: QueryResult<Row>): Row | null {
-  const row = result.rows[0]
-  return row === undefined ? null : normalizeRow(row)
-}
-
-function allNormalized(result: QueryResult<Row>): Row[] {
-  return result.rows.map((row) => normalizeRow(row))
-}
+const { firstNormalized, allNormalized } = rowReaders(integerFields)
 
 export class PostgresCaseMetadataRepository {
   constructor(

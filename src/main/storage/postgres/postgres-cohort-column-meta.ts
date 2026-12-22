@@ -32,7 +32,7 @@ import {
   COHORT_DISTINCT_VALUES_LIMIT,
   type ColumnFilterMeta
 } from '../../../shared/types/column-filters'
-import { toNumber } from './identifiers'
+import { toNullableNumber, toNumber } from './row-values'
 import { runNamed, runNamedDynamic } from './named-query'
 
 /** Rows the probe reads; any prefix is a valid lower bound. */
@@ -46,12 +46,6 @@ export interface CohortColumnMetaSpec {
   numericKeys: ReadonlySet<string>
   /** `cohort_variant_summary cvs` joined with the build totals `bt`. */
   from: string
-}
-
-function toNullableNumber(value: unknown): number | null {
-  if (value === null || value === undefined) return null
-  const numberValue = typeof value === 'number' ? value : Number(value)
-  return Number.isFinite(numberValue) ? numberValue : null
 }
 
 function probeSql(spec: CohortColumnMetaSpec): string {

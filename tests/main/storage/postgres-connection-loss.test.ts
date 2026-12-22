@@ -95,8 +95,8 @@ describe.skipIf(!RUN)('a lost connection rejects the caller and frees the slot',
       []
     )
     const consume = (async () => {
-      let seen = 0
-      for await (const _row of rows) seen++
+      const seen: unknown[] = []
+      for await (const row of rows) seen.push(row)
       return seen
     })()
     const outcome = expect(consume).rejects.toThrow('lost its database connection')

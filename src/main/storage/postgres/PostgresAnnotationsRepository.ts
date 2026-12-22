@@ -14,7 +14,8 @@ import {
   applyAnnotationFlagsPerCase,
   beginAnnotationWrite
 } from './cohort-annotation-flags-sql'
-import { quoteIdentifier, toNumber } from './identifiers'
+import { quoteIdentifier } from './identifiers'
+import { toNumber } from './row-values'
 // A failed ROLLBACK leaves the summary write lock held: release(failure) destroys the connection.
 import { runOrDestroy } from './long-running-client'
 import { runNamed } from './named-query'

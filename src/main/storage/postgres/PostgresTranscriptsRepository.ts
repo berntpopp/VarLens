@@ -10,26 +10,11 @@ import { addVariantToGeneSummary, beginVariantGeneChange } from './cohort-gene-s
 import { lockSummaryForWrite, lockSummaryForWriteWithin } from './cohort-summary-lock'
 import { recomputeSummaryForVariant } from './cohort-summary-representative-sql'
 import { requestSummaryRebuildForVariant } from './cohort-summary-state-sql'
-import { quoteIdentifier, toNumber } from './identifiers'
+import { quoteIdentifier } from './identifiers'
+import { toBoolean, toNullableBoolean, toNumber } from './row-values'
 import { withTransaction, type TransactionCapablePool } from './transaction'
 
 type QueryablePool = Pick<Pool, 'query'> & Partial<Pick<Pool, 'connect'>>
-
-function toBoolean(value: unknown): boolean {
-  if (typeof value === 'boolean') return value
-  if (typeof value === 'number') return value === 1
-  if (typeof value === 'bigint') return value === 1n
-  if (typeof value === 'string') {
-    const normalized = value.trim().toLowerCase()
-    return normalized === 't' || normalized === 'true' || normalized === '1'
-  }
-  return false
-}
-
-function toNullableBoolean(value: unknown): boolean | null {
-  if (value === null || value === undefined) return null
-  return toBoolean(value)
-}
 
 /** How long a transcript switch waits for the summary write lock before deferring. */
 const SUMMARY_LOCK_WAIT_MS = 5_000

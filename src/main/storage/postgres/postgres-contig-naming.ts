@@ -26,6 +26,7 @@ import { readVcfHeaderLines } from '../../import/vcf/read-vcf-header'
 import { mainLogger } from '../../services/MainLogger'
 import { quoteIdentifier } from './identifiers'
 import { renameCaseWithAnnotations } from './postgres-contig-rename'
+import { withTransaction } from './transaction'
 
 type QueryClient = Pick<PoolClient, 'query'>
 interface ScopedPool {
@@ -143,22 +144,10 @@ async function renameOneCase(client: QueryClient, schema: string): Promise<boole
 
 /** Run one step (one short transaction). Returns false when nothing is left to do here. */
 export async function runContigNamingStep({ pool, schema }: ScopedPool): Promise<boolean> {
-  const client = (await pool.connect()) as PoolClient
-  try {
-    await client.query('BEGIN')
-    const worked = (await planOneCase(client, schema)) || (await renameOneCase(client, schema))
-    await client.query('COMMIT')
-    return worked
-  } catch (error) {
-    try {
-      await client.query('ROLLBACK')
-    } catch {
-      // surface the original error below
-    }
-    throw error
-  } finally {
-    client.release()
-  }
+  return withTransaction(
+    pool,
+    async (client) => (await planOneCase(client, schema)) || (await renameOneCase(client, schema))
+  )
 }
 
 const RETRY_BASE_MS = 5 * 60 * 1000

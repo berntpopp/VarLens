@@ -868,13 +868,15 @@ describe('PostgresCohortRepository', () => {
 
   it('streams cohort rows through pg-query-stream and releases the client', async () => {
     const release = vi.fn()
-    const query = vi.fn(() => ({
-      async *[Symbol.asyncIterator]() {
-        yield { chr: '2', pos: '456', ref: 'C', alt: 'T', carrier_count: '1' }
-      }
-    }))
+    const query = vi.fn(() =>
+      Object.assign(Promise.resolve(), {
+        async *[Symbol.asyncIterator]() {
+          yield { chr: '2', pos: '456', ref: 'C', alt: 'T', carrier_count: '1' }
+        }
+      })
+    )
     const poolQuery = vi.fn().mockResolvedValue({ rows: [{ total_cases: '2' }] })
-    const connect = vi.fn(async () => ({ query, release }))
+    const connect = vi.fn(async () => ({ query, release, on: vi.fn(), off: vi.fn() }))
     const repository = new PostgresCohortRepository(
       { query: poolQuery, connect } as never,
       'public'

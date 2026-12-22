@@ -5,13 +5,15 @@ import { PostgresExportRepository } from '../../../src/main/storage/postgres/Pos
 describe('PostgresExportRepository', () => {
   it('builds a parameterized streaming export query for variants', async () => {
     const release = vi.fn()
-    const query = vi.fn(() => ({
-      async *[Symbol.asyncIterator]() {
-        yield { id: '1', chr: '1', pos: '123', ref: 'A', alt: 'G' }
-      }
-    }))
+    const query = vi.fn(() =>
+      Object.assign(Promise.resolve(), {
+        async *[Symbol.asyncIterator]() {
+          yield { id: '1', chr: '1', pos: '123', ref: 'A', alt: 'G' }
+        }
+      })
+    )
     const repo = new PostgresExportRepository(
-      { connect: vi.fn(async () => ({ query, release })) } as never,
+      { connect: vi.fn(async () => ({ query, release, on: vi.fn(), off: vi.fn() })) } as never,
       'public'
     )
 
@@ -35,14 +37,16 @@ describe('PostgresExportRepository', () => {
     const query = vi.fn((arg: unknown) => {
       const text = (arg as { cursor?: { text?: string } })?.cursor?.text
       if (text !== undefined) texts.push(text)
-      return {
+      return Object.assign(Promise.resolve(), {
         async *[Symbol.asyncIterator]() {
           yield { id: '1', chr: '1', pos: '123', ref: 'A', alt: 'G' }
         }
-      }
+      })
     })
     const repo = new PostgresExportRepository(
-      { connect: vi.fn(async () => ({ query, release: vi.fn() })) } as never,
+      {
+        connect: vi.fn(async () => ({ query, release: vi.fn(), on: vi.fn(), off: vi.fn() }))
+      } as never,
       'public'
     )
     const plain = []

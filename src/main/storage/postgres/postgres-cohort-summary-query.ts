@@ -17,6 +17,7 @@ import {
   cohortPhenotypeScoreSql,
   PHENOTYPE_SCORE_KEY
 } from '../../../shared/sql/phenotype-score-sql'
+import { isNonEmptyArray } from './row-values'
 import { HGVS_TOKEN, hgvsSearchSql } from './postgres-variant-column-filters'
 import { translateBareColumnFilter } from '../../database/variant-filter/column-filters'
 import { booleanSearchSql } from '../../../shared/utils/boolean-search'
@@ -215,10 +216,6 @@ const NUMERIC_COLUMN_FILTERS = new Set<string>([
 const EXTENSION_COLUMN_KEYS = new Set<string>(
   Object.keys(POSTGRES_VARIANT_COLUMN_DEFINITIONS).filter((key) => key.includes('.'))
 )
-
-function isNonEmptyArray(value: unknown): value is unknown[] {
-  return Array.isArray(value) && value.length > 0
-}
 
 type ExtensionPrefix = 'sv' | 'cnv' | 'str'
 

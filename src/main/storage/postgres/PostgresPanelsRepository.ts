@@ -1,4 +1,4 @@
-import type { Pool, PoolClient, QueryResult } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 
 import type { GeneList, GeneListWithCount, RegionFile } from '../../../shared/types/database'
 import type {
@@ -9,13 +9,13 @@ import type {
   PanelWithCount
 } from '../../../shared/types/panels'
 import { quoteIdentifier } from './identifiers'
+import { rowReaders, type Row } from './row-values'
 import { withTransaction } from './transaction'
 import { MAX_BED_FILTER_DECOMPRESSED_BYTES } from '../../import/vcf/bed-filter'
 import { readBedEntries, type BedEntry, type BedReaderOptions } from '../../import/vcf/bed-reader'
 import { resolveMaxDecompressedBytes } from '../../import/stream-utils'
 
 type Queryable = Pick<Pool, 'query' | 'connect'>
-type Row = Record<string, unknown>
 
 export const REGION_FILE_INSERT_CHUNK_SIZE = 10_000
 
@@ -34,25 +34,7 @@ const integerFields = new Set([
   'updated_at'
 ])
 
-function normalizeRow<T extends Row>(row: T): Row {
-  const normalized: Row = { ...row }
-  for (const field of integerFields) {
-    const value = normalized[field]
-    if (typeof value === 'string') {
-      normalized[field] = Number(value)
-    }
-  }
-  return normalized
-}
-
-function firstNormalized<T>(result: QueryResult<Row>): T | null {
-  const row = result.rows[0]
-  return row === undefined ? null : (normalizeRow(row) as T)
-}
-
-function allNormalized<T>(result: QueryResult<Row>): T[] {
-  return result.rows.map((row) => normalizeRow(row) as T)
-}
+const { firstNormalized, allNormalized } = rowReaders(integerFields)
 
 export class PostgresPanelsRepository {
   constructor(
