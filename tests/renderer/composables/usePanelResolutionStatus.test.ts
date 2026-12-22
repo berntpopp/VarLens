@@ -14,6 +14,9 @@ import {
   usePanelResolutionStatus,
   usePanelUnmappedGenesWarning
 } from '@renderer/composables/usePanelResolutionStatus'
+import { panelRevision } from '@renderer/composables/usePanelRevision'
+import { recheckPanelsAfterRows } from '@renderer/queries/panels'
+import { installCapabilities } from '../helpers/capabilities'
 import { _resetPanelManagerState, usePanelManager } from '@renderer/composables/usePanelManager'
 import type { PanelResolutionStatus } from '../../../src/shared/types/panels'
 import { ErrorCode } from '../../../src/shared/types/errors'
@@ -205,6 +208,36 @@ describe('usePanelResolutionStatus', () => {
 
     expect(resolutionStatus).toHaveBeenCalledTimes(2)
     expect(state.warning.value).toBeNull()
+  })
+
+  it('has the tables follow genes that somebody else changed, and nothing else', async () => {
+    const panelIds = ref([3])
+    resolutionStatus.mockResolvedValue(statusOf([]))
+    const [state, mounted] = withSetup(() => usePanelResolutionStatus({ panelIds, caseId: 1 }))
+    app = mounted
+    await flushPromises()
+    const before = panelRevision.value
+
+    installCapabilities({ runtime: 'desktop' }) // nobody else edits its panels
+    recheckPanelsAfterRows([3])
+    installCapabilities({ runtime: 'web' })
+    recheckPanelsAfterRows([])
+    await flushPromises()
+    expect(resolutionStatus).toHaveBeenCalledTimes(1)
+
+    recheckPanelsAfterRows([3]) // the same answer
+    await flushPromises()
+    expect(resolutionStatus).toHaveBeenCalledTimes(2)
+    panelIds.value = [5] // another panel: its filter reloads the table
+    resolutionStatus.mockResolvedValue(statusOf([], 7))
+    await flushPromises()
+    expect(panelRevision.value).toBe(before)
+
+    resolutionStatus.mockResolvedValue(statusOf([], 0)) // emptied elsewhere
+    recheckPanelsAfterRows([5])
+    await flushPromises()
+    expect(state.warning.value?.kind).toBe('empty')
+    expect(panelRevision.value).toBe(before + 1)
   })
 
   it.each([
