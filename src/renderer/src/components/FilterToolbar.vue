@@ -399,15 +399,15 @@ async function handlePresetToggle(presetId: number): Promise<void> {
 }
 
 /**
- * Reset preset-managed filter fields to defaults, then re-apply
- * all currently active presets. This ensures toggling OFF a preset
- * properly clears its contributed values.
+ * Reset preset-managed filter fields to defaults, then re-apply all currently
+ * active presets. Routes consequences to the impact chips, as in the cohort view.
  */
 function applyActivePresets(): void {
   applyingPresets = true
   applyPresetStateToFilters({
     filters,
-    presetState: getActiveFilterState()
+    presetState: getActiveFilterState(),
+    consequencesTarget: selectedImpactPresets
   })
   // Reset guard after Vue reactivity settles
   void nextTick(() => {
