@@ -7,3 +7,8 @@
 export function alleleKeySql(qualify: (name: string) => string): string {
   return `${qualify('allele_key')}(ref, alt)`
 }
+
+/** The bounded key of any other imported text in those indexes, in their collation. */
+export function textKeySql(qualify: (name: string) => string, text: string): string {
+  return `${qualify('text_key')}(${text}) COLLATE "C"`
+}

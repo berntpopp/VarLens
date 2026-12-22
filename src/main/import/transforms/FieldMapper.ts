@@ -27,6 +27,7 @@ import {
 } from '../../../shared/utils/import-field-profile'
 import { IMPORT_MESSAGES } from '../../../shared/config/import.config'
 import { hpoMatchText } from './hpo-match'
+import { CONTIG_NAME_TOO_LONG, MAX_CONTIG_NAME_CHARS } from '../../../shared/utils/contig'
 import { leftAlignAlleles } from '../../../shared/utils/trim-alleles'
 import type { ContigReferenceLookup } from '../vcf/FastaIndexedReader'
 
@@ -228,6 +229,11 @@ export class FieldMapper extends Transform {
         mapped.alt === ''
       ) {
         this.onSkip?.('JSON variant without chr, pos, ref or alt')
+        callback(null)
+        return
+      }
+      if (mapped.chr.length > MAX_CONTIG_NAME_CHARS) {
+        this.onSkip?.(CONTIG_NAME_TOO_LONG)
         callback(null)
         return
       }

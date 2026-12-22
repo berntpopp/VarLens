@@ -15,6 +15,7 @@ import type { VariantFilter } from '../types'
 import type { VariantQueryBuilder } from './query-types'
 import { BASE_FILTERABLE_COLUMNS } from './sortable-columns'
 import { contigQueryNames } from '../../../shared/utils/contig'
+import { hasPrefixIndex, indexedTextInSql } from '../../../shared/sql/indexed-text'
 import { comparedColumnSql } from '../../../shared/sql/unsigned-columns'
 import { casePhenotypeScoreSql, PHENOTYPE_SCORE_KEY } from '../../../shared/sql/phenotype-score-sql'
 
@@ -146,15 +147,6 @@ function postgresNumberBinder(bind: ColumnFilterTranslationOptions['bind']): typ
 }
 
 /**
- * PostgreSQL uses an index only for a comparison in the index's own collation.
- * The gene and consequence indexes carry "C", the order both backends sort
- * text by (migration 0043); every other indexed text column has the default.
- */
-function comparedInIndexCollation(sqlColumn: string): string {
-  return /^(?:\w+\.)?(?:gene_symbol|func)$/.test(sqlColumn) ? `${sqlColumn} COLLATE "C"` : sqlColumn
-}
-
-/**
  * Shared dialect-aware bare column filter translator across SQL variant query paths (Path 2 and 3).
  * Translates null checks, IN, LIKE/ILIKE, equality, and range comparisons.
  */
@@ -184,7 +176,9 @@ export function translateBareColumnFilter(
     options.includeEmptyDefault ?? true
   )
   if (parsed === null) return null
-  const compared = options.dialect === 'postgres' ? comparedInIndexCollation(sqlColumn) : sqlColumn
+  const prefixIndexed = options.dialect === 'postgres' && hasPrefixIndex(sqlColumn)
+  // The order both backends sort text by.
+  const compared = prefixIndexed ? `${sqlColumn} COLLATE "C"` : sqlColumn
 
   switch (parsed.kind) {
     case 'null':
@@ -195,8 +189,10 @@ export function translateBareColumnFilter(
         options.dialect
       )
     case 'in': {
-      const placeholders = parsed.values.map((v) => options.bind(v)).join(', ')
-      return `${compared} IN (${placeholders})`
+      const placeholders = parsed.values.map((v) => options.bind(v))
+      return prefixIndexed
+        ? indexedTextInSql(sqlColumn, placeholders)
+        : `${sqlColumn} IN (${placeholders.join(', ')})`
     }
     case 'like': {
       const placeholder = options.bind(parsed.pattern)
@@ -212,7 +208,10 @@ export function translateBareColumnFilter(
     case 'compare': {
       const contigs = excludedContigs(sqlColumn, parsed.operator, parsed.value)
       if (contigs !== null) return `${sqlColumn} NOT IN (${contigs.map(options.bind).join(', ')})`
-      return `${compared} ${parsed.operator} ${options.bind(parsed.value)}`
+      const placeholder = options.bind(parsed.value)
+      return prefixIndexed && parsed.operator === '='
+        ? indexedTextInSql(sqlColumn, [placeholder])
+        : `${compared} ${parsed.operator} ${placeholder}`
     }
     case 'range': {
       const comparison = `${compared} ${parsed.operator} ${options.bind(parsed.value)}`

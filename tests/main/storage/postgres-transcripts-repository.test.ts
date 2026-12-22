@@ -251,7 +251,7 @@ describe('PostgresTranscriptsRepository', () => {
     expect(query).toHaveBeenNthCalledWith(1, 'BEGIN')
     expect(query).toHaveBeenNthCalledWith(
       5,
-      expect.stringContaining('ON CONFLICT (variant_id, transcript_id) DO UPDATE'),
+      expect.stringContaining('"text_key"(transcript_id) COLLATE "C") DO UPDATE'),
       [9, 'NM_000059.4', 'BRCA2', 'HIGH', 'missense_variant', 'c.1A>G', 'p.M1V', 0.8, 'AD']
     )
     expect(query).toHaveBeenNthCalledWith(
