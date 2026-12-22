@@ -90,15 +90,7 @@ export function mapVcfRecord(
 
   for (let altIdx = 0; altIdx < record.alt.length; altIdx++) {
     const rawAlt = record.alt[altIdx]
-    // `*`: the allele is missing here because of an upstream deletion, which has its own record.
-    if (
-      rawAlt === '*' ||
-      rawAlt === '<NON_REF>' ||
-      rawAlt === '<*>' ||
-      rawAlt.toUpperCase() === '<NON_REF>'
-    ) {
-      continue
-    }
+    if (!isVariantAllele(rawAlt) && rawAlt !== '.') continue
 
     const isStructural =
       rawAlt.startsWith('<') ||
@@ -115,7 +107,15 @@ export function mapVcfRecord(
     }
   }
 
-  if (targetAltIndexes.length === 0) return results
+  if (targetAltIndexes.length === 0) {
+    // No genotype at all: whether the sample carries the allele is unknown, which
+    // is not hom-ref. Thrown, so the row is counted as skipped (a sites-only call
+    // set would otherwise import as an empty case without a word).
+    if ((gtIdx < 0 || gtIdx >= selectedValues.length) && record.alt.some(isVariantAllele)) {
+      throw new Error('Row has no GT genotype for the selected sample')
+    }
+    return results
+  }
 
   assertBoundedExpandedRecord(record, targetAltIndexes.length)
   assertBoundedAlleleExpansionWork(record, header, targetAltIndexes.length)
@@ -229,6 +229,14 @@ export function mapVcfRecord(
   }
 
   return results
+}
+
+/**
+ * Whether an ALT names an allele of its own. `*`: the allele is missing here because
+ * of an upstream deletion, which has its own record; `<*>`/`<NON_REF>`: gVCF blocks.
+ */
+function isVariantAllele(alt: string): boolean {
+  return alt !== '.' && alt !== '*' && alt !== '<*>' && alt.toUpperCase() !== '<NON_REF>'
 }
 
 /** Whether an annotation subfield maps to a column (then the profile never sees it). */

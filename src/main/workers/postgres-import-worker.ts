@@ -29,14 +29,8 @@ import {
 import { quoteIdentifier } from '../storage/postgres/identifiers'
 import { classifyWorkerError } from '../storage/import-worker-errors'
 import { lockSummaryForWrite } from '../storage/postgres/cohort-summary-lock'
-import {
-  importDataReport,
-  resetUnrankedClinvar,
-  takeUnrankedClinvar,
-  unrankedClinvarLogLine
-} from '../import/unranked-clinvar'
-import { resetAfOutOfRange, takeAfOutOfRange } from '../import/af-out-of-range'
-import { resetAmbiguousCsqSites, takeAmbiguousCsqSites } from '../import/vcf/vcf-csq-allele'
+import { resetImportDataReport, takeImportDataReport } from '../import/import-data-report'
+import { noteRowSkipped } from '../import/import-outcome'
 import { publishDerivedDataForImport } from './postgres-import-publication'
 import {
   acquireWorkspaceImportLock,
@@ -49,7 +43,7 @@ import {
   markImportConnection,
   type ImportFence
 } from '../storage/postgres/postgres-import-fence'
-import { DATABASE_CONFIG, IMPORT_MESSAGES } from '../../shared/config'
+import { DATABASE_CONFIG } from '../../shared/config'
 import { createBoundedBatcher, getRecordBytes, resolveBatchSize } from '../import/bounded-batcher'
 import { detectFormat as defaultDetectFormat } from '../import/format-detection'
 import type { FormatInfo } from '../import/types'
@@ -151,6 +145,7 @@ export const defaultDeps: RunImportDeps = {
 
 function recordParseSkip(args: { reason: string; errors: string[]; prefix?: string }): void {
   const { reason, errors, prefix } = args
+  noteRowSkipped(reason)
   if (errors.length < 10) {
     errors.push(prefix === undefined ? reason : `${prefix}: ${reason}`)
   }
@@ -196,39 +191,22 @@ export async function runImport(
   postMessage: (msg: PostgresImportWorkerOutboundMessage) => void
 ): Promise<void> {
   cancelled = false // reset at entry; the parentPort handler also resets, this covers test/direct paths
-  resetUnrankedClinvar()
-  resetAfOutOfRange()
-  resetAmbiguousCsqSites()
+  resetImportDataReport()
   // The worker is terminated when its final message arrives, so ClinVar
   // strings the import could not rank (and the out-of-range gnomAD AF count)
   // are reported just before it is sent.
   const post = (msg: PostgresImportWorkerOutboundMessage): void => {
     if (msg.type !== 'complete') return postMessage(msg)
-    const unrankedClinvar = takeUnrankedClinvar()
-    const afOutOfRange = takeAfOutOfRange()
-    const csqAmbiguousSites = takeAmbiguousCsqSites()
-    const name = start.caseName ?? start.filePath ?? 'import'
-    if (unrankedClinvar !== undefined) {
-      console.warn(`[postgres-import-worker] ${unrankedClinvarLogLine(name, unrankedClinvar)}`)
-    }
-    if (afOutOfRange !== undefined) {
-      console.warn(
-        `[postgres-import-worker] ${name}: ${IMPORT_MESSAGES.afOutOfRange(afOutOfRange)}`
-      )
-    }
-    if (csqAmbiguousSites !== undefined) {
-      console.warn(
-        `[postgres-import-worker] ${name}: ${IMPORT_MESSAGES.csqAmbiguousSites(csqAmbiguousSites)}`
-      )
-    }
+    // A cancelled import has no case, a failed file its own error: neither is "empty".
+    const { caseId, variantCount, files } = msg.result
+    const failedFile = files?.some((file) => file.error !== undefined) ?? false
+    const report = takeImportDataReport(
+      'postgres-import-worker',
+      start.caseName ?? start.filePath ?? 'import',
+      caseId > 0 && (variantCount > 0 || !failedFile) ? variantCount : undefined
+    )
     // With the result too: the log alone never reaches the user.
-    postMessage({
-      ...msg,
-      result: {
-        ...msg.result,
-        ...importDataReport({ unrankedClinvar, afOutOfRange, csqAmbiguousSites })
-      }
-    })
+    postMessage({ ...msg, result: { ...msg.result, ...report } })
   }
   const startedAt = Date.now()
   let batchSize = POSTGRES_JSON_IMPORT_BATCH_SIZE

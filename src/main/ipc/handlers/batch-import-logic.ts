@@ -19,6 +19,7 @@ import {
 } from '../../import/zip-worker-client'
 import { ImportWorkerClient } from '../../workers/import-worker-client'
 import { importDataReport } from '../../import/unranked-clinvar'
+import type { ImportDataReport } from '../../../shared/types/import'
 import { API_CONFIG } from '../../../shared/config'
 import type { FileImportRequest } from '../../../shared/types/import-worker'
 import type { DatabaseService } from '../../database/DatabaseService'
@@ -100,18 +101,16 @@ export interface BatchImportResult {
   failed: number
   skipped: number
   cancelled: boolean
-  details: Array<{
-    filePath: string
-    fileName: string
-    status: string
-    caseName?: string
-    variantCount?: number
-    error?: string
-    unrankedClinvar?: string[]
-    /** Variants whose gnomAD AF lies outside [0, 1] (stored as imported). */
-    afOutOfRange?: number
-    csqAmbiguousSites?: number
-  }>
+  details: Array<
+    ImportDataReport & {
+      filePath: string
+      fileName: string
+      status: string
+      caseName?: string
+      variantCount?: number
+      error?: string
+    }
+  >
 }
 
 /** Params tracked on the `import_batch` job (see {@link JobRunner}). */

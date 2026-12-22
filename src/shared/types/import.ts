@@ -36,6 +36,8 @@ export interface ImportDataReport {
   afOutOfRange?: number
   /** Multi-allelic sites whose VEP CSQ could not be assigned to an ALT (#556). */
   csqAmbiguousSites?: number
+  /** Rows that are not in the case and why, or that the case is empty; ready to show. */
+  warnings?: string[]
 }
 
 // Result of import operation

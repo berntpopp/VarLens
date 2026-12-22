@@ -248,6 +248,7 @@ interface ImportOutcome {
   skipped: number
   /** Error of each file, by file name; absent for a file that imported. */
   errors: Record<string, string>
+  warnings?: string[]
 }
 
 interface FileSpec {
@@ -298,7 +299,11 @@ describe('VCF import filters: every file, both backends', () => {
 
   const outcomeOf = (
     rows: Array<Record<string, unknown>>,
-    result: { totalSkipped: number; files: Array<{ filePath: string; error?: string }> }
+    result: {
+      totalSkipped: number
+      warnings?: string[]
+      files: Array<{ filePath: string; error?: string }>
+    }
   ): ImportOutcome => ({
     rows: rows.map(rowText).sort(),
     skipped: result.totalSkipped,
@@ -306,7 +311,8 @@ describe('VCF import filters: every file, both backends', () => {
       result.files
         .filter((f) => f.error !== undefined)
         .map((f) => [f.filePath.split('/').pop(), f.error])
-    )
+    ),
+    warnings: result.warnings
   })
 
   const importSqlite: Backend = async (files, c, vcfOptions) => {
@@ -374,6 +380,18 @@ describe('VCF import filters: every file, both backends', () => {
       },
       180_000
     )
+
+    it('says so when the filters removed every row', async () => {
+      const outcome = await importCase(
+        [file('grch37')],
+        { name: '', filters: { minQual: 1000 }, expected: [] },
+        undefined
+      )
+      expect(outcome.rows).toEqual([])
+      expect(outcome.warnings).toEqual([
+        'No variants were imported: 1 row removed by the import filters.'
+      ])
+    }, 60_000)
 
     it('reads the sample of the first file in every file when none is selected', async () => {
       // The import dialog sends no sample: file 1 lists A first, file 2 lists B first.

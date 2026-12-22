@@ -130,7 +130,8 @@ export function useVcfImportExecution({
             // Data warnings (unranked ClinVar, gnomAD AF range) for the summary.
             unrankedClinvar: result.unrankedClinvar,
             afOutOfRange: result.afOutOfRange,
-            csqAmbiguousSites: result.csqAmbiguousSites
+            csqAmbiguousSites: result.csqAmbiguousSites,
+            warnings: result.warnings
           })
         } catch (error) {
           if (finishCancellation(generation)) return

@@ -1,4 +1,5 @@
 import type { ImportFieldProfile } from '../config/import-fields.config'
+import type { ImportDataReport } from './import'
 import type { TranscriptInsertRow } from './transcript'
 
 /**
@@ -95,7 +96,7 @@ export type WorkerMessage =
   | {
       type: 'file-complete'
       fileIndex: number
-      result: {
+      result: ImportDataReport & {
         caseId: number
         caseName: string
         variantCount: number
@@ -103,11 +104,6 @@ export type WorkerMessage =
         /** Representative reasons, capped at MAX_IMPORT_SKIP_REASONS. */
         skipReasons: string[]
         elapsed: number
-        /** ClinVar values the severity configuration does not know (ranked as unknown). */
-        unrankedClinvar?: string[]
-        /** Variants whose gnomAD AF lies outside [0, 1] (stored as imported). */
-        afOutOfRange?: number
-        csqAmbiguousSites?: number
       }
     }
   | {
@@ -125,22 +121,19 @@ export type WorkerMessage =
         failed: number
         skipped: number
         cancelled: boolean
-        details: Array<{
-          filePath: string
-          fileName: string
-          caseName: string
-          status: 'success' | 'failed' | 'skipped'
-          variantCount?: number
-          error?: string
-          /** Envelope code of a failure (e.g. CONFLICT for a duplicate case name). */
-          errorCode?: string
-          userMessage?: string
-          /** ClinVar values the severity configuration does not know (ranked as unknown). */
-          unrankedClinvar?: string[]
-          /** Variants whose gnomAD AF lies outside [0, 1] (stored as imported). */
-          afOutOfRange?: number
-          csqAmbiguousSites?: number
-        }>
+        details: Array<
+          ImportDataReport & {
+            filePath: string
+            fileName: string
+            caseName: string
+            status: 'success' | 'failed' | 'skipped'
+            variantCount?: number
+            error?: string
+            /** Envelope code of a failure (e.g. CONFLICT for a duplicate case name). */
+            errorCode?: string
+            userMessage?: string
+          }
+        >
       }
     }
   | {

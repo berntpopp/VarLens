@@ -20,9 +20,11 @@ import type { StorageSession } from '../../storage/session'
 import type { StorageWriteTask } from '../../storage/write-executor'
 import { formatErrorMessage } from '../../../shared/errors/format-error-message'
 import { importDataReport } from '../../import/unranked-clinvar'
+import { emptyReplacementError } from '../../import/import-outcome'
 import { resolveImportConcurrency } from '../../storage/import-concurrency'
 import type { StorageImportBatch } from '../../storage/import-executor'
 import { API_CONFIG } from '../../../shared/config/api.config'
+import type { ImportDataReport } from '../../../shared/types/import'
 import type {
   BatchFileComplete,
   BatchProgress,
@@ -120,13 +122,12 @@ type ImportOneFile = (
   file: SessionBatchFile,
   caseName: string,
   onProgress: (progress: NonNullable<BatchProgress['fileProgress']>) => void
-) => Promise<{
-  caseId: number
-  variantCount: number
-  unrankedClinvar?: string[]
-  afOutOfRange?: number
-  csqAmbiguousSites?: number
-}>
+) => Promise<
+  ImportDataReport & {
+    caseId: number
+    variantCount: number
+  }
+>
 
 /**
  * Import the files of one batch. Exported for tests; production goes through
@@ -246,6 +247,11 @@ export async function runSessionBatchImport(params: {
       if (!(imported.caseId > 0)) {
         result.cancelled = true
         return
+      }
+      // A file that yields nothing is no replacement: the existing case stays.
+      if (existingId !== undefined && imported.variantCount === 0) {
+        await remove([imported.caseId])
+        throw emptyReplacementError(caseName, imported.warnings)
       }
       if (existingId !== undefined) await swapIn(existingId, imported.caseId, caseName)
       result.succeeded++

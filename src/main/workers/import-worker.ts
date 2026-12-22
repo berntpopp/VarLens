@@ -1,18 +1,13 @@
-import {
-  importDataReport,
-  resetUnrankedClinvar,
-  takeUnrankedClinvar,
-  unrankedClinvarLogLine
-} from '../import/unranked-clinvar'
-import { resetAfOutOfRange, takeAfOutOfRange } from '../import/af-out-of-range'
-import { resetAmbiguousCsqSites, takeAmbiguousCsqSites } from '../import/vcf/vcf-csq-allele'
+import { resetImportDataReport, takeImportDataReport } from '../import/import-data-report'
+import { emptyReplacementError, noteRowSkipped, takeImportWarnings } from '../import/import-outcome'
 import { parentPort, workerData } from 'worker_threads'
 import type { Database as DatabaseType } from 'better-sqlite3-multiple-ciphers'
 import { statSync } from 'node:fs'
 import { basename } from 'node:path'
 
+import type { ImportDataReport } from '../../shared/types/import'
 import type { WorkerMessage, MainMessage } from '../../shared/types/import-worker'
-import { DATABASE_CONFIG, IMPORT_MESSAGES } from '../../shared/config'
+import { DATABASE_CONFIG } from '../../shared/config'
 import { replacementCaseName } from '../../shared/utils/case-name'
 import { detectFormat } from '../import/format-detection'
 import { loadImportFilters } from '../import/vcf/import-filters'
@@ -144,20 +139,18 @@ export async function runImportSession(
 
     const totalFiles = msg.files.length
     const importedInBatch = new Set<string>()
-    const results: Array<{
-      filePath: string
-      fileName: string
-      caseName: string
-      status: 'success' | 'failed' | 'skipped'
-      variantCount?: number
-      error?: string
-      errorCode?: string
-      userMessage?: string
-      unrankedClinvar?: string[]
-      /** Variants whose gnomAD AF lies outside [0, 1] (stored as imported). */
-      afOutOfRange?: number
-      csqAmbiguousSites?: number
-    }> = []
+    const results: Array<
+      ImportDataReport & {
+        filePath: string
+        fileName: string
+        caseName: string
+        status: 'success' | 'failed' | 'skipped'
+        variantCount?: number
+        error?: string
+        errorCode?: string
+        userMessage?: string
+      }
+    > = []
     let succeeded = 0
     let failed = 0
     let skipped = 0
@@ -180,9 +173,7 @@ export async function runImportSession(
       }
 
       const file = msg.files[fileIndex]
-      resetUnrankedClinvar()
-      resetAfOutOfRange()
-      resetAmbiguousCsqSites()
+      resetImportDataReport()
       const fileName = basename(file.filePath)
       const startTime = Date.now()
       const skipTracker = new ImportSkipTracker()
@@ -204,6 +195,7 @@ export async function runImportSession(
         }
       }
       const onSkip = (reason: string): void => {
+        noteRowSkipped(reason)
         if (skipTracker.record(reason)) {
           console.warn(`[import-worker] Record skipped in ${fileName}:`, reason)
         }
@@ -221,24 +213,7 @@ export async function runImportSession(
       /** Tell the main process the file is in: only then does it count as imported. */
       const reportImported = (caseId: number, variantCount: number): void => {
         checkpointBetweenFiles(workerDb)
-        // Worker thread: no structured logger (documented console exception).
-        const unrankedClinvar = takeUnrankedClinvar()
-        if (unrankedClinvar !== undefined) {
-          console.warn(`[import-worker] ${unrankedClinvarLogLine(file.caseName, unrankedClinvar)}`)
-        }
-        const afOutOfRange = takeAfOutOfRange()
-        if (afOutOfRange !== undefined) {
-          console.warn(
-            `[import-worker] ${file.caseName}: ${IMPORT_MESSAGES.afOutOfRange(afOutOfRange)}`
-          )
-        }
-        const csqAmbiguousSites = takeAmbiguousCsqSites()
-        if (csqAmbiguousSites !== undefined) {
-          console.warn(
-            `[import-worker] ${file.caseName}: ${IMPORT_MESSAGES.csqAmbiguousSites(csqAmbiguousSites)}`
-          )
-        }
-        const extra = importDataReport({ unrankedClinvar, afOutOfRange, csqAmbiguousSites })
+        const extra = takeImportDataReport('import-worker', file.caseName, variantCount)
         port.postMessage({
           type: 'file-complete',
           fileIndex,
@@ -393,6 +368,11 @@ export async function runImportSession(
             skipCancelled()
             continue
           }
+
+          // A file that yields nothing (wrong sample, no genotypes, header only)
+          // is no replacement: the catch below drops the empty case instead.
+          if (existing && variantCount === 0)
+            throw emptyReplacementError(file.caseName, takeImportWarnings(0))
 
           // Insert data_info provenance
           try {

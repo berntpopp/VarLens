@@ -27,6 +27,7 @@ export interface UpdaterAPI {
   onStatusChange: (callback: (status: UpdateStatus) => void) => () => void
 }
 
+import type { ImportDataReport } from './import'
 import type { ImportFieldProfile } from '../config/import-fields.config'
 import type { CapabilityDocument } from '../ipc/capability-document'
 
@@ -252,17 +253,12 @@ export interface MultiFileImportFileResult {
   error?: string
 }
 
-export interface MultiFileImportResult {
+export interface MultiFileImportResult extends ImportDataReport {
   caseId: number
   totalVariants: number
   totalSkipped: number
   files: MultiFileImportFileResult[]
   elapsed: number
-  /** ClinVar values of this import that the severity configuration does not know (ranked as unknown). */
-  unrankedClinvar?: string[]
-  /** Variants whose gnomAD AF lies outside [0, 1] (stored as imported). */
-  afOutOfRange?: number
-  csqAmbiguousSites?: number
 }
 
 export interface ImportAPI extends ImportDomainContract {
@@ -317,18 +313,13 @@ export type DatabaseAPI = DatabaseDomainContract
 // Batch import types
 export type BatchFileStatus = 'pending' | 'importing' | 'success' | 'failed' | 'skipped'
 
-export interface BatchFileDetail {
+export interface BatchFileDetail extends ImportDataReport {
   filePath: string
   fileName: string
   status: BatchFileStatus
   caseName?: string
   variantCount?: number
   error?: string
-  /** ClinVar values of this file that the severity configuration does not know (ranked as unknown). */
-  unrankedClinvar?: string[]
-  /** Variants whose gnomAD AF lies outside [0, 1] (stored as imported). */
-  afOutOfRange?: number
-  csqAmbiguousSites?: number
 }
 
 export interface BatchProgress {
@@ -353,7 +344,7 @@ export interface BatchFileInFlight {
 }
 
 /** Outcome of one file of a batch, reported as soon as that file is done. */
-export interface BatchFileComplete {
+export interface BatchFileComplete extends ImportDataReport {
   index: number
   totalFiles: number
   fileName: string
@@ -363,11 +354,6 @@ export interface BatchFileComplete {
   caseId?: number
   variantCount?: number
   error?: string
-  /** ClinVar values of this import that the severity configuration does not know (ranked as unknown). */
-  unrankedClinvar?: string[]
-  /** Variants whose gnomAD AF lies outside [0, 1] (stored as imported). */
-  afOutOfRange?: number
-  csqAmbiguousSites?: number
 }
 
 export interface BatchResult {

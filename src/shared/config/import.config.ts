@@ -1,6 +1,22 @@
 /** Valid range of an allele frequency; imports warn about (but keep) values outside it. */
 export const ALLELE_FREQUENCY_RANGE = { min: 0, max: 1 } as const
 
+/** Rows of an import that are not in the case (src/main/import/import-outcome.ts). */
+export interface ImportRowOutcome {
+  read: number
+  filtered: number
+  skipped: number
+  /** Representative skip reasons. */
+  reasons: readonly string[]
+  moreReasons: boolean
+}
+
+const rows = (count: number): string =>
+  `${count.toLocaleString('en-US')} row${count === 1 ? '' : 's'}`
+
+const skipReasons = ({ reasons, moreReasons }: ImportRowOutcome): string =>
+  reasons.length === 0 ? '' : ` (${reasons.join('; ')}${moreReasons ? '; ...' : ''})`
+
 /** User-facing import messages, shared by the desktop and web import paths. */
 export const IMPORT_MESSAGES = {
   /** A columnar row whose width differs from the header would shift every later value. */
@@ -16,5 +32,25 @@ export const IMPORT_MESSAGES = {
   csqAmbiguousSites: (count: number): string =>
     `${count.toLocaleString('en-US')} multi-allelic site${count === 1 ? '' : 's'} could not ` +
     `match VEP annotations to an allele (VEP --minimal without ALLELE_NUM): gene, consequence ` +
-    `and HGVS were left empty there. Re-run VEP with --allele_number.`
+    `and HGVS were left empty there. Re-run VEP with --allele_number.`,
+  /** Rows that could not be read; the rest of the file is imported. */
+  rowsSkipped: (outcome: ImportRowOutcome): string =>
+    `${rows(outcome.skipped)} skipped, not imported${skipReasons(outcome)}.`,
+  /** The import ended without a single variant, and why. */
+  noVariants: (outcome: ImportRowOutcome): string => {
+    const { read, filtered, skipped } = outcome
+    if (read === 0) return 'No variants were imported: the file contains no variant rows.'
+    const withoutAllele = read - filtered - skipped
+    const parts = [
+      ...(skipped > 0 ? [`${rows(skipped)} skipped${skipReasons(outcome)}`] : []),
+      ...(filtered > 0 ? [`${rows(filtered)} removed by the import filters`] : []),
+      ...(withoutAllele > 0
+        ? [`${rows(withoutAllele)} without an ALT allele for the selected sample`]
+        : [])
+    ]
+    return `No variants were imported: ${parts.join(', ')}.`
+  },
+  /** An overwrite whose file yields nothing must not cost the existing case. */
+  emptyReplacement: (caseName: string): string =>
+    `Case "${caseName}" was not overwritten and is unchanged.`
 } as const

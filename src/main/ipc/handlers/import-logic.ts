@@ -13,6 +13,7 @@
  * (`startMultiFileImportSqlite`).
  */
 import { statSync } from 'node:fs'
+import { basename } from 'node:path'
 import { mainLogger } from '../../services/MainLogger'
 import { importDataReport, mergeUnrankedClinvar } from '../../import/unranked-clinvar'
 import { ConflictError } from '../errors'
@@ -322,6 +323,7 @@ async function startMultiFileImportSqlite(
   let afOutOfRange = firstResult.afOutOfRange ?? 0
   let csqAmbiguousSites = firstResult.csqAmbiguousSites ?? 0
   let totalSkipped = firstResult.skipped
+  const warnings = fileWarnings(firstFile, firstResult, files.length)
 
   // The files of one case are checked against each other: the first file's own
   // header build, else the user's choice, else the case row (the build the
@@ -394,6 +396,7 @@ async function startMultiFileImportSqlite(
         unrankedLists.push(result.unrankedClinvar)
         afOutOfRange += result.afOutOfRange ?? 0
         csqAmbiguousSites += result.csqAmbiguousSites ?? 0
+        warnings.push(...fileWarnings(spec, result, files.length))
         outcomes.set(index, {
           filePath: spec.filePath,
           variantType: spec.variantType,
@@ -424,8 +427,19 @@ async function startMultiFileImportSqlite(
     elapsed: Date.now() - startTime,
     ...(unrankedClinvar !== undefined ? { unrankedClinvar } : {}),
     ...(afOutOfRange > 0 ? { afOutOfRange } : {}),
-    ...(csqAmbiguousSites > 0 ? { csqAmbiguousSites } : {})
+    ...(csqAmbiguousSites > 0 ? { csqAmbiguousSites } : {}),
+    ...(warnings.length > 0 ? { warnings } : {})
   }
+}
+
+/** A file's warnings, naming the file when the case has several. */
+function fileWarnings(
+  spec: MultiFileImportSpec,
+  report: ImportDataReport,
+  fileCount: number
+): string[] {
+  const prefix = fileCount > 1 ? `${basename(spec.filePath)}: ` : ''
+  return (report.warnings ?? []).map((warning) => prefix + warning)
 }
 
 /** A file of a multi-file case that was not appended, logged. */

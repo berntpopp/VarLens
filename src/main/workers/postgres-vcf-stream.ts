@@ -9,6 +9,7 @@ import {
   passesPreMappingFilters,
   type ImportFilters
 } from '../import/vcf/import-filters'
+import { noteRowFiltered, noteRowRead } from '../import/import-outcome'
 import { mapVcfRecord, seedVcfFields } from '../import/vcf/VcfMapper'
 import { openConfiguredFastaReader } from '../import/vcf/FastaIndexedReader'
 import { FieldProfileResolver } from '../../shared/utils/import-field-profile'
@@ -81,9 +82,15 @@ export async function* streamMappedVcfRows(
         callerName = callerInfo.name !== 'unknown' ? callerInfo.name : null
       }
 
+      if (line === '') continue // A blank line (usually a trailing one) is no row
+      noteRowRead()
       try {
         const record = parseVcfLine(line, header.samples, onSkip, activeSampleColumn ?? undefined)
-        if (record === null || !passesPreMappingFilters(record, filters)) continue
+        if (record === null) continue
+        if (!passesPreMappingFilters(record, filters)) {
+          noteRowFiltered()
+          continue
+        }
         const mapped = mapVcfRecord(
           record,
           header,
@@ -93,8 +100,9 @@ export async function* streamMappedVcfRows(
           fields,
           referenceLookup
         )
-        for (const variant of mapped) {
-          if (!passesPostMappingFilters(variant, filters)) continue
+        const passing = mapped.filter((variant) => passesPostMappingFilters(variant, filters))
+        if (passing.length === 0 && mapped.length > 0) noteRowFiltered()
+        for (const variant of passing) {
           fillGene(variant)
           // Charge every variant split from this line the whole line, so the
           // worker can bound its batches by source bytes.
@@ -104,8 +112,9 @@ export async function* streamMappedVcfRows(
       } catch (error) {
         if (isFatalImportRowError(error)) throw error
         const reason = error instanceof Error ? error.message : String(error)
-        console.warn('[postgres-import-worker] Skipping unparseable VCF line:', reason)
-        onSkip?.(reason)
+        // The worker's onSkip counts the row; log here only without one.
+        if (onSkip !== undefined) onSkip(reason)
+        else console.warn('[postgres-import-worker] Skipping unparseable VCF line:', reason)
       }
     }
     if (streamError !== null) throw streamError
