@@ -83,6 +83,11 @@
       "assignedTo": "seedTransaction"
     },
     {
+      "file": "src/main/database/numeric-text-migration.ts",
+      "callerFunction": "migrateNumericText",
+      "assignedTo": null
+    },
+    {
       "file": "src/main/database/severity-rank-migration.ts",
       "callerFunction": "migrateSeverityRanks",
       "assignedTo": null
