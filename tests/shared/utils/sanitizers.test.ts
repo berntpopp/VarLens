@@ -383,6 +383,16 @@ describe('sanitizeLogMessage', () => {
       expect(result).not.toContain('Example')
     })
 
+    it('removes the name of a file inside a ZIP archive', () => {
+      expect(
+        sanitizeLogMessage(
+          'IPC handler error: Corrupt ZIP archive entry "Example, Pat.vcf": ADM-ZIP: CRC32 mismatch'
+        )
+      ).toBe(
+        'IPC handler error: Corrupt ZIP archive entry "[REDACTED:PATH]": ADM-ZIP: CRC32 mismatch'
+      )
+    })
+
     it('keeps quoted words that are no path', () => {
       expect(sanitizeLogMessage("sort by 'gene' and 'pos/ref'")).toBe(
         "sort by 'gene' and 'pos/ref'"

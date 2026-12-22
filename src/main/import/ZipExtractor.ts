@@ -199,7 +199,7 @@ export class ZipExtractor {
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e)
         if (isEntryEncrypted && /wrong password/i.test(message)) {
-          mainLogger.warn(`ZIP password rejected for ${entry.entryName}`, 'ZipExtractor')
+          mainLogger.warn('ZIP password rejected', 'ZipExtractor')
           passwordRejected = true
           continue
         }
@@ -221,11 +221,11 @@ export class ZipExtractor {
     operation: 'password validation' | 'extraction'
   ): asserts size is number {
     if (!Number.isSafeInteger(size) || (size as number) < 0) {
-      throw new Error(`Invalid uncompressed size for ZIP archive entry ${entryName}`)
+      throw new Error(`Invalid uncompressed size for ZIP archive entry "${entryName}"`)
     }
     if ((size as number) > this.resourceLimits.maxEntryUncompressedBytes) {
       throw new ZipResourceLimitError(
-        `ZIP ${operation} limit exceeded for entry ${entryName}: maximum ${this.resourceLimits.maxEntryUncompressedBytes} bytes`
+        `ZIP ${operation} limit exceeded for entry "${entryName}": maximum ${this.resourceLimits.maxEntryUncompressedBytes} bytes`
       )
     }
   }
@@ -269,9 +269,10 @@ export class ZipExtractor {
   }
 
   private throwCorruptEntry(entryName: string, message: string, password: string): never {
-    mainLogger.error(`ZIP archive entry is corrupt: ${entryName}`, 'ZipExtractor')
+    // Entry names often carry a patient or sample name: the caller shows them, the log must not.
+    mainLogger.error('ZIP archive entry is corrupt', 'ZipExtractor')
     const sanitizedMessage = this.redactSecret(message, password)
-    throw new Error(`Corrupt ZIP archive entry ${entryName}: ${sanitizedMessage}`, {
+    throw new Error(`Corrupt ZIP archive entry "${entryName}": ${sanitizedMessage}`, {
       cause: new Error(sanitizedMessage)
     })
   }

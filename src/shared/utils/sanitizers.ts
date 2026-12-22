@@ -195,6 +195,9 @@ const JSON_SECRET_KEY_PATTERN = /"(passphrase|password|secret|token)"\s*[:=]\s*"
  */
 const QUOTED_PATH_PATTERN = /'(?:\/|\\\\|[A-Za-z]:[\\/])[^\r\n]*'/g
 
+/** The file name in ZipExtractor's messages (`entry "Name.vcf": ...`), for the same reason. */
+const ARCHIVE_ENTRY_PATTERN = /\bentry "[^\r\n]*"/g
+
 /**
  * Sanitizes log messages by redacting sensitive genetic and medical data
  *
@@ -203,7 +206,9 @@ const QUOTED_PATH_PATTERN = /'(?:\/|\\\\|[A-Za-z]:[\\/])[^\r\n]*'/g
  */
 export function sanitizeLogMessage(message: string): string {
   // First: a later marker inside the path would leave the rest of it in place.
-  let sanitized = message.replace(QUOTED_PATH_PATTERN, "'[REDACTED:PATH]'")
+  let sanitized = message
+    .replace(QUOTED_PATH_PATTERN, "'[REDACTED:PATH]'")
+    .replace(ARCHIVE_ENTRY_PATTERN, 'entry "[REDACTED:PATH]"')
 
   // Quick pre-check for a quoted SQLcipher key='...'/rekey="..." pragma
   // form. Checked first so a secret value never survives to be matched by

@@ -512,7 +512,7 @@ describe('ZipExtractor.extract', () => {
       { maxEntryUncompressedBytes: 4, maxTotalUncompressedBytes: 10 },
       openArchive
     ).extract(zipPath, makeTempDir())
-    expect(result.errors).toEqual([expect.stringMatching(/limit exceeded for entry large\.vcf/)])
+    expect(result.errors).toEqual([expect.stringMatching(/limit exceeded for entry "large\.vcf"/)])
     expect(result.extractedFiles).toEqual([])
   })
 
