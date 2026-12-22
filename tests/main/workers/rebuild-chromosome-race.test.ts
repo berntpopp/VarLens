@@ -9,6 +9,7 @@ import Database from 'better-sqlite3-multiple-ciphers'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { DatabaseService } from '../../../src/main/database'
 import { rebuildCohortSummaryCancellable } from '../../../src/main/workers/cancellable-summary-rebuild'
+import { makeVariant } from '../../utils/make-variant'
 
 let dir: string
 let importer: DatabaseService
@@ -27,18 +28,7 @@ afterEach(() => {
 
 const importCase = (name: string, chr: string): void => {
   importer.variants.insertVariantsBatch(importer.cases.createCase(name, '/x.vcf', 1), [
-    {
-      chr,
-      pos: 5,
-      ref: 'A',
-      alt: 'G',
-      gene_symbol: 'G',
-      consequence: null,
-      gt_num: '0/1',
-      gnomad_af: null,
-      cadd: null,
-      clinvar: null
-    }
+    makeVariant({ chr, pos: 5, gene_symbol: 'G', consequence: null })
   ])
 }
 
@@ -53,7 +43,7 @@ it('includes a chromosome published while the rebuild waits for the lock', async
 
   expect(await rebuildCohortSummaryCancellable(rebuilder, () => false)).toBe('rebuilt')
   expect(
-    importer.db.prepare('SELECT chr FROM cohort_variant_summary ORDER BY chr').pluck().all()
+    importer.database.prepare('SELECT chr FROM cohort_variant_summary ORDER BY chr').pluck().all()
   ).toEqual(['chr1', 'chrY'])
   expect(importer.cohortSummary.getStatus().is_stale).toBe(false)
 })

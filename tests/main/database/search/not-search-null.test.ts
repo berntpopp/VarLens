@@ -5,6 +5,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { DatabaseService } from '../../../../src/main/database'
+import { makeVariant } from '../../../utils/make-variant'
 
 const VARIANTS = [
   // pos, gene, impact, omim, cdna, aa_change
@@ -37,21 +38,17 @@ describe('NOT search keeps variants without the searched annotation', () => {
     caseId = db.cases.createCase('not-search', '/x.vcf', 1)
     db.variants.insertVariantsBatch(
       caseId,
-      VARIANTS.map(([pos, gene_symbol, consequence, omim_mim_number, cdna, aa_change]) => ({
-        chr: 'chr1',
-        pos,
-        ref: 'A',
-        alt: 'G',
-        gene_symbol,
-        consequence,
-        omim_mim_number,
-        cdna,
-        aa_change,
-        gt_num: '0/1',
-        gnomad_af: null,
-        cadd: null,
-        clinvar: null
-      }))
+      VARIANTS.map(([pos, gene_symbol, consequence, omim_mim_number, cdna, aa_change]) =>
+        makeVariant({
+          chr: 'chr1',
+          pos,
+          gene_symbol,
+          consequence,
+          omim_mim_number,
+          cdna,
+          aa_change
+        })
+      )
     )
     db.cohortSummary.rebuild()
   })

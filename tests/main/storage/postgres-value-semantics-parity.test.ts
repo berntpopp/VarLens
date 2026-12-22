@@ -86,8 +86,7 @@ describe.skipIf(!RUN)('value semantics: PostgreSQL equals SQLite', () => {
       await new PostgresCohortSummaryRepository().incrementalAdd({
         schema,
         client: client as never,
-        caseId: pgCase,
-        genomeBuild: 'GRCh38'
+        caseId: pgCase
       })
       await client.query('COMMIT')
     } finally {

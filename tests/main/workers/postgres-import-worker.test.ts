@@ -1,5 +1,5 @@
 import { Readable } from 'node:stream'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 
 // Phase 16+: VCF imports write via runBulkCopy (pg-copy-streams). The mock
 // here drains the rows iterator so the worker's per-batch contract still
@@ -25,7 +25,9 @@ vi.mock('../../../src/main/storage/postgres/postgres-bulk-write', () => ({
 type SummaryScopeArg = { client: { query: (sql: string) => unknown } }
 const prepareAddSpy = vi.fn<(scope: SummaryScopeArg) => Promise<void>>(async () => undefined)
 const incrementalAddSpy = vi.fn<(scope: SummaryScopeArg) => Promise<void>>(async () => undefined)
-const refreshColumnMetasSpy = vi.fn(async () => undefined)
+const refreshColumnMetasSpy = vi.fn<(scope: SummaryScopeArg) => Promise<void>>(
+  async () => undefined
+)
 const markStaleSpy = vi.fn(async () => undefined)
 vi.mock('../../../src/main/storage/postgres/PostgresCohortSummaryRepository', () => ({
   PostgresCohortSummaryRepository: class {
@@ -586,6 +588,7 @@ describe('postgres-import-worker runImport', () => {
           const { Readable } = await import('node:stream')
           return Readable.from([{ chr: '1', pos: 1, ref: 'A', alt: 'T' }])
         },
+        createVcfMappedStream: () => Promise.reject(new Error('not a VCF import')),
         statFile: () => ({ size: 100 })
       },
       start,
@@ -878,12 +881,16 @@ describe('postgres-import-worker — C3 import wiring', () => {
     caller: null
   }
 
+  type QueryFn = (
+    sql: string | { text: string },
+    params?: unknown[]
+  ) => Promise<{ rows: unknown[] }>
   const makeClient = (
     queries: string[]
   ): {
-    connect: ReturnType<typeof vi.fn>
-    query: ReturnType<typeof vi.fn>
-    end: ReturnType<typeof vi.fn>
+    connect: Mock<() => Promise<void>>
+    query: Mock<QueryFn>
+    end: Mock<() => Promise<void>>
   } => ({
     connect: vi.fn(async () => undefined),
     query: vi.fn(async (sql: string | { text: string }, params?: unknown[]) => {
@@ -973,10 +980,8 @@ describe('postgres-import-worker — C3 import wiring', () => {
     prepareAddSpy.mockImplementationOnce(async (scope) => {
       await scope.client.query('-- prepareAdd')
     })
-    refreshColumnMetasSpy.mockImplementationOnce(async (scope: never) => {
-      await (scope as { client: { query: (sql: string) => unknown } }).client.query(
-        '-- refreshColumnMetas'
-      )
+    refreshColumnMetasSpy.mockImplementationOnce(async (scope) => {
+      await scope.client.query('-- refreshColumnMetas')
     })
     incrementalAddSpy.mockImplementationOnce(async (scope) => {
       await scope.client.query('-- incrementalAdd')
