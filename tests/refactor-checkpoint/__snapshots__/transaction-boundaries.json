@@ -15,7 +15,7 @@
     {
       "file": "src/main/database/BaseRepository.ts",
       "callerFunction": "runTransaction",
-      "assignedTo": "transactionFn"
+      "assignedTo": null
     },
     {
       "file": "src/main/database/cohort-summary-case-add.ts",
@@ -39,16 +39,6 @@
     },
     {
       "file": "src/main/database/CohortSummaryService.ts",
-      "callerFunction": "incrementalAdd",
-      "assignedTo": "addTransaction"
-    },
-    {
-      "file": "src/main/database/CohortSummaryService.ts",
-      "callerFunction": "incrementalRemove",
-      "assignedTo": "removeTransaction"
-    },
-    {
-      "file": "src/main/database/CohortSummaryService.ts",
       "callerFunction": "rebuild",
       "assignedTo": "rebuildTransaction"
     },
@@ -65,7 +55,7 @@
     {
       "file": "src/main/database/DatabaseService.ts",
       "callerFunction": "runTransaction",
-      "assignedTo": "transactionFn"
+      "assignedTo": null
     },
     {
       "file": "src/main/database/GeneListRepository.ts",

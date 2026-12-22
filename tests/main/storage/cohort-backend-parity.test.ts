@@ -612,8 +612,12 @@ describe.skipIf(!RUN)('cohort backend-parity — Sprint A C7 / Gate 9', () => {
 
     // Now delete case-b on both backends WITHOUT an intervening rebuild and
     // re-compare: the case-delete write-hook must keep flags consistent.
-    sqlite.cohortSummary.incrementalRemove(sqliteCaseIds[1])
-    sqlite.cases.deleteCase(sqliteCaseIds[1])
+    await deleteCasesIncrementally(sqlite.database, [sqliteCaseIds[1]], {
+      deletingAll: false,
+      isCancelled: () => false,
+      onProgress: () => undefined,
+      summary: openCaseSummaryRemoval(sqlite.database)
+    })
 
     const lifecycle = new PostgresCaseLifecycleRepository(pool, schema, summaryRepo)
     await lifecycle.deleteCase(pgCaseIds[1])

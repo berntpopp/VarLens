@@ -80,10 +80,9 @@ export async function executeSqliteWriteTask(
       return undefined
 
     case 'cases:delete':
-      // Only the session batch import replaces a case; SQLite imports through its worker.
-      if (task.params[1]) throw new Error('cases:delete with a successor needs PostgreSQL')
-      repos.cases.deleteCase(task.params[0])
-      return undefined
+      // PostgreSQL only. SQLite deletes through the delete worker, which keeps
+      // the cohort summary exact; a bare delete here would leave it wrong.
+      throw new Error('cases:delete is not a SQLite write task')
 
     case 'cases:resolveBuildReviews':
       return repos.cases.resolveBuildReviews(task.params[0])

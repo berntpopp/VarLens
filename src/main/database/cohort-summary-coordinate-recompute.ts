@@ -51,12 +51,6 @@ const DELETE_GENE_SQL = 'DELETE FROM gene_burden_summary WHERE gene_symbol = @ge
 
 const isCounted = (gene: string | null): gene is string => gene !== null && gene !== ''
 
-/** True when the summary tables exist and are current, i.e. worth maintaining. */
-export function isCohortSummaryMaintained(db: DatabaseType): boolean {
-  const tables = db.prepare(CHECK_TABLE_EXISTS_SQL).get() as { c: number }
-  return tables.c > 0 && !isCohortSummaryStale(db)
-}
-
 /** Recompute every summary row (all types and builds) of one coordinate. */
 export function recomputeSummaryCoordinate(db: DatabaseType, coordinate: SummaryCoordinate): void {
   const at = { chr: coordinate.chr, pos: coordinate.pos, ref: coordinate.ref, alt: coordinate.alt }

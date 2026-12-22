@@ -69,14 +69,6 @@ describe('conflicting duplicate genotype calls on SQLite', () => {
           conflicting_calls: 1,
           no_called_alleles: 0
         })
-
-        // The legacy per-case paths subtract and add the same call.
-        service.cohortSummary.incrementalRemove(caseId)
-        expect(service.database.prepare('SELECT 1 FROM cohort_variant_summary').get()).toBe(
-          undefined
-        )
-        service.cohortSummary.incrementalAdd(caseId)
-        expect(counts()).toEqual(expected)
       })
     }
   }

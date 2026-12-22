@@ -122,9 +122,7 @@ describe('cohort column meta across connections', () => {
           'BRCA1',
           'TP53'
         )
-      },
-      'legacy incremental add': () => writer.cohortSummary.incrementalAdd(addCase(200, 'TP53')),
-      'legacy incremental remove': (existing) => writer.cohortSummary.incrementalRemove(existing)
+      }
     }
 
     it.each(Object.keys(writers))('%s', (name) => {
