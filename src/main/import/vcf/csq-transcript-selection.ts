@@ -12,7 +12,8 @@ const NEIGHBOUR_TERMS = new Set(['upstream_gene_variant', 'downstream_gene_varia
  *
  * MANE and Canonical say which transcript of a gene to report, not which gene. They
  * do not count for a gene the variant only lies next to (upstream/downstream) when it
- * changes the protein of another one: that change would be stored as MODIFIER.
+ * changes the protein of another one: that change would be stored as MODIFIER. A splice
+ * site of a non-coding neighbour does not count: a promoter variant stays with its gene.
  */
 export function selectBestTranscript(
   transcripts: ReadonlyArray<{ parts: string[] }>,
@@ -25,7 +26,8 @@ export function selectBestTranscript(
   const changedGenes = new Set<string>()
   for (const { parts } of transcripts) {
     const impact = getCsqField(parts, indices.impact)
-    if (impact === 'HIGH' || impact === 'MODERATE') changedGenes.add(geneOf(parts))
+    const isCoding = (getCsqField(parts, indices.biotype) ?? 'protein_coding') === 'protein_coding'
+    if (isCoding && (impact === 'HIGH' || impact === 'MODERATE')) changedGenes.add(geneOf(parts))
   }
 
   let bestIdx = 0

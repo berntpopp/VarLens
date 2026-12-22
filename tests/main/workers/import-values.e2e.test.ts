@@ -26,7 +26,7 @@ const info = (id: string, number: string): string =>
 
 const CSQ_HEAD =
   '##INFO=<ID=CSQ,Number=.,Type=String,Description="Consequence annotations from Ensembl VEP. ' +
-  'Format: Allele|Consequence|IMPACT|SYMBOL|Feature|MANE_SELECT|gnomADe_AF|gnomADg_AF|CADD_PHRED">'
+  'Format: Allele|Consequence|IMPACT|SYMBOL|Feature|MANE_SELECT|gnomADe_AF|gnomADg_AF|CADD_PHRED|BIOTYPE">'
 
 function contract(open: () => Promise<ImportTarget>): void {
   let target: ImportTarget
@@ -247,6 +247,11 @@ function contract(open: () => Promise<ImportTarget>): void {
     ['T|intron_variant|MODIFIER|MAIN|ENST1|NM_1|||', 'T|stop_gained|HIGH|OTHER|ENST2||||'],
     // Another transcript of the same gene is longer.
     ['T|downstream_gene_variant|MODIFIER|MAIN|ENST1|NM_1|||', 'T|stop_gained|HIGH|MAIN|ENST2||||'],
+    // A splice site of a non-coding neighbour (NBR2 next to BRCA1) changes no protein.
+    [
+      'T|upstream_gene_variant|MODIFIER|MAIN|ENST1|NM_1||||protein_coding',
+      'T|splice_donor_variant|HIGH|LNC|ENST2|||||lncRNA'
+    ],
     // Nothing changes a protein: a promoter variant belongs to its gene.
     [
       'T|upstream_gene_variant|MODIFIER|MAIN|ENST1|NM_1|||',
