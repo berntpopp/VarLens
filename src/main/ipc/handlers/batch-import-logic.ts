@@ -139,6 +139,7 @@ export async function startBatchImport(
   fieldProfile?: ImportFieldProfile
 ): Promise<BatchImportResult> {
   let db: DatabaseService | undefined
+  let fileEvents: BatchFileEventReporter | undefined
   const stale = createCohortStaleAnnouncer(callbacks.onCohortStale)
   try {
     db = getDb()
@@ -156,6 +157,13 @@ export async function startBatchImport(
     }))
 
     const database = db
+    const events = new BatchFileEventReporter(files, (event) => {
+      // An imported file changed the summary the cohort filter metadata is
+      // cached from; drop it before the renderer is told to refresh.
+      if (event.status === 'success') invalidateCohortReadCaches(database)
+      callbacks.onFileComplete?.(event)
+    })
+    fileEvents = events
     const handle = jobRunner.enqueue<BatchImportParams, BatchImportResult>(
       'import_batch',
       { files },
@@ -164,7 +172,7 @@ export async function startBatchImport(
         workerClient = client
         ctx.registerCancel(() => client.cancel())
         try {
-          return await runBatchWorker(database, p.files, callbacks, client, stale)
+          return await runBatchWorker(database, p.files, callbacks, client, stale, events)
         } finally {
           if (workerClient === client) workerClient = null
         }
@@ -177,17 +185,22 @@ export async function startBatchImport(
     if (db !== undefined) {
       await settleCohortSummaryAfterImport(db, callbacks.onCohortStale, undefined, stale)
     }
-    return {
-      succeeded: 0,
-      failed: filePaths.length,
-      skipped: 0,
-      cancelled: false,
-      details: filePaths.map((fp) => ({
-        filePath: fp,
-        fileName: basename(fp) || 'unknown',
+    // Files done before the worker died stay imported: only the others failed.
+    const details = filePaths.map((filePath, index) => ({
+      filePath,
+      fileName: basename(filePath) || 'unknown',
+      ...(fileEvents?.outcomes[index] ?? {
         status: 'failed' as const,
         error: formatBatchImportError(error)
-      }))
+      })
+    }))
+    const count = (status: string): number => details.filter((d) => d.status === status).length
+    return {
+      succeeded: count('success'),
+      failed: count('failed'),
+      skipped: count('skipped'),
+      cancelled: false,
+      details
     }
   }
 }
@@ -205,14 +218,9 @@ function runBatchWorker(
   files: FileImportRequest[],
   callbacks: BatchImportCallbacks,
   client: ImportWorkerClient,
-  stale: CohortStaleAnnouncer
+  stale: CohortStaleAnnouncer,
+  fileEvents: BatchFileEventReporter
 ): Promise<BatchImportResult> {
-  const fileEvents = new BatchFileEventReporter(files, (event) => {
-    // An imported file changed the summary the cohort filter metadata is
-    // cached from; drop it before the renderer is told to refresh.
-    if (event.status === 'success') invalidateCohortReadCaches(db)
-    callbacks.onFileComplete?.(event)
-  })
   return new Promise((resolve, reject) => {
     client.start({
       files,

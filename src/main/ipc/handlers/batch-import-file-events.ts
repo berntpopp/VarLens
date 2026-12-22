@@ -12,13 +12,19 @@
  */
 import { basename } from 'path'
 import type { BatchFileComplete } from '../../../shared/types/api'
+import type { ImportDataReport } from '../../../shared/types/import'
+import { importDataReport } from '../../import/unranked-clinvar'
 import type { FileImportRequest, WorkerMessage } from '../../../shared/types/import-worker'
 
 type FileCompleteMessage = Extract<WorkerMessage, { type: 'file-complete' }>
+type BatchFileOutcome = Pick<BatchFileComplete, 'status'> &
+  Partial<BatchFileComplete> &
+  ImportDataReport
 type BatchResults = Extract<WorkerMessage, { type: 'complete' }>['results']
 
 export class BatchFileEventReporter {
-  private readonly reported: boolean[]
+  /** What was reported of each file; undefined while nothing is known. */
+  readonly outcomes: Array<BatchFileOutcome | undefined>
   /** Every file below this index is settled. */
   private settledBelow = 0
 
@@ -26,7 +32,7 @@ export class BatchFileEventReporter {
     private readonly files: ReadonlyArray<Pick<FileImportRequest, 'filePath' | 'caseName'>>,
     private readonly emit: (event: BatchFileComplete) => void
   ) {
-    this.reported = files.map(() => false)
+    this.outcomes = files.map(() => undefined)
   }
 
   /**
@@ -42,12 +48,16 @@ export class BatchFileEventReporter {
 
   imported(message: FileCompleteMessage): void {
     this.reached(message.fileIndex)
-    this.report(message.fileIndex, {
-      status: 'success',
-      caseName: message.result.caseName,
-      caseId: message.result.caseId,
-      variantCount: message.result.variantCount
-    })
+    this.report(
+      message.fileIndex,
+      {
+        status: 'success',
+        caseName: message.result.caseName,
+        caseId: message.result.caseId,
+        variantCount: message.result.variantCount
+      },
+      importDataReport(message.result)
+    )
   }
 
   failed(index: number, error: string): void {
@@ -74,11 +84,12 @@ export class BatchFileEventReporter {
 
   private report(
     index: number,
-    event: Pick<BatchFileComplete, 'status'> & Partial<BatchFileComplete>
+    event: Pick<BatchFileComplete, 'status'> & Partial<BatchFileComplete>,
+    report: ImportDataReport = {}
   ): void {
     const file = this.files[index]
-    if (file === undefined || this.reported[index]) return
-    this.reported[index] = true
+    if (file === undefined || this.outcomes[index] !== undefined) return
+    this.outcomes[index] = { ...event, ...report }
     this.emit({
       index,
       totalFiles: this.files.length,
