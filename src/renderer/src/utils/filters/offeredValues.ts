@@ -1,4 +1,5 @@
 import type { ColumnFilterMeta } from '../../../../shared/types/column-filters'
+import { splitFuncTerms } from '../../../../shared/config/consequence-severity.config'
 import { clinvarCategory } from '../../../../shared/config/severity.config'
 
 /**
@@ -49,14 +50,14 @@ export const UNGROUPED_CONSEQUENCE_TERMS: readonly string[] = [
 /**
  * Consequence terms to offer in the case and the cohort drawer.
  *
- * A variant may store several terms joined by `&`; a selected term matches when
+ * A variant may store several terms in one value; a selected term matches when
  * it is one of them, so each term is offered once instead of every combination.
  */
 export function offeredConsequenceTerms(columnMeta: readonly ColumnFilterMeta[]): string[] {
   const func = columnMeta.find((meta) => meta.key === 'func')
   if (func === undefined || func.distinctCount === 0) return []
   if (func.distinctValues === undefined) return [...UNGROUPED_CONSEQUENCE_TERMS]
-  const terms = func.distinctValues.flatMap((value) => value.split('&')).filter((t) => t !== '')
+  const terms = func.distinctValues.flatMap(splitFuncTerms)
   return [...new Set(terms)].sort((a, b) => a.localeCompare(b))
 }
 
