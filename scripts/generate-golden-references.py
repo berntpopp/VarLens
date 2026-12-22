@@ -121,6 +121,42 @@ def generate_firth_references():
     })
     return cases
 
+def generate_firth_lrt_references():
+    """Penalised likelihood-ratio p-values (R logistf's test) from the `firthmodels` package."""
+    from firthmodels import FirthLogisticRegression
+
+    def reference(name, burden, y, covariates=None):
+        X = burden[:, None] if covariates is None else np.column_stack([burden, covariates])
+        model = FirthLogisticRegression(gtol=1e-8, xtol=1e-8, max_iter=500).fit(X, y)
+        model.lrt([0])
+        return {
+            "name": name,
+            "burden": burden.tolist(),
+            "y": y.tolist(),
+            "covariates": None if covariates is None else covariates.tolist(),
+            "beta": float(model.coef_[0]),
+            "lrt_p_value": float(model.lrt_pvalues_[0]),
+        }
+
+    cases = []
+    # carriers / cases v carriers / controls
+    tables = [(1, 50, 0, 50), (3, 50, 0, 50), (5, 50, 0, 200), (8, 50, 0, 200),
+              (10, 50, 0, 50), (20, 50, 0, 200), (0, 50, 6, 50), (5, 20, 5, 20)]
+    for a, n_a, b, n_b in tables:
+        burden = np.array([1.0] * a + [0.0] * (n_a - a) + [1.0] * b + [0.0] * (n_b - b))
+        y = np.array([1] * n_a + [0] * n_b)
+        cases.append(reference(f"{a}/{n_a} v {b}/{n_b}", burden, y))
+
+    rng = np.random.default_rng(7)
+    y = np.array([1] * 30 + [0] * 40)
+    covariates = np.column_stack([rng.integers(20, 80, 70), rng.integers(0, 2, 70)]).astype(float)
+    # Beta(1, 25)-like weights, carriers in cases only.
+    burden = np.where(y == 1, rng.choice([0, 0.4, 7.5, 21.0], 70, p=[0.7, 0.1, 0.1, 0.1]), 0.0)
+    cases.append(reference("weighted, separated, two covariates", burden, y, covariates))
+    burden = np.where(rng.uniform(size=70) < 0.25, 12.5, 0.0)
+    cases.append(reference("weighted, not separated, two covariates", burden, y, covariates))
+    return cases
+
 if __name__ == "__main__":
     import os
     out_dir = "tests/fixtures/golden"
@@ -131,6 +167,7 @@ if __name__ == "__main__":
         "weights-reference.json": generate_weight_references(),
         "logistic-reference.json": generate_logistic_references(),
         "firth-reference.json": generate_firth_references(),
+        "firth-lrt-reference.json": generate_firth_lrt_references(),
     }
     for filename, data in refs.items():
         path = os.path.join(out_dir, filename)

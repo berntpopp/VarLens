@@ -9,6 +9,8 @@ import {
 } from '../../../src/main/statistics/contingency'
 import { computeGeneAssociation } from '../../../src/main/statistics/gene-tests'
 import { finalizeAssociationResults } from '../../../src/main/statistics/finalize'
+import { twoSidedNormalP } from '../../../src/main/statistics/logistic'
+import { computeWeight } from '../../../src/main/statistics/weights'
 
 function makeSample(group: 0 | 1, dosages: number[], mafs: number[]): SampleBurdenData {
   return {
@@ -67,6 +69,128 @@ describe('logisticBurdenTest', () => {
     expect(result.used_firth).toBe(true)
     expect(result.p_value).toBeDefined()
     expect(result.p_value).not.toBeNull()
+  })
+})
+
+describe('covariates without information of their own', () => {
+  // 100 cases (20 carriers) v 100 controls (7 carriers): p = 0.0098 without covariates.
+  const cohort = (covariates: (i: number) => number[]): SampleBurdenData[] =>
+    Array.from({ length: 200 }, (_, i) => ({
+      ...makeSample(i < 100 ? 1 : 0, [(i < 100 ? i % 5 === 0 : i % 15 === 0) ? 1 : 0], [0.05]),
+      covariate_values: covariates(i)
+    }))
+  const age = (i: number): number => 30 + ((i * 7) % 40)
+  const without = logisticBurdenTest(
+    cohort(() => []),
+    'uniform'
+  )
+  const withAge = logisticBurdenTest(
+    cohort((i) => [age(i)]),
+    'uniform'
+  )
+
+  it('uses the fit without a constant covariate instead of losing the p-value', () => {
+    expect(without.p_value).toBeCloseTo(0.0098, 4)
+    // All male, all female, all of unknown sex, one age, a constant that rounds.
+    for (const constant of [1, 0, 0.5, 40, 0.1]) {
+      const result = logisticBurdenTest(
+        cohort(() => [constant]),
+        'uniform'
+      )
+      expect(result).toEqual({ ...without, dropped_covariates: [0] })
+    }
+  })
+
+  it('drops the later of two collinear covariates and keeps the informative one', () => {
+    expect(withAge.p_value).not.toBeNull()
+    expect(
+      logisticBurdenTest(
+        cohort((i) => [1, age(i), 12 * age(i) + 3]),
+        'uniform'
+      )
+    ).toEqual({ ...withAge, dropped_covariates: [0, 2] })
+  })
+
+  it('keeps a covariate that equals the group, and one with a tiny or huge unit', () => {
+    const separating = logisticBurdenTest(
+      cohort((i) => [i < 100 ? 1 : 0]),
+      'uniform'
+    )
+    expect(separating.dropped_covariates).toBeUndefined()
+    expect(separating.p_value).not.toBeNull()
+    for (const unit of [1e-9, 1e9]) {
+      const scaled = logisticBurdenTest(
+        cohort((i) => [age(i) * unit]),
+        'uniform'
+      )
+      expect(scaled.dropped_covariates).toBeUndefined()
+      expect(scaled.p_value).toBeCloseTo(withAge.p_value!, 9)
+    }
+  })
+
+  it('names a burden that nothing can separate from the covariates', () => {
+    const everyoneCarries = cohort(() => []).map((s) => ({ ...s, dosages: [1] }))
+    expect(logisticBurdenTest(everyoneCarries, 'uniform')).toMatchObject({
+      p_value: null,
+      warning: 'COLLINEAR_BURDEN'
+    })
+    const burdenIsCovariate = cohort(() => []).map((s) => ({ ...s, covariate_values: s.dosages }))
+    expect(logisticBurdenTest(burdenIsCovariate, 'uniform').warning).toBe('COLLINEAR_BURDEN')
+  })
+})
+
+describe('scale of the burden score', () => {
+  // ALT allele frequency 0.3 to 0.5: Beta(1, 25) weights of 1e-3 to 1e-6.
+  const common = (maf: number): SampleBurdenData[] =>
+    Array.from({ length: 200 }, (_, i) => {
+      const u = ((i * 7919 + 13) % 1009) / 1009
+      const f = Math.min(0.95, maf * (i < 100 ? 1.25 : 0.75))
+      return makeSample(i < 100 ? 1 : 0, [u < f * f ? 2 : u < 2 * f - f * f ? 1 : 0], [maf])
+    })
+
+  it.each([0.01, 0.1, 0.3, 0.4, 0.5])(
+    'one variant at %s has the same p-value with every weight',
+    (maf) => {
+      const samples = common(maf)
+      const uniform = logisticBurdenTest(samples, 'uniform')
+      const weighted = logisticBurdenTest(samples, 'beta_maf')
+      expect(weighted.used_firth).toBe(uniform.used_firth)
+      expect(weighted.p_value! / uniform.p_value!).toBeCloseTo(1, 8)
+      // The effect stays per unit of the burden score.
+      const weight = computeWeight('beta_maf', maf, null)
+      expect((weighted.beta! * weight) / uniform.beta!).toBeCloseTo(1, 8)
+      expect((weighted.se! * weight) / uniform.se!).toBeCloseTo(1, 8)
+    }
+  )
+})
+
+describe('test behind the p-value', () => {
+  const gene = (casesWith: number, controlsWith: number): SampleBurdenData[] =>
+    Array.from({ length: 250 }, (_, i) =>
+      makeSample(i < 50 ? 1 : 0, [i < casesWith || (i >= 50 && i < 50 + controlsWith) ? 1 : 0], [0])
+    )
+
+  it('is the Wald test of a standard fit', () => {
+    const result = logisticBurdenTest(gene(8, 6), 'uniform')
+    expect(result).toMatchObject({ used_firth: false, p_value_test: 'wald' })
+    expect(result.p_value).toBeCloseTo(twoSidedNormalP(result.beta! / result.se!), 12)
+  })
+
+  it('is the penalised likelihood-ratio test when carriers occur in cases only', () => {
+    const result = logisticBurdenTest(gene(8, 0), 'uniform')
+    expect(result).toMatchObject({
+      used_firth: true,
+      p_value_test: 'penalized_likelihood_ratio',
+      warning: 'PERFECT_SEPARATION'
+    })
+    expect(result.p_value! / 6.691797446188405e-7).toBeCloseTo(1, 6)
+  })
+
+  it('exists for a gene with a single carrier', () => {
+    const result = logisticBurdenTest(gene(1, 0), 'beta_maf')
+    expect(result.warning).toBe('PERFECT_SEPARATION')
+    expect(result.p_value).toBeGreaterThan(0.05)
+    expect(result.p_value).toBeLessThan(1)
   })
 })
 

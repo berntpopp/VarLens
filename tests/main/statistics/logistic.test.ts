@@ -66,9 +66,17 @@ describe('separated gene tail p-values', () => {
       const result = fit(burden, y, undefined)
       expect(result.p_value).toBeGreaterThan(0)
       expect(result.p_value).toBeLessThan(1e-15)
-      // Wald p from the fitted z, in log space.
-      const expected = twoSidedNormalP(result.beta / result.se)
-      expect(Math.abs(Math.log(result.p_value / expected))).toBeLessThan(1e-9)
     })
   }
+
+  it('standard p is the Wald p of the fitted z', () => {
+    const { beta, se, p_value } = logisticRegression(burden, y, undefined)
+    expect(Math.abs(Math.log(p_value / twoSidedNormalP(beta / se)))).toBeLessThan(1e-9)
+  })
+
+  it('firth p is the penalised likelihood-ratio p', () => {
+    // Reference: mpmath at 40 digits, from the closed form of a 2x2 table.
+    const { p_value } = firthLogisticRegression(burden, y, undefined)
+    expect(Math.abs(Math.log(p_value / 1.720739615475786e-169))).toBeLessThan(1e-9)
+  })
 })
