@@ -222,25 +222,27 @@ watch(liveDataGeneration, () => {
   if (viewActive.value) void softRefresh()
 })
 
-// The user's filters survive an import or a deleted case; they are only
-// dropped with the database they were chosen in.
+// The user's filters, genome build and variant type survive an import or a
+// deleted case; they are only dropped with the database they were chosen in.
 const databaseStore = useDatabaseStore()
-let filteredDatabase = databaseStore.currentPath
-const resetFiltersOnDatabaseSwitch = (): void => {
-  const current = databaseStore.currentPath
-  // null: not known yet at startup, or closed until the next one opens.
-  if (current === null || current === filteredDatabase) return
-  if (filteredDatabase !== null) filtersInstance.reset()
-  filteredDatabase = current
+let seenDatabase = databaseStore.revision
+const databaseWasSwitched = (): boolean => {
+  const current = databaseStore.revision
+  // Not known yet at startup (0), or closed until the next one opens.
+  if (current === 0 || databaseStore.noDatabaseOpen || current === seenDatabase) return false
+  const isFirst = seenDatabase === 0
+  seenDatabase = current
+  return !isFirst
 }
 
 const resetAndReloadForDataChange = async (): Promise<void> => {
   lastSeenGeneration.value = dataGeneration.value
   lastSeenLiveGeneration.value = liveDataGeneration.value
-  cohortDataInstance.reset()
-  resetFiltersOnDatabaseSwitch()
+  const switched = databaseWasSwitched()
+  cohortDataInstance.reset({ keepScope: !switched })
+  if (switched) filtersInstance.reset()
   try {
-    await loadAvailableBuilds()
+    await loadAvailableBuilds() // falls back when the kept build has no case left
     validateLinkedBuild()
     await refresh()
   } catch (error) {

@@ -1,7 +1,7 @@
 /**
  * What the cohort view keeps when the data behind it changes: an import or a
- * deleted case reloads the table with the user's filters, only another
- * database drops them.
+ * deleted case reloads the table with the user's filters, genome build and
+ * variant type, only another database drops them.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, inject, ref } from 'vue'
@@ -15,12 +15,19 @@ import { installCapabilities } from '../helpers/capabilities'
 import CohortView from '../../../src/renderer/src/components/CohortView.vue'
 import { AppStateKey, type AppStateReturn } from '../../../src/renderer/src/composables/useAppState'
 import { FiltersKey, type UseFiltersReturn } from '../../../src/renderer/src/composables/useFilters'
+import {
+  CohortDataKey,
+  type UseCohortDataReturn
+} from '../../../src/renderer/src/composables/useCohortData'
+import type { AvailableBuild } from '../../../src/shared/types/database'
 import { useDatabaseStore } from '../../../src/renderer/src/stores/databaseStore'
 
 const vuetify = createVuetify({ components, directives })
 
 describe('CohortView data changes', () => {
   let filters: UseFiltersReturn
+  let data: UseCohortDataReturn
+  let builds: AvailableBuild[]
   let database: ReturnType<typeof useDatabaseStore>
   const refresh = vi.fn()
   const dataGeneration = ref(0)
@@ -29,18 +36,22 @@ describe('CohortView data changes', () => {
     name: 'CohortTable',
     setup(_, { expose }) {
       filters = inject(FiltersKey) as UseFiltersReturn
+      data = inject(CohortDataKey) as UseCohortDataReturn
       expose({ refresh, softRefresh: vi.fn() })
       return () => h('div')
     }
   })
 
-  async function mountView(databasePath: string | null) {
+  /** `revision` is the identity of the open database; 0 = not known yet. */
+  async function mountView(revision: number) {
     const pinia = createPinia()
     setActivePinia(pinia)
     installCapabilities()
     window.api = createMockApi() as unknown as typeof window.api
+    window.api.cases.availableBuilds = vi.fn(async () => builds) as never
     database = useDatabaseStore()
-    database.currentPath = databasePath
+    database.revision = revision
+    database.currentPath = revision === 0 ? null : '/data/a.db'
     const wrapper = mount(CohortView, {
       global: {
         plugins: [vuetify, pinia],
@@ -50,39 +61,60 @@ describe('CohortView data changes', () => {
     })
     await flushPromises()
     filters.filters.value.starredOnly = true
+    data.genomeBuild.value = 'GRCh37'
+    data.selectedVariantType.value = 'sv'
+    await flushPromises()
     refresh.mockClear()
     return wrapper
   }
 
-  async function dataChanged(databasePath?: string): Promise<void> {
-    if (databasePath !== undefined) database.currentPath = databasePath
+  const scope = () => [data.genomeBuild.value, data.selectedVariantType.value]
+
+  async function dataChanged(revision = database.revision): Promise<void> {
+    database.revision = revision
+    database.currentPath = '/data/a.db' // a database can be recreated at the same path
     dataGeneration.value++
     await flushPromises()
     expect(refresh).toHaveBeenCalled()
   }
 
   beforeEach(() => {
+    builds = [
+      { build: 'GRCh38', caseCount: 5 },
+      { build: 'GRCh37', caseCount: 3 }
+    ]
     refresh.mockClear()
   })
 
-  it('keeps the filters when a case was imported or deleted', async () => {
-    const wrapper = await mountView('/data/a.db')
+  it('keeps filters, genome build and variant type when a case was imported or deleted', async () => {
+    const wrapper = await mountView(1)
     await dataChanged()
     expect(filters.filters.value.starredOnly).toBe(true)
+    expect(scope()).toEqual(['GRCh37', 'sv'])
     wrapper.unmount()
   })
 
-  it('keeps the filters of a linked view when the database path first resolves', async () => {
-    const wrapper = await mountView(null)
-    await dataChanged('/data/a.db')
+  it('falls back to a present build when the last case of the chosen one is gone', async () => {
+    const wrapper = await mountView(1)
+    builds = [{ build: 'GRCh38', caseCount: 5 }]
+    await dataChanged()
+    expect(scope()).toEqual(['GRCh38', 'sv'])
+    wrapper.unmount()
+  })
+
+  it('keeps the filters of a linked view when the database is first reported', async () => {
+    const wrapper = await mountView(0)
+    await dataChanged(1)
     expect(filters.filters.value.starredOnly).toBe(true)
+    expect(scope()).toEqual(['GRCh37', 'sv'])
     wrapper.unmount()
   })
 
-  it('drops the filters with the database they were chosen in', async () => {
-    const wrapper = await mountView('/data/a.db')
-    await dataChanged('/data/b.db')
+  it('drops filters, build and type with their database, also at the same path', async () => {
+    const wrapper = await mountView(1)
+    await dataChanged(2)
     expect(filters.filters.value.starredOnly).toBe(false)
+    expect(scope()).toEqual(['GRCh38', 'snv'])
     wrapper.unmount()
   })
 })
