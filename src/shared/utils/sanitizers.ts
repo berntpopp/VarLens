@@ -189,13 +189,21 @@ function containsGlobalPattern(value: string, pattern: RegExp): boolean {
 const JSON_SECRET_KEY_PATTERN = /"(passphrase|password|secret|token)"\s*[:=]\s*"(?:\\.|[^"\\])*"/gi
 
 /**
+ * A quoted absolute path, as Node puts it into file system errors ("ENOENT: no
+ * such file or directory, open '/data/Name.vcf'"): file names often hold the
+ * patient's name. Greedy to the last quote of the line, as a name may hold one.
+ */
+const QUOTED_PATH_PATTERN = /'(?:\/|\\\\|[A-Za-z]:[\\/])[^\r\n]*'/g
+
+/**
  * Sanitizes log messages by redacting sensitive genetic and medical data
  *
  * @param message - The log message to sanitize
  * @returns The sanitized message with sensitive data replaced by redaction markers
  */
 export function sanitizeLogMessage(message: string): string {
-  let sanitized = message
+  // First: a later marker inside the path would leave the rest of it in place.
+  let sanitized = message.replace(QUOTED_PATH_PATTERN, "'[REDACTED:PATH]'")
 
   // Quick pre-check for a quoted SQLcipher key='...'/rekey="..." pragma
   // form. Checked first so a secret value never survives to be matched by

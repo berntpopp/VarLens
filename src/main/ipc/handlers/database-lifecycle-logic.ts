@@ -239,7 +239,7 @@ export async function openDatabase(
   try {
     const verifiedCandidate = await switchDatabaseWithVerifiedCandidate(manager, vPath, candidates)
     const pendingSidecarRecovery = verifiedCandidate.pendingSidecarRecovery
-    mainLogger.info(`Switched to database: ${vPath}`, 'database')
+    mainLogger.info('Switched database', 'database')
 
     if (pendingKeyId !== null) {
       if (needsPassword) {

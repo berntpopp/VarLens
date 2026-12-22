@@ -355,7 +355,7 @@ export function registerPanelHandlers({ ipcMain, getDb, getDbManager }: HandlerD
       await writeFile(filePath, bed.lines.join('\n') + '\n', 'utf-8')
 
       mainLogger.info(
-        `Exported BED file for panel "${bed.panelName}" (${bed.geneCount} genes) to ${filePath}`,
+        `Exported BED file for panel "${bed.panelName}" (${bed.geneCount} genes)`,
         'panels'
       )
 
