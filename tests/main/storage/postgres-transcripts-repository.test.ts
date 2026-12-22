@@ -147,18 +147,20 @@ describe('PostgresTranscriptsRepository', () => {
       // … and the impact rank that goes with the stored impact (#469).
       [9, 'NM_000059.4', 'BRCA2', 'HIGH', 'stop_gained', 'c.1A>G', 'p.M1V', 0.8, 'AD', 4]
     )
+    // The case's filter lists offer the values the variant now has.
+    expect(query.mock.calls[10][0]).toContain('cohort_column_meta')
     expect(query).toHaveBeenNthCalledWith(
-      11,
+      12,
       expect.stringContaining('INSERT INTO "case_schema"."cohort_gene_summary"'),
       [9]
     )
     // The coordinate's cohort summary row takes the new representative annotation.
     expect(query).toHaveBeenNthCalledWith(
-      12,
+      13,
       expect.stringContaining('UPDATE "case_schema"."cohort_variant_summary"'),
       [9]
     )
-    expect(query).toHaveBeenNthCalledWith(13, 'COMMIT')
+    expect(query).toHaveBeenNthCalledWith(14, 'COMMIT')
     expect(release).toHaveBeenCalledOnce()
   })
 
@@ -276,12 +278,13 @@ describe('PostgresTranscriptsRepository', () => {
       expect.stringContaining('UPDATE "case_schema".variants'),
       [9, 'NM_000059.4', 'BRCA2', 'HIGH', 'missense_variant', 'c.1A>G', 'p.M1V', 0.8, 'AD', 4]
     )
+    expect(query.mock.calls[9][0]).toContain('cohort_column_meta')
     expect(query).toHaveBeenNthCalledWith(
-      10,
+      11,
       expect.stringContaining('UPDATE "case_schema"."cohort_variant_summary"'),
       [9]
     )
-    expect(query).toHaveBeenNthCalledWith(11, 'COMMIT')
+    expect(query).toHaveBeenNthCalledWith(12, 'COMMIT')
     expect(query.mock.calls.some(([sql]) => String(sql).includes('"cohort_gene_summary"'))).toBe(
       false
     )
