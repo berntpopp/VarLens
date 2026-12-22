@@ -6,6 +6,7 @@ import {
   WrongPasswordError
 } from '../database/errors'
 import { AppError, InvalidParametersError } from './errors'
+import { postgresInputError } from './postgres-input-error'
 import { uniqueViolationFromDriverError } from './unique-violation'
 import { ColumnFilterValueError } from '../../shared/filters/column-filter-validation'
 import { PanelRegionsUnavailableError } from '../../shared/filters/panel-intervals'
@@ -68,6 +69,11 @@ export function toSerializableError(error: unknown): SerializableError {
   if (driverConflict !== undefined) {
     return conflict(driverConflict.message, driverConflict.userMessage)
   }
+
+  const inputError =
+    postgresInputError(error) ??
+    (error instanceof Error ? postgresInputError(error.cause) : undefined)
+  if (inputError !== undefined) return inputError
 
   if (error instanceof DatabaseError) {
     return {

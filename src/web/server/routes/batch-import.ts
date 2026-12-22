@@ -20,7 +20,7 @@ import {
 import { GenomeBuildIdSchema } from '../../../shared/ipc/domains/import-schemas'
 import { addDetectedBuilds } from '../../../main/import/batch-utils'
 import { batchImportRuns, type BatchImportAccepted } from '../batch-import-runs'
-import { toSerializableWebError } from '../dispatcher-errors'
+import { toThrownWebError } from '../dispatcher-errors'
 import {
   WEB_EVENT_BATCH_IMPORT_COMPLETE,
   WEB_EVENT_BATCH_IMPORT_FAILED,
@@ -151,12 +151,13 @@ export function buildBatchImportOverrides(): Record<string, OverrideHandler> {
           },
           (error: unknown) => {
             releaseUploads(false)
-            const serialized = toSerializableWebError(error)
-            batchImportRuns.fail(validRunId, userId, serialized)
+            const { status, body } = toThrownWebError(error)
+            if (status >= 500) request.log.error({ err: error }, 'batch import failed')
+            batchImportRuns.fail(validRunId, userId, body)
             events.publish(userId, WEB_EVENT_BATCH_IMPORT_FAILED, {
               runId: validRunId,
               jobId: job.jobId,
-              error: serialized
+              error: body
             })
           }
         )

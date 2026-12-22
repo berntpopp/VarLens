@@ -13,7 +13,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { jobRunner } from '../../src/main/services/jobs/runner'
 import { BatchImportRuns, SETTLED_RUN_TTL_MS } from '../../src/web/server/batch-import-runs'
@@ -38,9 +38,10 @@ function deferred<T>(): Deferred<T> {
 }
 
 const IMPORTED = { caseId: 12, variantCount: 4, skipped: 0, errors: [], elapsed: 15 }
-const alice = { session: { user: { id: 7, username: 'alice', role: 'analyst' } } }
-const bob = { session: { user: { id: 8, username: 'bob', role: 'analyst' } } }
-const root = { session: { user: { id: 1, username: 'root', role: 'admin' } } }
+const log = { error: vi.fn(), warn: vi.fn(), info: vi.fn() }
+const alice = { log, session: { user: { id: 7, username: 'alice', role: 'analyst' } } }
+const bob = { log, session: { user: { id: 8, username: 'bob', role: 'analyst' } } }
+const root = { log, session: { user: { id: 1, username: 'root', role: 'admin' } } }
 
 describe('batch-import:start as a job', () => {
   let tempDir: string
@@ -190,7 +191,7 @@ describe('batch-import:start as a job', () => {
     expect(done).toMatchObject({
       state: 'failed',
       jobId: accepted.jobId,
-      error: { code: expect.any(String), message: expect.stringContaining('connection terminated') }
+      error: { code: expect.any(String), message: 'internal server error' }
     })
     expect((done.error as Record<string, unknown>).stack).toBeUndefined()
     expect(deps.events.publish).toHaveBeenCalledWith(7, 'batch-import:failed', {

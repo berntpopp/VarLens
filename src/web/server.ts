@@ -54,6 +54,7 @@ import { serializeRequestForTechnicalLog } from './server/request-logging'
 import { registerExportDownloadRoutes } from './server/routes/export-download'
 import { clearStagedUploads, registerImportUploadRoutes } from './server/routes/upload-staging'
 import { registerOpenApi } from './server/routes/openapi'
+import { registerErrorHandler } from './server/dispatcher-errors'
 import { registerStatic } from './server/static'
 import { registerResponseCompression } from './server/compression'
 import { registerRobotsTxt } from './server/robots'
@@ -146,10 +147,15 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   const metrics = options.metrics ?? createAppMetricsFromEnv()
   app.addHook('onRequest', async (request, reply) => {
     reply.header('x-request-id', request.id)
+    // Patient data must not stay in a browser or proxy cache.
+    if (request.routeOptions.url?.startsWith('/api/') === true) {
+      reply.header('cache-control', 'no-store')
+    }
   })
   // Registered on the root context before any route so every buffered text
   // reply (JSON API, login page) is eligible; static streams are skipped.
   registerResponseCompression(app)
+  registerErrorHandler(app)
   registerRequestMetrics(app, metrics)
   await registerWebRateLimit(app)
 
