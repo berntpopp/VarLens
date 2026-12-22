@@ -1,13 +1,12 @@
 /**
- * Composable for filter state management with preset sync
+ * Composable for filter state management (cohort view)
  *
  * Uses provide/inject pattern: a parent component creates filters with
  * createFilters() and provides them, child components consume via useFilters().
  *
  * Provides:
  * - Core filter state (gene, consequences, funcs, clinvars, numeric filters)
- * - Preset selections for common filter values
- * - Bidirectional sync between presets and custom inputs
+ * - The selected impact chips (HIGH/MOD/LOW)
  * - hasActiveFilters computed for UI feedback
  * - activeFiltersList for chip-based filter summary
  * - clearAllFilters and clearFilter methods
@@ -15,7 +14,7 @@
  * - getIpcParams() for IPC-safe parameter generation
  */
 
-import { ref, computed, watch, inject } from 'vue'
+import { ref, computed, inject } from 'vue'
 import type { Ref, ComputedRef, InjectionKey } from 'vue'
 import { createFilterState } from '../../../shared/filters/filterDefaults'
 import { buildFilterIpcParams } from '../utils/filters/filterSerialization'
@@ -41,17 +40,6 @@ import {
  * between mock API and production database queries.
  */
 
-/**
- * Valid ranges for numeric filters (ANTI-12)
- * - Cohort frequency: 0-100% (user input), stored as 0-1 decimal
- * - gnomAD AF: 0-100% (user input), stored as 0-1 decimal
- * - CADD score: 0-60 (raw phred score)
- */
-const FILTER_RANGES = {
-  gnomadAfPercent: { min: 0, max: 100 },
-  cadd: { min: 0, max: 60 }
-} as const
-
 // Use shared FilterState — single source of truth (DRY-06)
 import type { FilterState } from '../../../shared/types/filters'
 export type { FilterState }
@@ -66,12 +54,6 @@ export interface UseFiltersReturn {
 
   // Preset selections
   selectedImpactPresets: Ref<string[]>
-  selectedAfPreset: Ref<number | null>
-  selectedCaddPreset: Ref<number | null>
-
-  // Custom numeric inputs (percentage units for user)
-  customGnomadAf: Ref<number | null>
-  customCadd: Ref<number | null>
 
   // Computed
   hasActiveFilters: ComputedRef<boolean>
@@ -114,109 +96,14 @@ export function createFilters(): UseFiltersReturn {
 
   // Preset selections
   const selectedImpactPresets = ref<string[]>([])
-  const selectedAfPreset = ref<number | null>(null)
-  const selectedCaddPreset = ref<number | null>(null)
-
-  // Custom inputs (percentage/raw values)
-  const customGnomadAf = ref<number | null>(null) // Percentage (0-100)
-  const customCadd = ref<number | null>(null) // Raw CADD score
-
-  // BIDIRECTIONAL SYNC: Preset -> Filter + clear custom.
-  // Deselecting clears the filter only while it still holds the preset's value,
-  // so a number typed over an active preset survives (same as useFilterPresets).
-  watch(selectedAfPreset, (value, old) => {
-    if (value !== null) {
-      filters.value.maxGnomadAf = value
-      customGnomadAf.value = null
-    } else if (filters.value.maxGnomadAf === old) {
-      filters.value.maxGnomadAf = null
-    }
-  })
-
-  watch(selectedCaddPreset, (value, old) => {
-    if (value !== null) {
-      filters.value.minCadd = value
-      customCadd.value = null
-    } else if (filters.value.minCadd === old) {
-      filters.value.minCadd = null
-    }
-  })
-
-  // Custom -> Filter + clear preset
-  // An emptied field holds '' (v-model.number) or null (clear button): drop the
-  // filter, unless a preset just took over and nulled the field itself.
-  watch(customGnomadAf, (value) => {
-    if (typeof value !== 'number' || Number.isNaN(value)) {
-      if (selectedAfPreset.value === null) filters.value.maxGnomadAf = null
-      return
-    }
-
-    // ANTI-12: Validate range before applying
-    if (value < FILTER_RANGES.gnomadAfPercent.min || value > FILTER_RANGES.gnomadAfPercent.max) {
-      customGnomadAf.value = null
-      return
-    }
-
-    if (value > 0) {
-      // Convert percentage (0-100) to decimal (0-1)
-      filters.value.maxGnomadAf = value / 100
-      selectedAfPreset.value = null
-    } else {
-      if (selectedAfPreset.value === null) filters.value.maxGnomadAf = null
-    }
-  })
-
-  watch(customCadd, (value) => {
-    if (typeof value !== 'number' || Number.isNaN(value)) {
-      if (selectedCaddPreset.value === null) filters.value.minCadd = null
-      return
-    }
-
-    // ANTI-12: Validate range before applying
-    if (value < FILTER_RANGES.cadd.min || value > FILTER_RANGES.cadd.max) {
-      customCadd.value = null
-      return
-    }
-
-    if (value >= 0) {
-      filters.value.minCadd = value
-      selectedCaddPreset.value = null
-    }
-  })
 
   /**
    * Clear all filters and reset to initial state
    */
   function clearAllFilters(): void {
     searchTerm.value = ''
-    filters.value.consequences = []
-    filters.value.funcs = []
-    filters.value.clinvars = []
-    filters.value.maxGnomadAf = null
-    filters.value.minCadd = null
-    filters.value.maxInternalAf = null
-    filters.value.maxCarriers = null
-    filters.value.acmgClassifications = []
-    filters.value.geneSymbol = ''
-    filters.value.minCarriers = null
-    filters.value.starredOnly = false
-    filters.value.hasCommentOnly = false
-    filters.value.unreviewedHotOnly = false
-    filters.value.activePanelIds = []
-    filters.value.panelPaddingBp = 5000
-    filters.value.inheritanceModes = []
-    filters.value.analysisGroupId = null
-    filters.value.considerPhasing = false
-    filters.value.deNovoMinGq = null
-    filters.value.deNovoMinDp = null
-    filters.value.deNovoMinAb = null
-    filters.value.deNovoMaxParentAb = null
-    filters.value.columnFilters = {}
+    Object.assign(filters.value, createFilterState())
     selectedImpactPresets.value = []
-    selectedAfPreset.value = null
-    selectedCaddPreset.value = null
-    customGnomadAf.value = null
-    customCadd.value = null
   }
 
   /**
@@ -233,20 +120,7 @@ export function createFilters(): UseFiltersReturn {
 
     Object.assign(filters.value, partialUpdate)
 
-    // Clear associated presets and custom inputs
-    switch (filterId) {
-      case 'frequency':
-        selectedAfPreset.value = null
-        customGnomadAf.value = null
-        break
-      case 'cadd':
-        selectedCaddPreset.value = null
-        customCadd.value = null
-        break
-      case 'impact':
-        selectedImpactPresets.value = []
-        break
-    }
+    if (filterId === 'impact') selectedImpactPresets.value = []
   }
 
   // Computed: active filters list for chip display
@@ -259,12 +133,7 @@ export function createFilters(): UseFiltersReturn {
   })
 
   // Computed: has active filters
-  const hasActiveFilters = computed(
-    () =>
-      activeFiltersList.value.length > 0 ||
-      selectedAfPreset.value !== null ||
-      selectedCaddPreset.value !== null
-  )
+  const hasActiveFilters = computed(() => activeFiltersList.value.length > 0)
 
   /**
    * Build IPC-safe filter parameters
@@ -288,10 +157,6 @@ export function createFilters(): UseFiltersReturn {
     filters,
     searchTerm,
     selectedImpactPresets,
-    selectedAfPreset,
-    selectedCaddPreset,
-    customGnomadAf,
-    customCadd,
     hasActiveFilters,
     activeFiltersList,
     clearAllFilters,

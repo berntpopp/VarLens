@@ -130,7 +130,7 @@
 
 <script setup lang="ts">
 import IconButton from '../common/IconButton.vue'
-import { ref, computed, watch, provide, onMounted, nextTick } from 'vue'
+import { ref, computed, toRef, watch, provide, onMounted, nextTick } from 'vue'
 import { useFilters } from '../../composables/useFilters'
 import { useFilterEmitScheduler } from '../../composables/useFilterEmitScheduler'
 import { useFilterPresetStore } from '../../composables/useFilterPresetStore'
@@ -148,7 +148,7 @@ import PresetSaveDialog from '../PresetSaveDialog.vue'
 import PresetManageDialog from '../PresetManageDialog.vue'
 import type { ActiveFilter } from '../../../../shared/types/filters'
 import type { CohortVariant } from '../../../../shared/types/cohort'
-import type { ColumnFiltersParam } from '../../../../shared/types/column-filters'
+import type { ColumnFilterMeta, ColumnFiltersParam } from '../../../../shared/types/column-filters'
 import type { CohortFilterDrawerState } from './cohortFilterDrawerTypes'
 import FilterTypeNarrowingChip from '../filters/FilterTypeNarrowingChip.vue'
 import { buildColumnFilterChips } from '../../utils/filters/activeFilters'
@@ -161,6 +161,8 @@ import {
 } from '@mdi/js'
 import {
   ACMG_FILTER_OPTIONS,
+  activeMaxGnomadAf,
+  activeMinCadd,
   applyPresetStateToFilters,
   buildPresetFilterJson,
   isPresetDiverged,
@@ -180,6 +182,8 @@ interface Props {
   columns: Array<{ key: string; title: string }>
   visibleColumns: string[]
   exporting: boolean
+  /** Stored values per column, offered in the drawer */
+  columnMeta: ColumnFilterMeta[]
   hasSort?: boolean
   columnActiveFilters?: ActiveFilter[]
 }
@@ -217,10 +221,6 @@ const {
   filters,
   searchTerm,
   selectedImpactPresets,
-  selectedAfPreset,
-  selectedCaddPreset,
-  customGnomadAf,
-  customCadd,
   hasActiveFilters,
   activeFiltersList,
   clearAllFilters,
@@ -255,8 +255,7 @@ async function handlePresetToggle(presetId: number): Promise<void> {
 
 /**
  * Reset preset-managed filter fields to defaults, then re-apply
- * all currently active presets. Routes consequences to selectedImpactPresets
- * because the cohort query reads from that ref, not filters.consequences.
+ * all currently active presets. Routes consequences to the impact chips.
  */
 function applyActivePresets(): void {
   applyingPresets = true
@@ -328,24 +327,6 @@ const columnsDrawerOpen = ref(false)
 const filterDrawerOpen = ref(false)
 const acmgFilterOptions = ACMG_FILTER_OPTIONS
 
-const impactPresets = [
-  { label: 'HIGH', value: 'HIGH', color: 'error' },
-  { label: 'MOD', value: 'MODERATE', color: 'warning' },
-  { label: 'LOW', value: 'LOW', color: 'info' }
-]
-
-const afPresets = [
-  { label: '1%', value: 0.01 },
-  { label: '0.1%', value: 0.001 },
-  { label: '0.01%', value: 0.0001 }
-]
-
-const caddPresets = [
-  { label: '15', value: 15 },
-  { label: '20', value: 20 },
-  { label: '25', value: 25 }
-]
-
 const mergedActiveFilters = computed<ActiveFilter[]>(() => [
   ...activeFiltersList.value,
   ...(props.columnActiveFilters ?? []),
@@ -368,7 +349,7 @@ const isFilterGroupActive = (groupId: string): boolean => {
     case 'gene':
       return filters.value.geneSymbol !== ''
     case 'impact':
-      return selectedImpactPresets.value.length > 0
+      return selectedImpactPresets.value.length > 0 || filters.value.consequences.length > 0
     case 'function':
       return filters.value.funcs.length > 0
     case 'clinvar':
@@ -376,17 +357,11 @@ const isFilterGroupActive = (groupId: string): boolean => {
     case 'internal-frequency':
       return summarizeInternalFilters(filters.value) !== ''
     case 'frequency':
-      return (
-        filters.value.maxGnomadAf !== null &&
-        !Number.isNaN(filters.value.maxGnomadAf) &&
-        filters.value.maxGnomadAf > 0
-      )
+      return activeMaxGnomadAf(filters.value.maxGnomadAf) !== null
     case 'cadd':
-      return (
-        filters.value.minCadd !== null &&
-        !Number.isNaN(filters.value.minCadd) &&
-        filters.value.minCadd >= 0
-      )
+      return activeMinCadd(filters.value.minCadd) !== null
+    case 'panels':
+      return filters.value.activePanelIds.length > 0
     case 'starred':
       return filters.value.starredOnly
     case 'comments':
@@ -458,7 +433,6 @@ const { emitNow: emitFilterChange, onStateChange } = useFilterEmitScheduler(() =
 const cohortFilterKey = computed(() => JSON.stringify({ ...filters.value, q: searchTerm.value }))
 watch(cohortFilterKey, onStateChange)
 watch(selectedImpactPresets, () => emitFilterChange())
-watch([selectedAfPreset, selectedCaddPreset], () => emitFilterChange())
 
 // Every case id in the database: the scope of the extension column metadata,
 // type-presence queries in the cohort drawer, and cohort INFO autocomplete.
@@ -534,18 +508,11 @@ function handleClearTypeFilter(typeKey: string): void {
 // Provide shared filter state for CohortFilterDrawer (via provide/inject)
 provide<CohortFilterDrawerState>('cohortFilterDrawerState', {
   filters,
-  searchTerm,
+  searchText: searchTerm,
   selectedImpactPresets,
-  selectedAfPreset,
-  selectedCaddPreset,
-  customGnomadAf,
-  customCadd,
   geneSymbolSuggestions,
-  loadingGeneSuggestions,
-  impactPresets,
-  afPresets,
-  caddPresets,
-  acmgFilterOptions,
+  loadingSuggestions: loadingGeneSuggestions,
+  columnMeta: toRef(props, 'columnMeta'),
   hasActiveFilters,
   activeFilterCount,
   activeFiltersList,
@@ -571,8 +538,6 @@ provide<CohortFilterDrawerState>('cohortFilterDrawerState', {
   onDslApply: () => applyDslFilters(),
   onDslClear: handleDslClear,
   onDslSuggestionSelect: applySuggestion,
-  dslColumnFilters,
-  columnFilters: computed(() => filters.value.columnFilters),
   cohortCaseIds,
   onColumnFiltersUpdate: (value) => {
     filters.value.columnFilters = value

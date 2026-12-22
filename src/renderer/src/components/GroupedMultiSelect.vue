@@ -174,8 +174,8 @@ const configuredValues = computed(() => getAllGroupValues(props.config))
 
 // Computed: "Other" items not covered by config groups
 const otherItems = computed(() => {
-  if (props.availableValues.length === 0) return []
-  return props.availableValues
+  // A selected value nobody offers (saved preset, link) stays visible and removable.
+  return [...new Set([...props.availableValues, ...props.modelValue])]
     .filter((v) => !configuredValues.value.includes(v))
     .map((v) => ({
       value: v,

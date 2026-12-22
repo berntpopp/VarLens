@@ -19,7 +19,11 @@
   <TagManagementDialog v-if="tagsMounted" ref="tagManagementDialogRef" />
   <DatabaseOverviewDialog v-if="dbOverviewMounted" ref="databaseOverviewDialogRef" />
   <DeleteAllCasesDialog v-if="deleteAllMounted" ref="deleteAllCasesDialogRef" />
-  <PanelManagerDialog v-if="panelManagerMounted" v-model="panelManagerOpen" />
+  <PanelManagerDialog
+    v-if="panelManagerMounted"
+    v-model="panelManagerOpen"
+    @panels-changed="bumpPanelRevision"
+  />
   <ShortlistRankingDialog
     v-if="shortlistRankingMounted"
     v-model:open="shortlistRanking.state.open"
@@ -61,6 +65,7 @@ const LogViewer = defineAsyncComponent(() => import('./LogViewer.vue'))
 const CaseMetadataModal = defineAsyncComponent(() => import('./CaseMetadataModal.vue'))
 import { useAppState } from '../composables/useAppState'
 import { useMountOnFirstOpen } from '../composables/useMountOnFirstOpen'
+import { bumpPanelRevision } from '../composables/usePanelRevision'
 import { useShortlistRankingDialog } from '../composables/useShortlistRankingDialog'
 import { useVersionGating } from '../composables/useVersionGating'
 import { logService } from '../services/LogService'

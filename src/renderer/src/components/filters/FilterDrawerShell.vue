@@ -154,6 +154,15 @@ const collapseAll = (): void => {
 </script>
 
 <style scoped>
+:deep(.v-expansion-panel-title) {
+  min-height: 36px !important;
+  padding: 8px 12px;
+}
+
+:deep(.v-expansion-panel-text__wrapper) {
+  padding: 8px 12px 12px;
+}
+
 .filter-drawer-resize-handle {
   position: absolute;
   left: 0;

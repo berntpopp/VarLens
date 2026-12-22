@@ -49,7 +49,8 @@ export const CARRIER_FREQUENCY_COPY = {
   panel: 'Cohort carrier freq.',
   chip: 'Carrier freq.',
   column: 'Cohort carrier freq.',
-  placeholder: 'Max carrier freq. % (e.g. 5)',
+  field: 'Max carrier frequency',
+  zero: '0 % would hide every variant: each one has at least one carrier here.',
   hint: 'Patients in this database (relatives included), not a population. Not for BA1, BS1 or PM2.',
   stale:
     'Cohort counts are being rebuilt: carrier frequency and carrier filters may be out of date.',

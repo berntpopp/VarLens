@@ -65,6 +65,12 @@ export interface UseOffsetPaginationOptions<T> {
    * also wait while the view's URL state is still being applied (one query on open).
    */
   urlSortRoute?: ViewRoute
+  /**
+   * Called when the underlying data changed (the refetch* methods), before the
+   * new request: drop whatever was derived from earlier responses, such as
+   * keyset cursors.
+   */
+  onDataChanged?: () => void
 }
 
 export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
@@ -96,7 +102,7 @@ export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
   // Page cache (LRU, reads do not evict): fetched and prefetched pages keyed
   // by offset + page size + sort + filter key, so prev/next/back navigation
   // within one filter set is served without a round trip. Cleared on any
-  // filter, sort or page-size change and on invalidateAndReload().
+  // filter, sort or page-size change and on every reload.
   const pageCache = createPageCache<Promise<OffsetPageResult<T>>>(8)
 
   function buildPrefetchKey(offset: number): string {
@@ -122,9 +128,12 @@ export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
       })
       .catch((err) => {
         // Drop failed entries so the normal fetch path runs when requested
-        pageCache.delete(key)
+        if (pageCache.get(key) === promise) pageCache.delete(key)
         throw err
       })
+    // Nobody may ever ask for this page: its failure is then not an unhandled
+    // rejection. A reader of the cached promise still sees it.
+    promise.catch(() => undefined)
     pageCache.set(key, promise)
   }
 
@@ -154,13 +163,14 @@ export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
   }
 
   // ─── Request ordering ─────────────────────────────────────────────────────
-  // Several sources can call loadPage concurrently (Vuetify update:options,
+  // Several sources can call loadCachedPage concurrently (Vuetify update:options,
   // filter watchers, case switches). Every call gets a monotonically
   // increasing id; only the most recent call may commit results or clear the
   // loading flag (latest-request-wins, same pattern as useShortlistQuery).
   // The transport has no abort support, so stale responses are dropped.
   let latestRequestId = 0
-  // An identical request already in flight is joined instead of re-issued.
+  // An identical request already in flight is joined instead of re-issued,
+  // except after a data change (see dropPreChangeResults).
   let inFlight: { signature: string; promise: Promise<void> } | null = null
   // Filter key of the most recently issued request (see reloadIfFiltersChanged).
   let lastIssuedFilterKey: string | undefined
@@ -235,10 +245,11 @@ export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
   }
 
   /**
-   * Load the current page. Use as @update:options handler.
+   * Show the current page, from the page cache when it was fetched before.
+   * Use as @update:options handler, never after a data change (refetch*).
    * Reads page/sortBy/itemsPerPage from reactive refs (set by Vuetify v-model).
    */
-  const loadPage = (): Promise<void> => {
+  const loadCachedPage = (): Promise<void> => {
     if (viewStatePending?.value === true) {
       heldLoad = true
       return Promise.resolve()
@@ -261,21 +272,29 @@ export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
 
   /**
    * Invalidate the cached total count.
-   * Call this whenever filters change so the next loadPage re-queries COUNT(*).
+   * Call this whenever filters change so the next loadCachedPage re-queries COUNT(*).
    */
   const resetCount = (): void => {
     cachedTotalCount = null
   }
 
   /**
-   * Reset to page 1 and reload.
-   * Use when filters change or data needs a full refresh.
+   * Reset to page 1 and query for the current filters. Only for filter changes:
+   * echoes of the same change join the request already in flight.
    */
-  const invalidateAndReload = async (): Promise<void> => {
+  const reloadForFilterChange = async (): Promise<void> => {
     pageCache.clear()
     resetCount()
     page.value = 1
-    await loadPage()
+    await loadCachedPage()
+  }
+
+  /** The data changed: nothing asked before this point may be shown or cached. */
+  const dropPreChangeResults = (): void => {
+    pageCache.clear()
+    resetCount()
+    inFlight = null // never join a query that started before the change
+    options.onDataChanged?.()
   }
 
   /**
@@ -283,10 +302,16 @@ export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
    * example a case was imported). Keeps the page number, and the rows stay on
    * screen until the fresh ones arrive.
    */
-  const reloadCurrentPage = async (): Promise<void> => {
-    pageCache.clear()
-    resetCount()
-    await loadPage()
+  const refetchCurrentPage = async (): Promise<void> => {
+    dropPreChangeResults()
+    await loadCachedPage()
+  }
+
+  /** Refetch from page 1 after the underlying data changed. */
+  const refetchFromFirstPage = async (): Promise<void> => {
+    dropPreChangeResults()
+    page.value = 1
+    await loadCachedPage()
   }
 
   /**
@@ -296,14 +321,14 @@ export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
    */
   const reloadIfFiltersChanged = async (): Promise<void> => {
     if (options.filterKey !== undefined && options.filterKey.value === lastIssuedFilterKey) return
-    await invalidateAndReload()
+    await reloadForFilterChange()
   }
 
   if (viewStatePending !== null) {
     watch(viewStatePending, (pending) => {
       if (pending || !heldLoad) return
       heldLoad = false
-      void loadPage()
+      void loadCachedPage()
     })
   }
 
@@ -354,9 +379,10 @@ export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
     error,
 
     // Methods
-    loadPage,
-    invalidateAndReload,
-    reloadCurrentPage,
+    loadCachedPage,
+    reloadForFilterChange,
+    refetchCurrentPage,
+    refetchFromFirstPage,
     reloadIfFiltersChanged,
     resetCount,
     resetSort,

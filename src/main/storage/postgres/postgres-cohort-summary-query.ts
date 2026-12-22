@@ -444,8 +444,8 @@ export function buildSummaryQueryParts(
     )
   }
 
-  // 0 means no filter, as on SQLite (cohort.ts).
-  if (params.gnomad_af_max !== undefined && params.gnomad_af_max > 0) {
+  // 0 keeps the variants gnomAD has not seen, as in the case view and on SQLite.
+  if (params.gnomad_af_max !== undefined) {
     whereParts.push(`(cvs.gnomad_af IS NULL OR cvs.gnomad_af <= ${addParam(params.gnomad_af_max)})`)
   }
 

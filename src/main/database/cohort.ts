@@ -164,12 +164,9 @@ export class CohortService {
       }
     }
 
-    // Preserve legacy > 0 / >= 0 guards on gnomad_af_max and cadd_min (gnomad_af_max=0 is a no-op).
     const baseInput: BaseFilterInput = {
-      gnomad_af_max:
-        params.gnomad_af_max !== undefined && params.gnomad_af_max > 0
-          ? params.gnomad_af_max
-          : undefined,
+      // 0 keeps the variants gnomAD has not seen, as in the case view.
+      gnomad_af_max: params.gnomad_af_max,
       cadd_min: params.cadd_min !== undefined && params.cadd_min >= 0 ? params.cadd_min : undefined,
       consequences: params.consequences,
       clinvars: params.clinvars,

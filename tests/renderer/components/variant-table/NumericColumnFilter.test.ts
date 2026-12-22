@@ -102,6 +102,27 @@ describe('NumericColumnFilter', () => {
       expect(wrapper.emitted('clear')).toBeTruthy()
     })
 
+    async function typeAndApply(typed: string) {
+      const wrapper = mountFilter({ initialOperator: '<=', initialValue: 20 })
+      await wrapper.find('input[type="number"]').setValue(typed)
+      await wrapper
+        .findAllComponents({ name: 'VBtn' })
+        .find((b) => b.text() === 'Apply')!
+        .trigger('click')
+      return wrapper
+    }
+
+    it('clears the filter when an erased value is applied, never filters on 0', async () => {
+      const wrapper = await typeAndApply('')
+      expect(wrapper.emitted('apply')).toBeFalsy()
+      expect(wrapper.emitted('clear')).toHaveLength(1)
+    })
+
+    it('applies a typed 0', async () => {
+      const wrapper = await typeAndApply('0')
+      expect(wrapper.emitted('apply')).toEqual([[{ operator: '<=', value: 0, includeEmpty: true }]])
+    })
+
     it('does not emit apply when value is empty', async () => {
       const wrapper = mountFilter()
       const applyBtn = wrapper.findAllComponents({ name: 'VBtn' }).find((b) => b.text() === 'Apply')

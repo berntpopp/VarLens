@@ -392,16 +392,25 @@ describe.skipIf(!RUN)('cohort backend-parity — Sprint A C7 / Gate 9', () => {
     expect(pgRows).toEqual(sqliteRows)
   }, 120_000)
 
-  // #554: gnomAD AF max 0 (a hand-made preset) is no filter on both backends.
-  it('(a2) gnomad_af_max 0 keeps the same rows as no gnomAD filter', async () => {
+  // #554 aligned the backends by ignoring 0; the case view always applied it. The
+  // drawer now lets 0 be typed, so both cohort backends honour it as well.
+  it('(a2) gnomad_af_max 0 keeps only variants without an allele in gnomAD', async () => {
+    const novel: FixtureCase = {
+      name: 'parity-novel',
+      genomeBuild: 'GRCh38',
+      variants: [baseVariant({ chr: '4', pos: 400 }), baseVariant({ chr: '5', pos: 500 })]
+    }
+    novel.variants[1].gnomad_af = 0
+    seedSqliteCase(novel)
+    sqlite.cohortSummary.rebuild()
+    await seedPgCase(novel)
     const rows = async (params: CohortSearchParams): Promise<string[]> => {
       const lite = sqliteCohortRows(params).map(variantKey).sort()
       expect((await pgCohortRows(params)).map(variantKey).sort()).toEqual(lite)
       return lite
     }
-    const unfiltered = await rows({})
-    expect(unfiltered.length).toBeGreaterThan(0)
-    expect(await rows({ gnomad_af_max: 0 })).toEqual(unfiltered)
+    expect(await rows({})).toHaveLength(5)
+    expect(await rows({ gnomad_af_max: 0 })).toHaveLength(2)
   }, 120_000)
 
   it('(b) per-case getFilterOptions(caseId) OUTPUT equality', async () => {

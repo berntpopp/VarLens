@@ -90,16 +90,22 @@ const operators: ColumnFilterOperator[] = ['=', '!=', '<', '>', '<=', '>=']
 const RANGE_OPERATORS = new Set(['<', '>', '<=', '>='])
 
 const selectedOperator = ref<ColumnFilterOperator>(props.initialOperator)
-const filterValue = ref<number | undefined>(props.initialValue)
+// An erased field holds '' (v-model.number) or null.
+const filterValue = ref<number | string | null | undefined>(props.initialValue)
 const includeEmpty = ref(props.initialIncludeEmpty)
 
 const isRangeOperator = computed(() => RANGE_OPERATORS.has(selectedOperator.value))
 
 function onApply() {
-  if (filterValue.value == null) return
+  const value = filterValue.value
+  // Applying an erased value removes the filter; it never means 0.
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    emit('clear')
+    return
+  }
   emit('apply', {
     operator: selectedOperator.value,
-    value: Number(filterValue.value),
+    value,
     includeEmpty: isRangeOperator.value ? includeEmpty.value : undefined
   })
 }

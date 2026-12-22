@@ -4,7 +4,7 @@
       <div ref="topScrollbarInnerRef" class="top-scrollbar-inner"></div>
     </div>
 
-    <QueryErrorAlert :error="loadError" :stale="variants.length > 0" @retry="loadVariants" />
+    <QueryErrorAlert :error="loadError" :stale="variants.length > 0" @retry="refetchCurrentPage" />
     <TableLoadIndicator :active="showStale" :message="liveMessage" />
     <SummaryStaleNotice :stale="summaryStale" />
     <v-data-table-server
@@ -26,7 +26,7 @@
       class="elevation-1 variant-table--sticky"
       :class="{ 'table--stale': showStale, 'variant-table--selectable': canBulkWrite }"
       :row-props="getRowProps"
-      @update:options="loadVariants"
+      @update:options="loadCachedPage"
       @click:row="handleRowClick"
     >
       <template #[`header.data-table-select`]>
@@ -386,8 +386,8 @@ const {
   sortBy,
   itemsPerPageOptions,
   selectedVariantId,
-  loadVariants,
-  reloadCurrentPage,
+  loadCachedPage,
+  refetchCurrentPage,
   buildQueryFilters,
   resetSort,
   getRowProps,
@@ -401,7 +401,7 @@ const {
   getFilter,
   getColumnFiltersParam
 } = variantData
-const phenotypeRefreshing = phenotype.usePhenotypeRefresh(caseIdGetter, reloadCurrentPage)
+const phenotypeRefreshing = phenotype.usePhenotypeRefresh(caseIdGetter, refetchCurrentPage)
 const canBulkWrite = computed(() => canWrite.value && props.annotationScope !== 'all')
 watch(canBulkWrite, (can) => {
   if (!can) bulkSelection.clearSelection()
@@ -415,7 +415,7 @@ const bulkSelection = useBulkTriageSelection<Variant>({
   items: () => variants.value,
   getItemId: (v) => v.id,
   caseId: toRef(props, 'caseId'),
-  onTriageApplied: () => reloadCurrentPage()
+  onTriageApplied: () => refetchCurrentPage()
 })
 
 // Page size incl. "Auto (fit)": as many rows as fit the visible table body
@@ -460,7 +460,7 @@ const hasAnnotationBackedFilters = computed(
 
 function handleAnnotationChanged(): void {
   if (!isWebRuntime() || !hasAnnotationBackedFilters.value) return
-  void loadVariants()
+  void refetchCurrentPage()
 }
 
 // Column active filter chips for the toolbar
@@ -649,7 +649,7 @@ onUnmounted(() => {
 
 defineExpose({
   resetSort,
-  refresh: loadVariants,
+  refresh: refetchCurrentPage,
   buildQueryFilters,
   columns: computed(() => headers.value.map(({ key, title, width }) => ({ key, title, width }))),
   hasColumnFilters,

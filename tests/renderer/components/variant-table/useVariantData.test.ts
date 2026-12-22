@@ -8,7 +8,7 @@ const mockColumnFilters = ref<Record<string, unknown>>({})
 const loadAnnotationsBatchSpy = vi.fn()
 const invalidateAnnotationGenerationSpy = vi.fn()
 const clearAnnotationCacheSpy = vi.fn()
-const invalidateAndReloadSpy = vi.fn()
+const reloadForFilterChangeSpy = vi.fn()
 const cancelDebounceSpy = vi.fn()
 const querySpy = vi.fn().mockResolvedValue({ data: [], total_count: 0, unfiltered_count: 0 })
 let headerColumnFilters: Record<string, unknown> | undefined
@@ -61,8 +61,8 @@ vi.mock('../../../../src/renderer/src/composables/useOffsetPagination', () => ({
     items: mockVariants,
     totalCount: ref(0),
     loading: ref(false),
-    loadPage: vi.fn(),
-    invalidateAndReload: invalidateAndReloadSpy,
+    loadCachedPage: vi.fn(),
+    reloadForFilterChange: reloadForFilterChangeSpy,
     resetSort: vi.fn(),
     resetState: vi.fn()
   })
@@ -89,7 +89,7 @@ describe('useVariantData hidden-work gating', () => {
     loadAnnotationsBatchSpy.mockReset()
     invalidateAnnotationGenerationSpy.mockReset()
     clearAnnotationCacheSpy.mockReset()
-    invalidateAndReloadSpy.mockReset()
+    reloadForFilterChangeSpy.mockReset()
     cancelDebounceSpy.mockReset()
   })
 
@@ -191,7 +191,7 @@ describe('useVariantData hidden-work gating', () => {
     // Re-apply an active column filter on case 1 after initial mount cleared it.
     mockColumnFilters.value = { gene_symbol: { operator: '=', value: 'BRCA1' } }
     await nextTick()
-    invalidateAndReloadSpy.mockReset()
+    reloadForFilterChangeSpy.mockReset()
     cancelDebounceSpy.mockReset()
 
     // Switch to case 2: must cancel pending debounce and issue only one reload.
@@ -200,6 +200,6 @@ describe('useVariantData hidden-work gating', () => {
     await nextTick()
 
     expect(cancelDebounceSpy).toHaveBeenCalledTimes(1)
-    expect(invalidateAndReloadSpy).toHaveBeenCalledTimes(1)
+    expect(reloadForFilterChangeSpy).toHaveBeenCalledTimes(1)
   })
 })

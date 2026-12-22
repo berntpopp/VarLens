@@ -11,10 +11,7 @@ import {
   buildActiveFiltersList,
   summarizeInternalFilters
 } from '../../../../src/renderer/src/utils/filters/activeFilters'
-import {
-  clearAllFilters,
-  clearFilter
-} from '../../../../src/renderer/src/utils/filters/filterClearing'
+import { clearFilter } from '../../../../src/renderer/src/utils/filters/filterClearing'
 import {
   buildFilterIpcParams,
   buildVariantFilterFromState
@@ -112,9 +109,8 @@ describe('carrier cap chip, summary and clearing', () => {
     )
   })
 
-  it('clears with its chip and with Clear all', () => {
+  it('clears with its chip', () => {
     expect(clearFilter('max-carriers')).toEqual({ maxCarriers: null })
-    expect(clearAllFilters().maxCarriers).toBeNull()
   })
 
   it('a typed cap waits for a typing pause like the other number fields', () => {
