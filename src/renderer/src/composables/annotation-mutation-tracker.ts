@@ -4,6 +4,7 @@ import type {
 } from '../../../shared/types/database-entities'
 import type { GlobalAnnotationUpdates, PerCaseAnnotationUpdates } from '../../../shared/types/api'
 import type { AcmgClassification } from '../../../shared/config/domain.config'
+import { WriteVersionMap } from './write-version-map'
 
 export type SlotValue = VariantAnnotation | CaseVariantAnnotation
 export type SlotPatch = Partial<VariantAnnotation> & Partial<CaseVariantAnnotation>
@@ -39,96 +40,76 @@ export function endMutationRpc(slotKey: string): void {
 // prettier-ignore
 export function hasPendingMutationRpc(slotKey: string): boolean { return (pendingRpcCounts.get(slotKey) ?? 0) > 0 }
 
-function isVersionKeyProtected(k: string): boolean {
-  const parts = k.split(':')
-  const isVar = parts[0] === 'perCase' && parts.length > 6
-  return hasInFlightMutationsForCoord(parts.slice(isVar ? 4 : 2).join(':'))
-}
-
-function setBoundedMap<K, V>(
-  map: Map<K, V>,
-  key: K,
-  value: V,
-  isProtected?: (k: K) => boolean
-): void {
+function setBoundedMap<K, V>(map: Map<K, V>, key: K, value: V): void {
   if (map.has(key)) map.delete(key)
   else {
     while (map.size >= MAX_TRACKED_ENTRIES) {
-      let victim: K | undefined
-      for (const candidate of map.keys()) {
-        if (isProtected?.(candidate) !== true) {
-          victim = candidate
-          break
-        }
-      }
-      if (victim === undefined) break
-      map.delete(victim)
+      const oldest = map.keys().next()
+      if (oldest.done === true) break
+      map.delete(oldest.value)
     }
   }
   map.set(key, value)
 }
 
-const issuedWriteVersions = new Map<string, number>()
-const confirmedWriteVersions = new Map<string, number>()
-const maxVariantWriteVersions = new Map<string, number>()
+// The versions of a coordinate with an unfinished write are never evicted.
+const versionMap = (): WriteVersionMap =>
+  new WriteVersionMap(MAX_TRACKED_ENTRIES, (coordKey) => hasInFlightMutationsForCoord(coordKey))
+const issuedWriteVersions = versionMap()
+const confirmedWriteVersions = versionMap()
+const maxVariantWriteVersions = versionMap()
+
+/** For the slot of one variant, the slot its coordinate shares; else null. */
+function sharedSlotOf(slot: string): string | null {
+  const parts = slot.split(':')
+  return parts.length === 4 && parts[0] === 'perCase' ? `perCase:${parts[3]}` : null
+}
+
 export const confirmedFieldPatches = new Map<
   string,
   Partial<Record<'star' | 'acmg' | 'comment', SlotPatch>>
 >()
 
 export function bumpWriteVersion(key: string, slot: string = 'perCase'): number {
-  const k = `${slot}:${key}`
-  let base = issuedWriteVersions.get(k) ?? 0
-  const parts = slot.split(':')
-  if (parts.length === 4 && parts[0] === 'perCase') {
-    const coordKey = `perCase:${parts[3]}:${key}`
-    base = Math.max(base, issuedWriteVersions.get(coordKey) ?? 0)
-    const next = base + 1
-    setBoundedMap(issuedWriteVersions, k, next, isVersionKeyProtected)
-    setBoundedMap(
-      maxVariantWriteVersions,
-      coordKey,
-      Math.max(maxVariantWriteVersions.get(coordKey) ?? 0, next),
-      isVersionKeyProtected
-    )
-    return next
+  const shared = sharedSlotOf(slot)
+  const next =
+    Math.max(
+      issuedWriteVersions.get(slot, key),
+      // A write to one variant and one to its whole coordinate must not tie.
+      shared === null
+        ? maxVariantWriteVersions.get(slot, key)
+        : issuedWriteVersions.get(shared, key)
+    ) + 1
+  issuedWriteVersions.set(slot, key, next)
+  if (shared !== null) {
+    const max = Math.max(maxVariantWriteVersions.get(shared, key), next)
+    maxVariantWriteVersions.set(shared, key, max)
   }
-  if (parts.length === 2 && parts[0] === 'perCase') {
-    base = Math.max(base, maxVariantWriteVersions.get(k) ?? 0)
-  }
-  const next = base + 1
-  setBoundedMap(issuedWriteVersions, k, next, isVersionKeyProtected)
   return next
 }
 
+function latestVersion(versions: WriteVersionMap, key: string, slot: string): number {
+  const shared = sharedSlotOf(slot)
+  const version = versions.get(slot, key)
+  return shared === null ? version : Math.max(version, versions.get(shared, key))
+}
+
 export function getWriteVersion(key: string, slot: string = 'perCase'): number {
-  const v = issuedWriteVersions.get(`${slot}:${key}`) ?? 0
-  const parts = slot.split(':')
-  return parts.length === 4 && parts[0] === 'perCase'
-    ? Math.max(v, issuedWriteVersions.get(`perCase:${parts[3]}:${key}`) ?? 0)
-    : v
+  return latestVersion(issuedWriteVersions, key, slot)
 }
 
 export function getConfirmedWriteVersion(key: string, slot: string = 'perCase'): number {
-  const v = confirmedWriteVersions.get(`${slot}:${key}`) ?? 0
-  const parts = slot.split(':')
-  return parts.length === 4 && parts[0] === 'perCase'
-    ? Math.max(v, confirmedWriteVersions.get(`perCase:${parts[3]}:${key}`) ?? 0)
-    : v
+  return latestVersion(confirmedWriteVersions, key, slot)
 }
 
 export function setConfirmedWriteVersion(key: string, slot: string, version: number): void {
-  const k = `${slot}:${key}`
   pendingCoordVersionRetire.delete(key)
   const parts = slot.split(':')
   if (parts.length === 4 && parts[0] === 'perCase') {
     pendingVariantVersionRetire.delete(`perCase:${parts[1]}:${parts[2]}:${key}`)
   }
-  if (version > (confirmedWriteVersions.get(k) ?? 0)) {
-    setBoundedMap(confirmedWriteVersions, k, version, isVersionKeyProtected)
-  }
-  if (version > (issuedWriteVersions.get(k) ?? 0)) {
-    setBoundedMap(issuedWriteVersions, k, version, isVersionKeyProtected)
+  for (const versions of [confirmedWriteVersions, issuedWriteVersions]) {
+    if (version > versions.get(slot, key)) versions.set(slot, key, version)
   }
 }
 
@@ -140,8 +121,8 @@ export function retireWriteVersionsForVariant(coordKey: string, caseId: number, 
   }
   pendingVariantVersionRetire.delete(slotKey)
   for (const fg of ['star', 'acmg', 'comment'] as const) {
-    const k = `${perCaseVersionSlot(caseId, variantId, fg)}:${coordKey}`
-    issuedWriteVersions.delete(k); confirmedWriteVersions.delete(k)
+    const slot = perCaseVersionSlot(caseId, variantId, fg)
+    issuedWriteVersions.delete(slot, coordKey); confirmedWriteVersions.delete(slot, coordKey)
   }
 }
 
@@ -151,12 +132,9 @@ export function retireWriteVersionsForCoord(coordKey: string): void {
     return
   }
   pendingCoordVersionRetire.delete(coordKey)
-  const suffix = `:${coordKey}`
-  for (const m of [issuedWriteVersions, confirmedWriteVersions, maxVariantWriteVersions]) {
-    for (const k of Array.from(m.keys())) {
-      if (k.endsWith(suffix)) m.delete(k)
-    }
-  }
+  issuedWriteVersions.deleteCoord(coordKey)
+  confirmedWriteVersions.deleteCoord(coordKey)
+  maxVariantWriteVersions.deleteCoord(coordKey)
 }
 
 // prettier-ignore

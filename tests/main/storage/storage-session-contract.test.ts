@@ -152,8 +152,6 @@ describe.skipIf(POSTGRES_E2E)('StorageSession contract — postgres half (skippe
  * setup (COPY-from-stdin or repository writes) and a normalized comparator.
  * That work lands when the third parity scenario is needed (rule of three).
  */
-describe.skip('StorageSession behavioral parity — cross-backend filter results', () => {
-  it('insert N variants on each backend, run 3 filter queries, assert identical', () => {
-    expect(true).toBe(true)
-  })
+describe('StorageSession behavioral parity — cross-backend filter results', () => {
+  it.todo('insert N variants on each backend, run 3 filter queries, assert identical')
 })

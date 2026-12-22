@@ -773,8 +773,7 @@ describe('stale-request guard (annotation generation)', () => {
       }))
     const [result, appInstance] = withSetup(() => useAnnotations({ genomeBuild: 'GRCh38' }))
     app = appInstance
-    // Everything is capped at MAX_CACHE_SIZE entries, so a few hundred more show the
-    // bound. Each eviction scans the write-version maps (~1 ms), hence no larger number.
+    // Everything is capped at MAX_CACHE_SIZE entries, so a few hundred more show the bound.
     for (let i = 1; i <= MAX_CACHE_SIZE + 500; i++) {
       await result.toggleStar(1, i, 'chr1', i, 'A', 'T')
     }
