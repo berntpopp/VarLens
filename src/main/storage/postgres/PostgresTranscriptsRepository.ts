@@ -5,6 +5,10 @@ import {
   type TranscriptAnnotation,
   type TranscriptInsertRow
 } from '../../../shared/types/transcript'
+import {
+  withGeneLevelAnnotation,
+  type GeneLevelAnnotation
+} from '../../../shared/utils/transcript-gene-annotation'
 import { impactRank } from '../../../shared/config/severity.config'
 import { addVariantToGeneSummary, beginVariantGeneChange } from './cohort-gene-summary-sql'
 import { lockSummaryForWrite, lockSummaryForWriteWithin } from './cohort-summary-lock'
@@ -93,6 +97,11 @@ export class PostgresTranscriptsRepository {
     })
   }
 
+  /**
+   * Store a transcript the import did not have (from VEP) and select it. The
+   * variant's current transcript is kept as a row first, so the switch can be
+   * undone, and an existing row is only completed, never overwritten.
+   */
   async insertTranscriptAndSwitch(
     variantId: number,
     transcript: TranscriptInsertRow
@@ -102,23 +111,31 @@ export class PostgresTranscriptsRepository {
     }
     return await withTransaction(this.pool as TransactionCapablePool, async (client) => {
       const summaryLocked = await this.lockSummaryBriefly(client)
+      await this.keepCurrentTranscript(client, variantId)
+      const row = withGeneLevelAnnotation(
+        transcript,
+        await this.geneLevelAnnotations(client, variantId)
+      )
       await client.query(
         `INSERT INTO ${this.schemaName}.variant_transcripts
            (variant_id, transcript_id, gene_symbol, consequence, func, cdna, aa_change,
             hpo_sim_score, moi, is_selected, is_mane_select, is_canonical)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, NULL, NULL)
-         ON CONFLICT (variant_id, transcript_id)
-         DO NOTHING`,
+         ON CONFLICT (variant_id, transcript_id) DO UPDATE
+         SET cdna = COALESCE(variant_transcripts.cdna, EXCLUDED.cdna),
+             aa_change = COALESCE(variant_transcripts.aa_change, EXCLUDED.aa_change),
+             hpo_sim_score = COALESCE(variant_transcripts.hpo_sim_score, EXCLUDED.hpo_sim_score),
+             moi = COALESCE(variant_transcripts.moi, EXCLUDED.moi)`,
         [
           variantId,
-          transcript.transcript_id,
-          transcript.gene_symbol,
-          transcript.consequence,
-          transcript.func,
-          transcript.cdna,
-          transcript.aa_change,
-          transcript.hpo_sim_score,
-          transcript.moi
+          row.transcript_id,
+          row.gene_symbol,
+          row.consequence,
+          row.func,
+          row.cdna,
+          row.aa_change,
+          row.hpo_sim_score,
+          row.moi
         ]
       )
       await client.query(
@@ -129,6 +146,38 @@ export class PostgresTranscriptsRepository {
       await this.updateVariantFromSelectedTranscript(client, variantId, selectedRow, summaryLocked)
       return { success: true }
     })
+  }
+
+  /** Imports may store a variant's transcript on the variant alone. */
+  private async keepCurrentTranscript(
+    client: Pick<PoolClient, 'query'>,
+    variantId: number
+  ): Promise<void> {
+    await client.query(
+      `INSERT INTO ${this.schemaName}.variant_transcripts
+         (variant_id, transcript_id, gene_symbol, consequence, func, cdna, aa_change,
+          hpo_sim_score, moi, is_selected)
+       SELECT id, transcript, gene_symbol, consequence, func, cdna, aa_change,
+              hpo_sim_score, moi, 0
+         FROM ${this.schemaName}.variants
+        WHERE id = $1 AND transcript IS NOT NULL AND transcript <> ''
+       ON CONFLICT (variant_id, transcript_id) DO NOTHING`,
+      [variantId]
+    )
+  }
+
+  private async geneLevelAnnotations(
+    client: Pick<PoolClient, 'query'>,
+    variantId: number
+  ): Promise<GeneLevelAnnotation[]> {
+    const result = await client.query(
+      `SELECT gene_symbol, hpo_sim_score, moi FROM ${this.schemaName}.variants WHERE id = $1
+       UNION ALL
+       SELECT gene_symbol, hpo_sim_score, moi
+         FROM ${this.schemaName}.variant_transcripts WHERE variant_id = $1`,
+      [variantId]
+    )
+    return result.rows as GeneLevelAnnotation[]
   }
 
   private async selectTranscript(
