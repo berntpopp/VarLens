@@ -11,6 +11,7 @@ import type {
   CohortVariantIdentity
 } from '../../../shared/types/cohort'
 import { cohortVariantKey } from '../../../shared/utils/cohort-variant-key'
+import { annotationTotalsSql, readAnnotationTotals } from './annotation-totals-sql'
 import { cohortVariantTotalsSql, geneBurdenSql } from './cohort-gene-summary-sql'
 import {
   prepareCohortRead,
@@ -18,7 +19,8 @@ import {
   requireCurrentCohortSummary,
   type CohortReadWarnings
 } from './cohort-read-freshness'
-import { quoteIdentifier, toNumber } from './identifiers'
+import { quoteIdentifier } from './identifiers'
+import { toNullableNumber, toNullableString, toNumber } from './row-values'
 import { cohortAnnotationExportColumns, withAnnotationCells } from './postgres-annotation-export'
 import { streamLongQuery } from './long-running-client'
 import { POSTGRES_VARIANT_COLUMN_DEFINITIONS } from './postgres-variant-columns'
@@ -121,15 +123,6 @@ const SUPPORTED_COLUMN_FILTERS = new Set<string>([
   ...Object.keys(COHORT_SUMMARY_FILTER_COLUMNS),
   ...Object.keys(POSTGRES_VARIANT_COLUMN_DEFINITIONS).filter((key) => key.includes('.'))
 ])
-
-function toNullableNumber(value: unknown): number | null {
-  if (value === null || value === undefined) return null
-  const numberValue = typeof value === 'number' ? value : Number(value)
-  return Number.isFinite(numberValue) ? numberValue : null
-}
-
-const toNullableString = (value: unknown): string | null =>
-  value === null || value === undefined ? null : String(value)
 
 export class PostgresCohortRepository {
   private readonly schema: string
@@ -251,36 +244,8 @@ export class PostgresCohortRepository {
          (${totals.totalVariants}) AS total_variants,
          (${totals.uniqueVariants}) AS unique_variants,
          (${totals.genesWithVariants}) AS genes_with_variants,
-         (
-           SELECT COUNT(DISTINCT (va.chr, va.pos, va.ref, va.alt))::bigint
-           FROM ${this.schemaName}."variant_annotations" va
-           WHERE va.starred = 1
-         ) AS starred_variants,
-         (
-           SELECT COUNT(DISTINCT (va.chr, va.pos, va.ref, va.alt))::bigint
-           FROM ${this.schemaName}."variant_annotations" va
-           WHERE va.acmg_classification = 'Pathogenic'
-         ) AS pathogenic,
-         (
-           SELECT COUNT(DISTINCT (va.chr, va.pos, va.ref, va.alt))::bigint
-           FROM ${this.schemaName}."variant_annotations" va
-           WHERE va.acmg_classification = 'Likely pathogenic'
-         ) AS likely_pathogenic,
-         (
-           SELECT COUNT(DISTINCT (va.chr, va.pos, va.ref, va.alt))::bigint
-           FROM ${this.schemaName}."variant_annotations" va
-           WHERE va.acmg_classification = 'Uncertain significance'
-         ) AS vus,
-         (
-           SELECT COUNT(DISTINCT (va.chr, va.pos, va.ref, va.alt))::bigint
-           FROM ${this.schemaName}."variant_annotations" va
-           WHERE va.acmg_classification = 'Likely benign'
-         ) AS likely_benign,
-         (
-           SELECT COUNT(DISTINCT (va.chr, va.pos, va.ref, va.alt))::bigint
-           FROM ${this.schemaName}."variant_annotations" va
-           WHERE va.acmg_classification = 'Benign'
-         ) AS benign`
+         annotations.*
+       FROM (${annotationTotalsSql(this.tbl('variant_annotations'))}) annotations`
     )
     const row = (result.rows[0] ?? {}) as Record<string, unknown>
     const totalCases = toNumber(row.total_cases)
@@ -292,14 +257,7 @@ export class PostgresCohortRepository {
       unique_variants: toNumber(row.unique_variants),
       avg_variants_per_case: totalCases > 0 ? totalVariants / totalCases : 0,
       genes_with_variants: toNumber(row.genes_with_variants),
-      starred_variants: toNumber(row.starred_variants),
-      acmg_counts: {
-        pathogenic: toNumber(row.pathogenic),
-        likely_pathogenic: toNumber(row.likely_pathogenic),
-        vus: toNumber(row.vus),
-        likely_benign: toNumber(row.likely_benign),
-        benign: toNumber(row.benign)
-      },
+      ...readAnnotationTotals(row),
       // The maintained figures (unique variants, genes) lag while the summary
       // is being rebuilt: say so instead of presenting them as exact.
       ...(warnings !== undefined ? { warnings } : {})
