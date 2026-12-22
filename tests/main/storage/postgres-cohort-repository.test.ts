@@ -243,7 +243,7 @@ describe('PostgresCohortRepository', () => {
     await repository.queryVariants({ search_term: 'BRCA1 OR NOT c.68_69del', limit: 10, offset: 0 })
 
     const dataSql = normalizeSql(callText(query.mock.calls[2]))
-    expect(dataSql).toContain("OR (NOT ((cvs.cdna ILIKE $4 ESCAPE '\\' OR cvs.aa_change ILIKE $4")
+    expect(dataSql).toContain("OR (NOT COALESCE(((cvs.cdna ILIKE $4 ESCAPE '\\' OR cvs.aa_change ILIKE $4")
     expect(callParams(query.mock.calls[2]).slice(0, 4)).toEqual([
       '%BRCA1%',
       '%BRCA1%',
