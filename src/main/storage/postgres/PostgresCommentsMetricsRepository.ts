@@ -82,18 +82,19 @@ export class PostgresCommentsMetricsRepository {
     return comment
   }
 
-  async deleteCaseComment(commentId: number): Promise<void> {
+  /** Returns the comment's case, which its audit row names. */
+  async deleteCaseComment(commentId: number): Promise<{ case_id: number }> {
     const result = await this.pool.query<Row>(
       `
         DELETE FROM ${this.table('case_comments')}
         WHERE id = $1
-        RETURNING id
+        RETURNING case_id
       `,
       [commentId]
     )
-    if (result.rows[0] === undefined) {
-      throw new NotFoundError('CaseComment', commentId)
-    }
+    const row = result.rows[0]
+    if (row === undefined) throw new NotFoundError('CaseComment', commentId)
+    return { case_id: Number(row.case_id) }
   }
 
   async listMetricDefinitions(): Promise<unknown[]> {

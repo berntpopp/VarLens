@@ -164,6 +164,32 @@ describe('batch-import:start as a job', () => {
     expect(await status(alice, 'never-started')).toEqual({ state: 'unknown' })
   })
 
+  test.each([
+    [1, { succeeded: 1, failed: 0 }, { status: 'success' }],
+    [99, { succeeded: 0, failed: 1 }, { status: 'failed', error: expect.stringContaining('audit') }]
+  ])('after %i refused audit rows the user sees the right result', async (refusals, sums, file) => {
+    const { start, status, gate, deps } = await setup()
+    const execute = vi.mocked(deps.session.getWriteExecutor().execute)
+    for (let i = 0; i < refusals; i++) execute.mockRejectedValueOnce(new Error('audit down'))
+    const runId = nextRunId()
+    await start(alice, runId)
+    gate.resolve(IMPORTED)
+
+    const done = await settledStatus(status, runId)
+    expect(done).toMatchObject({ state: 'completed', result: { ...sums, details: [file] } })
+    expect(execute.mock.calls).toHaveLength(Math.min(refusals + 1, 3))
+    expect(execute.mock.lastCall?.[0]).toMatchObject({
+      type: 'audit:append',
+      params: [
+        {
+          entity_key: 'batch-import:start',
+          new_value: { method: 'batch-import:start', case_id: 12 }
+        }
+      ]
+    })
+    execute.mockReset()
+  })
+
   test('a cancelled batch settles as a cancelled result', async () => {
     const { start, status, gate } = await setup()
     const runId = nextRunId()

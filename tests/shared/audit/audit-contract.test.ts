@@ -67,6 +67,8 @@ describe('audit contract', () => {
         case_id: 7,
         variant_id: 9,
         object_id: 11,
+        replaced_case_id: 5,
+        replacement_case_id: 8,
         comment: 'clinical detail',
         case_name: 'Jane Example'
       })
@@ -76,7 +78,9 @@ describe('audit contract', () => {
         method: 'case-comments:update',
         case_id: 7,
         variant_id: 9,
-        object_id: 11
+        object_id: 11,
+        replaced_case_id: 5,
+        replacement_case_id: 8
       })
     )
     for (const value of ['Jane Example', '7', 0, -1, 1.5, [7], { id: 7 }, null]) {

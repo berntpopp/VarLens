@@ -120,11 +120,6 @@ function apiCallRow(action: 'api_read' | 'api_write', call: ApiCallAudit): Audit
   }
 }
 
-/** The row for one case that a delete job has just taken out of every view. */
-export function caseDeletionRow(caseId: number): AuditAppendParams {
-  return apiCallRow('api_write', { key: 'cases:delete', target: { case_id: caseId } })
-}
-
 export async function recordApiWriteAudit(deps: DispatcherDeps, call: ApiCallAudit): Promise<void> {
   await appendRow(deps, apiCallRow('api_write', call))
 }

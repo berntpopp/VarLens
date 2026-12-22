@@ -1,7 +1,10 @@
 import { describe, expect, test } from 'vitest'
 import { Pool } from 'pg'
 
+import { JobRunner } from '../../../src/main/services/jobs/JobRunner'
+import { PostgresCaseLifecycleRepository } from '../../../src/main/storage/postgres/PostgresCaseLifecycleRepository'
 import type { Job } from '../../../src/shared/types/jobs'
+import { PostgresCaseDeleteJobs } from '../../../src/web/server/jobs/case-delete-jobs'
 import { startWebDriver } from '../helpers/web-driver'
 
 /**
@@ -124,6 +127,82 @@ describe.skipIf(!HAS_PG)('case_delete job (web/Postgres)', () => {
       expect(await deletionAudit(pool, driver.schema)).toEqual(
         [a, b, c, ...all].map((id) => [id, 'web-gate-admin'])
       )
+    } finally {
+      await pool.end()
+      await driver.close()
+    }
+  }, 60_000)
+
+  test('a case is deleted with its audit row or not at all, across restarts', async () => {
+    const driver = await startWebDriver()
+    const pool = new Pool({ connectionString: PG_URL, max: 3 })
+    const restart = (): PostgresCaseDeleteJobs =>
+      new PostgresCaseDeleteJobs({
+        lifecycle: new PostgresCaseLifecycleRepository(pool, driver.schema),
+        runner: new JobRunner()
+      })
+    const stored = async (): Promise<unknown[]> =>
+      (
+        await pool.query(
+          `SELECT c.name, c.import_status, count(v.id)::int AS variants
+             FROM "${driver.schema}".cases_all c
+             LEFT JOIN "${driver.schema}".variants_all v ON v.case_id = c.id GROUP BY c.id`
+        )
+      ).rows
+    try {
+      const caseId = await seedCase(pool, driver.schema, 'kept', 50)
+      const whole = [{ name: 'kept', import_status: 'ready', variants: 50 }]
+      // The audit table refuses every row of this project (dropped with the schema).
+      await pool.query(
+        `CREATE FUNCTION "${driver.schema}".refuse_audit() RETURNS trigger LANGUAGE plpgsql AS
+           $$ BEGIN RAISE EXCEPTION 'audit unavailable'; END $$`
+      )
+      await pool.query(
+        `CREATE TRIGGER "refuse_${driver.schema}" BEFORE INSERT ON varlens_audit.audit_log
+           FOR EACH ROW WHEN (NEW.project_schema = '${driver.schema}')
+           EXECUTE FUNCTION "${driver.schema}".refuse_audit()`
+      )
+      expect((await driver.api('cases', 'delete', caseId)).statusCode).toBe(500)
+      expect(await stored()).toEqual(whole)
+      expect(await restart().resumePending()).toBeUndefined()
+      expect(await stored()).toEqual(whole)
+      await pool.query(`DROP FUNCTION "${driver.schema}".refuse_audit() CASCADE`)
+
+      // Stopped between hiding and purging: the row is there before the purge is.
+      const lifecycle = new PostgresCaseLifecycleRepository(pool, driver.schema)
+      const stopped = AbortSignal.abort()
+      await expect(lifecycle.deleteCase(caseId, { signal: stopped })).rejects.toThrow('interrupted')
+      expect(await deletionAudit(pool, driver.schema)).toEqual([[caseId, null]])
+      expect(await stored()).toMatchObject([{ import_status: 'deleting', variants: 50 }])
+      await (await restart().resumePending())!.result
+      expect(await stored()).toEqual([])
+      expect(await deletionAudit(pool, driver.schema)).toEqual([[caseId, null]])
+    } finally {
+      await pool.query(`DROP FUNCTION IF EXISTS "${driver.schema}".refuse_audit() CASCADE`)
+      await pool.end()
+      await driver.close()
+    }
+  }, 60_000)
+
+  test('an overwrite names both cases', async () => {
+    const driver = await startWebDriver()
+    const pool = new Pool({ connectionString: PG_URL, max: 2 })
+    try {
+      const old = await seedCase(pool, driver.schema, 'HG001', 5)
+      const next = await seedCase(pool, driver.schema, `HG001 (replacing #${old})`, 5)
+      await new PostgresCaseLifecycleRepository(pool, driver.schema).deleteCase(old, {
+        successor: { id: next, name: 'HG001' }
+      })
+      const rows = await pool.query<{ new_value: string }>(
+        `SELECT new_value FROM varlens_audit.audit_log WHERE project_schema = $1`,
+        [driver.schema]
+      )
+      expect(rows.rows.map((row) => JSON.parse(row.new_value) as unknown)).toContainEqual({
+        success: true,
+        method: 'cases:delete',
+        case_id: old,
+        replacement_case_id: next
+      })
     } finally {
       await pool.end()
       await driver.close()

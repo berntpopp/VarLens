@@ -82,6 +82,8 @@ describe.skipIf(!isWebBuilt || !HAS_PG)('audit trail end-to-end', () => {
         sex: 'female'
       })) as InjectResult
       expect(metadata.statusCode, metadata.body).toBe(200)
+      const deleted = (await driver.api('caseComments', 'delete', commentId)) as InjectResult
+      expect(deleted.statusCode, deleted.body).toBe(200)
       const targets = await pool.query<{ entity_key: string; new_value: string }>(
         `SELECT entity_key, new_value FROM varlens_audit.audit_log
           WHERE project_schema = $1 AND entity_key LIKE 'case-%' ORDER BY id`,
@@ -94,7 +96,8 @@ describe.skipIf(!isWebBuilt || !HAS_PG)('audit trail end-to-end', () => {
           case_id: caseId,
           object_id: commentId
         },
-        { success: true, method: 'case-metadata:upsert', case_id: caseId }
+        { success: true, method: 'case-metadata:upsert', case_id: caseId },
+        { success: true, method: 'case-comments:delete', case_id: caseId, object_id: commentId }
       ])
 
       // 3: a failed login attempt (public route, no session).

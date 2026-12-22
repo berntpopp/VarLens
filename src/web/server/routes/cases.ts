@@ -7,7 +7,6 @@ import type { StorageWriteTask } from '../../../main/storage/write-executor'
 import type { CaseDeleteTarget } from '../../../shared/types/case-delete-job'
 import { ErrorCode, type SerializableError } from '../../../shared/types/errors'
 import { CaseIdSchema, CaseSearchParamsSchema } from '../../../shared/types/ipc-schemas'
-import { recordApiWriteAudit } from '../audit'
 import { CaseNotFoundError } from '../jobs/case-delete-jobs'
 import { WEB_EVENT_COHORT_SUMMARY_REBUILT } from '../web-event-types'
 import type { DispatcherDeps, OverrideHandler } from './types'
@@ -132,10 +131,6 @@ export function buildCasesOverrides(): Record<string, OverrideHandler> {
         const result = await deps.session
           .getWriteExecutor()
           .execute({ type: 'cases:delete', params: [validated.data] } as StorageWriteTask)
-        await recordApiWriteAudit(deps, {
-          key: 'cases:delete',
-          target: { case_id: validated.data }
-        })
         if (userId !== undefined) {
           deps.events.publish(userId, WEB_EVENT_COHORT_SUMMARY_REBUILT, { is_stale: true })
           deps.events.publish(userId, WEB_EVENT_COHORT_SUMMARY_REBUILT, { is_stale: false })

@@ -1,4 +1,5 @@
 import { basename, isAbsolute } from 'node:path'
+import { setTimeout } from 'node:timers/promises'
 
 import type { FastifyBaseLogger } from 'fastify'
 
@@ -24,6 +25,7 @@ import { addDetectedBuilds } from '../../../main/import/batch-utils'
 import { batchImportRuns, type BatchImportAccepted } from '../batch-import-runs'
 import { recordApiWriteAudit } from '../audit'
 import { toThrownWebError } from '../dispatcher-errors'
+import type { AuditTarget } from '../security/audit-targets'
 import {
   WEB_EVENT_BATCH_IMPORT_COMPLETE,
   WEB_EVENT_BATCH_IMPORT_FAILED,
@@ -43,6 +45,10 @@ import {
   UploadTooLargeError,
   type StagedUpload
 } from './upload-staging'
+
+const AUDIT_RETRY_WAITS_MS = [500, 2000]
+const AUDIT_MISSING_MESSAGE =
+  'The case was imported, but its audit entry could not be written. Tell your administrator.'
 
 interface ResolvedBatchFile {
   inputPath: string
@@ -399,6 +405,29 @@ function resolveBatchFiles(values: unknown[], userId: number | undefined): Batch
 }
 
 /**
+ * The audit row of one imported case. The import worker has published the case
+ * by now, so a row that cannot be written is tried again and then reported to
+ * the user as the file's error. A replaced case has its own row in any case:
+ * it is written in the transaction that swaps the two.
+ */
+async function recordImportedCase(
+  deps: DispatcherDeps,
+  log: Pick<FastifyBaseLogger, 'error'>,
+  target: AuditTarget
+): Promise<string | undefined> {
+  for (const waitMs of [...AUDIT_RETRY_WAITS_MS, undefined]) {
+    try {
+      await recordApiWriteAudit(deps, { key: 'batch-import:start', target })
+      return undefined
+    } catch (err) {
+      log.error({ err, ...target }, 'batch import: audit row could not be written')
+    }
+    if (waitMs !== undefined) await setTimeout(waitMs)
+  }
+  return AUDIT_MISSING_MESSAGE
+}
+
+/**
  * Per-user SSE wiring for the shared session batch (runId lets the client match
  * its run), plus one audit row per imported case.
  */
@@ -413,15 +442,10 @@ function webBatchCallbacks(
     onCohortStale: (data) => events.publish(userId, WEB_EVENT_COHORT_SUMMARY_REBUILT, data),
     onProgress: (progress) =>
       events.publish(userId, WEB_EVENT_BATCH_IMPORT_PROGRESS, { ...progress, runId }),
-    onFileComplete: (event) => {
-      events.publish(userId, WEB_EVENT_BATCH_IMPORT_FILE_COMPLETE, { ...event, runId })
-      if (event.caseId === undefined) return
-      // The case is already visible, so a failed audit row can only be reported.
-      const target = { case_id: event.caseId }
-      recordApiWriteAudit(deps, { key: 'batch-import:start', target }).catch((err: unknown) =>
-        log.error({ err, ...target }, 'batch import: audit row could not be written')
-      )
-    },
+    onFileComplete: (event) =>
+      events.publish(userId, WEB_EVENT_BATCH_IMPORT_FILE_COMPLETE, { ...event, runId }),
+    onImported: ({ caseId, replacedCaseId }) =>
+      recordImportedCase(deps, log, { case_id: caseId, replaced_case_id: replacedCaseId }),
     onComplete: (result) =>
       events.publish(userId, WEB_EVENT_BATCH_IMPORT_COMPLETE, { ...result, runId })
   }

@@ -95,7 +95,7 @@ describe('operation security registry', () => {
       'auth:reactivateUser',
       'auth:resetPassword',
       'auth:setRole',
-      // The delete job writes one row per case.
+      // The transaction that hides a case writes its row.
       'cases:delete',
       'cases:deleteAll',
       'cases:deleteBatch',
@@ -128,7 +128,9 @@ describe('operation security registry', () => {
     ['case-metadata:createCohort', ['Trio', null], { id: 3 }, [{ object_id: 3 }]],
     ['case-comments:create', [7, 'note', 'x'], { id: 4 }, [{ case_id: 7, object_id: 4 }]],
     ['case-comments:update', [4, 'x'], { id: 4, case_id: 7 }, [{ case_id: 7, object_id: 4 }]],
-    ['case-comments:delete', [4], undefined, [{ object_id: 4 }]],
+    ['case-comments:delete', [4], { case_id: 7 }, [{ case_id: 7, object_id: 4 }]],
+    ['case-metrics:delete', [7, 3], undefined, [{ case_id: 7, object_id: 3 }]],
+    ['tags:removeVariantTag', [7, 9, 2], 1, [{ case_id: 7, variant_id: 9, object_id: 2 }]],
     ['tags:assignVariantTag', [7, 9, 2], 1, [{ case_id: 7, variant_id: 9, object_id: 2 }]],
     ['analysis-groups:removeMember', [5, 7], undefined, [{ case_id: 7, object_id: 5 }]],
     ['import:start', ['ref', 'Jane'], { caseId: 7 }, [{ case_id: 7 }]],

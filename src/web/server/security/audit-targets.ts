@@ -12,6 +12,8 @@
 
 export interface AuditTarget {
   case_id?: number
+  /** The case that an overwriting import replaced. */
+  replaced_case_id?: number
   /** Row id within the case; not stable across a re-import. */
   variant_id?: number
   /** Id of the edited object itself: comment, tag, cohort group, panel, ... */
@@ -73,8 +75,10 @@ export const AUDIT_TARGETS: Readonly<Record<string, TargetOf | string>> = Object
     case_id: field(result, 'case_id'),
     object_id: num(id)
   }),
-  // The comment's case is in the row of its creation.
-  'case-comments:delete': objectArg,
+  'case-comments:delete': ([id], result) => ({
+    case_id: field(result, 'case_id'),
+    object_id: num(id)
+  }),
   'case-metrics:createDefinition': created,
   'case-metrics:upsert': caseAndObject,
   'case-metrics:delete': caseAndObject,
