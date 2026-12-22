@@ -128,16 +128,6 @@ export interface AcmgEvidenceCode {
 }
 
 /**
- * Classification thresholds based on net point total
- */
-export const CLASSIFICATION_THRESHOLDS = {
-  pathogenic: 10,
-  likely_pathogenic: 6,
-  likely_benign: -1,
-  benign: -7
-} as const
-
-/**
  * Full ACMG evidence state for a variant
  */
 export interface AcmgEvidenceState {
