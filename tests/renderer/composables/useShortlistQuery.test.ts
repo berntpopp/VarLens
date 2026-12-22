@@ -217,6 +217,7 @@ describe('useShortlistQuery', () => {
       modes: [],
       groups: [{ rules: [{ when: 'hpo_resnik:>=:2' }] }]
     }
+    await flushPromises() // editing the ranking recomputes the shortlist itself
     h.shortlistMock.mockClear()
     notifyPhenotypeChanged(2)
     await flushPromises()

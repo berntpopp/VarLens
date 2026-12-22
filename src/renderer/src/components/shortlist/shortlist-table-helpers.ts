@@ -1,4 +1,5 @@
 import type { ShortlistRow } from '../../../../shared/types/shortlist'
+import { clinvarRank, impactRank } from '../../../../shared/config'
 import { formatHgvs } from '../../utils/formatters'
 import { UNKNOWN_VALUE_GLYPH } from '../../config/displayConfig'
 import { formatBpLength } from '../../utils/variant-interval'
@@ -10,6 +11,13 @@ export interface VariantCell {
   protein: string | null
 }
 
+type SeverityValue = string | null | undefined
+
+/** Order by severity like the case and cohort tables, not by the text of the value. */
+const bySeverity =
+  (rank: (value: SeverityValue) => number) => (a: SeverityValue, b: SeverityValue) =>
+    rank(a) - rank(b)
+
 // Widths in rem so headers grow with the text size (no clipping at 200 %)
 export const baseHeaders = [
   { title: '#', key: 'rank', width: '3.75rem', sortable: false },
@@ -17,9 +25,9 @@ export const baseHeaders = [
   { title: 'Type', key: 'variant_type', width: '5rem', sortable: false },
   { title: 'Gene', key: 'gene_symbol', width: '8.75rem' },
   { title: 'Variant', key: 'variant_notation', width: '17.5rem', sortable: false },
-  { title: 'Impact', key: 'consequence', width: '6.875rem' },
+  { title: 'Impact', key: 'consequence', width: '6.875rem', sort: bySeverity(impactRank) },
   { title: 'AF', key: 'gnomad_af', width: '5.625rem' },
-  { title: 'ClinVar', key: 'clinvar', width: '8.125rem' },
+  { title: 'ClinVar', key: 'clinvar', width: '8.125rem', sort: bySeverity(clinvarRank) },
   { title: '★', key: 'is_starred', width: '6.5rem', sortable: false },
   { title: 'Actions', key: 'actions', width: '5rem', sortable: false }
 ] as const

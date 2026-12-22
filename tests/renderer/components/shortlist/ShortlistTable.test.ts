@@ -80,6 +80,26 @@ function mockPerCase(variantId = 1, starred = 1, overrides: Record<string, unkno
 }
 
 describe('ShortlistTable', () => {
+  it.each([
+    ['Impact', ['MODIFIER', 'LOW', 'MODERATE', 'HIGH']],
+    ['ClinVar', ['Benign', 'Uncertain_significance', 'Likely_pathogenic', 'Pathogenic']]
+  ])('sorts %s by severity, like the case and cohort tables', async (title, bySeverity) => {
+    const field = title === 'Impact' ? 'consequence' : 'clinvar'
+    const rows = [2, 0, 3, 1].map((rank, id) =>
+      row({ id, gene_symbol: `GENE${rank}`, [field]: bySeverity[rank] })
+    )
+    const wrapper = mount(ShortlistTable, {
+      props: { rows },
+      global: { plugins: [vuetify, pinia] }
+    })
+    const header = wrapper.findAll('th').find((th) => th.text().includes(title))!
+    const shown = () => wrapper.findAll('tbody tr').map((tr) => tr.text().match(/GENE(\d)/)![1])
+    await header.trigger('click')
+    expect(shown()).toEqual(['0', '1', '2', '3'])
+    await header.trigger('click')
+    expect(shown()).toEqual(['3', '2', '1', '0'])
+  })
+
   it('renders one row per input item', () => {
     const wrapper = mount(ShortlistTable, {
       props: { rows: [row({ id: 1 }), row({ id: 2, rank: 2 })] },

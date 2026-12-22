@@ -104,6 +104,8 @@ If an optional source (ClinGen, STRchive or Mondo) fails to download, the update
 
 When you star, comment on, or ACMG-classify any variant in the current case (from any tab — SNV, SV, CNV, STR, or Shortlist itself), the Shortlist automatically re-fetches within one IPC round-trip. You never need to click **Refresh** manually. This is driven by an internal `variants:annotationChanged` broadcast the main process emits on every successful annotation write.
 
+Saving a change to the selected ranking also recomputes the Shortlist. If the selected ranking is deleted, another one is selected.
+
 ## Row actions
 
 Each row supports:
