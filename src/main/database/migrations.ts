@@ -2221,7 +2221,7 @@ export function runMigrations(db: Database.Database): void {
     db.exec('PRAGMA user_version = 60')
   }
 
-  // v61: '' and '.' that JSON imports stored as text sort above every number.
+  // v61: text that JSON imports stored in number columns sorts above every number.
   if (currentVersion < 61) {
     migrateNumericText(db)
     db.exec('PRAGMA user_version = 61')
