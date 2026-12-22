@@ -71,6 +71,9 @@ describe('writes wait for another connection holding the write lock', () => {
     service.db.exec(
       "INSERT INTO users (username, display_name, password_hash, role) VALUES ('u', 'u', 'h', 'analyst')"
     )
+    service.db
+      .prepare("INSERT INTO contig_build_review VALUES (?, 'GRCh37', 'GRCh38', 'mismatch', 0)")
+      .run(caseIds[2])
     holder = new Worker(HOLDER, {
       eval: true,
       workerData: {
@@ -122,6 +125,10 @@ describe('writes wait for another connection holding the write lock', () => {
         write('annotations:batchUpsertPerCaseWithAudit', caseIds[0], [variantId(caseIds[0])], {
           starred: false
         })()
+    ],
+    [
+      'genome build confirmation',
+      () => write('cases:resolveBuildReviews', [{ caseId: caseIds[2], build: 'GRCh38' }])()
     ],
     [
       'role change',

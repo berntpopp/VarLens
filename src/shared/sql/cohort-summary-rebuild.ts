@@ -191,7 +191,7 @@ export const TOUCH_SUMMARY_CONTENT_SQL = `
 
 /**
  * Meta key of a token that changes whenever a stored variant row is edited in
- * place (a transcript switch), whether or not the summary could be patched: the
+ * place (a transcript switch, a contig rename), whether or not the summary could be patched: the
  * per-case column metadata cache (variant-column-meta.ts) checks it.
  */
 export const VARIANT_EDIT_STAMP_KEY = 'variant_edit_stamp'

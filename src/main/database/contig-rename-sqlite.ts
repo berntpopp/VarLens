@@ -16,7 +16,7 @@ import {
   type GroupRemap
 } from '../../shared/genome/annotation-remap'
 import { contigRenamePairs, type ContigRename } from '../../shared/genome/contig-naming-plan'
-import { MARK_STALE_SQL } from '../../shared/sql/cohort-summary-rebuild'
+import { MARK_STALE_SQL, TOUCH_VARIANT_EDIT_SQL } from '../../shared/sql/cohort-summary-rebuild'
 import type { BuildReview, BuildReviewChoice } from '../../shared/types/build-review'
 import { contigQueryNames } from '../../shared/utils/contig'
 import { auditActorName } from '../security/request-context'
@@ -122,7 +122,10 @@ export function renameCaseVariants(db: Db, caseId: number, pairs: readonly Conti
 export function renameCases(db: Db, renames: ReadonlyMap<number, readonly ContigRename[]>): void {
   remapGlobalAnnotations(db, renames)
   for (const [caseId, pairs] of renames) renameCaseVariants(db, caseId, pairs)
-  if (renames.size > 0 && hasTable(db, 'cohort_summary_meta')) db.exec(MARK_STALE_SQL)
+  if (renames.size > 0 && hasTable(db, 'cohort_summary_meta')) {
+    db.exec(TOUCH_VARIANT_EDIT_SQL)
+    db.exec(MARK_STALE_SQL)
+  }
 }
 
 /**
@@ -203,6 +206,6 @@ export function resolveBuildReviews(db: Db, choices: readonly BuildReviewChoice[
     renameCases(db, renames)
     // The summary is keyed by build: a changed build alone needs a rebuild too.
     if (hasTable(db, 'cohort_summary_meta')) db.exec(MARK_STALE_SQL)
-  })()
+  }).immediate()
   return choices.length
 }

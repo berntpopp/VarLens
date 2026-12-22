@@ -92,4 +92,18 @@ describe('case column metadata of a read connection', () => {
     switchTo('GENEC', 'T2')
     expect(genes()).toEqual(['GENEC'])
   })
+
+  it('sees a chromosome renamed by a confirmed genome build', () => {
+    const chromosomes = (): string[] | undefined =>
+      reader.variants.getAllColumnMetas(caseId).find((m) => m.key === 'chr')?.distinctValues
+    writer.db
+      .prepare(
+        `INSERT INTO contig_build_review (case_id, stored_build, suggested_build, reason, created_at)
+         VALUES (?, 'GRCh37', 'GRCh38', 'mismatch', 0)`
+      )
+      .run(caseId)
+    expect(chromosomes()).toEqual(['1'])
+    writer.cases.resolveBuildReviews([{ caseId, build: 'GRCh38' }])
+    expect(chromosomes()).toEqual(['chr1'])
+  })
 })
