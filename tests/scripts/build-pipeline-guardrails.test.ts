@@ -293,3 +293,16 @@ describe('local Postgres volume is tied to the image major', () => {
     expect(volume).toContain(`pg${major}`)
   })
 })
+
+describe('coverage floors hold per file', () => {
+  // Vitest checks a glob's *aggregate* unless the entry says `perFile`, and does
+  // not inherit the top-level flag: two scoring files sat below a documented
+  // 90 % branch floor while the run stayed green.
+  test('every glob entry of coverage.thresholds sets perFile', async () => {
+    const { default: config } = await import('../../vitest.config')
+    const thresholds = config.test?.coverage?.thresholds ?? {}
+    const globs = Object.entries(thresholds).filter(([, value]) => typeof value === 'object')
+    expect(globs.length).toBeGreaterThan(0)
+    for (const [glob, floor] of globs) expect(floor, glob).toMatchObject({ perFile: true })
+  })
+})
