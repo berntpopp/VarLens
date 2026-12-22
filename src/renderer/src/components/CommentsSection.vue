@@ -19,15 +19,15 @@
           <v-icon size="small" :icon="mdiDelete" />
         </v-btn>
       </div>
-      <!-- Keyed by variant: an editor kept open by a failed save must not follow to the next one -->
+      <!-- Keyed by row: an editor kept open by a failed save must not follow to the next one -->
       <InlineEditableText
-        :key="variantKey(variant)"
+        :key="rowKey"
         :model-value="globalComment"
         :placeholder="placeholder(COMMENT_PLACEHOLDERS.global)"
         :disabled="storedState !== 'ready'"
         :loading="globalSaving"
         :readonly="!canWrite"
-        :save="handleGlobalSave"
+        :save="saveGlobal"
       />
       <div v-if="globalTimestamps" class="text-body-small text-muted mt-1">
         {{ formatTimestamp(globalTimestamps.created_at) }}
@@ -53,15 +53,15 @@
           <v-icon size="small" :icon="mdiDelete" />
         </v-btn>
       </div>
-      <!-- Keyed by variant: an editor kept open by a failed save must not follow to the next one -->
+      <!-- Keyed by row: an editor kept open by a failed save must not follow to the next one -->
       <InlineEditableText
-        :key="variantKey(variant)"
+        :key="rowKey"
         :model-value="perCaseComment"
         :placeholder="placeholder(COMMENT_PLACEHOLDERS.perCase)"
         :disabled="storedState !== 'ready'"
         :loading="perCaseSaving"
         :readonly="!canWrite"
-        :save="handlePerCaseSave"
+        :save="savePerCase"
       />
       <div v-if="perCaseTimestamps" class="text-body-small text-muted mt-1">
         {{ formatTimestamp(perCaseTimestamps.created_at) }}
@@ -89,9 +89,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useAnnotations } from '../composables/useAnnotations'
 import { getPerCaseByVariantId, variantKey } from '../composables/annotation-cache'
+import { buildGetter } from '../composables/annotation-write-scope'
 import { storedTargetOf, useStoredAnnotations } from '../composables/useStoredAnnotations'
 import InlineEditableText from './InlineEditableText.vue'
 import StoredAnnotationNotice from './StoredAnnotationNotice.vue'
@@ -131,6 +132,23 @@ const {
   retry,
   keepKnown
 } = useStoredAnnotations(() => storedTargetOf(props.variant, props.caseId, scope()))
+
+const build = buildGetter({})
+/** The row edited here: sibling rows of one case share their coordinates. */
+const rowKey = computed(() => {
+  const { variant, caseId } = props
+  const id = 'id' in variant ? variant.id : ''
+  return `${build() ?? ''}:${caseId ?? ''}:${id}:${variantKey(variant)}`
+})
+/** Bound to the row the editor was rendered for: a late blur must not save on the next one. */
+const saveFor = <T,>(save: (value: T) => Promise<boolean>): ((value: T) => Promise<boolean>) => {
+  const row = rowKey.value
+  return async (value) => row === rowKey.value && (await save(value))
+}
+const saveGlobal = computed(() => saveFor(handleGlobalSave))
+const savePerCase = computed(() => saveFor(handlePerCaseSave))
+// A question about one row's comment must not be answered for another's.
+watch(rowKey, () => (deleteDialogOpen.value = false))
 
 /** "Add a comment" only once it is known that there is none. */
 const placeholder = (add: string): string =>

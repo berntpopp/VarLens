@@ -38,6 +38,7 @@
           v-else
           ref="panelRef"
           :evidence-json="evidenceJson"
+          :stored-classification="storedClassification"
           :variant-data="variantData"
           :save="handleSave"
         />
@@ -59,6 +60,8 @@ import { usePermissions } from '../composables/usePermissions'
 const props = defineProps<{
   /** Evidence JSON from database */
   evidenceJson: string | null
+  /** The class stored with it */
+  storedClassification: AcmgClassification | null
   /** Whether that evidence is known; until then there is no editor. */
   storedState: StoredAnnotationState
   /** Variant annotation data for auto-suggestions */

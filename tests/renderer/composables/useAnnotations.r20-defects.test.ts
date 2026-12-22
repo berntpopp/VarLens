@@ -136,9 +136,13 @@ describe('Round 20 regression defects', () => {
     await ops.loadBatch(scope, [{ id: 11, ...coords, is_starred: false }])
     const p2 = ops.toggleStar(scope, coords)
 
-    expect(calls).toEqual([{ starred: true }, { starred: false }])
-    pending.forEach((q) => q.resolve(mockPerCase(11, { starred: 1 })))
-    await Promise.all([p1, p2])
+    // The second is sent once the first was answered, so the older value cannot land last.
+    expect(calls).toEqual([{ starred: true }])
+    pending[0].resolve(mockPerCase(11, { starred: 1 }))
+    await p1
+    await vi.waitFor(() => expect(calls).toEqual([{ starred: true }, { starred: false }]))
+    pending[1].resolve(mockPerCase(11, { starred: 0 }))
+    await p2
   })
 
   it('Defect 4: bulk confirmation confirms and prunes all selected sibling mutations sharing coordinate', async () => {

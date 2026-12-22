@@ -662,7 +662,7 @@ describe('stale-request guard (annotation generation)', () => {
     expect(result.isLoading('chr1', 100, 'A', 'T')).toBe(false)
   })
 
-  it('superseded per-case write resolving after a newer confirmed write preserves loadedPerCaseByVariantId and does not trigger redundant refetch', async () => {
+  it('a per-case write followed by a newer one keeps loadedPerCaseByVariantId and does not trigger redundant refetch', async () => {
     let resolveW1: (val: unknown) => void = () => {}
     let resolveW2: (val: unknown) => void = () => {}
     window.api.annotations.upsertPerCase = vi
@@ -691,19 +691,6 @@ describe('stale-request guard (annotation generation)', () => {
     const w1 = result.setAcmgClassification(1, 101, 'chr1', 100, 'A', 'T', 'Likely benign')
     const w2 = result.setAcmgClassification(1, 101, 'chr1', 100, 'A', 'T', 'Pathogenic')
 
-    resolveW2({
-      id: 2,
-      case_id: 1,
-      variant_id: 101,
-      acmg_classification: 'Pathogenic',
-      acmg_evidence: null,
-      per_case_comment: null,
-      starred: 0,
-      created_at: 1,
-      updated_at: 2
-    })
-    await w2
-
     resolveW1({
       id: 1,
       case_id: 1,
@@ -716,6 +703,20 @@ describe('stale-request guard (annotation generation)', () => {
       updated_at: 1
     })
     await w1
+
+    await vi.waitFor(() => expect(window.api.annotations.upsertPerCase).toHaveBeenCalledTimes(2))
+    resolveW2({
+      id: 2,
+      case_id: 1,
+      variant_id: 101,
+      acmg_classification: 'Pathogenic',
+      acmg_evidence: null,
+      per_case_comment: null,
+      starred: 0,
+      created_at: 1,
+      updated_at: 2
+    })
+    await w2
 
     await result.loadAnnotations(1, 'chr1', 100, 'A', 'T', 101)
     expect(window.api.annotations.getForVariant).not.toHaveBeenCalled()

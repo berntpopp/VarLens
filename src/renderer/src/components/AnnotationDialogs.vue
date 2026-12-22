@@ -20,6 +20,7 @@
   <AcmgEvidenceDialog
     ref="acmgEvidenceDialogRef"
     :evidence-json="storedEvidenceJson"
+    :stored-classification="storedClassification"
     :stored-state="evidenceState"
     :variant-data="acmgVariantData"
     :variant-label="acmgVariantLabel"
@@ -83,6 +84,7 @@ const {
   selectedVariantForAcmg,
   acmgEvidenceDialogRef,
   acmgEvidenceJson,
+  acmgStoredClassification,
   acmgVariantData,
   acmgVariantLabel,
   openCommentDialog,
@@ -143,6 +145,7 @@ const {
   { active: () => acmgEvidenceDialogRef.value?.isOpen === true }
 )
 const storedEvidenceJson = keepEvidence('scoped', () => acmgEvidenceJson.value)
+const storedClassification = keepEvidence('scoped', () => acmgStoredClassification.value)
 
 async function handleStarToggle(item: Parameters<typeof persistStarToggle>[0]): Promise<void> {
   await persistStarToggle(item)

@@ -200,6 +200,7 @@
                       ref="acmgPanelRef"
                       :variant-key="variantKey"
                       :evidence-json="currentAcmgEvidence"
+                      :stored-classification="currentQuickClassification"
                       :variant-data="currentVariantData"
                       :save="handleAcmgEvidenceChange"
                     />
@@ -485,7 +486,7 @@ const {
   spliceAiFallback: spliceaiMaxDelta
 })
 
-const currentQuickClassification = computed<AcmgClassification | null>(() => {
+const currentQuickClassification = keepKnown<AcmgClassification | null>('scoped', () => {
   if (!props.variant) return null
   const { chr, pos, ref: r, alt: a } = props.variant
   const vid = 'id' in props.variant ? props.variant.id : undefined

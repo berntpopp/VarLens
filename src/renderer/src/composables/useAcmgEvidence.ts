@@ -10,6 +10,7 @@ import { PATHOGENIC_CODES, getDefaultStrength } from '../utils/acmg/types'
 import { calculateClassification } from '../utils/acmg/acmg-calculator'
 import { generateSuggestions, type VariantAnnotationData } from '../utils/acmg/acmg-suggestions'
 import { serializeEvidence, deserializeEvidence } from '../utils/acmg/acmg-serialization'
+import { keptClassReason } from '../utils/acmg/kept-class'
 
 export function useAcmgEvidence() {
   const pathogenicCodes = ref<AcmgEvidenceCode[]>([])
@@ -24,7 +25,38 @@ export function useAcmgEvidence() {
     calculateClassification(pathogenicCodes.value, benignCodes.value)
   )
 
+  /** What decides the class: confirmed criteria with their strength, or an override. */
+  const decision = computed(() =>
+    JSON.stringify([
+      [...pathogenicCodes.value, ...benignCodes.value]
+        .filter((c) => c.confirmed)
+        .map((c) => `${c.code}:${c.strength}`)
+        .sort(),
+      isOverride.value ? overrideClassification.value : null
+    ])
+  )
+  /** The stored class, the decision it was saved with, and its reason if it is no override. */
+  const saved = ref({
+    classification: null as AcmgClassification | null,
+    decision: decision.value,
+    reason: ''
+  })
+  /** The user took the class the criteria give instead of the saved one. */
+  const useDerived = ref(false)
+  /** A note edit keeps the saved class, whatever today's rules make of its criteria. */
+  const keepsSavedClass = computed(
+    () => !useDerived.value && decision.value === saved.value.decision
+  )
+  /** The class the criteria give, where it differs from the saved one that is kept. */
+  const differingDerivedClass = computed(() => {
+    const derived = classificationResult.value.classification
+    return keepsSavedClass.value && !isOverride.value && derived !== saved.value.classification
+      ? derived
+      : null
+  })
+
   const effectiveClassification = computed(() => {
+    if (keepsSavedClass.value) return saved.value.classification
     if (isOverride.value && overrideClassification.value) {
       return overrideClassification.value
     }
@@ -116,6 +148,34 @@ export function useAcmgEvidence() {
     }
   }
 
+  /** Load the stored evidence and the class stored with it. */
+  function loadSaved(jsonString: string | null, classification: AcmgClassification | null): void {
+    loadState(jsonString)
+    const reason = isOverride.value ? '' : (deserializeEvidence(jsonString)?.override_reason ?? '')
+    saved.value = { classification, decision: decision.value, reason }
+    useDerived.value = false
+  }
+
+  /** The draft made from `savedDecision` was stored with `classification`. */
+  function markSaved(classification: AcmgClassification | null, savedDecision: string): void {
+    saved.value = { ...saved.value, classification, decision: savedDecision }
+    useDerived.value = false
+  }
+
+  /** Put an unsaved draft back over the stored evidence. */
+  function loadDraft(jsonString: string, takesDerivedClass: boolean): void {
+    loadState(jsonString)
+    useDerived.value = takesDerivedClass
+  }
+
+  function reasonToStore(): string {
+    if (isOverride.value) return overrideReason.value.trim()
+    const derived = classificationResult.value.classification
+    // The write rule (#567) wants a reason for a class its criteria do not give.
+    if (derived === null || derived === effectiveClassification.value) return ''
+    return saved.value.reason.trim() || keptClassReason(derived)
+  }
+
   function toState(): AcmgEvidenceState {
     return {
       pathogenic: [...pathogenicCodes.value],
@@ -124,7 +184,7 @@ export function useAcmgEvidence() {
       classification_date: Date.now(),
       calculated_classification: effectiveClassification.value,
       is_override: isOverride.value,
-      override_reason: isOverride.value ? overrideReason.value.trim() : ''
+      override_reason: reasonToStore()
     }
   }
 
@@ -167,7 +227,13 @@ export function useAcmgEvidence() {
     setCodeStrength,
     applySuggestions,
     setOverride,
+    decision,
+    differingDerivedClass,
+    useDerived,
     loadState,
+    loadSaved,
+    loadDraft,
+    markSaved,
     toState,
     serialize,
     isCodeActive,

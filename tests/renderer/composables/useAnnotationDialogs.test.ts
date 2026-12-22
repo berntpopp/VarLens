@@ -44,6 +44,45 @@ describe('useAnnotationDialogs comment save', () => {
     expect(upsertPerCaseComment).not.toHaveBeenCalled()
     expect(dialogs.commentDialogOpen.value).toBe(true)
   })
+
+  describe('while a save is on its way', () => {
+    function heldSave() {
+      const answers: Array<(saved: boolean) => void> = []
+      const held = () => new Promise<boolean>((resolve) => answers.push(resolve))
+      const caseId = ref<number | null>(1)
+      const annotations = { upsertGlobalComment: vi.fn(held), upsertPerCaseComment: vi.fn(held) }
+      const dialogs = useAnnotationDialogs(caseId, annotations as never)
+      dialogs.openCommentDialog(VARIANT as never)
+      return { answers, caseId, annotations, dialogs }
+    }
+
+    it('sends both comments at once, for the case that is open then', async () => {
+      const { answers, caseId, annotations, dialogs } = heldSave()
+      const saving = dialogs.handleCommentSave(CHANGED)
+      caseId.value = 2
+
+      expect(annotations.upsertGlobalComment).toHaveBeenCalledTimes(1)
+      expect(annotations.upsertPerCaseComment.mock.calls).toEqual([
+        [1, 11, 'chr1', 100, 'A', 'G', 'note']
+      ])
+      answers.forEach((answer) => answer(true))
+      await saving
+    })
+
+    it.each([
+      ['another row', { ...VARIANT, id: 12, pos: 200 }],
+      ['the same row again', VARIANT]
+    ])('does not close the dialog opened since for %s', async (_name, next) => {
+      const { answers, dialogs } = heldSave()
+      const saving = dialogs.handleCommentSave({ ...CHANGED, globalChanged: false })
+      dialogs.commentDialogOpen.value = false // Cancel
+      dialogs.openCommentDialog(next as never)
+      answers.forEach((answer) => answer(true))
+      await saving
+
+      expect(dialogs.commentDialogOpen.value).toBe(true)
+    })
+  })
 })
 
 describe('useAnnotationDialogs hasAcmgEvidence', () => {
