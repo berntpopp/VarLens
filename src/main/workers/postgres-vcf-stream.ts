@@ -9,7 +9,12 @@ import {
   passesPreMappingFilters,
   type ImportFilters
 } from '../import/vcf/import-filters'
-import { noteOtherVcfSamples, noteRowFiltered, noteRowRead } from '../import/import-outcome'
+import {
+  noteLostNumber,
+  noteOtherVcfSamples,
+  noteRowFiltered,
+  noteRowRead
+} from '../import/import-outcome'
 import { mapVcfRecord, seedVcfFields } from '../import/vcf/VcfMapper'
 import { openConfiguredFastaReader } from '../import/vcf/FastaIndexedReader'
 import { FieldProfileResolver } from '../../shared/utils/import-field-profile'
@@ -105,6 +110,7 @@ export async function* streamMappedVcfRows(
         if (passing.length === 0 && mapped.length > 0) noteRowFiltered()
         for (const variant of passing) {
           fillGene(variant)
+          variant._lostNumbers?.forEach(noteLostNumber)
           // Charge every variant split from this line the whole line, so the
           // worker can bound its batches by source bytes.
           setRecordBytes(variant, line.length)

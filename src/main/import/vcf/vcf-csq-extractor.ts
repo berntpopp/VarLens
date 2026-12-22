@@ -1,5 +1,10 @@
 import { VEP_CSQ_VALUE_ESCAPES } from '../../../shared/config/vep.config'
-import { parseFiniteFloat, parseHighestNumber } from '../numeric-value'
+import {
+  MISSING_NUMBER,
+  parseFiniteFloat,
+  readSourceNumber,
+  type LostNumber
+} from '../numeric-value'
 
 export { parseFiniteFloat }
 
@@ -61,7 +66,9 @@ export function parseCsqEntry(parts: string[], csqFieldNames: string[]): Map<str
 
 export function extractFromCsq(source: { fields?: Map<string, string> } | null | undefined): {
   gnomadAf: number | null
+  gnomadAfLost?: LostNumber
   cadd: number | null
+  caddLost?: LostNumber
   clinvar: string | null
   vepClinSig: string | null
 } {
@@ -70,17 +77,25 @@ export function extractFromCsq(source: { fields?: Map<string, string> } | null |
     return raw === undefined || raw === '' || raw === '.' ? null : raw
   }
 
-  const afE = parseHighestNumber(getField('gnomADe_AF'))
-  const afG = parseHighestNumber(getField('gnomADg_AF'))
-  const afAny = parseHighestNumber(getField('gnomAD_AF'))
-  const gnomadAf = afE ?? afG ?? afAny ?? null
-  const cadd = parseHighestNumber(getField('CADD_PHRED'))
+  // Exome before genome before the older combined field: the first readable one
+  // decides. One whose values disagree counts as such, so the frequency is empty:
+  // another source's clear value would look like the answer.
+  const frequencies = ['gnomADe_AF', 'gnomADg_AF', 'gnomAD_AF'].map((name) =>
+    readSourceNumber(getField(name), 'frequency')
+  )
+  const gnomadAf =
+    frequencies.find(({ value, lost }) => value !== null || lost === 'unclear') ??
+    frequencies.find(({ lost }) => lost !== undefined) ??
+    MISSING_NUMBER
+  const cadd = readSourceNumber(getField('CADD_PHRED'), 'score')
   const clinvar = getField('ClinVar_CLNSIG')
   const vepClinSig = getField('CLIN_SIG')
 
   return {
-    gnomadAf,
-    cadd,
+    gnomadAf: gnomadAf.value,
+    gnomadAfLost: gnomadAf.lost,
+    cadd: cadd.value,
+    caddLost: cadd.lost,
     clinvar,
     vepClinSig
   }

@@ -12,12 +12,13 @@ import type {
   VcfMappedVariant,
   InfoFieldMapping
 } from './types'
-import { effectiveAdNumber, splitAlleleForSample } from './vcf-allele-splitter'
+import { effectiveAdNumber, isVariantAllele, splitAlleleForSample } from './vcf-allele-splitter'
 import { parseAnnotationsForAlleles } from './vcf-annotation-parser'
 import { isVepClinSigAlleleSpecific, normalizeVepClinSig } from './vep-clin-sig'
 import { parseGenotype, sumAdVector } from './vcf-genotype-parser'
 import { applyInfoFieldRegistry } from './info-field-registry'
 import { noteReferenceMismatch } from '../import-outcome'
+import { readSourceNumber, type NumberKind } from '../numeric-value'
 import { detectVariantType } from './variant-type-detector'
 import { extractSvFields, extractCnvFields, extractStrFields } from './extension-parsers'
 import {
@@ -41,7 +42,10 @@ import type { ContigReferenceLookup } from './FastaIndexedReader'
 export type { ContigReferenceLookup }
 
 /** CSQ subfields whose column holds one number (vcf-csq-extractor.ts). */
-const REDUCED_CSQ_FIELDS = new Set(['gnomADe_AF', 'CADD_PHRED'])
+const CSQ_NUMBER_FIELDS = new Map<string, NumberKind>([
+  ['gnomADe_AF', 'frequency'],
+  ['CADD_PHRED', 'score']
+])
 const MAX_VCF_EXPANDED_RECORD_BYTES = 64 * 1024 * 1024
 const MAX_VCF_ALLELE_EXPANSION_WORK = 1_000_000
 
@@ -162,7 +166,7 @@ export function mapVcfRecord(
       registry,
       annotation,
       altIdx,
-      record.alt.length,
+      record.alt,
       header.infoDefs
     )
 
@@ -220,6 +224,12 @@ export function mapVcfRecord(
       caller: callerName
     }
 
+    const lostNumbers = [
+      mapped.gnomad_af ?? annotation.gnomadAfLost ?? infoResult.lost.get('gnomad_af'),
+      mapped.cadd ?? annotation.caddLost ?? infoResult.lost.get('cadd')
+    ].filter((lost) => typeof lost === 'string')
+    if (lostNumbers.length > 0) mapped._lostNumbers = lostNumbers
+
     // Step 6: Attach extension data for non-SNV/indel variant types (build FORMAT Map lazily)
     const vt = mapped.variant_type
     if (vt === 'sv' || vt === 'cnv' || vt === 'str') {
@@ -244,14 +254,6 @@ export function mapVcfRecord(
   }
 
   return results
-}
-
-/**
- * Whether an ALT names an allele of its own. `*`: the allele is missing here because
- * of an upstream deletion, which has its own record; `<*>`/`<NON_REF>`: gVCF blocks.
- */
-function isVariantAllele(alt: string): boolean {
-  return alt !== '.' && alt !== '*' && alt !== '<*>' && alt.toUpperCase() !== '<NON_REF>'
 }
 
 /** Whether an annotation subfield maps to a column (then the profile never sees it). */
@@ -298,9 +300,10 @@ function vcfInfoJson(
   for (const [key, value] of Object.entries(unmappedInfo ?? {})) record.set('INFO', key, value)
   const origin = header.annotationType === 'ann' ? 'ANN' : 'CSQ'
   for (const [name, value] of annotation.selectedFields ?? []) {
-    // A number column holds the highest of several `&`-joined values: keep them all here.
-    const reduced = value.includes('&') && REDUCED_CSQ_FIELDS.has(name)
-    if (reduced || !isAnnotationColumn(header, name)) record.set(origin, name, value)
+    const kind = origin === 'CSQ' ? CSQ_NUMBER_FIELDS.get(name) : undefined
+    // The text of a number the column does not show as written is kept as well.
+    const isLost = kind !== undefined && readSourceNumber(value, kind).lost !== undefined
+    if (isLost || !isAnnotationColumn(header, name)) record.set(origin, name, value)
   }
   return record.toJson()
 }

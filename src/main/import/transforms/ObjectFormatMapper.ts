@@ -3,8 +3,8 @@ import type { Variant } from '../../database/types'
 import type { TranscriptInsertRow } from '../../../shared/types/transcript'
 import { canonicalizeTranscriptSemantics } from '../../../shared/types/transcript'
 import { setRecordBytes } from '../bounded-batcher'
-import { noteReferenceMismatch } from '../import-outcome'
-import { parseFiniteFloat } from '../numeric-value'
+import { noteLostNumber, noteReferenceMismatch } from '../import-outcome'
+import { parseFiniteFloat, readSourceNumber, type SourceNumber } from '../numeric-value'
 import { OBJECT_FORMAT_COLUMNS } from '../../../shared/config/import-fields.config'
 import { FieldProfileResolver, jsonValueText } from '../../../shared/utils/import-field-profile'
 import { hpoMatchText } from './hpo-match'
@@ -92,11 +92,16 @@ export class ObjectFormatMapper extends Transform {
     super({ objectMode: true })
   }
 
-  /** Properties without a column as `info_json`, per the field profile. */
-  private infoJson(variant: ObjectFormatVariant): string | null {
+  /** Properties without a column, and unread numbers, as `info_json`, per the field profile. */
+  private infoJson(
+    variant: ObjectFormatVariant,
+    numbers: Readonly<Record<string, SourceNumber>>
+  ): string | null {
     const record = this.fields.record()
     for (const [name, value] of Object.entries(variant)) {
-      if (Object.prototype.hasOwnProperty.call(OBJECT_FORMAT_COLUMNS, name)) continue
+      // A column's own text is only kept when the column does not show it.
+      const isColumn = Object.prototype.hasOwnProperty.call(OBJECT_FORMAT_COLUMNS, name)
+      if (isColumn && numbers[name]?.lost === undefined) continue
       const text = jsonValueText(value)
       if (text !== null) record.set('JSON', name, text)
     }
@@ -131,6 +136,12 @@ export class ObjectFormatMapper extends Transform {
         normalizeString(variant.consequence),
         normalizeString(variant.func)
       )
+      const numbers = {
+        gnomad_af: readSourceNumber(variant.gnomad_af, 'frequency'),
+        cadd: readSourceNumber(variant.cadd, 'score'),
+        qual: readSourceNumber(variant.qual, 'score'),
+        hpo_sim_score: readSourceNumber(variant.hpo_sim_score, 'score')
+      }
       const mapped: MappedVariant = {
         chr: normalizeString(variant.chr) ?? '',
         // A missing position stays null and is rejected below, not stored as 0.
@@ -140,13 +151,13 @@ export class ObjectFormatMapper extends Transform {
         gene_symbol: normalizeString(variant.gene_symbol),
         omim_mim_number: normalizeString(variant.omim_mim_number),
         consequence: semantics.consequence,
-        gnomad_af: parseFiniteFloat(variant.gnomad_af),
-        cadd: parseFiniteFloat(variant.cadd),
+        gnomad_af: numbers.gnomad_af.value,
+        cadd: numbers.cadd.value,
         clinvar: normalizeString(variant.clinvar),
         gt_num: normalizeString(variant.gt_num),
         func: semantics.func,
-        qual: parseFiniteFloat(variant.qual),
-        hpo_sim_score: parseFiniteFloat(variant.hpo_sim_score),
+        qual: numbers.qual.value,
+        hpo_sim_score: numbers.hpo_sim_score.value,
         transcript: normalizeString(variant.transcript),
         cdna: normalizeString(variant.cdna),
         aa_change: normalizeString(variant.aa_change),
@@ -158,7 +169,7 @@ export class ObjectFormatMapper extends Transform {
         ad_alt: null,
         ab: null,
         filter: null,
-        info_json: this.infoJson(variant),
+        info_json: this.infoJson(variant, numbers),
         source_format: null
       }
 
@@ -198,6 +209,8 @@ export class ObjectFormatMapper extends Transform {
         callback(null)
         return
       }
+
+      for (const { lost } of Object.values(numbers)) noteLostNumber(lost)
 
       // Minimal alleles (#587), so a padded spelling matches the VCF import's.
       Object.assign(

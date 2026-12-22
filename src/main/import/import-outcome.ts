@@ -6,6 +6,7 @@
  * so that a file that yields nothing never looks like a plain success.
  */
 import { IMPORT_MESSAGES } from '../../shared/config/import.config'
+import type { LostNumber } from './numeric-value'
 
 /** Distinct skip reasons a warning names, and how much of each. */
 const MAX_REASONS = 3
@@ -18,6 +19,8 @@ const reasons = new Set<string>()
 let importedSample = ''
 const otherSamples = new Set<string>()
 let referenceMismatches = 0
+let unclearNumbers = 0
+let unreadableNumbers = 0
 /** Warnings of the files of a multi-file import that are done; null outside of one. */
 let fileWarnings: string[] | null = null
 /** Sample names come from the file: count no more than this. */
@@ -35,6 +38,8 @@ function resetCounts(): void {
   reasons.clear()
   otherSamples.clear()
   referenceMismatches = 0
+  unclearNumbers = 0
+  unreadableNumbers = 0
 }
 
 /** A data row of a VCF was read (whatever becomes of it). */
@@ -62,6 +67,12 @@ export function noteOtherSample(imported: string, other: string): void {
 /** An indel's REF is not what the configured reference FASTA holds at its position. */
 export function noteReferenceMismatch(): void {
   referenceMismatches += 1
+}
+
+/** A gnomAD, CADD, QUAL or HPO column was left empty although the file has text for it. */
+export function noteLostNumber(lost: LostNumber | undefined): void {
+  if (lost === 'unclear') unclearNumbers += 1
+  else if (lost === 'unreadable') unreadableNumbers += 1
 }
 
 /** Note the samples of a VCF that was imported without choosing one: its first is read. */
@@ -114,6 +125,8 @@ function currentWarnings(variantCount: number): string[] {
   if (referenceMismatches > 0) {
     warnings.push(IMPORT_MESSAGES.referenceMismatch(referenceMismatches))
   }
+  if (unclearNumbers > 0) warnings.push(IMPORT_MESSAGES.unclearNumbers(unclearNumbers))
+  if (unreadableNumbers > 0) warnings.push(IMPORT_MESSAGES.unreadableNumbers(unreadableNumbers))
   return warnings
 }
 
