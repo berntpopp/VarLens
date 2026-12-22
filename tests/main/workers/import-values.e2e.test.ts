@@ -185,7 +185,8 @@ function contract(open: () => Promise<ImportTarget>): void {
   it.each([
     ['an empty file', 'P1.vcf', '', /the file is empty, or it is neither JSON nor a VCF/],
     ['a table', 'P1.vcf', 'chr\tpos\n1\t100\n', /neither JSON nor a VCF/],
-    ['UTF-16 text', 'P1.vcf', Buffer.from('\ufeff##file', 'utf16le'), /UTF-16.*Save it as UTF-8/]
+    ['UTF-16 text', 'P1.vcf', Buffer.from('\ufeff##file', 'utf16le'), /UTF-16.*Save it as UTF-8/],
+    ['UTF-16 JSON', 'P1.json', Buffer.from('\ufeff{"a":1}', 'utf16le'), /UTF-16.*Save it as UTF-8/]
   ])('says what is wrong with %s', async (_what, name, content, told) => {
     const [detail] = await target.batch({ [name]: content })
     expect(detail).toMatchObject({ status: 'failed' })

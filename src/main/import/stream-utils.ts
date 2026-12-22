@@ -139,6 +139,14 @@ export class DecompressionRatioExceededError extends Error {
   }
 }
 
+/** Thrown for UTF-16 text, which neither parser reads. */
+export class Utf16FileError extends Error {
+  constructor() {
+    super('The file is UTF-16 text. Save it as UTF-8 and import it again.')
+    this.name = 'Utf16FileError'
+  }
+}
+
 /** Windows editors put a byte order mark first, which neither parser expects. */
 const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf])
 const UTF16_BOMS = [Buffer.from([0xff, 0xfe]), Buffer.from([0xfe, 0xff])]
@@ -162,7 +170,7 @@ class ByteCapTransform extends Transform {
       return
     }
     if (isStart && UTF16_BOMS.some((bom) => chunk.subarray(0, 2).equals(bom))) {
-      callback(new Error('The file is UTF-16 text. Save it as UTF-8 and import it again.'))
+      callback(new Utf16FileError())
       return
     }
     callback(null, isStart && chunk.subarray(0, 3).equals(UTF8_BOM) ? chunk.subarray(3) : chunk)
