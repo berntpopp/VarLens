@@ -22,7 +22,11 @@ import { PostgresCohortSummaryRepository } from '../../../src/main/storage/postg
 import { PostgresExportRepository } from '../../../src/main/storage/postgres/PostgresExportRepository'
 import { PostgresOverviewRepository } from '../../../src/main/storage/postgres/PostgresOverviewRepository'
 import { PostgresTagsRepository } from '../../../src/main/storage/postgres/PostgresTagsRepository'
-import { PostgresVariantReadRepository } from '../../../src/main/storage/postgres/PostgresVariantReadRepository'
+import {
+  buildPostgresVariantQueryParts,
+  PostgresVariantReadRepository
+} from '../../../src/main/storage/postgres/PostgresVariantReadRepository'
+import { buildSummaryQueryParts } from '../../../src/main/storage/postgres/postgres-cohort-summary-query'
 import type { VariantFilter } from '../../../src/shared/types/database'
 
 const RUN = process.env.VARLENS_RUN_POSTGRES_E2E === '1'
@@ -86,8 +90,7 @@ describe.skipIf(!RUN)('value semantics: PostgreSQL equals SQLite', () => {
       await new PostgresCohortSummaryRepository().incrementalAdd({
         schema,
         client: client as never,
-        caseId: pgCase,
-        genomeBuild: 'GRCh38'
+        caseId: pgCase
       })
       await client.query('COMMIT')
     } finally {
@@ -198,20 +201,55 @@ describe.skipIf(!RUN)('value semantics: PostgreSQL equals SQLite', () => {
     ).toEqual(expected)
   })
 
-  it('the case and cohort gene sorts read their index', async () => {
-    const plan = async (sql: string): Promise<string> => {
-      const client = await pool.connect()
-      try {
-        await client.query('BEGIN')
-        await client.query('SET LOCAL enable_seqscan = off')
-        await client.query('SET LOCAL enable_sort = off')
-        const { rows } = await client.query(`EXPLAIN ${sql}`)
-        return rows.map((row: Record<string, string>) => row['QUERY PLAN']).join('\n')
-      } finally {
-        await client.query('ROLLBACK')
-        client.release()
-      }
+  /** The plan on tables large enough for the choice of index to matter. */
+  async function plan(sql: string, values: unknown[] = []): Promise<string> {
+    const client = await pool.connect()
+    try {
+      await client.query('BEGIN')
+      await client.query(
+        `INSERT INTO "${schema}".variants_all (case_id, chr, pos, ref, alt, gene_symbol, variant_type)
+         SELECT $1, '2', i, 'A', 'G', 'FILLER' || i, 'snv' FROM generate_series(1, 2000) i`,
+        [pgCase]
+      )
+      await client.query(
+        `INSERT INTO "${schema}".cohort_variant_summary (chr, pos, ref, alt, gene_symbol, variant_type, genome_build, carrier_count)
+         SELECT '2', i, 'A', 'G', 'FILLER' || i, 'snv', 'GRCh38', 1 FROM generate_series(1, 2000) i`
+      )
+      await client.query(`ANALYZE "${schema}".variants_all, "${schema}".cohort_variant_summary`)
+      await client.query('SET LOCAL enable_seqscan = off')
+      await client.query('SET LOCAL enable_sort = off')
+      const { rows } = await client.query(`EXPLAIN ${sql}`, values)
+      return rows.map((row: Record<string, string>) => row['QUERY PLAN']).join('\n')
+    } finally {
+      await client.query('ROLLBACK')
+      client.release()
     }
+  }
+
+  it.each([
+    { operator: '=', value: 'brca2' },
+    { operator: 'in', value: ['brca2', 'ZNF1'] }
+  ])('the gene column filter ($operator) reads its index in case and cohort', async (gene) => {
+    const column_filters = { gene_symbol: gene } as NonNullable<Filter['column_filters']>
+    const inCase = buildPostgresVariantQueryParts(
+      { case_id: pgCase, column_filters },
+      `"${schema}"`
+    )
+    expect(await plan(`SELECT v.id ${inCase.fromAndWhereSql}`, inCase.params)).toMatch(
+      /idx_variants_case_gene.*\n.*Index Cond: .*gene_symbol/
+    )
+    const inCohort = buildSummaryQueryParts({ column_filters }, 1, schema)
+    if (inCohort.unavailable) throw new Error('not served by the summary')
+    const { whereParts, values } = inCohort.parts
+    expect(
+      await plan(
+        `SELECT cvs.chr FROM "${schema}".cohort_variant_summary cvs WHERE ${whereParts.join(' AND ')}`,
+        values
+      )
+    ).toMatch(/idx_cvs_gene_covering.*\n.*Index Cond: .*gene_symbol/)
+  })
+
+  it('the case and cohort gene sorts read their index', async () => {
     expect(
       await plan(
         `SELECT id FROM "${schema}".variants_all WHERE case_id = ${pgCase}
