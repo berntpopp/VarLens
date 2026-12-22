@@ -12,6 +12,9 @@
  *   user row (deactivation, password reset, role change). An invalid session,
  *   a logout of the same browser session (`closeSession`) or an admin action
  *   on the user (`closeUser`) ends the stream with `session:revoked`.
+ * - A stream that ends without `session:revoked` invites the browser to come
+ *   back: after the user's own password change (`reopenSession`, the new cookie
+ *   is checked on reconnect) and at server shutdown (`closeAll`).
  * - Audience: an event goes to one user, or to one user plus every admin
  *   (job snapshots: admins see all jobs). Admin status is re-read on
  *   revalidation, so a demoted admin stops receiving other users' jobs.
@@ -42,10 +45,13 @@ interface StoredEvent extends WebEvent {
   broadcast?: boolean
 }
 
+/** Why the hub ends a stream; only `revoked` tells the browser to stay away. */
+export type StreamCloseReason = 'revoked' | 'reopen' | 'shutdown'
+
 interface Subscription {
   viewer: EventViewer
   listener: (event: WebEvent) => void
-  close: () => void
+  close: (reason: StreamCloseReason) => void
 }
 
 export const EVENT_RESYNC = 'events:resync'
@@ -62,13 +68,13 @@ export class WebEventHub {
   constructor(private readonly ringSize = DEFAULT_RING_SIZE) {}
 
   /**
-   * Subscribe a stream. `close` is invoked when the hub revokes the
-   * subscription (logout / user revoked); the returned function unsubscribes.
+   * Subscribe a stream. `close` is invoked when the hub ends the subscription;
+   * the returned function unsubscribes.
    */
   subscribe(
     viewer: EventViewer,
     listener: (event: WebEvent) => void,
-    close: () => void = () => undefined
+    close: (reason: StreamCloseReason) => void = () => undefined
   ): () => void {
     const subscription: Subscription = { viewer, listener, close }
     this.subscriptions.add(subscription)
@@ -107,23 +113,37 @@ export class WebEventHub {
   /** Close every stream opened by one browser session (logout). */
   closeSession(sid: string | undefined): void {
     if (sid === undefined) return
-    this.closeWhere((viewer) => viewer.sid === sid)
+    this.closeWhere((viewer) => viewer.sid === sid, 'revoked')
+  }
+
+  /**
+   * End the streams of one browser session so that they reconnect with its
+   * current cookie. A copy of the old cookie does not get back in.
+   */
+  reopenSession(sid: string | undefined): void {
+    if (sid === undefined) return
+    this.closeWhere((viewer) => viewer.sid === sid, 'reopen')
   }
 
   /** Close every stream of a user (deactivated, password reset, role change). */
   closeUser(userId: number): void {
-    this.closeWhere((viewer) => viewer.userId === userId)
+    this.closeWhere((viewer) => viewer.userId === userId, 'revoked')
+  }
+
+  /** End every stream (server shutdown): an open one would keep the server from closing. */
+  closeAll(): void {
+    this.closeWhere(() => true, 'shutdown')
   }
 
   subscriberCount(): number {
     return this.subscriptions.size
   }
 
-  private closeWhere(predicate: (viewer: EventViewer) => boolean): void {
+  private closeWhere(predicate: (viewer: EventViewer) => boolean, reason: StreamCloseReason): void {
     for (const subscription of [...this.subscriptions]) {
       if (!predicate(subscription.viewer)) continue
       this.subscriptions.delete(subscription)
-      subscription.close()
+      subscription.close(reason)
     }
   }
 
@@ -160,6 +180,8 @@ export interface EventStreamOptions {
 }
 
 const DEFAULT_HEARTBEAT_MS = 15_000
+/** Ends that are final for the browser: it is sent `session:revoked`. */
+const REVOKED_REASONS: ReadonlySet<string> = new Set(['revoked', 'session-invalid'])
 const DEFAULT_MAX_STREAMS_PER_USER = 8
 const DEFAULT_MAX_TOTAL_STREAMS = 500
 
@@ -218,7 +240,7 @@ export function registerEventStream(
     const out = reply.raw
     out.writeHead(200, {
       'content-type': 'text/event-stream; charset=utf-8',
-      'cache-control': 'no-cache, no-transform',
+      'cache-control': 'no-store, no-transform',
       connection: 'keep-alive',
       'x-accel-buffering': 'no'
     })
@@ -239,12 +261,14 @@ export function registerEventStream(
         out.destroy()
         return
       }
-      if (reason !== undefined && !out.writableEnded) {
+      if (REVOKED_REASONS.has(reason ?? '') && !out.writableEnded) {
         out.write(`event: ${EVENT_SESSION_REVOKED}\ndata: ${JSON.stringify({ reason })}\n\n`)
       }
       if (!out.writableEnded) {
         out.end()
       }
+      // The keep-alive socket would hold the closing server open.
+      if (reason === 'shutdown') out.socket?.destroySoon()
     }
 
     const safeWrite = (chunk: string): boolean => {
@@ -280,7 +304,7 @@ export function registerEventStream(
       (event) => {
         if (!ended) safeWrite(formatEvent(event))
       },
-      () => end('revoked')
+      (reason) => end(reason)
     )
 
     let revalidating = false

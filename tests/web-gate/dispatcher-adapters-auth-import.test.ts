@@ -186,7 +186,8 @@ describe('web dispatcher adapters: auth and import', () => {
     const request = {
       session: {
         user: { id: 1, username: 'admin', role: 'admin', passwordChangedAt: null },
-        mustChangePassword: true
+        mustChangePassword: true,
+        sid: 'sid-1'
       }
     }
 
@@ -213,6 +214,9 @@ describe('web dispatcher adapters: auth and import', () => {
       .map(([task]) => task)
       .filter((task) => task.type === 'audit:append')
       .map((task) => task.params[0])
+    // Once, for the change that succeeded: the open event streams reconnect
+    // with the new cookie instead of being revoked.
+    expect(deps.events.reopenSession).toHaveBeenCalledExactlyOnceWith('sid-1')
     expect(audits).toEqual([
       expect.objectContaining({
         action_type: 'auth_password_change',

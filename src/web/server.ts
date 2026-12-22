@@ -55,6 +55,7 @@ import { registerExportDownloadRoutes } from './server/routes/export-download'
 import { clearStagedUploads, registerImportUploadRoutes } from './server/routes/upload-staging'
 import { registerOpenApi } from './server/routes/openapi'
 import { registerErrorHandler } from './server/dispatcher-errors'
+import { createShutdown } from './server/shutdown'
 import { registerStatic } from './server/static'
 import { registerResponseCompression } from './server/compression'
 import { registerRobotsTxt } from './server/robots'
@@ -291,10 +292,17 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   // already hidden from readers; only the purge remains).
   runtime.resumeInterruptedWork()
 
+  // Fastify waits for every open request before onClose, so whatever holds one
+  // open (event streams, running imports and analyses) has to end here.
+  app.addHook('preClose', async () => {
+    dispatcherDeps.association.cancelAll()
+    runtime.stopWork()
+    events.closeAll()
+  })
+
   app.addHook('onClose', async () => {
     // Drain buffered audit rows and stop job runners while the pool is
     // still open; only then close the storage session.
-    dispatcherDeps.association.cancelAll()
     dispatcherDeps.referenceServices.close()
     try {
       await runtime.close()
@@ -539,25 +547,7 @@ async function main(): Promise<void> {
     app.log.info({ port: boundMetricsPort, path: metricsPath }, 'metrics listening')
   }
 
-  const shutdown = async (signal: string): Promise<void> => {
-    app.log.info({ signal }, 'shutting down')
-    try {
-      if (metricsServer !== undefined) {
-        await new Promise<void>((resolve, reject) => {
-          metricsServer.close((error) => {
-            if (error !== undefined) reject(error)
-            else resolve()
-          })
-        })
-      }
-      await app.close()
-      process.exit(0)
-    } catch (err) {
-      app.log.error({ err }, 'error during shutdown')
-      process.exit(1)
-    }
-  }
-
+  const shutdown = createShutdown({ app, metricsServer })
   process.once('SIGTERM', () => {
     void shutdown('SIGTERM')
   })
