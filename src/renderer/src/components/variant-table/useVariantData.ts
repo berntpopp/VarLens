@@ -45,8 +45,8 @@ export function useVariantData(options: UseVariantDataOptions) {
   // Annotations
   const {
     loadAnnotationsBatch,
-    invalidateAnnotationGeneration,
     clearCache: clearAnnotationCache,
+    build: annotationBuild,
     ...annotationMethods
   } = useAnnotations()
 
@@ -261,12 +261,11 @@ export function useVariantData(options: UseVariantDataOptions) {
     debouncedColumnFilterReload()
   })
 
-  // Load annotations when variants change; invalidate generation first so any
-  // in-flight batch from the previous page is discarded when it resolves.
+  // Load annotations when the rows change, and when the case's genome build
+  // becomes known: the global annotations belong to one build (#577).
   watch(
-    variants,
-    async (newVariants) => {
-      invalidateAnnotationGeneration()
+    [variants, annotationBuild],
+    async ([newVariants]) => {
       if (!active.value) return
       if (newVariants.length > 0 && caseId.value !== undefined && caseId.value !== 0) {
         await loadAnnotationsBatch(caseId.value, newVariants)
@@ -286,7 +285,6 @@ export function useVariantData(options: UseVariantDataOptions) {
       // A pending reload replaces the rows; the variants watcher hydrates those.
       if (!isActive || isPending()) return
       if (variants.value.length === 0 || caseId.value === undefined || caseId.value === 0) return
-      invalidateAnnotationGeneration()
       await loadAnnotationsBatch(caseId.value, variants.value)
     },
     { immediate: false }

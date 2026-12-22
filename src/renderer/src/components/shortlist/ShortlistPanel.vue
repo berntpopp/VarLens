@@ -25,7 +25,7 @@
  * Spec: .planning/specs/2026-04-11-unified-shortlist-ranked-view-design.md (§6)
  */
 
-import { computed, inject, ref, toRef, watch } from 'vue'
+import { computed, ref, toRef, watch } from 'vue'
 import { mdiInformationOutline, mdiRefresh, mdiTuneVariant } from '@mdi/js'
 import IconButton from '../common/IconButton.vue'
 import ShortlistTable from './ShortlistTable.vue'
@@ -38,31 +38,13 @@ import { useAnnotations } from '../../composables/useAnnotations'
 import { useAcmgUndo } from '../../composables/useAcmgUndo'
 import { logService } from '../../services/LogService'
 import type { ShortlistRow, PerTypeTab } from '../../../../shared/types/shortlist'
-import {
-  annotationCache,
-  cacheSet,
-  ensurePerCaseSlotOwner,
-  evictCoordSlotOnly,
-  evictPerCaseVariant,
-  getCachedVariantId,
-  getPerCaseByVariantId,
-  hasLoadedPerCaseByVariantId,
-  inFlightMutations,
-  markAwaited,
-  perCaseSlotKey,
-  setCachedVariantId,
-  unloadedSlotOf,
-  variantKey
-} from '../../composables/annotation-cache'
 import { usePermissions } from '../../composables/usePermissions'
 import { useShortlistRankingDialog } from '../../composables/useShortlistRankingDialog'
 import { SHORTLIST_RANKING_EDITOR } from '../../config/shortlistRankingEditor'
-import { AppStateKey } from '../../composables/useAppState'
 
 const { open: openRankingDialog } = useShortlistRankingDialog()
 
 const { canWrite } = usePermissions()
-const appState = inject(AppStateKey, null)
 
 const props = defineProps<{
   caseId: number
@@ -85,9 +67,10 @@ const annotations = useAnnotations()
 const annotationActions = { ...annotations, ...useAcmgUndo() }
 const annotationDialogsRef = ref<InstanceType<typeof AnnotationDialogs> | null>(null)
 
+// Also when the case's genome build becomes known: global annotations belong to one (#577).
 watch(
-  () => result.value?.rows,
-  (rows) => {
+  [() => result.value?.rows, annotations.build],
+  ([rows]) => {
     if (rows && rows.length > 0) {
       void annotations.loadAnnotationsBatch(props.caseId, rows)
     }
@@ -137,77 +120,8 @@ async function onToggleStar(row: ShortlistRow): Promise<void> {
   }
   await annotations.toggleStar(row.case_id, row.id, row.chr, row.pos, row.ref, row.alt, {
     initialStarred: row.is_starred,
-    logSource: 'shortlist.panel',
-    isStillActive: () =>
-      props.caseId === row.case_id &&
-      (appState?.selectedCaseId?.value == null || appState.selectedCaseId.value === row.case_id)
+    logSource: 'shortlist.panel'
   })
-}
-
-let dialogOpenSeq = 0
-
-function isRowAnnotationVerified(row: ShortlistRow): boolean {
-  const key = variantKey(row)
-  const cached = annotationCache.value.get(key)
-  if (cached === undefined || unloadedSlotOf(key) === 'global') return false
-  if (hasLoadedPerCaseByVariantId(row.case_id, row.id)) {
-    const pc = getPerCaseByVariantId(row.case_id, row.id, key)
-    return (
-      pc === null || (pc !== undefined && pc.variant_id === row.id && pc.case_id === row.case_id)
-    )
-  }
-  if (inFlightMutations.has(perCaseSlotKey(row.case_id, row.id, key))) return false
-  const cachedVid = getCachedVariantId(key)
-  return (
-    unloadedSlotOf(key) === undefined &&
-    cachedVid === row.id &&
-    (cached.perCase === null ||
-      (cached.perCase.variant_id === row.id && cached.perCase.case_id === row.case_id))
-  )
-}
-
-async function prepareRowDialog(row: ShortlistRow): Promise<boolean> {
-  const seq = ++dialogOpenSeq
-  const key = variantKey(row)
-  if (!isRowAnnotationVerified(row)) {
-    evictPerCaseVariant(row.case_id, row.id, key)
-    evictCoordSlotOnly(key)
-    markAwaited('case', key)
-    await annotations.loadAnnotationsBatch(row.case_id, [row])
-  }
-  if (seq !== dialogOpenSeq || props.caseId !== row.case_id) {
-    return false
-  }
-  if (!isRowAnnotationVerified(row)) {
-    evictPerCaseVariant(row.case_id, row.id, key)
-    evictCoordSlotOnly(key)
-    appState?.showSnack('Failed to load variant annotations.', 'error')
-    return false
-  }
-  if (hasLoadedPerCaseByVariantId(row.case_id, row.id)) {
-    const pc = getPerCaseByVariantId(row.case_id, row.id, key) ?? null
-    const existing = annotationCache.value.get(key)
-    ensurePerCaseSlotOwner(key, row.case_id, row.id)
-    setCachedVariantId(key, row.id)
-    if (existing !== undefined && (existing.perCase !== pc || unloadedSlotOf(key) === 'perCase')) {
-      cacheSet(key, { global: existing.global, perCase: pc })
-    }
-  }
-  return true
-}
-
-async function onAcmgClick(row: ShortlistRow): Promise<void> {
-  const ready = await prepareRowDialog(row)
-  if (ready) {
-    annotationDialogsRef.value?.openAcmgEvidenceDialog(row)
-  }
-}
-
-async function onCommentClick(row: ShortlistRow): Promise<void> {
-  const ready = await prepareRowDialog(row)
-  if (ready) {
-    annotationDialogsRef.value?.openCommentDialog(row)
-  }
 }
 
 /** Clear the error banner so the user can dismiss stale failures. */
@@ -331,8 +245,8 @@ function dismissError(): void {
         @row-click="(row) => emit('row-click', row)"
         @open-in-tab="(t) => emit('open-in-tab', t)"
         @toggle-star="onToggleStar"
-        @acmg-click="onAcmgClick"
-        @comment-click="onCommentClick"
+        @acmg-click="annotationDialogsRef?.openAcmgEvidenceDialog($event)"
+        @comment-click="annotationDialogsRef?.openCommentDialog($event)"
       />
     </div>
 

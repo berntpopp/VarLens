@@ -79,9 +79,8 @@ beforeEach(() => {
   const api = createMockApi()
   const row = () => ({ acmg_classification: null, acmg_evidence: evidence })
   Object.assign(api.annotations, {
-    getGlobal: async () => row(),
     batchGet: async () => ({
-      '1:100:A:G': { global: null, perCase: { case_id: 1, variant_id: 1, ...row() } }
+      '1:100:A:G': { global: row(), perCase: { case_id: 1, variant_id: 1, ...row() } }
     })
   })
   window.api = api as unknown as typeof window.api

@@ -9,6 +9,7 @@ import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
 import { installCapabilities } from '../helpers/capabilities'
 import { createMockApi } from '../../utils/mock-api'
+import { cacheAnnotation } from '../helpers/annotation-database'
 
 const mockRevelScore = ref<number | null>(null)
 const mockSpliceaiMaxDelta = ref<number | null>(null)
@@ -27,6 +28,7 @@ vi.mock('../../../src/renderer/src/composables/useVepEnrichment', async (importO
 })
 
 import { _resetAnnotationsForTesting } from '../../../src/renderer/src/composables/useAnnotations'
+import { caseRow } from '../../../src/renderer/src/composables/annotation-cache'
 import VariantDetailsPanel from '../../../src/renderer/src/components/VariantDetailsPanel.vue'
 
 const vuetify = createVuetify({ components, directives })
@@ -353,9 +355,7 @@ describe('VariantDetailsPanel ACMG suggestions preview (#685, #660, #669)', () =
     expect(lazyApplyMock).toHaveBeenCalledOnce()
   })
 
-  it('does not leak sibling row ACMG classification, evidence, or per-case comment when selected row is not yet in perCaseByVariantId (#684)', async () => {
-    const { cacheSet, ensurePerCaseSlotOwner, setCachedVariantId, setPerCaseByVariantId } =
-      await import('../../../src/renderer/src/composables/annotation-cache')
+  it('does not leak sibling row ACMG classification, evidence, or per-case comment when selected row is not loaded yet (#684)', async () => {
     const CommentsSection = (
       await import('../../../src/renderer/src/components/CommentsSection.vue')
     ).default
@@ -376,12 +376,9 @@ describe('VariantDetailsPanel ACMG suggestions preview (#685, #660, #669)', () =
         created_at: 1,
         updated_at: 1
       }
-      // Sibling 101 occupies the coordinate slot in annotationCache and perCaseByVariantId;
-      // selected row 102 shares chr1:100:A:G but has NOT been loaded into perCaseByVariantId yet.
-      cacheSet('1:100:A:G', { global: null, perCase: siblingAnnotation })
-      setCachedVariantId('1:100:A:G', 101)
-      ensurePerCaseSlotOwner('1:100:A:G', 10, 101)
-      setPerCaseByVariantId(10, 101, siblingAnnotation, '1:100:A:G')
+      // The selected row 102 shares chr1:100:A:G with it but has not been loaded yet.
+      const at = { chr: '1', pos: 100, ref: 'A', alt: 'G' }
+      cacheAnnotation(caseRow(10, 101, at), siblingAnnotation)
 
       const panel = mountPanelWithVariant(
         { id: 102, chr: '1', pos: 100, ref: 'A', alt: 'G' },

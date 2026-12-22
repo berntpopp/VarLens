@@ -33,7 +33,7 @@ vi.mock('../../../../src/renderer/src/composables/useApiService', () => ({
 vi.mock('../../../../src/renderer/src/composables/useAnnotations', () => ({
   useAnnotations: () => ({
     loadAnnotationsBatch: vi.fn(),
-    invalidateAnnotationGeneration: vi.fn(),
+    build: () => null,
     clearCache: vi.fn()
   })
 }))

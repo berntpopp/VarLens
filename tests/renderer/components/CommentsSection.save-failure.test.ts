@@ -1,130 +1,144 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
 
-const upsertGlobalComment = vi.fn<() => Promise<boolean>>()
-const upsertPerCaseComment = vi.fn<() => Promise<boolean>>()
-const deletePerCaseComment = vi.fn()
-
-vi.mock('../../../src/renderer/src/composables/useAnnotations', () => ({
-  useAnnotations: () => ({
-    getAnnotations: () => null,
-    loadAnnotations: vi.fn(async () => {}),
-    upsertGlobalComment,
-    upsertPerCaseComment,
-    deleteGlobalComment: vi.fn(),
-    deletePerCaseComment
-  })
-}))
 vi.mock('../../../src/renderer/src/composables/usePermissions', () => ({
   usePermissions: () => ({ canWrite: computed(() => true) })
 }))
 
 import CommentsSection from '../../../src/renderer/src/components/CommentsSection.vue'
 import InlineEditableText from '../../../src/renderer/src/components/InlineEditableText.vue'
-import {
-  beginAnnotationRequest,
-  resetAnnotationState,
-  setPerCaseByVariantId
-} from '../../../src/renderer/src/composables/annotation-cache'
+import { resetAnnotationCache } from '../../../src/renderer/src/composables/annotation-cache'
+import { AnnotationBuildKey } from '../../../src/renderer/src/composables/useAnnotations'
+import { AnnotationDatabase } from '../helpers/annotation-database'
 
 const vuetify = createVuetify({ components, directives })
 const variant = { chr: '1', pos: 100, ref: 'A', alt: 'T' }
+const build = ref<string | null>('GRCh38')
+let db: AnnotationDatabase
 
-async function typeGlobalComment(text: string) {
+async function mountComments(props: object): Promise<VueWrapper> {
   const wrapper = mount(CommentsSection, {
-    props: { variant: variant as never, caseId: null, mode: 'cohort' },
-    global: { plugins: [vuetify] }
+    props: props as never,
+    global: {
+      plugins: [vuetify],
+      provide: { [AnnotationBuildKey as symbol]: () => build.value }
+    },
+    attachTo: document.body
   })
-  await wrapper.find('.editable-text').trigger('click')
-  const textarea = wrapper.find('textarea')
-  await textarea.setValue(text)
-  await textarea.trigger('blur')
   await flushPromises()
   return wrapper
 }
 
+beforeEach(() => {
+  setActivePinia(createPinia())
+  resetAnnotationCache()
+  build.value = 'GRCh38'
+  db = new AnnotationDatabase()
+})
+
 describe('CommentsSection inline comment save', () => {
-  beforeEach(() => upsertGlobalComment.mockReset())
+  async function typeGlobalComment(text: string): Promise<VueWrapper> {
+    const wrapper = await mountComments({ variant, caseId: null, mode: 'cohort' })
+    await wrapper.find('.editable-text').trigger('click')
+    const textarea = wrapper.find('textarea')
+    await textarea.setValue(text)
+    await textarea.trigger('blur')
+    await flushPromises()
+    return wrapper
+  }
 
   it('keeps the typed comment in the editor when the save fails', async () => {
-    upsertGlobalComment.mockResolvedValue(false)
+    db.refuse = (name) => name === 'upsertGlobal'
     const wrapper = await typeGlobalComment('likely causal')
 
-    expect(upsertGlobalComment).toHaveBeenCalledWith('1', 100, 'A', 'T', 'likely causal')
+    expect(db.api.annotations.upsertGlobal).toHaveBeenCalledWith(
+      '1',
+      100,
+      'A',
+      'T',
+      { global_comment: 'likely causal' },
+      'GRCh38'
+    )
     expect(wrapper.find('textarea').exists()).toBe(true)
     expect(wrapper.find('textarea').element.value).toBe('likely causal')
+    wrapper.unmount()
   })
 
   it('leaves edit mode once the comment is saved', async () => {
-    upsertGlobalComment.mockResolvedValue(true)
     const wrapper = await typeGlobalComment('likely causal')
 
     expect(wrapper.find('textarea').exists()).toBe(false)
+    expect(db.globalAnnotation('GRCh38', variant)?.global_comment).toBe('likely causal')
+    wrapper.unmount()
   })
 
   it('does not carry an unsaved comment over to another variant', async () => {
-    upsertGlobalComment.mockResolvedValue(false)
+    db.refuse = (name) => name === 'upsertGlobal'
     const wrapper = await typeGlobalComment('likely causal')
 
     await wrapper.setProps({ variant: { ...variant, pos: 200 } as never })
 
     expect(wrapper.find('textarea').exists()).toBe(false)
+    wrapper.unmount()
+  })
+})
+
+describe('comments of a case row', () => {
+  const row = (id: number) => ({ ...variant, id }) as never
+  const editors = (wrapper: VueWrapper) => wrapper.findAllComponents(InlineEditableText)
+
+  async function openCaseComment(): Promise<VueWrapper> {
+    for (const id of [11, 12]) db.seedCase(1, id, { per_case_comment: `stored ${id}` })
+    return mountComments({ variant: row(11), caseId: 1, mode: 'case' })
+  }
+
+  // The case's build is known once the list of cases has loaded.
+  it('keeps the text being typed when the genome build becomes known', async () => {
+    build.value = null
+    const wrapper = await openCaseComment()
+    await editors(wrapper)[1].find('.editable-text').trigger('click')
+    await editors(wrapper)[1].find('textarea').setValue('half a sentence')
+
+    build.value = 'GRCh38'
+    await flushPromises()
+    expect(editors(wrapper)[1].find('textarea').element.value).toBe('half a sentence')
+
+    await editors(wrapper)[1].find('textarea').trigger('blur')
+    await flushPromises()
+    expect(db.caseAnnotation(1, 11)?.per_case_comment).toBe('half a sentence')
+    wrapper.unmount()
   })
 
   // Two rows of one case can share chr:pos:ref:alt; only their ids differ.
-  describe('sibling rows', () => {
-    const row = (id: number) => ({ ...variant, id }) as never
-    const editors = (wrapper: VueWrapper) => wrapper.findAllComponents(InlineEditableText)
+  it('a comment left for a sibling row is saved on its own row, never on the sibling', async () => {
+    const wrapper = await openCaseComment()
+    const editor = editors(wrapper)[1]
+    const lateSave = editor.props('save') as (value: string) => Promise<boolean>
+    await editor.find('.editable-text').trigger('click')
+    await editor.find('textarea').setValue('typed on row 11')
 
-    async function openCaseComment(): Promise<VueWrapper> {
-      resetAnnotationState()
-      beginAnnotationRequest(1, null)
-      for (const variant_id of [11, 12]) {
-        const stored = { case_id: 1, variant_id, per_case_comment: `stored ${variant_id}` }
-        setPerCaseByVariantId(1, variant_id, stored as never, '1:100:A:T')
-      }
-      const wrapper = mount(CommentsSection, {
-        props: { variant: row(11), caseId: 1, mode: 'case' },
-        global: { plugins: [vuetify] },
-        attachTo: document.body
-      })
-      await flushPromises()
-      return wrapper
-    }
+    await wrapper.setProps({ variant: row(12) } as never)
+    expect(await lateSave('typed on row 11')).toBe(true)
 
-    beforeEach(() => {
-      upsertPerCaseComment.mockReset().mockResolvedValue(false)
-      deletePerCaseComment.mockReset()
-    })
+    expect(wrapper.find('textarea').exists()).toBe(false)
+    expect(db.caseAnnotation(1, 11)?.per_case_comment).toBe('typed on row 11')
+    expect(db.caseAnnotation(1, 12)?.per_case_comment).toBe('stored 12')
+    wrapper.unmount()
+  })
 
-    it('does not carry an unsaved case comment over to a sibling', async () => {
-      const wrapper = await openCaseComment()
-      const editor = editors(wrapper)[1]
-      const lateSave = editor.props('save') as (value: string) => Promise<boolean>
-      await editor.find('.editable-text').trigger('click')
-      await editor.find('textarea').setValue('typed on row 11')
+  it('closes a delete question when the row changes', async () => {
+    const wrapper = await openCaseComment()
+    await wrapper.find('[aria-label="Delete case comment"]').trigger('click')
+    const dialog = () => wrapper.findComponent({ name: 'VDialog' }).props('modelValue')
+    expect(dialog()).toBe(true)
 
-      await wrapper.setProps({ variant: row(12) })
-      expect(await lateSave('typed on row 11')).toBe(false)
-
-      expect(wrapper.find('textarea').exists()).toBe(false)
-      expect(upsertPerCaseComment).not.toHaveBeenCalled()
-      wrapper.unmount()
-    })
-
-    it('closes a delete question when the row changes', async () => {
-      const wrapper = await openCaseComment()
-      await wrapper.find('[aria-label="Delete case comment"]').trigger('click')
-      const dialog = () => wrapper.findComponent({ name: 'VDialog' }).props('modelValue')
-      expect(dialog()).toBe(true)
-
-      await wrapper.setProps({ variant: row(12) })
-      expect(dialog()).toBe(false)
-      wrapper.unmount()
-    })
+    await wrapper.setProps({ variant: row(12) } as never)
+    expect(dialog()).toBe(false)
+    wrapper.unmount()
   })
 })

@@ -51,7 +51,7 @@
 import { ref } from 'vue'
 import type { AcmgClassification } from '../../../shared/config/domain.config'
 import type { VariantAnnotationData } from '../utils/acmg/acmg-suggestions'
-import type { StoredAnnotationState } from '../composables/useStoredAnnotations'
+import type { StoredAnnotationState } from '../composables/useStoredAnnotation'
 import AcmgClassificationPanel from './AcmgClassificationPanel.vue'
 import StoredAnnotationNotice from './StoredAnnotationNotice.vue'
 import { mdiClipboardCheckOutline, mdiClose } from '@mdi/js'

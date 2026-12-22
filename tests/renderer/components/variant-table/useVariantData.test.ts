@@ -6,7 +6,7 @@ import type { Variant } from '../../../../src/shared/types/api'
 const mockVariants = ref<Variant[]>([])
 const mockColumnFilters = ref<Record<string, unknown>>({})
 const loadAnnotationsBatchSpy = vi.fn()
-const invalidateAnnotationGenerationSpy = vi.fn()
+const annotationBuild = ref<string | null>(null)
 const clearAnnotationCacheSpy = vi.fn()
 const reloadForFilterChangeSpy = vi.fn()
 const cancelDebounceSpy = vi.fn()
@@ -27,7 +27,7 @@ vi.mock('../../../../src/renderer/src/composables/useApiService', () => ({
 vi.mock('../../../../src/renderer/src/composables/useAnnotations', () => ({
   useAnnotations: () => ({
     loadAnnotationsBatch: loadAnnotationsBatchSpy,
-    invalidateAnnotationGeneration: invalidateAnnotationGenerationSpy,
+    build: () => annotationBuild.value,
     clearCache: clearAnnotationCacheSpy
   })
 }))
@@ -87,7 +87,6 @@ describe('useVariantData hidden-work gating', () => {
     mockVariants.value = []
     mockColumnFilters.value = {}
     loadAnnotationsBatchSpy.mockReset()
-    invalidateAnnotationGenerationSpy.mockReset()
     clearAnnotationCacheSpy.mockReset()
     reloadForFilterChangeSpy.mockReset()
     cancelDebounceSpy.mockReset()
@@ -137,6 +136,26 @@ describe('useVariantData hidden-work gating', () => {
 
     expect(loadAnnotationsBatchSpy).toHaveBeenCalledTimes(1)
     expect(loadAnnotationsBatchSpy).toHaveBeenCalledWith(1, [makeVariant(2)])
+  })
+
+  // The list of cases, which knows the build, may arrive after the rows (#577).
+  it('loads the annotations again once the genome build of the case is known', async () => {
+    annotationBuild.value = null
+    const [, appInstance] = withSetup(() =>
+      useVariantData({
+        caseId: ref(1),
+        filters: ref({}),
+        active: computed(() => true),
+        onCountsUpdate: vi.fn(),
+        onSortUpdate: vi.fn()
+      })
+    )
+    app = appInstance
+    mockVariants.value = [makeVariant(3)]
+    await nextTick()
+    annotationBuild.value = 'GRCh38'
+    await nextTick()
+    expect(loadAnnotationsBatchSpy).toHaveBeenCalledTimes(2)
   })
 
   // #485: the export reuses buildQueryFilters, so it must be what the table sends.

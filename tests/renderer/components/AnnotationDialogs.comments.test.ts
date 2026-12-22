@@ -1,9 +1,10 @@
+/* eslint-disable vue/one-component-per-file */
 /**
  * The comment dialog offers "This Case" only where such a comment can be
  * stored. In the cohort view and the "All" scope it used to accept the text,
  * close and drop it (spec 2026-03-12-annotation-scope-unification-design.md).
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { defineComponent, h, provide, ref } from 'vue'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
@@ -17,23 +18,29 @@ import {
   AnnotationBuildKey,
   useAnnotations
 } from '@renderer/composables/useAnnotations'
+import { useAcmgUndo } from '@renderer/composables/useAcmgUndo'
 import { AppStateKey, createAppState } from '@renderer/composables/useAppState'
 import type { AnnotationScope } from '../../../src/shared/types/annotations'
 import { installCapabilities } from '../helpers/capabilities'
-import { createMockApi } from '../../utils/mock-api'
+import { AnnotationDatabase } from '../helpers/annotation-database'
 
 const VARIANT = { id: 42, chr: '1', pos: 5, ref: 'A', alt: 'G' }
-let api: ReturnType<typeof createMockApi>
+let api: AnnotationDatabase['api']
 let wrapper: VueWrapper
 
 async function openDialog(caseId: number | null, scope: AnnotationScope): Promise<void> {
   const dialogs = ref<InstanceType<typeof AnnotationDialogs> | null>(null)
-  const Host = defineComponent({
+  const Inner = defineComponent({
     setup() {
-      provide(AnnotationBuildKey, 'GRCh38')
-      const annotationActions = useAnnotations({ genomeBuild: 'GRCh38' })
+      const annotationActions = { ...useAnnotations(), ...useAcmgUndo() }
       return () =>
         h(AnnotationDialogs, { ref: dialogs, caseId, annotationScope: scope, annotationActions })
+    }
+  })
+  const Host = defineComponent({
+    setup() {
+      provide(AnnotationBuildKey, () => 'GRCh38')
+      return () => h(Inner)
     }
   })
   wrapper = mount(Host, {
@@ -68,10 +75,7 @@ beforeEach(() => {
   setActivePinia(createPinia())
   installCapabilities()
   _resetAnnotationsForTesting()
-  api = createMockApi()
-  api.annotations.upsertGlobal = vi.fn(async () => ({ id: 1, global_comment: 'x' }))
-  api.annotations.upsertPerCase = vi.fn(async () => ({ id: 1, case_id: 7, variant_id: 42 }))
-  window.api = api as unknown as typeof window.api
+  ;({ api } = new AnnotationDatabase())
 })
 
 afterEach(() => {

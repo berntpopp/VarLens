@@ -10,6 +10,7 @@ import AcmgClassificationPanel from '@renderer/components/AcmgClassificationPane
 import AcmgEvidenceGrid from '@renderer/components/acmg/AcmgEvidenceGrid.vue'
 import AcmgSummaryBar from '@renderer/components/acmg/AcmgSummaryBar.vue'
 import { _resetAnnotationsForTesting } from '@renderer/composables/useAnnotations'
+import { evidenceKeepingClass } from '@renderer/utils/acmg/kept-class'
 import {
   CASE_ID,
   installStoredAnnotations,
@@ -84,8 +85,7 @@ describe.each(EDITORS)('%s', (_name, slot, editor, caseId, scope) => {
       wrapper = await mountDetailsPanel(caseId === null ? 'cohort' : 'case', host)
       await wrapper.find('.v-expansion-panel-title').trigger('click')
     }
-    // The editor is a lazy chunk; one second is too short on a busy machine.
-    await expect.poll(() => panel().exists(), { timeout: 15_000 }).toBe(true)
+    await expect.poll(() => panel().exists(), { timeout: 5000 }).toBe(true)
     await flushPromises()
   }
   async function writeNote(text: string): Promise<void> {
@@ -136,7 +136,9 @@ describe.each(EDITORS)('%s', (_name, slot, editor, caseId, scope) => {
 
     expect(saved().classification).toBe('Pathogenic')
     expect(saved().evidence).toMatchObject({ notes: 'typo fixed', is_override: false })
-    expect(saved().evidence.override_reason).toMatch(/^Automatic: .*not reassessed.*Uncertain/)
+    expect(saved().evidence.override_reason).toMatch(
+      /^Automatic: earlier class Pathogenic .*not reassessed.*Uncertain/
+    )
     expect(textOf('acmg-kept-class')).toContain('Pathogenic')
 
     await undo()
@@ -200,6 +202,53 @@ describe.each(EDITORS)('%s', (_name, slot, editor, caseId, scope) => {
       classification: 'Pathogenic',
       evidence: { is_override: false }
     })
+  })
+
+  // The reason of a restored class is not the user's, so another class cannot inherit it.
+  it.each([false, true])(
+    'an override of a restored class asks for its own reason (%s)',
+    async (isOverride) => {
+      store[slot].acmg_evidence = evidenceKeepingClass(
+        'Pathogenic',
+        JSON.stringify({ ...JSON.parse(OLD_EVIDENCE), is_override: isOverride })
+      )
+      const reasonField = () =>
+        panel().find<HTMLTextAreaElement>(
+          '[data-testid="acmg-override-reason"] textarea:not([aria-hidden])'
+        )
+      await open()
+      const restored = saved()
+      expect(restored.evidence.override_reason).toMatch(/^Automatic: /)
+
+      panel().findComponent(AcmgSummaryBar).vm.$emit('override', 'Likely benign')
+      await flushPromises()
+      expect(reasonField().element.value).toBe('')
+      await click('acmg-apply')
+      expect(saved()).toEqual(restored)
+
+      await reasonField().setValue('Segregation')
+      await flushPromises()
+      await click('acmg-apply')
+      expect(saved()).toMatchObject({
+        classification: 'Likely benign',
+        evidence: { override_reason: 'Segregation' }
+      })
+    }
+  )
+
+  it('a note on an override that was restored keeps it and its automatic reason', async () => {
+    store[slot].acmg_evidence = evidenceKeepingClass(
+      'Pathogenic',
+      JSON.stringify({ ...JSON.parse(OLD_EVIDENCE), is_override: true })
+    )
+    await open()
+    await writeNote('typo fixed')
+    await click('acmg-apply')
+    expect(saved()).toMatchObject({
+      classification: 'Pathogenic',
+      evidence: { notes: 'typo fixed', is_override: true }
+    })
+    expect(saved().evidence.override_reason).toMatch(/^Automatic: earlier class Pathogenic /)
   })
 
   it('a note on a class set without evidence keeps it, and Undo removes the note', async () => {

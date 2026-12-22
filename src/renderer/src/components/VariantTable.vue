@@ -250,7 +250,7 @@ import type { ColumnFilterMeta } from '../../../shared/types/column-filters'
 import type { ActiveFilter } from '../../../shared/types/filters'
 import { buildColumnFilterChips } from '../utils/filters/activeFilters'
 import { useColumnFilterMeta } from '../composables/useColumnFilterMeta'
-import { useAnnotations, annotationCache } from '../composables/useAnnotations'
+import { useAnnotations } from '../composables/useAnnotations'
 import { useAcmgUndo } from '../composables/useAcmgUndo'
 import { useVariantRowViewModel, type LinkConfig } from './variant-table/useVariantRowViewModel'
 import { useVariantRenderRows } from './variant-table/useVariantRenderRows'
@@ -447,7 +447,7 @@ const linkConfig = computed<Record<string, LinkConfig>>(() =>
 )
 
 // Precomputed row view models: annotation + link state per variant key
-const { rowViewModels } = useVariantRowViewModel(variants, annotationCache, linkConfig)
+const { rowViewModels } = useVariantRowViewModel(variants, annotationActions, linkConfig)
 const { renderRows } = useVariantRenderRows(variants, rowViewModels)
 const { rowKey } = useResultSetKeys(() => renderRows.value, 'id') // fresh <tr>s per result set
 

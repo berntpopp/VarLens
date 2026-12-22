@@ -22,7 +22,7 @@
 </template>
 
 <script setup lang="ts">
-import type { StoredAnnotationState } from '../composables/useStoredAnnotations'
+import type { StoredAnnotationState } from '../composables/useStoredAnnotation'
 
 /** Stands in for an annotation editor until the stored value is known. */
 defineProps<{ state: StoredAnnotationState }>()

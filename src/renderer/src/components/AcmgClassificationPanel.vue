@@ -279,6 +279,7 @@ const {
   isOverride,
   overrideClassification,
   overrideReason,
+  overrideReasonMissing,
   classificationResult,
   effectiveClassification,
   toggleCode,
@@ -296,9 +297,6 @@ const {
   isCodeActive,
   isCodeSuggested
 } = useAcmgEvidence()
-
-/** The server refuses such a save too (shared/acmg/acmg-evidence.ts). */
-const overrideReasonMissing = computed(() => isOverride.value && overrideReason.value.trim() === '')
 
 /** All confirmed active codes (pathogenic + benign) for the strength adjustment row */
 const activeCodes = computed((): AcmgEvidenceCode[] => [

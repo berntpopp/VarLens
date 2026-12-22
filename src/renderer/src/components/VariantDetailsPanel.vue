@@ -191,9 +191,9 @@
                   </v-expansion-panel-title>
                   <v-expansion-panel-text>
                     <StoredAnnotationNotice
-                      v-if="storedState !== 'ready'"
-                      :state="storedState"
-                      @retry="retryStored"
+                      v-if="scopedAnnotation.state.value !== 'ready'"
+                      :state="scopedAnnotation.state.value"
+                      @retry="scopedAnnotation.retry"
                     />
                     <AcmgClassificationPanel
                       v-else
@@ -275,10 +275,9 @@ import { usePanelResize } from '../composables/usePanelResize'
 import { useResponsiveLayout } from '../composables/useResponsiveLayout'
 import { clampDetailPanelWidth } from '../utils/responsive-layout'
 import { formatConsequence, variantHeading } from '../utils/formatters'
-import { AnnotationBuildKey, useAnnotations } from '../composables/useAnnotations'
 import { globalAnnotationEntityKey } from '../../../shared/audit/annotation-entity-key'
 import { useAcmgUndo } from '../composables/useAcmgUndo'
-import { storedTargetOf, useStoredAnnotations } from '../composables/useStoredAnnotations'
+import { useStoredAnnotation } from '../composables/useStoredAnnotation'
 import { hasDecidingAcmgEvidence, hasMeaningfulAcmgEvidence } from '../utils/acmg/acmg-undo'
 import { useVepEnrichment } from '../composables/useVepEnrichment'
 import VariantIdentitySection from './VariantIdentitySection.vue'
@@ -311,8 +310,13 @@ import {
   ACMG_EVIDENCE_LOCK_HINT,
   type AcmgClassification
 } from '../../../shared/config/domain.config'
-import { ACMG_COLORS, ACMG_ABBREV, ACMG_CLASSIFICATIONS } from '../composables/useAnnotations'
-import { getPerCaseByVariantId, variantKey as toCoordKey } from '../composables/annotation-cache'
+import {
+  ACMG_COLORS,
+  ACMG_ABBREV,
+  ACMG_CLASSIFICATIONS,
+  AnnotationBuildKey
+} from '../composables/useAnnotations'
+import { caseRow, globalRow } from '../composables/annotation-cache'
 import { mdiClipboardCheckOutline, mdiClose, mdiHistory } from '@mdi/js'
 import { isWebRuntime } from '../utils/runtime-mode'
 import { useCapabilityStore } from '../stores/capabilityStore'
@@ -382,12 +386,6 @@ const effectiveWidth = computed(() =>
     : clampDetailPanelWidth(panelWidth.value, displayWidth.value)
 )
 
-const {
-  getAcmgClassification,
-  getGlobalAcmgClassification,
-  getAcmgEvidence,
-  getGlobalAcmgEvidence
-} = useAnnotations({ genomeBuild })
 // The panel sits outside the views: its comments section reads this variant's build.
 provide(AnnotationBuildKey, genomeBuild)
 // ACMG writes go through the undo-snackbar wrappers (same signatures)
@@ -420,16 +418,23 @@ const {
 const fetchVepForBuild = (chr: string, pos: number, ref: string, alt: string): Promise<void> =>
   fetchVep(chr, pos, ref, alt, genomeBuild.value ?? undefined)
 
-// Global ACMG classification (for showing in case mode)
-const globalAcmgClassification = computed<AcmgClassification | null>(() => {
-  if (props.variant === null) return null
-  return getGlobalAcmgClassification(
-    props.variant.chr,
-    props.variant.pos,
-    props.variant.ref,
-    props.variant.alt
-  )
+// The stored annotations: loaded when the variant changes, and the editor waits for its row.
+const globalAnnotation = useStoredAnnotation(() =>
+  props.variant === null ? null : globalRow(genomeBuild.value, props.variant)
+)
+const caseAnnotation = useStoredAnnotation(() => {
+  const { variant, caseId, mode } = props
+  return variant === null || mode !== 'case' || caseId === null || !('id' in variant)
+    ? null
+    : caseRow(caseId, variant.id, variant)
 })
+/** The row this panel classifies. */
+const scopedAnnotation = computed(() => (props.mode === 'case' ? caseAnnotation : globalAnnotation))
+
+/** Shown in case mode, next to the case's own class. */
+const globalAcmgClassification = computed(
+  () => globalAnnotation.stored.value?.acmg_classification ?? null
+)
 
 // A global history is keyed by build (#577); entries from before applied to every build.
 const auditEntityKeys = computed<string[]>(() => {
@@ -445,30 +450,9 @@ const auditEntityKeys = computed<string[]>(() => {
 
 const hasGlobalAcmg = computed(() => globalAcmgClassification.value !== null)
 
-// Loads the annotations when the variant changes; the editor waits for them.
-const {
-  state: storedState,
-  retry: retryStored,
-  keepKnown
-} = useStoredAnnotations(
-  () => storedTargetOf(props.variant, props.caseId, props.mode === 'case' ? 'case' : 'all'),
-  { genomeBuild }
+const currentAcmgEvidence = computed(
+  () => scopedAnnotation.value.stored.value?.acmg_evidence ?? null
 )
-
-const currentAcmgEvidence = keepKnown('scoped', () => {
-  if (!props.variant) return null
-  const { chr, pos, ref: r, alt: a } = props.variant
-  const vid = 'id' in props.variant ? props.variant.id : undefined
-  if (props.mode === 'case') {
-    if (props.caseId !== null && typeof vid === 'number') {
-      return (
-        getPerCaseByVariantId(props.caseId, vid, toCoordKey(props.variant))?.acmg_evidence ?? null
-      )
-    }
-    return getAcmgEvidence(chr, pos, r, a)
-  }
-  return getGlobalAcmgEvidence(chr, pos, r, a)
-})
 const hasAcmgEvidence = computed(() => hasMeaningfulAcmgEvidence(currentAcmgEvidence.value))
 const acmgLocked = computed(() => hasDecidingAcmgEvidence(currentAcmgEvidence.value))
 
@@ -486,20 +470,9 @@ const {
   spliceAiFallback: spliceaiMaxDelta
 })
 
-const currentQuickClassification = keepKnown<AcmgClassification | null>('scoped', () => {
-  if (!props.variant) return null
-  const { chr, pos, ref: r, alt: a } = props.variant
-  const vid = 'id' in props.variant ? props.variant.id : undefined
-  if (props.mode === 'case' && props.caseId !== null && typeof vid === 'number') {
-    return (
-      getPerCaseByVariantId(props.caseId, vid, toCoordKey(props.variant))?.acmg_classification ??
-      null
-    )
-  }
-  return props.mode === 'case'
-    ? getAcmgClassification(chr, pos, r, a)
-    : getGlobalAcmgClassification(chr, pos, r, a)
-})
+const currentQuickClassification = computed(
+  () => scopedAnnotation.value.stored.value?.acmg_classification ?? null
+)
 
 const handleQuickClassify = async (classification: AcmgClassification | null): Promise<void> => {
   if (props.variant === null || acmgLocked.value) return
