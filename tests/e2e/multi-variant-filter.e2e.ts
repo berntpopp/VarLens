@@ -35,11 +35,11 @@
 import {
   test,
   expect,
-  _electron as electron,
   type ElectronApplication,
   type Page
 } from '@playwright/test'
 import { resolve } from 'path'
+import { launchSeededApp } from './helpers/seeded-app'
 
 const VCF_DIR = resolve(__dirname, '../test-data/vcf')
 const CASE_PREFIX = 'E2EMultiFilter'
@@ -103,10 +103,7 @@ async function importVcf(filePath: string, caseName: string): Promise<number> {
 }
 
 test.beforeAll(async () => {
-  app = await electron.launch({
-    args: ['./out/main/index.js'],
-    env: { ...process.env, NODE_ENV: 'production' }
-  })
+  app = await launchSeededApp('database')
   window = await app.firstWindow()
   await window.waitForSelector('.v-application', { timeout: 15000 })
 
@@ -276,7 +273,7 @@ test('filter drawer mounts ExtensionColumnFilters when an STR case is selected',
   // Click the "Filters" button in SlimFilterToolbar to open the drawer.
   const filtersBtn = window.locator('button:has-text("Filters")').first()
   await filtersBtn.click()
-  await window.waitForTimeout(500)
+  await window.getByRole('button', { name: 'Structural Variants' }).click()
 
   // The drawer wraps ExtensionColumnFilters, which renders
   // `<div class="extension-column-filters">` unconditionally — the
