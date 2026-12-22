@@ -8,6 +8,7 @@ import type {
 } from '../case-metadata-types'
 import type { HpoTermFlags } from '../../../shared/types/hpo-profile'
 import { resolveHpoTermFlags } from '../../../shared/utils/hpo-term-flags'
+import { NotFoundError } from '../../database/errors'
 import { quoteIdentifier } from './identifiers'
 import { rowReaders, type Row } from './row-values'
 import { withTransaction } from './transaction'
@@ -122,9 +123,7 @@ export class PostgresCaseMetadataRepository {
       `SELECT * FROM ${this.table('cohort_groups')} WHERE id = $1`,
       [cohortId]
     )
-    if (existing.rows[0] === undefined) {
-      return null
-    }
+    if (existing.rows[0] === undefined) throw new NotFoundError('CohortGroup', cohortId)
 
     const result = await this.pool.query<Row>(
       `

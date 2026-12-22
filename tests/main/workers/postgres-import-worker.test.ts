@@ -1154,6 +1154,45 @@ describe('postgres-import-worker — C3 import wiring', () => {
     )
   })
 
+  it('records the first file of a multi-file import as its source, as on SQLite', async () => {
+    const client = makeClient([])
+    const recorded: unknown[] = []
+    const originalQuery = client.query
+    client.query = vi.fn(async (sql: string | { text: string }, params?: unknown[]) => {
+      const text = typeof sql === 'string' ? sql : sql.text
+      if (text.includes('case_data_info')) recorded.push(...(params ?? []))
+      return originalQuery(sql, params)
+    })
+    const file = (filePath: string): object => ({
+      filePath,
+      variantType: 'snv-indel',
+      annotationFormat: null,
+      caller: null
+    })
+    await runImport(
+      {
+        createClient: () => client as never,
+        detectFormat: async () => ({ format: 'vcf', caseKey: '' }) as never,
+        createVcfMappedStream: async () => Readable.from([fakeVariant]) as never,
+        createMapperPipeline: async () => Readable.from([]),
+        statFile: () => ({ size: 0 }),
+        isCancellationRequested: () => false
+      },
+      {
+        type: 'start',
+        client: { connectionString: 'postgres://x' },
+        schema: 'public',
+        mode: 'multi-file',
+        caseName: 'VCF case',
+        vcfOptions: { selectedSample: 'NA12878', genomeBuild: 'GRCh38' },
+        files: [file('/tmp/snv.vcf.gz'), file('/tmp/sv.vcf.gz')] as never
+      },
+      () => undefined
+    )
+    expect(recorded).toContain('snv.vcf.gz')
+    expect(recorded).not.toContain('sv.vcf.gz')
+  })
+
   it('does not flip multi-file visibility when cancellation arrives during final bookkeeping', async () => {
     const queries: string[] = []
     const client = makeClient(queries)

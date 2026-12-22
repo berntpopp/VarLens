@@ -596,7 +596,7 @@ export async function runImport(
         let caseId = 0
         let totalVariantCount = 0
         let totalSkipped = 0
-        let lastSuccessfulFileName = ''
+        let firstImportedFileName = ''
         const parseErrors: string[] = []
         // One resolver for every file: one key names one source field across the case.
         // ponytail: a file that fails mid-way may leave its keys in the dictionary.
@@ -743,7 +743,7 @@ export async function runImport(
             if (isCancelled()) throw new Error(POSTGRES_IMPORT_CANCELLATION_MESSAGE)
             caseId = fileCaseId
             totalVariantCount += fileVariantCount
-            lastSuccessfulFileName = fileName
+            firstImportedFileName ||= fileName
             fileResults.push({
               filePath: fileSpec.filePath,
               variantType: fileSpec.variantType,
@@ -831,7 +831,7 @@ export async function runImport(
             await repo.finishProvisionalImport(
               client,
               caseId,
-              lastSuccessfulFileName,
+              firstImportedFileName,
               'vcf',
               fence,
               fields.dictionary()
