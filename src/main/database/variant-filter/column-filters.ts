@@ -146,6 +146,15 @@ function postgresNumberBinder(bind: ColumnFilterTranslationOptions['bind']): typ
 }
 
 /**
+ * PostgreSQL uses an index only for a comparison in the index's own collation.
+ * The gene and consequence indexes carry "C", the order both backends sort
+ * text by (migration 0043); every other indexed text column has the default.
+ */
+function comparedInIndexCollation(sqlColumn: string): string {
+  return /^(?:\w+\.)?(?:gene_symbol|func)$/.test(sqlColumn) ? `${sqlColumn} COLLATE "C"` : sqlColumn
+}
+
+/**
  * Shared dialect-aware bare column filter translator across SQL variant query paths (Path 2 and 3).
  * Translates null checks, IN, LIKE/ILIKE, equality, and range comparisons.
  */
@@ -175,6 +184,7 @@ export function translateBareColumnFilter(
     options.includeEmptyDefault ?? true
   )
   if (parsed === null) return null
+  const compared = options.dialect === 'postgres' ? comparedInIndexCollation(sqlColumn) : sqlColumn
 
   switch (parsed.kind) {
     case 'null':
@@ -186,7 +196,7 @@ export function translateBareColumnFilter(
       )
     case 'in': {
       const placeholders = parsed.values.map((v) => options.bind(v)).join(', ')
-      return `${sqlColumn} IN (${placeholders})`
+      return `${compared} IN (${placeholders})`
     }
     case 'like': {
       const placeholder = options.bind(parsed.pattern)
@@ -202,16 +212,16 @@ export function translateBareColumnFilter(
     case 'compare': {
       const contigs = excludedContigs(sqlColumn, parsed.operator, parsed.value)
       if (contigs !== null) return `${sqlColumn} NOT IN (${contigs.map(options.bind).join(', ')})`
-      return `${sqlColumn} ${parsed.operator} ${options.bind(parsed.value)}`
+      return `${compared} ${parsed.operator} ${options.bind(parsed.value)}`
     }
     case 'range': {
-      const comparison = `${sqlColumn} ${parsed.operator} ${options.bind(parsed.value)}`
+      const comparison = `${compared} ${parsed.operator} ${options.bind(parsed.value)}`
       return parsed.includeEmpty ? `(${sqlColumn} IS NULL OR ${comparison})` : comparison
     }
     case 'between': {
       const low = options.bind(parsed.min)
       const high = options.bind(parsed.max)
-      const comparison = `(${sqlColumn} >= ${low} AND ${sqlColumn} <= ${high})`
+      const comparison = `(${compared} >= ${low} AND ${compared} <= ${high})`
       return parsed.includeEmpty ? `(${sqlColumn} IS NULL OR ${comparison})` : comparison
     }
   }

@@ -20,6 +20,7 @@
 
 import { z } from 'zod'
 import { DOMAIN_CONFIG } from '../config'
+import { MAX_COHORT_CURSOR_LENGTH } from '../sql/cohort-keyset'
 import { ACMG_CLASSIFICATIONS } from '../config/domain.config'
 import { normalizeAcmgClassification } from '../utils/acmg'
 import { EvidenceRulesetSchema } from './evidence-ruleset-schemas'
@@ -181,8 +182,7 @@ export const CohortSearchParamsSchema = z.object({
   // Count optimization flag
   _count_needed: z.boolean().optional(),
 
-  // Opaque keyset cursor (default carrier-count sort); ignored when stale
-  cursor: z.string().max(2048).optional()
+  cursor: z.string().max(MAX_COHORT_CURSOR_LENGTH).optional() // opaque; ignored when stale
 })
 
 /**

@@ -1,7 +1,10 @@
 /**
  * Alleles longer than a btree entry (2,704 bytes): the import, the cohort
  * summary and annotations used to fail with "index row size exceeds btree
- * maximum". Random bases on purpose: repeated ones compress and hide it.
+ * maximum". The entry is compressed first: repeated bases always fit, and two
+ * bits per base let random ones fit up to about 4 kb. The lengths that must
+ * fail are therefore well above that; those that used to pass are the upgrade
+ * test's.
  *
  * Gated by VARLENS_RUN_POSTGRES_E2E=1. Requires a reachable VARLENS_PG_URL.
  */
@@ -19,6 +22,7 @@ import { PostgresAnnotationsRepository } from '../../../src/main/storage/postgre
 import { PostgresAuditLogRepository } from '../../../src/main/storage/postgres/PostgresAuditLogRepository'
 import { PostgresCaseLifecycleRepository } from '../../../src/main/storage/postgres/PostgresCaseLifecycleRepository'
 import { PostgresCohortRepository } from '../../../src/main/storage/postgres/PostgresCohortRepository'
+import { CohortSearchParamsSchema } from '../../../src/shared/types/ipc-schemas'
 import type { PostgresImportWorkerOutboundMessage } from '../../../src/shared/types/postgres-import-worker'
 import { globalAnnotationEntityKey } from '../../../src/shared/audit/annotation-entity-key'
 import { randomBases } from '../../utils/random-bases'
@@ -135,6 +139,25 @@ describe.skipIf(!RUN)('alleles longer than a btree entry on a real PostgreSQL', 
     expect(new Set(rows.slice(0, 2).map(([, alt]) => alt))).toEqual(new Set([INSERTED, SIBLING]))
   })
 
+  it('pages through them within the request schema, without a cursor that is too long', async () => {
+    const cohort = new PostgresCohortRepository(pool, schema)
+    const order = (rows: Array<{ pos: number; alt: string }>): string[] =>
+      rows.map((row) => `${row.pos}:${row.alt}`)
+    const all = await cohort.queryVariants({ limit: 50 })
+    const paged: string[] = []
+    const cursors: boolean[] = []
+    let cursor: string | undefined
+    for (let offset = 0; offset < RECORDS.length; offset++) {
+      const request = CohortSearchParamsSchema.parse({ limit: 1, offset, cursor })
+      const page = await cohort.queryVariants(request)
+      paged.push(...order(page.data))
+      cursor = page.next_cursor
+      cursors.push(cursor !== undefined)
+    }
+    expect(paged).toEqual(order(all.data))
+    expect(cursors).toEqual([false, false, false, false, true])
+  })
+
   it('annotates one of them, twice, without touching its sibling', async () => {
     const annotations = new PostgresAnnotationsRepository(pool, schema)
     for (const updates of [{ starred: true }, { global_comment: 'seen', starred: false }]) {
@@ -185,6 +208,32 @@ describe.skipIf(!RUN)('alleles longer than a btree entry on a real PostgreSQL', 
     )
     expect(new Set(rows.map((row) => row.key)).size).toBe(pairs.length)
     expect(Math.max(...rows.map((row) => row.bytes))).toBeLessThan(1100)
+  })
+
+  it('keeps the audit history that older versions stored under the raw key', async () => {
+    const audit = new PostgresAuditLogRepository(pool, schema)
+    for (const length of [2_601, 4_000, 4_001]) {
+      const variant = { chr: 'chr6', pos: length, ref: 'A', alt: `A${randomBases(length - 1)}` }
+      const entity_key = globalAnnotationEntityKey(variant, 'GRCh38')
+      // As the previous version wrote it.
+      await pool.query(
+        `INSERT INTO varlens_audit."audit_log"
+           (project_schema, action_type, entity_type, entity_key, new_value)
+         VALUES ($1, 'star', 'variant_annotation', $2, '"old"')`,
+        [schema, entity_key]
+      )
+      await audit.append({
+        action_type: 'star',
+        entity_type: 'variant_annotation',
+        entity_key,
+        old_value: null,
+        new_value: 'new'
+      })
+      const entityTypes = ['variant_annotation'] as const
+      expect(await audit.getByEntityKey(entity_key)).toHaveLength(2)
+      expect(await audit.getByEntityKey(entity_key, { entityTypes })).toHaveLength(2)
+      expect(await audit.query({ entity_key })).toMatchObject({ total_count: 2 })
+    }
   })
 
   it('leaves no index on a raw allele, and upgrades a populated database', async () => {

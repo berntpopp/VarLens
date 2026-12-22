@@ -33,6 +33,13 @@ export const COHORT_KEYSET_FIELDS = [
   'genome_build'
 ] as const
 
+/**
+ * Longest cursor a request may carry (the request schema enforces it). Long
+ * alleles make a longer one, which is not issued: the client then asks for the
+ * next page by OFFSET.
+ */
+export const MAX_COHORT_CURSOR_LENGTH = 2048
+
 export type CohortKeysetField = (typeof COHORT_KEYSET_FIELDS)[number]
 
 const INTEGER_FIELDS: ReadonlySet<CohortKeysetField> = new Set(['carrier_count', 'pos'])

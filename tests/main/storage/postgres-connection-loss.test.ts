@@ -7,7 +7,7 @@
  * Gated by VARLENS_RUN_POSTGRES_E2E=1.
  */
 import { Client, type Pool } from 'pg'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getPostgresStorageConfig } from '../../../src/main/storage/config'
 import { streamLongQuery } from '../../../src/main/storage/postgres/long-running-client'
@@ -18,6 +18,36 @@ const RUN = process.env.VARLENS_RUN_POSTGRES_E2E === '1'
 const PG_URL =
   process.env.VARLENS_PG_URL ??
   'postgres://varlens:varlens_dev_password@127.0.0.1:55432/varlens_dev'
+
+describe.skipIf(!RUN)('a pooled session', () => {
+  const pools: Pool[] = []
+  const open = (): Pool => {
+    const pool = createPostgresPool(getPostgresStorageConfig({ VARLENS_PG_URL: PG_URL })!)
+    pools.push(pool)
+    return pool
+  }
+
+  afterEach(async () => {
+    vi.restoreAllMocks()
+    vi.unstubAllEnvs()
+    await Promise.all(pools.splice(0).map((pool) => pool.end()))
+  })
+
+  it('has JIT off before its first query and keeps the PGOPTIONS of the user', async () => {
+    vi.stubEnv('PGOPTIONS', '-c work_mem=7MB')
+    const { rows } = await open().query(
+      `SELECT current_setting('jit') AS jit, current_setting('work_mem') AS work_mem`
+    )
+    expect(rows).toEqual([{ jit: 'off', work_mem: '7MB' }])
+  })
+
+  it('is used as it is when the server rejects the setting', async () => {
+    const query = vi.spyOn(Client.prototype, 'query')
+    query.mockImplementationOnce((() => Promise.reject(new Error('unrecognized'))) as never)
+    await expect(open().query('SELECT 1 AS ok')).resolves.toMatchObject({ rows: [{ ok: 1 }] })
+    expect(query.mock.calls[0]).toEqual(['SET jit = off'])
+  })
+})
 
 describe.skipIf(!RUN)('a lost connection rejects the caller and frees the slot', () => {
   const applicationName = `varlens-loss-${process.pid}`
