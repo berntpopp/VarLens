@@ -91,11 +91,11 @@ describe.skipIf(!RUN)('PostgresCaseLifecycleRepository.deleteCase — Sprint A C
 
   const summary = new PostgresCohortSummaryRepository()
 
-  async function buildSummaryFor(caseId: number, genomeBuild = 'GRCh38'): Promise<void> {
+  async function buildSummaryFor(caseId: number): Promise<void> {
     const client = await pool.connect()
     try {
       await client.query('BEGIN')
-      await summary.incrementalAdd({ schema, client: client as never, caseId, genomeBuild })
+      await summary.incrementalAdd({ schema, client: client as never, caseId })
       await summary.refreshColumnMetas({ schema, client: client as never, caseId })
       await client.query('COMMIT')
     } finally {

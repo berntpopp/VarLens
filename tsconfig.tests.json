@@ -1,0 +1,24 @@
+{
+  // Type-checks the Vitest suites of the main process and the shared code
+  // against the same rules as src/. Run through scripts/typecheck-tests.mjs,
+  // which compares the errors with a per-file baseline that may only shrink.
+  "extends": "./tsconfig.node.json",
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    // Test helpers and fixtures may stay unused; ESLint covers those.
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
+    // The CLI modules under scripts/ are plain JavaScript.
+    "allowJs": true,
+    "checkJs": false,
+    "tsBuildInfoFile": "./.cache/tsbuildinfo/tests.tsbuildinfo"
+  },
+  "include": [
+    "tests/main/**/*.ts",
+    "tests/shared/**/*.ts",
+    "src/main/jstat.d.ts",
+    "src/preload/index.d.ts",
+    "src/shared/types/*.d.ts"
+  ]
+}

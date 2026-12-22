@@ -144,7 +144,6 @@ describe('split multi-allelic genotypes on SQLite', () => {
   it('removing a case subtracts what the rebuild counted for it', async () => {
     service.cohortSummary.rebuild()
     await deleteCasesIncrementally(service.database, [caseIds.S1, caseIds.S4], {
-      deletingAll: false,
       summary: openCaseSummaryRemoval(service.database),
       isCancelled: () => false,
       onProgress: () => undefined

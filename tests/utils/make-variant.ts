@@ -1,7 +1,12 @@
+import type { VariantRepository } from '../../src/main/database/VariantRepository'
+
+type InsertRow = Parameters<VariantRepository['insertVariantsBatch']>[1][number]
+
 /**
- * Shared test helper for creating variant objects with defaults.
+ * Shared test helper for creating variant objects with defaults. The columns it
+ * leaves out are stored as NULL, like a mapper that does not know them.
  */
-export function makeVariant(overrides: Record<string, unknown> = {}) {
+export function makeVariant(overrides: Record<string, unknown> = {}): InsertRow {
   return {
     chr: '1',
     pos: 100,
@@ -22,5 +27,5 @@ export function makeVariant(overrides: Record<string, unknown> = {}) {
     moi: null,
     omim_mim_number: null,
     ...overrides
-  }
+  } as InsertRow
 }
