@@ -145,8 +145,7 @@ import {
 } from '../composables/useCaseComments'
 import type { CaseComment, CommentCategory } from '../../../shared/types/api'
 import { mdiDeleteOutline, mdiPencilOutline } from '@mdi/js'
-import { logService } from '../services/LogService'
-import { isIpcError } from '../../../shared/types/errors'
+import { useSaveErrorSnack } from '../composables/useSaveErrorSnack'
 
 const props = defineProps<{
   caseId: number
@@ -159,6 +158,7 @@ const {
   updateComment,
   deleteComment
 } = useCaseComments(() => props.caseId)
+const reportSaveError = useSaveErrorSnack('comments')
 
 // New comment form
 const newCategory = ref<CommentCategory>('Clinical Note')
@@ -177,15 +177,7 @@ async function handleCreate(): Promise<void> {
     await createComment(newCategory.value, newContent.value.trim())
     newContent.value = ''
   } catch (error) {
-    logService.error(
-      'Failed to create comment: ' +
-        (error instanceof Error
-          ? error.message
-          : isIpcError(error)
-            ? (error.userMessage ?? error.message)
-            : String(error)),
-      'comments'
-    )
+    reportSaveError('save the comment', error)
   } finally {
     isCreating.value = false
   }
@@ -209,15 +201,7 @@ async function handleUpdate(commentId: number): Promise<void> {
     editingId.value = null
     editContent.value = ''
   } catch (error) {
-    logService.error(
-      'Failed to update comment: ' +
-        (error instanceof Error
-          ? error.message
-          : isIpcError(error)
-            ? (error.userMessage ?? error.message)
-            : String(error)),
-      'comments'
-    )
+    reportSaveError('save the comment', error)
   } finally {
     isSaving.value = false
   }
@@ -227,15 +211,7 @@ async function handleDelete(commentId: number): Promise<void> {
   try {
     await deleteComment(commentId)
   } catch (error) {
-    logService.error(
-      'Failed to delete comment: ' +
-        (error instanceof Error
-          ? error.message
-          : isIpcError(error)
-            ? (error.userMessage ?? error.message)
-            : String(error)),
-      'comments'
-    )
+    reportSaveError('delete the comment', error)
   }
 }
 

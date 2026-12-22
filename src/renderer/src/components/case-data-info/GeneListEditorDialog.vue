@@ -18,6 +18,16 @@
         />
       </v-card-title>
       <v-card-text>
+        <v-alert
+          v-if="errorMessage !== null"
+          type="error"
+          variant="tonal"
+          density="compact"
+          class="mb-3"
+          data-testid="gene-list-error"
+        >
+          {{ errorMessage }}
+        </v-alert>
         <v-text-field
           v-model="geneListName"
           label="List name"
@@ -65,7 +75,7 @@
         <v-btn
           color="primary"
           variant="flat"
-          :disabled="!geneListName.trim() || unknownSymbols.length > 0"
+          :disabled="!geneListName.trim() || unknownSymbols.length > 0 || genesMissing"
           :loading="savingGeneList"
           @click="saveGeneList"
         >
@@ -82,7 +92,8 @@ import { useApiService } from '../../composables/useApiService'
 import { useDebounce } from '../../composables/useDebounce'
 import { mdiClose } from '@mdi/js'
 import { logService } from '../../services/LogService'
-import { isIpcError, unwrapIpcResult } from '../../../../shared/types/errors'
+import { formatError } from '../../utils/ipc-result'
+import { unwrapIpcResult } from '../../../../shared/types/errors'
 
 interface GeneListItem {
   id: number
@@ -107,6 +118,15 @@ const geneListName = ref('')
 const geneListDescription = ref('')
 const geneListGenesText = ref('')
 const savingGeneList = ref(false)
+/** Why the last load, save or delete failed; the dialog stays open with it. */
+const errorMessage = ref<string | null>(null)
+/** The stored genes are not in the text field (yet): saving would erase them. */
+const genesMissing = ref(false)
+
+function showError(what: string, error: unknown): void {
+  errorMessage.value = `${what}: ${formatError(error)}`
+  logService.error(errorMessage.value, 'gene-list')
+}
 
 const parsedGenes = computed(() => parseGeneText(geneListGenesText.value))
 /** Symbols the gene reference does not know (validated against HGNC). */
@@ -139,11 +159,7 @@ async function findUnknownSymbols(genes: string[]): Promise<string[]> {
     const results = unwrapIpcResult(await api.panels.validateSymbols(genes))
     return results.filter((r) => r.status === 'unknown').map((r) => r.input)
   } catch (e) {
-    logService.warn(
-      'Gene symbol validation failed: ' +
-        (e instanceof Error ? e.message : isIpcError(e) ? (e.userMessage ?? e.message) : String(e)),
-      'gene-list'
-    )
+    logService.warn('Gene symbol validation failed: ' + formatError(e), 'gene-list')
     return []
   }
 }
@@ -170,18 +186,16 @@ watch(
   () => props.modelValue,
   (visible) => {
     if (!visible) return
+    errorMessage.value = null
+    genesMissing.value = false
     if (props.editGeneListId != null) {
       const gl = props.geneLists.find((g) => g.id === props.editGeneListId)
       if (gl != null) {
         editingGeneList.value = gl.id
         geneListName.value = gl.name
         geneListDescription.value = ''
-        if (api) {
-          api.geneLists.getGenes(gl.id).then((result) => {
-            const genes = unwrapIpcResult(result)
-            geneListGenesText.value = genes.join('\n')
-          })
-        }
+        geneListGenesText.value = ''
+        void loadGenes(gl.id)
       }
     } else {
       editingGeneList.value = null
@@ -192,10 +206,24 @@ watch(
   }
 )
 
+async function loadGenes(listId: number): Promise<void> {
+  if (!api) return
+  genesMissing.value = true
+  try {
+    const genes = unwrapIpcResult(await api.geneLists.getGenes(listId))
+    if (editingGeneList.value !== listId) return
+    geneListGenesText.value = genes.join('\n')
+    genesMissing.value = false
+  } catch (e) {
+    if (editingGeneList.value === listId) showError('The genes could not be loaded', e)
+  }
+}
+
 async function saveGeneList(): Promise<void> {
   const name = geneListName.value.trim()
-  if (name === '' || !api) return
+  if (name === '' || !api || genesMissing.value) return
   savingGeneList.value = true
+  errorMessage.value = null
   try {
     if ((await validateGenes()).length > 0) return
     const geneListsApi = api.geneLists
@@ -207,6 +235,8 @@ async function saveGeneList(): Promise<void> {
         await geneListsApi.create(name, geneListDescription.value.trim() || null)
       )
       listId = created.id
+      // Trying again after a failure below must not create a second list.
+      editingGeneList.value = listId
     }
     const genes = parseGeneText(geneListGenesText.value)
     unwrapIpcResult(await geneListsApi.setGenes(listId, genes))
@@ -215,11 +245,7 @@ async function saveGeneList(): Promise<void> {
     emit('saved', { listId, geneLists: updatedLists })
     emit('update:modelValue', false)
   } catch (e) {
-    logService.error(
-      'Failed to save gene list: ' +
-        (e instanceof Error ? e.message : isIpcError(e) ? (e.userMessage ?? e.message) : String(e)),
-      'gene-list'
-    )
+    showError('The gene list was not saved', e)
   } finally {
     savingGeneList.value = false
   }
@@ -233,11 +259,7 @@ async function deleteCurrentGeneList(): Promise<void> {
     emit('deleted', { geneLists: updatedLists })
     emit('update:modelValue', false)
   } catch (e) {
-    logService.error(
-      'Failed to delete gene list: ' +
-        (e instanceof Error ? e.message : isIpcError(e) ? (e.userMessage ?? e.message) : String(e)),
-      'gene-list'
-    )
+    showError('The gene list was not deleted', e)
   }
 }
 </script>

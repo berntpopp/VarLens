@@ -196,8 +196,7 @@ interface AutocompleteItem {
 }
 import { EMPTY_VALUE_PLACEHOLDER } from '../config/displayConfig'
 import { mdiDeleteOutline } from '@mdi/js'
-import { logService } from '../services/LogService'
-import { isIpcError } from '../../../shared/types/errors'
+import { useSaveErrorSnack } from '../composables/useSaveErrorSnack'
 
 const props = defineProps<{
   caseId: number
@@ -211,6 +210,7 @@ const {
   deleteMetric,
   createDefinition
 } = useCaseMetrics(() => props.caseId)
+const reportSaveError = useSaveErrorSnack('metrics')
 
 // Add metric form state
 const selectedDefinition = ref<MetricDefinition | null>(null)
@@ -278,15 +278,7 @@ async function handleSave(): Promise<void> {
     textInput.value = ''
     dateInput.value = ''
   } catch (error) {
-    logService.error(
-      'Failed to save metric: ' +
-        (error instanceof Error
-          ? error.message
-          : isIpcError(error)
-            ? (error.userMessage ?? error.message)
-            : String(error)),
-      'metrics'
-    )
+    reportSaveError('save the metric', error)
   } finally {
     isSaving.value = false
   }
@@ -296,15 +288,7 @@ async function handleDelete(metricId: number): Promise<void> {
   try {
     await deleteMetric(metricId)
   } catch (error) {
-    logService.error(
-      'Failed to delete metric: ' +
-        (error instanceof Error
-          ? error.message
-          : isIpcError(error)
-            ? (error.userMessage ?? error.message)
-            : String(error)),
-      'metrics'
-    )
+    reportSaveError('delete the metric', error)
   }
 }
 
@@ -334,15 +318,7 @@ async function handleCreateDefinition(): Promise<void> {
     customUnit.value = ''
     customCategory.value = 'Custom'
   } catch (error) {
-    logService.error(
-      'Failed to create metric definition: ' +
-        (error instanceof Error
-          ? error.message
-          : isIpcError(error)
-            ? (error.userMessage ?? error.message)
-            : String(error)),
-      'metrics'
-    )
+    reportSaveError('create the metric', error)
   }
 }
 

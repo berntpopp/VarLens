@@ -50,7 +50,13 @@
       />
     </v-col>
     <v-col cols="2" class="d-flex align-center">
-      <v-btn color="primary" size="small" :disabled="!newIdType || !newIdValue" @click="handleAdd">
+      <v-btn
+        color="primary"
+        size="small"
+        :disabled="!newIdType || !newIdValue"
+        :loading="adding"
+        @click="handleAdd"
+      >
         Add
       </v-btn>
     </v-col>
@@ -66,25 +72,31 @@ interface ExternalId {
   id_value: string
 }
 
-defineProps<{
+const props = defineProps<{
   externalIds: ExternalId[]
   idTypeSuggestions: string[]
+  /** Stores the ID; false when that failed, so the input is kept. */
+  add: (idType: string, idValue: string) => Promise<boolean>
 }>()
 
-const emit = defineEmits<{
-  add: [idType: string, idValue: string]
+defineEmits<{
   delete: [idType: string]
 }>()
 
 const newIdType = ref('')
 const newIdValue = ref('')
 
-function handleAdd(): void {
+const adding = ref(false)
+
+async function handleAdd(): Promise<void> {
   const type = typeof newIdType.value === 'string' ? newIdType.value.trim() : ''
   const value = newIdValue.value.trim()
-  if (type === '' || value === '') return
+  if (type === '' || value === '' || adding.value) return
 
-  emit('add', type, value)
+  adding.value = true
+  const added = await props.add(type, value)
+  adding.value = false
+  if (!added) return
   newIdType.value = ''
   newIdValue.value = ''
 }

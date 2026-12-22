@@ -71,8 +71,9 @@ import { ref, computed, watch } from 'vue'
 import { useApiService } from '../../composables/useApiService'
 import { mdiClose, mdiFileUploadOutline } from '@mdi/js'
 import { logService } from '../../services/LogService'
+import { fileName } from '../../utils/file-path'
 import { formatError } from '../../utils/ipc-result'
-import { isIpcError, unwrapIpcResult } from '../../../../shared/types/errors'
+import { unwrapIpcResult } from '../../../../shared/types/errors'
 
 interface RegionFileItem {
   id: number
@@ -97,11 +98,7 @@ const importingRegion = ref(false)
 /** Last create/import failure (e.g. a duplicate name), shown on the name field. */
 const importError = ref<string | null>(null)
 
-const selectedBedBasename = computed(() => {
-  if (!selectedBedPath.value) return ''
-  const parts = selectedBedPath.value.split(/[/\\]/)
-  return parts[parts.length - 1]
-})
+const selectedBedBasename = computed(() => fileName(selectedBedPath.value))
 
 const { api } = useApiService()
 
@@ -131,11 +128,7 @@ async function selectBedFile(): Promise<void> {
       applySelectedBedFile(result)
     }
   } catch (e) {
-    logService.warn(
-      'Failed to select BED file: ' +
-        (e instanceof Error ? e.message : isIpcError(e) ? (e.userMessage ?? e.message) : String(e)),
-      'region-import'
-    )
+    logService.warn('Failed to select BED file: ' + formatError(e), 'region-import')
   } finally {
     importingRegion.value = false
   }
@@ -145,9 +138,7 @@ function applySelectedBedFile(path: string): void {
   selectedBedPath.value = path
   if (regionFileName.value.trim() !== '') return
 
-  const parts = path.split(/[/\\]/)
-  const displayName = parts[parts.length - 1] ?? path
-  regionFileName.value = displayName.replace(/\.bed(?:\.gz)?$/i, '')
+  regionFileName.value = fileName(path).replace(/\.bed(?:\.gz)?$/i, '')
 }
 
 async function importRegionFile(): Promise<void> {
