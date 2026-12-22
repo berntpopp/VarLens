@@ -38,6 +38,19 @@ describe('tokenize', () => {
     ])
   })
 
+  it('takes a quoted word as the word, and a quoted operator as a term', () => {
+    expect(tokenize(`NOT "TTN" OR 'TTN' OR “AND”`)).toEqual([
+      { type: 'NOT' },
+      { type: 'TERM', value: 'TTN' },
+      { type: 'OR' },
+      { type: 'TERM', value: 'TTN' },
+      { type: 'OR' },
+      { type: 'TERM', value: 'AND' }
+    ])
+    // Quotes alone are not an empty term, which would match everything.
+    expect(tokenize('""')).toEqual([{ type: 'TERM', value: '""' }])
+  })
+
   it('treats lowercase and/or/not as terms, not operators', () => {
     expect(tokenize('anderson')).toEqual([{ type: 'TERM', value: 'anderson' }])
   })

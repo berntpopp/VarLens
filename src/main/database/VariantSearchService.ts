@@ -4,7 +4,7 @@ import { sql } from 'kysely'
 import type { VarlensDatabase } from '../../shared/types/database-schema'
 import type { Variant } from './types'
 import type { VariantQueryBuilder } from './VariantFilterBuilder'
-import { tokenize, parse } from '../../shared/utils/boolean-search'
+import { tokenize, parse, unquoteTerm } from '../../shared/utils/boolean-search'
 import {
   classifySearchAst,
   composeSearchClauses,
@@ -71,7 +71,7 @@ export class VariantSearchService {
    * `variants_fts` plus every extension FTS table.
    */
   applySingleSearchToken(query: VariantQueryBuilder, token: string): VariantQueryBuilder {
-    const clause = classifySearchAst({ type: 'term', value: token })
+    const clause = classifySearchAst({ type: 'term', value: unquoteTerm(token) })
     return this.applyComposedSearchClause(query, clause)
   }
 

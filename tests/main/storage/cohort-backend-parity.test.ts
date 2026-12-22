@@ -1118,7 +1118,8 @@ describe.skipIf(!RUN)('cohort backend-parity — Sprint A C7 / Gate 9', () => {
       // Without an uppercase operator the whole box is one literal term.
       'ZZA1 ZZB2': [],
       'ZZ locus': [8000],
-      '"ZZ locus"': [],
+      // Quotes are not part of the term, as in the case view.
+      '"ZZ locus"': [8000],
       'ZZA1 c.68_69del': [],
       'ZZA1 OR ZZB2': [1000, 2000, 3000],
       'ZZA1 AND c.68_69del': [1000],
