@@ -7,7 +7,7 @@
  */
 
 import type { WindowAPI, CommentCategory } from '../../../shared/types/api'
-import type { StorageCapabilities } from '../../../shared/types/storage-capabilities'
+import { MOCK_SQLITE_CAPABILITIES } from './storageCapabilitiesMock'
 import { mockReferenceServicesApi } from './referenceServicesMock'
 import { mockHpoDataApi } from './hpoDataMock'
 import { mockPanelResolutionStatus } from './panelResolutionMock'
@@ -26,6 +26,8 @@ import { resolveHpoTermFlags } from '../../../shared/utils/hpo-term-flags'
 import { mockCases } from './fixtures/cases'
 import { mockVariants, mockFilterOptions } from './fixtures/variants'
 
+export { MOCK_SQLITE_CAPABILITIES }
+
 // Mutable state for interactive development
 let cases = [...mockCases]
 let variants = [...mockVariants]
@@ -43,71 +45,6 @@ export function resetMockData(): void {
   cases = [...mockCases]
   variants = [...mockVariants]
   resetMockPresets()
-}
-
-export const MOCK_SQLITE_CAPABILITIES: StorageCapabilities = {
-  backend: 'sqlite',
-  workspace: {
-    localFileLifecycle: true,
-    hostedConnectionLifecycle: false,
-    encryptionAtRest: true,
-    migrations: true,
-    healthDiagnostics: true
-  },
-  cases: {
-    list: true,
-    query: true,
-    deleteOne: true,
-    deleteMany: true,
-    deleteAll: true,
-    overview: true
-  },
-  imports: {
-    json: true,
-    vcf: true,
-    multiFileVcf: true,
-    bedFilters: true,
-    cancellation: true
-  },
-  variants: {
-    query: true,
-    searchQuery: true,
-    legacySearch: true,
-    filterOptions: true,
-    columnMeta: true,
-    typeCounts: true,
-    typesPresent: true,
-    geneSymbols: true,
-    panelFilters: true,
-    tagFilters: true,
-    commentFilters: true,
-    acmgFilters: true,
-    annotationFilters: true,
-    inheritanceFilters: true,
-    analysisGroupFilters: true,
-    phasingFilters: true
-  },
-  workflow: {
-    tags: true,
-    annotations: true,
-    caseComments: true,
-    caseMetrics: true,
-    filterPresets: true,
-    panels: true,
-    geneLists: true,
-    regionFiles: true,
-    analysisGroups: true,
-    auditLog: true
-  },
-  cohort: {
-    query: true,
-    summary: true,
-    rebuild: true,
-    carriers: true,
-    geneBurden: true,
-    columnMeta: true
-  },
-  export: { variants: true, cohort: true, streaming: true }
 }
 
 export const mockApi: WindowAPI = {

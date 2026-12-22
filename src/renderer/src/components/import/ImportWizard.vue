@@ -213,6 +213,7 @@ import BatchSummaryPhase from '../batch-import/BatchSummaryPhase.vue'
 import ImportSourceSelector from './ImportSourceSelector.vue'
 import type { ImportSourceMode } from './ImportSourceSelector.vue'
 import { IMPORT_SOURCES } from './import-sources'
+import { batchStoreProgress, emptyBatchResult, withCaseNames } from './batch-status'
 import VcfPreviewStep from './VcfPreviewStep.vue'
 import JsonFieldProfileStep from './JsonFieldProfileStep.vue'
 import { useSettingsStore } from '../../stores/settingsStore'
@@ -289,14 +290,7 @@ const overallPercent = ref(0)
 const variantCount = ref(0)
 const liveProgress = ref<Partial<BatchProgressEvent>>({}) // parallel batches: done count + running files
 
-const emptySummary = (): BatchResult => ({
-  succeeded: 0,
-  failed: 0,
-  skipped: 0,
-  cancelled: false,
-  details: []
-})
-const summary = ref<BatchResult>(emptySummary())
+const summary = ref<BatchResult>(emptyBatchResult())
 
 let cleanupProgress: (() => void) | null = null
 let cleanupImportProgress: (() => void) | null = null
@@ -342,7 +336,7 @@ function handleWebUploadEvent(event: Event): void {
     importStore.endUpload()
   }
   if (detail.status === 'aborted') {
-    importStore.importComplete({ ...emptySummary(), cancelled: true, details: [] })
+    importStore.importComplete({ ...emptyBatchResult(), cancelled: true, details: [] })
   }
   if (detail.status === 'error') {
     importStore.importError(detail.message ?? 'Upload failed')
@@ -541,7 +535,7 @@ function completeCancelledRun(generation: number): void {
   activeBatchRunGeneration = null
   activeBatchRunId = null
   cancellationRequestedGeneration = null
-  const cancelledResult: BatchResult = { ...emptySummary(), cancelled: true }
+  const cancelledResult: BatchResult = { ...emptyBatchResult(), cancelled: true }
   summary.value = cancelledResult
   step.value = 4
   importStore.importComplete({ ...cancelledResult, details: [] })
@@ -621,10 +615,7 @@ async function startImport(): Promise<void> {
       summary.value = result
       step.value = 4
 
-      importStore.importComplete({
-        ...result,
-        details: result.details.map((d) => ({ ...d, caseName: d.caseName ?? d.fileName }))
-      })
+      importStore.importComplete(withCaseNames(result))
 
       void cleanupBatchRunExtraction(runId, 'import completion')
 
@@ -649,7 +640,7 @@ async function startImport(): Promise<void> {
       cancellationRequestedGeneration = null
       logService.error(`Import failed: ${message}`, 'ImportWizard')
       cancelError.value = ''
-      summary.value = { ...emptySummary(), failed: fileCount.value }
+      summary.value = { ...emptyBatchResult(), failed: fileCount.value }
       step.value = 4
       importStore.importError(message)
     }
@@ -727,7 +718,7 @@ function resetState(): void {
   overallPercent.value = 0
   variantCount.value = 0
   liveProgress.value = {}
-  summary.value = emptySummary()
+  summary.value = emptyBatchResult()
 }
 
 const show = (): void => {
@@ -795,15 +786,7 @@ onMounted(() => {
       liveProgress.value = progress
 
       if (importStore.isActive) {
-        importStore.updateProgress({
-          fileIndex: progress.currentIndex,
-          totalFiles: progress.totalFiles,
-          fileName: progress.currentFileName,
-          overallPercent: progress.overallPercent,
-          phase: progress.fileProgress?.phase ?? 'inserting',
-          skipped: 0,
-          variantCount: progress.fileProgress?.count ?? 0
-        })
+        importStore.updateProgress(batchStoreProgress(progress))
       }
     })
 
@@ -819,13 +802,7 @@ onMounted(() => {
         summary.value = batchResult
         step.value = 4
 
-        importStore.importComplete({
-          ...batchResult,
-          details: batchResult.details.map((d) => ({
-            ...d,
-            caseName: d.caseName ?? d.fileName
-          }))
-        })
+        importStore.importComplete(withCaseNames(batchResult))
 
         void cleanupBatchRunExtraction(runId, 'import completion event')
       }
