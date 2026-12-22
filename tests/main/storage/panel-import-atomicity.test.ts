@@ -49,7 +49,8 @@ function sessionOf(
 
 async function sqlite(): Promise<Backend> {
   const service = new DatabaseService(':memory:')
-  service.db.exec(`CREATE TRIGGER t BEFORE INSERT ON panel_genes WHEN NEW.symbol = '${UNSAVABLE}'
+  service.database
+    .exec(`CREATE TRIGGER t BEFORE INSERT ON panel_genes WHEN NEW.symbol = '${UNSAVABLE}'
     BEGIN SELECT RAISE(ABORT, 'gene not stored'); END`)
   return {
     session: sessionOf(

@@ -167,14 +167,14 @@ describe.each([
     ]
     const add = (column: string, text: string, info: string | null): number => {
       insert(cases[0], 900, { af: null, cadd: null })
-      const id = db.db.prepare('SELECT MAX(id) FROM variants').pluck().get() as number
-      db.db
+      const id = db.database.prepare('SELECT MAX(id) FROM variants').pluck().get() as number
+      db.database
         .prepare(`UPDATE variants SET ${column} = ?, info_json = ? WHERE id = ?`)
         .run(text, info, id)
       return id
     }
     const row = (column: string, id: number): unknown =>
-      db.db
+      db.database
         .prepare(`SELECT ${column} AS value, info_json AS info FROM variants WHERE id = ?`)
         .get(id)
 
@@ -209,8 +209,8 @@ describe.each([
       add('gnomad_af', '0,0123', null)
       const warn = vi.spyOn(mainLogger, 'warn').mockImplementation(() => undefined)
       try {
-        migrateNumericText(db.db)
-        migrateNumericText(db.db)
+        migrateNumericText(db.database)
+        migrateNumericText(db.database)
         expect(warn).toHaveBeenCalledTimes(1)
         const line = warn.mock.calls[0][0]
         expect(line).toContain('variants.gnomad_af 2 missing, 1 converted, 1 not convertible')
