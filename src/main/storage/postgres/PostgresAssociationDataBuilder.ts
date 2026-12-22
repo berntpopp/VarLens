@@ -10,6 +10,7 @@
 import type { Pool } from 'pg'
 
 import { buildBaseWhere, type BaseFilterInput } from '../../database/variant-where-builder'
+import { escapeLikePattern } from '../../database/search/search-clause-emitter'
 import { buildExtensionJoinClauses } from '../../database/variant-extension-registry'
 import {
   assertSingleGenomeBuild,
@@ -19,6 +20,7 @@ import {
   type CaseMetaRow,
   type CaseMetricRow
 } from '../../statistics/contingency'
+import { geneListKeys, resolveGeneList, type ResolvedGeneList } from '../../statistics/gene-list'
 import type {
   AssociationBuildResult,
   GeneContingencyData,
@@ -93,7 +95,7 @@ export class PostgresAssociationDataBuilder {
   async build(
     groupA_ids: number[],
     groupB_ids: number[],
-    filters: VariantFilters,
+    requested: VariantFilters,
     covariateNames: string[]
   ): Promise<AssociationBuildResult> {
     if (
@@ -112,6 +114,11 @@ export class PostgresAssociationDataBuilder {
     )
     assertSingleGenomeBuild(builds.rows.map((r) => r.genome_build))
 
+    const geneList = await this.resolveGenes(allIds, requested.gene_list)
+    if (geneList?.symbols.length === 0) {
+      return { genes: [], non_autosomal_variants: 0, unmatched_genes: geneList.unmatched }
+    }
+    const filters: VariantFilters = { ...requested, gene_list: geneList?.symbols }
     const non_autosomal_variants = await this.countNonAutosomalVariants(allIds, filters)
     // Load covariates before opening the cursor stream so single-connection pools never deadlock.
     const covariateMap =
@@ -140,7 +147,30 @@ export class PostgresAssociationDataBuilder {
       genes.push(...buildGeneContingencyData(currentGeneRows, groupA_ids, groupB_ids, covariateMap))
     }
 
-    return { genes, non_autosomal_variants }
+    return {
+      genes,
+      non_autosomal_variants,
+      ...(geneList !== null && { unmatched_genes: geneList.unmatched })
+    }
+  }
+
+  /** The stored spellings of the listed genes in the selected cases; null without a gene list. */
+  private async resolveGenes(
+    allIds: number[],
+    geneList: string[] | undefined
+  ): Promise<ResolvedGeneList | null> {
+    const keys = geneListKeys(geneList ?? [])
+    if (geneList === undefined || keys.length === 0) return null
+    // ILIKE without wildcards is equality without case, and can use the trigram index.
+    const { rows } = await this.pool.query<{ gene_symbol: string }>(
+      `SELECT DISTINCT gene_symbol FROM ${this.schemaName}."variants"
+        WHERE case_id = ANY($1::bigint[]) AND gene_symbol ILIKE ANY($2::text[])`,
+      [allIds, keys.map(escapeLikePattern)]
+    )
+    return resolveGeneList(
+      geneList,
+      rows.map((row) => row.gene_symbol)
+    )
   }
 
   private buildSiteFilter(

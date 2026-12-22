@@ -12,6 +12,7 @@ import {
   type CaseMetaRow,
   type CaseMetricRow
 } from '../statistics/contingency'
+import { geneListKeys, resolveGeneList, type ResolvedGeneList } from '../statistics/gene-list'
 import { autosomeSql, chrRankSql } from '../../shared/sql/chromosome-order'
 import { gtDosageSql } from '../../shared/sql/genotype-dosage'
 import { sqlPlaceholders } from './sql-utils'
@@ -56,7 +57,11 @@ export class AssociationDataBuilder {
         .all(...allIds) as (string | null)[]
     )
 
-    const site = this.siteFilter(filters)
+    const geneList = this.resolveGenes(allIds, placeholders, filters.gene_list)
+    if (geneList?.symbols.length === 0) {
+      return { genes: [], non_autosomal_variants: 0, unmatched_genes: geneList.unmatched }
+    }
+    const site = this.siteFilter({ ...filters, gene_list: geneList?.symbols })
     const non_autosomal_variants = this.countNonAutosomalVariants(allIds, placeholders, site)
 
     const covariateMap =
@@ -93,8 +98,37 @@ export class AssociationDataBuilder {
 
     return {
       genes,
-      non_autosomal_variants
+      non_autosomal_variants,
+      ...(geneList !== null && { unmatched_genes: geneList.unmatched })
     }
+  }
+
+  /** The stored spellings of the listed genes in the selected cases; null without a gene list. */
+  private resolveGenes(
+    allIds: number[],
+    placeholders: string,
+    geneList: string[] | undefined
+  ): ResolvedGeneList | null {
+    const keys = geneListKeys(geneList ?? [])
+    if (geneList === undefined || keys.length === 0) return null
+    // Walk the distinct symbols through idx_variants_gene: UPPER() in a plain WHERE cannot use
+    // the index and would read every variant of the selected cases.
+    const stored = this.db
+      .prepare(
+        `WITH RECURSIVE symbols(symbol) AS (
+           SELECT MIN(gene_symbol) FROM variants
+           UNION ALL
+           SELECT (SELECT MIN(gene_symbol) FROM variants WHERE gene_symbol > symbol)
+           FROM symbols WHERE symbol IS NOT NULL
+         )
+         SELECT symbol FROM symbols
+         WHERE UPPER(symbol) IN (${sqlPlaceholders(keys.length)})
+           AND EXISTS (SELECT 1 FROM variants
+                       WHERE gene_symbol = symbol AND case_id IN (${placeholders}))`
+      )
+      .pluck()
+      .all(...keys, ...allIds) as string[]
+    return resolveGeneList(geneList, stored)
   }
 
   private siteFilter(filters: VariantFilters): SiteFilter {

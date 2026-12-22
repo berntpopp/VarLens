@@ -115,6 +115,33 @@ describe.skipIf(!RUN)('burden test matrix: PostgreSQL equals SQLite', () => {
     expect(built.genes).toEqual(sqliteBuild(filters).genes)
   })
 
+  it('resolves a gene list like SQLite: any case, unmatched genes reported, no wildcards', async () => {
+    const [first] = BURDEN_ROWS
+    await pool.query(
+      `INSERT INTO "${schema}".variants (case_id, chr, pos, ref, alt, gene_symbol, gt_num) VALUES ($1, 'chr9', 1, 'A', 'G', 'C9orf72', '0/1')`,
+      [ids[first.sample]]
+    )
+    sqliteDb
+      .prepare(
+        "INSERT INTO variants (case_id, chr, pos, ref, alt, gene_symbol, gt_num) VALUES (?, 'chr9', 1, 'A', 'G', 'C9orf72', '0/1')"
+      )
+      .run(sqliteIds[first.sample])
+
+    const some: VariantFilters = { gene_list: ['c9ORF72', ' gene1', 'GENE_', 'BRAC1', '%'] }
+    const built = await pgBuild(some)
+    expect(built.genes.map((g) => g.gene_symbol)).toEqual(['C9orf72', 'GENE1'])
+    expect(built.unmatched_genes).toEqual(['GENE_', 'BRAC1', '%'])
+    expect(built).toEqual(sqliteBuild(some))
+
+    const none: VariantFilters = { gene_list: ['BRAC1'] }
+    expect(await pgBuild(none)).toEqual({
+      genes: [],
+      non_autosomal_variants: 0,
+      unmatched_genes: ['BRAC1']
+    })
+    expect(sqliteBuild(none)).toEqual(await pgBuild(none))
+  })
+
   it('rejects mixed genome builds, exactly like SQLite', async () => {
     await pool.query(`UPDATE "${schema}".cases SET genome_build = 'GRCh37' WHERE id = $1`, [ids.S4])
     await expect(pgBuild({})).rejects.toThrow(MIXED_BUILDS)

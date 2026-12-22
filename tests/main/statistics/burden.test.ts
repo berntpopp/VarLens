@@ -264,6 +264,25 @@ describe('missing covariates (#499)', () => {
     ])
   })
 
+  it('warns once per run about a dropped covariate, and tests every gene without it', () => {
+    const sexConfig: AssociationConfig = { ...config, covariates: ['sex', 'age'] }
+    const metaRows = meta.map((row) => ({ ...row, sex: 'female' }))
+    const twoGenes = [
+      ...rowsFor(ids),
+      ...rowsFor(ids).map((row) => ({ ...row, gene_symbol: 'GENE2', variant_key: '2:200:A:T' }))
+    ]
+    const covariates = buildCovariateMap(ids, sexConfig.covariates, metaRows, [])
+    const { results, warnings } = finalizeAssociationResults(
+      buildGeneContingencyData(twoGenes, groupA, groupB, covariates).map((gene) =>
+        computeGeneAssociation(gene, 'uniform')
+      ),
+      sexConfig,
+      Date.now()
+    )
+    expect(results.map((r) => r.logistic_burden.p_value)).not.toContain(null)
+    expect(warnings).toEqual([expect.stringMatching(/^Covariate\(s\) sex left out/)])
+  })
+
   it('excludes a sample without a selected metric value', () => {
     const withMissing = run([...groupA, 41], groupB, [...meta, { case_id: 41, sex: null, age: 50 }])
 

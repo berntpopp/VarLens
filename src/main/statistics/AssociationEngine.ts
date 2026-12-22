@@ -50,14 +50,14 @@ export class AssociationEngine {
       const builder = new AssociationDataBuilder(this.db)
       built = builder.build(config.groupA_ids, config.groupB_ids, config.filters, config.covariates)
     }
-    const { genes, non_autosomal_variants: skipped } = built
+    const { genes, ...notes } = built
 
     if (genes.length === 0) {
-      return emptyAssociationResults(config, 'No genes with qualifying variants', start, skipped)
+      return emptyAssociationResults(config, 'No genes with qualifying variants', start, notes)
     }
 
     // Check abort after the (potentially async) build step completes
-    if (this.aborted) return emptyAssociationResults(config, 'Analysis cancelled', start, skipped)
+    if (this.aborted) return emptyAssociationResults(config, 'Analysis cancelled', start, notes)
 
     // 2. Run tests in parallel across worker threads
     this.pool = new WorkerPool(config.max_threads > 0 ? config.max_threads : undefined)
@@ -68,10 +68,10 @@ export class AssociationEngine {
       this.pool = null
     }
 
-    if (this.aborted) return emptyAssociationResults(config, 'Analysis cancelled', start, skipped)
+    if (this.aborted) return emptyAssociationResults(config, 'Analysis cancelled', start, notes)
 
     // 3. Warnings, FDR correction and sorting (shared with the web runner)
-    return finalizeAssociationResults(rawResults, config, start, skipped)
+    return finalizeAssociationResults(rawResults, config, start, notes)
   }
 
   abort(): void {
