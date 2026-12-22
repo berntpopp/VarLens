@@ -101,7 +101,7 @@
     },
     {
       "path": "src/shared/types/ipc-schemas.ts",
-      "lines": 996,
+      "lines": 975,
       "threshold": 600,
       "category": "source",
       "reason": "existing shared contract surface; must not grow before contract split"
