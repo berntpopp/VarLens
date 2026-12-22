@@ -100,9 +100,19 @@ export function nonParXSql(row: string, cases: string): string {
   return `(${row}.chr IN ('X', 'chrX') AND CASE WHEN ${buildSql} = 'GRCh37' THEN ${parXExclusionSql(row, PAR_REGIONS.GRCh37.X)} WHEN ${buildSql} = 'T2T-CHM13' THEN ${parXExclusionSql(row, PAR_REGIONS['T2T-CHM13'].X)} ELSE ${parXExclusionSql(row, PAR_REGIONS.GRCh38.X)} END)`
 }
 
+/** The group has a member with the `role` of a parent. */
+function hasParentSql(ctx: TrioSqlContext, role: 'father' | 'mother'): string {
+  return `EXISTS (
+              SELECT 1 FROM ${ctx.members} agm
+              WHERE agm.group_id = ${ctx.groupParam} AND agm.role = '${role}'
+            )`
+}
+
 /**
  * One copy in the proband; neither parent has a row there other than an
  * explicit reference call (or a row that fails quality thresholds, #626).
+ * Matches no row unless the group has a father and a mother: without one of
+ * them an inherited variant cannot be told from a de novo one.
  */
 export function deNovoSql(
   ctx: TrioSqlContext,
@@ -140,6 +150,8 @@ export function deNovoSql(
   // A male chrX call written diploid (1/1) is one copy too.
   return `(
             (${row}.gt_num IN ${HET_OR_HEMI_GT_SQL} OR ${xHemizygousSql(row, ctx.caseMetadata, true)})${probandQualitySql}
+            AND ${hasParentSql(ctx, 'father')}
+            AND ${hasParentSql(ctx, 'mother')}
             AND ${row}.id NOT IN (
               SELECT p.id FROM ${ctx.variants} p
               INNER JOIN ${ctx.members} agm_f

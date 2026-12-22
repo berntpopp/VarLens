@@ -105,6 +105,46 @@ describe.skipIf(!RUN)('inheritance filters select the same rows on both backends
     }
   )
 
+  it('de novo needs a father and a mother in the analysis group', async () => {
+    // Parents without variants: with both in the group every het of the proband is de novo.
+    const deNovo = async (roles: Array<'father' | 'mother'>): Promise<number[]> => {
+      const lite = sqlite.analysisGroups.createGroup(`F-${roles.join('-')}`, 'family').id
+      const pg = Number(
+        (
+          await pool.query<{ id: string }>(
+            `INSERT INTO "${schema}".analysis_groups (name, group_type, created_at, updated_at)
+             VALUES ($1, 'family', 0, 0) RETURNING id`,
+            [`F-${roles.join('-')}`]
+          )
+        ).rows[0].id
+      )
+      expect(pg, 'one filter addresses both databases').toBe(lite)
+      for (const role of roles) {
+        const name = `${roles.join('-')}-${role}`
+        sqlite.analysisGroups.addMember(
+          lite,
+          sqlite.cases.createCase(name, `/${name}.json`, 1),
+          role,
+          'unaffected'
+        )
+        await pool.query(
+          `WITH parent AS (
+             INSERT INTO "${schema}".cases (name, file_path, file_size, created_at, genome_build)
+             VALUES ($1, '/x.json', 0, 0, 'GRCh38') RETURNING id
+           )
+           INSERT INTO "${schema}".analysis_group_members (group_id, case_id, role)
+           SELECT $2, id, $3 FROM parent`,
+          [name, pg, role]
+        )
+      }
+      return matching({ inheritance_modes: ['de_novo'], analysis_group_id: lite })
+    }
+    expect(await deNovo([])).toEqual([])
+    expect(await deNovo(['mother'])).toEqual([])
+    expect(await deNovo(['father'])).toEqual([])
+    expect(await deNovo(['father', 'mother'])).toEqual([100, 200, 300, 400])
+  })
+
   it('a solo mode mixed with a trio mode keeps only the solo rows (#553)', async () => {
     expect(await matching({ inheritance_modes: ['homozygous', 'de_novo'] })).toEqual([500])
   })
