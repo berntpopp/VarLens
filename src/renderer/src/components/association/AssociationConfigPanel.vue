@@ -43,12 +43,14 @@
       <v-expansion-panels variant="accordion" class="mb-2">
         <v-expansion-panel title="Variant Filters" eager>
           <v-expansion-panel-text eager>
-            <!-- Impact preset chips -->
+            <!-- The chips select by impact level, the stored impact column of every variant.
+                 Which consequence terms belong to a level is the annotator's decision; the
+                 consequence selection is a separate filter on top of it. -->
             <div class="d-flex align-center mb-3">
               <span class="text-body-2 text-medium-emphasis mr-2">Impact:</span>
-              <v-chip-group v-model="selectedImpactPresets" multiple>
+              <v-chip-group v-model="filters.consequences" multiple>
                 <v-chip
-                  v-for="preset in impactPresets"
+                  v-for="preset in IMPACT_PRESETS"
                   :key="preset.value"
                   :value="preset.value"
                   :color="preset.color"
@@ -62,75 +64,12 @@
             </div>
 
             <v-row dense>
-              <!-- gnomAD AF with presets -->
               <v-col cols="4">
-                <div class="d-flex align-center mb-1">
-                  <span class="text-body-2 text-medium-emphasis mr-2">Max gnomAD AF:</span>
-                  <v-chip-group
-                    :model-value="selectedAfPreset"
-                    class="flex-grow-0"
-                    @update:model-value="selectedAfPreset = $event ?? null"
-                  >
-                    <v-chip
-                      v-for="preset in afPresets"
-                      :key="preset.value"
-                      :value="preset.value"
-                      size="x-small"
-                      variant="outlined"
-                      filter
-                    >
-                      {{ preset.label }}
-                    </v-chip>
-                  </v-chip-group>
-                </div>
-                <v-text-field
-                  :model-value="filters.maxGnomadAf"
-                  type="number"
-                  :min="0"
-                  :max="1"
-                  :step="0.001"
-                  density="compact"
-                  variant="outlined"
-                  hide-details
-                  clearable
-                  placeholder="e.g. 0.01"
-                  @update:model-value="onMaxGnomadAfInput"
-                />
+                <GnomadAfField v-model="filters.maxGnomadAf" />
               </v-col>
 
-              <!-- CADD with presets -->
               <v-col cols="4">
-                <div class="d-flex align-center mb-1">
-                  <span class="text-body-2 text-medium-emphasis mr-2">Min CADD:</span>
-                  <v-chip-group
-                    :model-value="selectedCaddPreset"
-                    class="flex-grow-0"
-                    @update:model-value="selectedCaddPreset = $event ?? null"
-                  >
-                    <v-chip
-                      v-for="preset in caddPresets"
-                      :key="preset.value"
-                      :value="preset.value"
-                      size="x-small"
-                      variant="outlined"
-                      filter
-                    >
-                      {{ preset.label }}
-                    </v-chip>
-                  </v-chip-group>
-                </div>
-                <v-text-field
-                  :model-value="filters.minCadd"
-                  type="number"
-                  :min="0"
-                  :max="60"
-                  density="compact"
-                  variant="outlined"
-                  hide-details
-                  clearable
-                  placeholder="e.g. 20"
-                  @update:model-value="onMinCaddInput"
-                />
+                <CaddField v-model="filters.minCadd" />
               </v-col>
 
               <!-- Consequences with GroupedMultiSelect -->
@@ -265,11 +204,12 @@
 import { ref, computed } from 'vue'
 import GroupBuilder from './GroupBuilder.vue'
 import GroupedMultiSelect from '../GroupedMultiSelect.vue'
+import CaddField from '../filters/CaddField.vue'
 import ExtensionColumnFilters from '../filters/ExtensionColumnFilters.vue'
 import FilterTypeNarrowingChip from '../filters/FilterTypeNarrowingChip.vue'
-import { useFilterPresets } from '../../composables/useFilterPresets'
+import GnomadAfField from '../filters/GnomadAfField.vue'
 import { parseGeneList } from '../../utils/association-filters'
-import { buildIpcParams } from '../../utils/filters'
+import { buildIpcParams, IMPACT_PRESETS } from '../../utils/filters'
 import { consequenceGroups } from '../../config/filterGroups'
 import { mdiChevronDown, mdiChevronUp, mdiDna, mdiFilterVariant, mdiPlay } from '@mdi/js'
 import { createFilterState } from '../../../../shared/filters/filterDefaults'
@@ -326,20 +266,6 @@ const emit = defineEmits<{
 // Panel-local FilterState (NOT the case-view instance).
 const filters = ref<FilterState>(createFilterState())
 
-// The chips select by impact level, the stored impact column of every variant. Which
-// consequence terms belong to a level is the annotator's decision; the consequence selection
-// is a separate filter on top of it.
-const {
-  selectedImpactPresets,
-  selectedAfPreset,
-  selectedCaddPreset,
-  impactPresets,
-  afPresets,
-  caddPresets
-} = useFilterPresets(filters, () => {
-  filters.value.consequences = [...selectedImpactPresets.value]
-})
-
 const collapsed = ref(false)
 const groupAIds = ref<number[]>([])
 const groupBIds = ref<number[]>([])
@@ -376,30 +302,6 @@ const canRun = computed(
 const scopeCaseIds = computed<number[]>(() => [
   ...new Set<number>([...groupAIds.value, ...groupBIds.value])
 ])
-
-/**
- * Handle numeric input for `filters.maxGnomadAf`. The shared FilterState
- * stores this as `number | null` (null = "not set"); the v-text-field emits
- * string | null from `@update:model-value`, so we coerce to a number when
- * it's a valid non-empty string and otherwise clear to null.
- */
-function onMaxGnomadAfInput(value: string | number | null | undefined): void {
-  if (value === null || value === undefined || value === '') {
-    filters.value.maxGnomadAf = null
-    return
-  }
-  const num = typeof value === 'number' ? value : Number(value)
-  filters.value.maxGnomadAf = Number.isNaN(num) ? null : num
-}
-
-function onMinCaddInput(value: string | number | null | undefined): void {
-  if (value === null || value === undefined || value === '') {
-    filters.value.minCadd = null
-    return
-  }
-  const num = typeof value === 'number' ? value : Number(value)
-  filters.value.minCadd = Number.isNaN(num) ? null : num
-}
 
 /**
  * Extension column filters update — assign the new dictionary to the shared
@@ -461,9 +363,6 @@ defineExpose({
   groupAIds,
   groupBIds,
   filters,
-  selectedImpactPresets,
-  selectedAfPreset,
-  selectedCaddPreset,
   geneListText,
   handleRun,
   handleClearTypeFilter,
