@@ -33,10 +33,10 @@ Click **Filters** or press `Ctrl+Shift+F` to open the drawer. Filters are groupe
 
 ### Variant Properties
 
-- **Search** — Full-text search across all text fields
+- **Search** — Gene symbol, impact, OMIM number, HGVS (`c.` / `p.`) and coordinates ([what it covers](#plain-text-search))
 - **Gene** — Autocomplete by gene symbol
 - **Impact** — Toggle HIGH / MODERATE / LOW impact chips
-- **Consequence** — Grouped multi-select (Truncating, Missense, Splice, etc.)
+- **Consequence** — Grouped multi-select (Truncating, Missense, Splice, etc.). A variant with several terms (`missense_variant&splice_region_variant`) matches each of them
 - **ClinVar** — Grouped multi-select (Pathogenic, VUS, Benign, etc.)
 
 ### Population & Scores
@@ -180,12 +180,16 @@ Type `@` followed by a preset name to apply a saved preset directly from the sea
 
 ### Plain Text Search
 
-If your input doesn't contain colons, it works as a regular full-text search:
+If your input doesn't contain a filter expression, it is searched as text in the gene symbol, impact (HIGH, MODERATE, …), OMIM number, HGVS notation and position, and for structural variants and repeats also in the event, mate and repeat names and the disease:
 
 - `BRCA1` — search by gene symbol
-- `BRCA1 AND pathogenic` — boolean operators
+- `BRCA1 AND HIGH` — boolean operators (`AND`, `OR`, `NOT`)
+- `NOT TTN` — everything except TTN; variants without a gene annotation stay in the result
 - `c.5123C>T` — HGVS cDNA notation
 - `p.Ala1708Glu` — HGVS protein notation
+- `chr17:43045712` — a position
+
+For consequence terms (`missense_variant`) and transcripts use the **Consequence** filter or a column filter such as `transcript:~:NM_007294`: in a local database the text search does not cover them.
 
 ## Empty State
 
