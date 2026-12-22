@@ -20,13 +20,14 @@ import {
   UPDATE_META_SQL,
   variantSummaryInsertSql
 } from '../../shared/sql/cohort-summary-rebuild'
+import { beginWrite } from './write-lock'
 
 const yieldToEventLoop = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
 
 export type SummaryRebuildOutcome = 'rebuilt' | 'cancelled' | 'skipped'
 
 /**
- * @param isCancelled polled between chromosomes
+ * @param isCancelled polled between chromosomes and while waiting for the write lock
  * @param onChunk     called after each chromosome with (done, total)
  */
 export async function rebuildCohortSummaryCancellable(
@@ -40,7 +41,7 @@ export async function rebuildCohortSummaryCancellable(
 
   const insertChromosome = db.prepare(variantSummaryInsertSql('\n      WHERE v.chr = ?'))
 
-  db.exec('BEGIN IMMEDIATE')
+  if (!(await beginWrite(db, { isCancelled }))) return 'cancelled'
   try {
     // Under the write lock: an import may publish further chromosomes while
     // this waits for it, and the summary must not be marked current without them.

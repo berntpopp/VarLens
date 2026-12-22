@@ -43,6 +43,7 @@ export { DROP_FTS_TRIGGERS }
 export { DROP_INDEXES, RECREATE_INDEXES, keepsIndexesForSession } from './import-index-sql'
 
 import { createMapperPipeline } from './import-mapper-pipeline'
+import { runWithWriteLock } from './write-lock'
 export { createMapperPipeline, parseHeader } from './import-mapper-pipeline'
 
 /**
@@ -289,6 +290,13 @@ export function prepareStatements(db: DatabaseType, inInsertTransaction?: () => 
       }
     },
     insertBatch: insertBatch.immediate, // the first batch reads the case's build before it writes
+    /** The same, waiting for another job's write lock; false (nothing inserted) once cancelled. */
+    insertBatchWhenFree: async (
+      caseId: number,
+      variants: MappedRow[],
+      isCancelled: () => boolean
+    ): Promise<boolean> =>
+      (await runWithWriteLock(db, () => insertBatch(caseId, variants), { isCancelled })).done,
     finishBulkInsert,
     caseBuild
   }
@@ -311,14 +319,15 @@ function createInsertBatcher(
   caseId: number,
   batchSize: number,
   onProgress: (count: number) => void,
+  isCancelled: () => boolean,
   limits: ImportBatchLimits = {}
 ) {
   let inserted = 0
-  const batcher = createBoundedBatcher<MappedRow, void>({
+  const batcher = createBoundedBatcher<MappedRow, Promise<void>>({
     maxRows: batchSize,
     maxBytes: limits.maxBatchBytes ?? DATABASE_CONFIG.BATCH_INSERT_MAX_BYTES,
-    flush: (rows) => {
-      stmts.insertBatch(caseId, rows)
+    flush: async (rows) => {
+      if (!(await stmts.insertBatchWhenFree(caseId, rows, isCancelled))) return
       inserted += rows.length
       onProgress(inserted)
     }
@@ -346,7 +355,7 @@ export async function streamInsertJson(
 ): Promise<number> {
   const isCancelledFn = typeof isCancelled === 'function' ? isCancelled : () => false
   const mapperStream = await createMapperPipeline(filePath, formatInfo, onSkip, fields)
-  const batch = createInsertBatcher(stmts, caseId, batchSize, onProgress, limits)
+  const batch = createInsertBatcher(stmts, caseId, batchSize, onProgress, isCancelledFn, limits)
 
   try {
     for await (const chunk of mapperStream) {
@@ -356,11 +365,11 @@ export async function streamInsertJson(
       }
 
       if (chunk !== null && batch.add(chunk as MappedRow, getRecordBytes(chunk as object))) {
-        batch.flush()
+        await batch.flush()
       }
     }
     // Flush remaining items only on normal completion (not when unwinding an error)
-    if (!isCancelledFn()) batch.flush()
+    if (!isCancelledFn()) await batch.flush()
   } finally {
     mapperStream.destroy()
   }
@@ -419,7 +428,7 @@ export async function streamInsertVcf(
   const fastaReader = openConfiguredFastaReader()
   const referenceLookup =
     fastaReader !== null ? (chr: string) => fastaReader.windowForContig(chr) : null
-  const batch = createInsertBatcher(stmts, caseId, batchSize, onProgress, limits)
+  const batch = createInsertBatcher(stmts, caseId, batchSize, onProgress, isCancelledFn, limits)
 
   try {
     for await (const line of rl) {
@@ -485,7 +494,7 @@ export async function streamInsertVcf(
         if (onSkip !== undefined) onSkip(reason)
         else console.warn('[import-pipeline] Skipping unparseable VCF line:', reason)
       }
-      if (full) batch.flush()
+      if (full) await batch.flush()
     }
     // A file without rows never reached the header check above.
     if (header === null && !isCancelledFn())
@@ -494,7 +503,7 @@ export async function streamInsertVcf(
         vcfSelectedSamples?.[0]
       )
     // Flush remaining items only on normal completion (not when unwinding an error)
-    if (!isCancelledFn()) batch.flush()
+    if (!isCancelledFn()) await batch.flush()
   } finally {
     fastaReader?.close()
     // Ensure stream resources are released

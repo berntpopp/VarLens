@@ -85,7 +85,7 @@
     {
       "file": "src/main/database/numeric-text-migration.ts",
       "callerFunction": "migrateNumericText",
-      "assignedTo": null
+      "assignedTo": "repaired"
     },
     {
       "file": "src/main/database/severity-rank-migration.ts",
@@ -143,11 +143,6 @@
       "assignedTo": null
     },
     {
-      "file": "src/main/workers/delete-operations.ts",
-      "callerFunction": "deleteCasesIncrementally",
-      "assignedTo": "deleteOne"
-    },
-    {
       "file": "src/main/workers/import-pipeline.ts",
       "callerFunction": "prepareStatements",
       "assignedTo": "insertBatch"
@@ -155,16 +150,6 @@
     {
       "file": "src/main/workers/import-recovery.ts",
       "callerFunction": "discardInterruptedImports",
-      "assignedTo": null
-    },
-    {
-      "file": "src/main/workers/import-worker.ts",
-      "callerFunction": "publishCase",
-      "assignedTo": null
-    },
-    {
-      "file": "src/main/workers/rebuild-summary-worker.ts",
-      "callerFunction": "<anonymous>",
       "assignedTo": null
     },
     {
