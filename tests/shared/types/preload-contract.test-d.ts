@@ -163,9 +163,6 @@ describe('batch-import and system domains — C1 renderer unwrap guards', () => 
     expectTypeOf<Awaited<ReturnType<WindowAPI['system']['setWorkerThreads']>>>().toEqualTypeOf<
       IpcResult<void>
     >()
-    expectTypeOf<Awaited<ReturnType<WindowAPI['system']['getWorkerThreads']>>>().toEqualTypeOf<
-      IpcResult<number>
-    >()
   })
 })
 

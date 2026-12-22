@@ -215,6 +215,6 @@ describe('variants preload domain behavior', () => {
       undefined
     )
     expect(invoke).toHaveBeenCalledWith('variants:filterOptions', 1)
-    expect(invoke).toHaveBeenCalledWith('variants:search', 1, 'test', 20)
+    expect(invoke).toHaveBeenCalledWith('variants:search', 1, 'test', undefined)
   })
 })

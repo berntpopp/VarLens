@@ -204,8 +204,7 @@ export function createMockApi(): MockApi {
     },
 
     system: {
-      getVersion: vi.fn().mockResolvedValue('0.0.0-test'),
-      getUserDataPath: vi.fn().mockResolvedValue('/tmp/test')
+      getVersion: vi.fn().mockResolvedValue('0.0.0-test')
     },
 
     export: {

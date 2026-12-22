@@ -32,7 +32,10 @@ const DOMAIN_CONTRACT_PATHS: Record<string, string> = {
   CaseMetadataDomainContract: 'src/shared/ipc/domains/case-metadata.ts',
   ImportDomainContract: 'src/shared/ipc/domains/import.ts',
   AuthDomainContract: 'src/shared/ipc/domains/auth.ts',
-  HpoDataApi: 'src/shared/ipc/domains/hpo-data.ts'
+  HpoDataApi: 'src/shared/ipc/domains/hpo-data.ts',
+  AnalysisGroupsDomainContract: 'src/shared/ipc/domains/analysis-groups.ts',
+  AuditLogDomainContract: 'src/shared/ipc/domains/audit-log.ts',
+  RegionFilesDomainContract: 'src/shared/ipc/domains/region-files.ts'
 }
 
 /**
@@ -365,21 +368,8 @@ describe('Preload contract alignment', () => {
     expect(databaseDomainSource).toContain("'database:postgresProfileTest'")
     expect(databaseDomainSource).toContain('postgresProfileOpen:')
     expect(databaseDomainSource).toContain("'database:postgresProfileOpen'")
-    expect(coreApiSource).toContain(
-      'postgresProfilesList: () => databaseDomain.postgresProfilesList()'
-    )
-    expect(coreApiSource).toContain(
-      'postgresProfileSave: (input) => databaseDomain.postgresProfileSave(input)'
-    )
-    expect(coreApiSource).toContain(
-      'postgresProfileRemove: (profileId) => databaseDomain.postgresProfileRemove(profileId)'
-    )
-    expect(coreApiSource).toContain(
-      'postgresProfileTest: (input) => databaseDomain.postgresProfileTest(input)'
-    )
-    expect(coreApiSource).toContain(
-      'postgresProfileOpen: (profileId) => databaseDomain.postgresProfileOpen(profileId)'
-    )
+    // Exposed as it is: a re-wrapped method can drop an argument unnoticed.
+    expect(coreApiSource).toContain('database: domains.databaseDomain')
     expect(databaseDomainSource).toContain(
       "showInFolder: (path) => ipcRenderer.invoke('database:showInFolder', path)"
     )

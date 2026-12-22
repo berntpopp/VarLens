@@ -5,7 +5,7 @@ import { join, dirname } from 'path'
 import os from 'os'
 import { z } from 'zod'
 import type { HandlerDependencies } from '../types'
-import { setWorkerThreads, getWorkerThreads } from '../dbPoolManager'
+import { setWorkerThreads } from '../dbPoolManager'
 import { wrapHandler } from '../errorHandler'
 import { InvalidParametersError } from '../errors'
 import { mainLogger } from '../../services/MainLogger'
@@ -16,8 +16,8 @@ import type { StorageCapabilities } from '../../../shared/types/storage-capabili
 
 /**
  * System IPC handlers
- * Channels: system:version, system:userDataPath, system:getCpuCount,
- *           system:setWorkerThreads, system:getWorkerThreads, system:capabilities
+ * Channels: system:version, system:getCpuCount, system:setWorkerThreads,
+ *           system:capabilities
  */
 
 const SetWorkerThreadsCountSchema = z.number().int().min(0).max(64)
@@ -98,12 +98,6 @@ export function registerSystemHandlers({
     })
   })
 
-  ipcMain.handle('system:userDataPath', async () => {
-    return wrapHandler(async () => {
-      return app.getPath('userData')
-    })
-  })
-
   ipcMain.handle('system:getCpuCount', async () => {
     return wrapHandler(async () => {
       return os.cpus().length
@@ -120,18 +114,6 @@ export function registerSystemHandlers({
       }
 
       setWorkerThreads(parsed.data)
-    })
-  })
-
-  ipcMain.handle('system:getWorkerThreads', async () => {
-    return wrapHandler(async () => {
-      return getWorkerThreads()
-    })
-  })
-
-  ipcMain.handle('system:logFilePath', async () => {
-    return wrapHandler(async () => {
-      return mainLogger.getLogFilePath()
     })
   })
 
