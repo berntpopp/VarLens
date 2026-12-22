@@ -17,6 +17,7 @@ import {
   BatchImportOptionsSchema,
   BatchImportRunIdSchema
 } from '../../../shared/ipc/domains/batch-import-schemas'
+import type { ZipExtraction } from '../../../shared/types/import'
 import { GenomeBuildIdSchema } from '../../../shared/ipc/domains/import-schemas'
 import { addDetectedBuilds } from '../../../main/import/batch-utils'
 import { batchImportRuns, type BatchImportAccepted } from '../batch-import-runs'
@@ -318,7 +319,7 @@ async function extractWebUploadZip(
   zipRef: string,
   userId: number | undefined,
   password: string | undefined
-): Promise<{ files: string[]; errors: string[]; extractionId: string } | null> {
+): Promise<ZipExtraction | null> {
   const upload = resolveUploadedFile(zipRef, userId)
   if (upload === null || userId === undefined) return null
 
@@ -339,6 +340,7 @@ async function extractWebUploadZip(
     return {
       files: stagedFiles.map((file) => file.ref),
       errors: result.errors,
+      ignored: result.ignored,
       extractionId: result.extractionId
     }
   } catch (error) {

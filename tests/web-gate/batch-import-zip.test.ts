@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 
 import { buildDispatcher } from '../../src/web/server/dispatcher'
 import { stageExistingFileUpload } from '../../src/web/server/routes/upload-staging'
+import type { ZipExtraction } from '../../src/shared/types/import'
 import { writeEncryptedZip, writePlainZip } from '../utils/zip-fixtures'
 import { makeDeps } from './helpers/dispatcher-adapters'
 
@@ -62,17 +63,23 @@ async function invoke(method: string, args: unknown[]) {
 describe('web ZIP batch import', () => {
   test('a plain ZIP is not password-protected and extracts its cases', async () => {
     const ref = await stageZip('plain.zip', (path) =>
-      writePlainZip(path, { 'HG001.json': '{"variants":[]}', 'notes.txt': 'skip me' })
+      writePlainZip(path, {
+        'HG001.json': '{"variants":[]}',
+        'HG003.vcf': '##fileformat=VCFv4.2\n',
+        'notes.txt': 'skip me'
+      })
     )
 
     const inspected = await invoke('inspectZip', [ref])
     expect(inspected.result).toEqual({ isEncrypted: false })
 
     const extracted = await invoke('extractZip', [ref, ''])
-    const body = extracted.result as { files: string[]; errors: string[] }
+    const body = extracted.result as ZipExtraction
     expect(body.errors).toEqual([])
-    expect(body.files).toHaveLength(1)
-    expect(body.files[0]).toMatch(/^web-upload:.*HG001\.json$/)
+    expect(body.files).toHaveLength(2)
+    expect(body.files.some((ref) => /^web-upload:.*HG001\.json$/.test(ref))).toBe(true)
+    expect(body.files.some((ref) => /^web-upload:.*HG003\.vcf$/.test(ref))).toBe(true)
+    expect(body.ignored).toEqual({ count: 1, names: ['notes.txt'] })
   })
 
   test('an encrypted ZIP is reported as protected and opens with the right password', async () => {

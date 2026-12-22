@@ -1,3 +1,5 @@
+import { IMPORTABLE_VARIANT_EXTENSIONS, type IgnoredFiles } from '../utils/importable-file'
+
 /** Valid range of an allele frequency; imports warn about (but keep) values outside it. */
 export const ALLELE_FREQUENCY_RANGE = { min: 0, max: 1 } as const
 
@@ -50,6 +52,12 @@ export const IMPORT_MESSAGES = {
     ]
     return `No variants were imported: ${parts.join(', ')}.`
   },
+  /** Files of a ZIP archive that are not variant files. */
+  ignoredFiles: ({ count, names }: IgnoredFiles): string =>
+    `${count.toLocaleString('en-US')} file${count === 1 ? ' in the archive is' : 's in the archive are'} ` +
+    `not importable (${IMPORTABLE_VARIANT_EXTENSIONS.map((ext) => `.${ext}`).join(', ')}) and ` +
+    `${count === 1 ? 'was' : 'were'} ignored: ${names.join(', ')}` +
+    `${count > names.length ? ` and ${count - names.length} more` : ''}`,
   /** An overwrite whose file yields nothing must not cost the existing case. */
   emptyReplacement: (caseName: string): string =>
     `Case "${caseName}" was not overwritten and is unchanged.`

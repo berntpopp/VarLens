@@ -2,11 +2,14 @@ import AdmZip from 'adm-zip'
 import { statSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { resolve, relative, basename, dirname, sep } from 'node:path'
+import { isImportableArchiveEntry, type IgnoredFiles } from '../../shared/utils/importable-file'
 import { mainLogger } from '../services/MainLogger'
 
 export interface ZipExtractionResult {
   extractedFiles: string[]
   errors: string[]
+  /** Entries that are not variant files (not an error, but the user is told). */
+  ignored: IgnoredFiles
   totalEntries: number
 }
 
@@ -78,7 +81,7 @@ export class ZipExtractor {
   }
 
   /**
-   * Extract JSON/gz files from a ZIP archive to a target directory.
+   * Extract the variant files (importable-file.ts) of a ZIP archive to a target directory.
    *
    * Uses per-entry getData(password) + writeFile instead of extractAllTo()
    * because extractAllTo() can trigger uncaught async zlib errors that crash
@@ -102,10 +105,11 @@ export class ZipExtractor {
     const result: ZipExtractionResult = {
       extractedFiles: [],
       errors: [],
+      ignored: { count: 0, names: [] },
       totalEntries: entries.length
     }
 
-    const candidates = this.preflightExtraction(entries, targetDir, result.errors)
+    const candidates = this.preflightExtraction(entries, targetDir, result)
     if (result.errors.length > 0) return result
 
     let actualTotalBytes = 0
@@ -275,7 +279,7 @@ export class ZipExtractor {
   private preflightExtraction(
     entries: AdmZip.IZipEntry[],
     targetDir: string,
-    errors: string[]
+    { errors, ignored }: Pick<ZipExtractionResult, 'errors' | 'ignored'>
   ): ZipExtractionCandidate[] {
     const candidates: ZipExtractionCandidate[] = []
     const flattenedNames = new Map<string, string>()
@@ -283,7 +287,7 @@ export class ZipExtractor {
     let declaredTotalBytes = 0
 
     for (const entry of entries) {
-      if (entry.isDirectory || !this.isImportableEntry(entry.entryName)) continue
+      if (entry.isDirectory || !isImportableArchiveEntry(entry.entryName, ignored)) continue
 
       const entryName = entry.entryName
       if (!this.validatePath(targetDir, entryName)) {
@@ -324,13 +328,6 @@ export class ZipExtractor {
     }
 
     return errors.length === 0 ? candidates : []
-  }
-
-  private isImportableEntry(entryName: string): boolean {
-    const lowerName = entryName.toLowerCase()
-    return (
-      lowerName.endsWith('.json.gz') || lowerName.endsWith('.gz') || lowerName.endsWith('.json')
-    )
   }
 
   /**

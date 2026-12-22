@@ -27,7 +27,7 @@ export interface UpdaterAPI {
   onStatusChange: (callback: (status: UpdateStatus) => void) => () => void
 }
 
-import type { ImportDataReport } from './import'
+import type { ImportDataReport, ZipExtraction } from './import'
 import type { ImportFieldProfile } from '../config/import-fields.config'
 import type { CapabilityDocument } from '../ipc/capability-document'
 
@@ -417,10 +417,7 @@ export interface BatchImportAPI {
   onFileComplete: (callback: (event: BatchFileCompleteEvent) => void) => () => void
   selectZip: () => Promise<IpcResult<{ filePath: string; isEncrypted: boolean } | null>>
   testZipPassword: (zipPath: string, password: string) => Promise<IpcResult<{ success: boolean }>>
-  extractZip: (
-    zipPath: string,
-    password?: string
-  ) => Promise<IpcResult<{ files: string[]; errors: string[]; extractionId: string }>>
+  extractZip: (zipPath: string, password?: string) => Promise<IpcResult<ZipExtraction>>
   cleanupZipTemp: (extractionId: string) => Promise<IpcResult<void>>
 }
 

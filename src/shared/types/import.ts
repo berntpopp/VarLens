@@ -1,5 +1,6 @@
 import type { FieldOrigin } from '../config/import-fields.config'
 import type { BuildDetection } from '../genome/genome-build'
+import type { IgnoredFiles } from '../utils/importable-file'
 
 // Progress update for import callbacks
 export interface ProgressUpdate {
@@ -60,6 +61,16 @@ export interface DataDictionaries {
   transcript: Record<string, string> // Transcript ID -> name
   hpoSimScore: Record<string, number> // ID -> HPO similarity score
   moi: Record<string, string> // ID -> mode of inheritance abbreviation
+}
+
+/** The variant files of a ZIP archive, extracted for a batch import. */
+export interface ZipExtraction {
+  files: string[]
+  errors: string[]
+  /** Entries left out because they are not variant files. */
+  ignored: IgnoredFiles
+  /** Names the temporary directory for `cleanupZipTemp`. */
+  extractionId: string
 }
 
 // Batch import types

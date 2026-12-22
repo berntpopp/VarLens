@@ -19,7 +19,7 @@ import {
 } from '../../import/zip-worker-client'
 import { ImportWorkerClient } from '../../workers/import-worker-client'
 import { importDataReport } from '../../import/unranked-clinvar'
-import type { ImportDataReport } from '../../../shared/types/import'
+import type { ImportDataReport, ZipExtraction } from '../../../shared/types/import'
 import { API_CONFIG } from '../../../shared/config'
 import type { FileImportRequest } from '../../../shared/types/import-worker'
 import type { DatabaseService } from '../../database/DatabaseService'
@@ -347,7 +347,7 @@ export async function extractZip(
   password?: string,
   onExtractedFile?: (filePath: string) => void,
   onRemoveExtractedFile?: (filePath: string) => void
-): Promise<{ files: string[]; errors: string[]; extractionId: string }> {
+): Promise<ZipExtraction> {
   const manager = new TempDirectoryManager()
   const extractionId = randomUUID()
   try {
@@ -384,6 +384,7 @@ export async function extractZip(
       JSON.stringify({
         files: result.extractedFiles,
         errors: result.errors,
+        ignored: result.ignored,
         extractionId
       })
     )
