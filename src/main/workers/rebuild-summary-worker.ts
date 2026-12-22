@@ -97,7 +97,7 @@ port.on('message', (msg: RebuildWorkerRequest) => {
     db.pragma('journal_mode = WAL')
     db.pragma('foreign_keys = ON')
     db.pragma('synchronous = NORMAL')
-    db.pragma(`busy_timeout = ${DATABASE_CONFIG.BUSY_TIMEOUT_MS}`)
+    db.pragma(`busy_timeout = ${DATABASE_CONFIG.BULK_WORKER_BUSY_TIMEOUT_MS}`)
     db.pragma(`cache_size = ${DATABASE_CONFIG.CACHE_SIZE_KB}`)
     const isEncrypted = msg.encryptionKey !== undefined && msg.encryptionKey !== ''
     db.pragma(isEncrypted ? 'temp_store = MEMORY' : 'temp_store = DEFAULT')

@@ -298,7 +298,7 @@ export function openImportSummarySession(
             remover.afterDelete()
             s.resetReplacedFlags.run()
             applyPerCaseFlags()
-          })()
+          }).immediate()
           return
         } catch (e) {
           degrade('replace case', e)

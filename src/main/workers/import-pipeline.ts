@@ -287,7 +287,7 @@ export function prepareStatements(db: DatabaseType, inInsertTransaction?: () => 
         }
       }
     },
-    insertBatch,
+    insertBatch: insertBatch.immediate, // the first batch reads the case's build before it writes
     finishBulkInsert,
     caseBuild
   }
