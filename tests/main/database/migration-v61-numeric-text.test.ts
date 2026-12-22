@@ -153,14 +153,14 @@ describe.each([
       ['gnomad_af', '.&0.02', 0.02, false],
       // The highest may belong to another allele: it would hide a rare variant.
       ['gnomad_af', '0.3&0.0001', null, true],
-      ['gnomad_af', '0,01', 0.01, false],
+      ['gnomad_af', '0,01', 0.01, true],
       ['gnomad_af', '0,01,0,02', null, true],
       ['gnomad_af', '0,01&0,02', null, true],
       ['gnomad_af', '<0.0001', null, true],
       ['gnomad_af', ' ', null, false],
       ['gnomad_af', '.&.', null, false],
       ['cadd', '23.1&24.5', 24.5, true],
-      ['cadd', '24,5', 24.5, false],
+      ['cadd', '24,5', 24.5, true],
       ['cadd', 'n/a', null, true],
       ['qual', '10&.&30', 30, true],
       ['hpo_sim_score', '0.2&0.7', 0.7, true]
