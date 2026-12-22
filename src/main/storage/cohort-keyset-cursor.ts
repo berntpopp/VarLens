@@ -9,11 +9,14 @@
  */
 import { createHash } from 'node:crypto'
 
-import { COHORT_KEYSET_FIELDS, isIntegerKeysetField } from '../../shared/sql/cohort-keyset'
+import {
+  COHORT_KEYSET_FIELDS,
+  isIntegerKeysetField,
+  MAX_COHORT_CURSOR_LENGTH
+} from '../../shared/sql/cohort-keyset'
 import type { CohortSearchParams } from '../../shared/types/cohort'
 
 const CURSOR_VERSION = 1
-const MAX_CURSOR_LENGTH = 2048
 
 /** Request keys that do not change which rows match or their order. */
 const PAGING_KEYS: ReadonlySet<string> = new Set([
@@ -33,6 +36,7 @@ export function cohortKeysetScope(params: CohortSearchParams): string {
   return createHash('sha256').update(JSON.stringify(relevant)).digest('base64url').slice(0, 22)
 }
 
+/** Undefined for a row no cursor can express (the next page then uses OFFSET). */
 export function encodeCohortCursor(
   scope: string,
   row: Record<string, unknown>
@@ -40,9 +44,9 @@ export function encodeCohortCursor(
   const values = COHORT_KEYSET_FIELDS.map((field) => row[field])
   if (values.some((value) => value === null || value === undefined)) return undefined
   const normalized = values.map((value) => (typeof value === 'bigint' ? Number(value) : value))
-  return Buffer.from(JSON.stringify({ v: CURSOR_VERSION, s: scope, k: normalized })).toString(
-    'base64url'
-  )
+  const json = JSON.stringify({ v: CURSOR_VERSION, s: scope, k: normalized })
+  const cursor = Buffer.from(json).toString('base64url')
+  return cursor.length <= MAX_COHORT_CURSOR_LENGTH ? cursor : undefined
 }
 
 function isValidValue(index: number, value: unknown): boolean {
@@ -54,7 +58,7 @@ function isValidValue(index: number, value: unknown): boolean {
 
 /** Seek values in COHORT_KEYSET_FIELDS order, or null (→ OFFSET fallback). */
 export function decodeCohortCursor(scope: string, cursor: string | undefined): unknown[] | null {
-  if (cursor === undefined || cursor.length === 0 || cursor.length > MAX_CURSOR_LENGTH) {
+  if (cursor === undefined || cursor.length === 0 || cursor.length > MAX_COHORT_CURSOR_LENGTH) {
     return null
   }
   try {

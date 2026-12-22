@@ -22,6 +22,7 @@ import { PostgresAnnotationsRepository } from '../../../src/main/storage/postgre
 import { PostgresAuditLogRepository } from '../../../src/main/storage/postgres/PostgresAuditLogRepository'
 import { PostgresCaseLifecycleRepository } from '../../../src/main/storage/postgres/PostgresCaseLifecycleRepository'
 import { PostgresCohortRepository } from '../../../src/main/storage/postgres/PostgresCohortRepository'
+import { CohortSearchParamsSchema } from '../../../src/shared/types/ipc-schemas'
 import type { PostgresImportWorkerOutboundMessage } from '../../../src/shared/types/postgres-import-worker'
 import { globalAnnotationEntityKey } from '../../../src/shared/audit/annotation-entity-key'
 import { randomBases } from '../../utils/random-bases'
@@ -136,6 +137,25 @@ describe.skipIf(!RUN)('alleles longer than a btree entry on a real PostgreSQL', 
     expect(rows.map(([pos]) => pos)).toEqual(POSITIONS)
     expect(rows.every(([, , carriers]) => carriers === 2)).toBe(true)
     expect(new Set(rows.slice(0, 2).map(([, alt]) => alt))).toEqual(new Set([INSERTED, SIBLING]))
+  })
+
+  it('pages through them within the request schema, without a cursor that is too long', async () => {
+    const cohort = new PostgresCohortRepository(pool, schema)
+    const order = (rows: Array<{ pos: number; alt: string }>): string[] =>
+      rows.map((row) => `${row.pos}:${row.alt}`)
+    const all = await cohort.queryVariants({ limit: 50 })
+    const paged: string[] = []
+    const cursors: boolean[] = []
+    let cursor: string | undefined
+    for (let offset = 0; offset < RECORDS.length; offset++) {
+      const request = CohortSearchParamsSchema.parse({ limit: 1, offset, cursor })
+      const page = await cohort.queryVariants(request)
+      paged.push(...order(page.data))
+      cursor = page.next_cursor
+      cursors.push(cursor !== undefined)
+    }
+    expect(paged).toEqual(order(all.data))
+    expect(cursors).toEqual([false, false, false, false, true])
   })
 
   it('annotates one of them, twice, without touching its sibling', async () => {
