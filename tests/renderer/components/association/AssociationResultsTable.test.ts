@@ -71,4 +71,35 @@ describe('AssociationResultsTable', () => {
     expect(wrapper.text()).toContain(result.gene_symbol)
     expect(wrapper.text()).not.toContain('UNTESTED1')
   })
+
+  it('shows a gene whose tests failed with the reason, after the genes with a q-value', () => {
+    const none = { p_value: null, beta: null, se: null, ci_lower: null, ci_upper: null }
+    const failed = {
+      ...result,
+      gene_symbol: 'BROKEN',
+      fisher: { ...result.fisher, p_value: null },
+      logistic_burden: { ...none, used_firth: false, warning: 'GENE_FAILED' },
+      q_value: null
+    }
+    const firth = {
+      ...result,
+      gene_symbol: 'FIRTH',
+      logistic_burden: { ...result.logistic_burden, used_firth: true },
+      q_value: 0.01
+    }
+    const wrapper = mount(AssociationResultsTable, {
+      global: { plugins: [vuetify, createPinia()] },
+      props: { results: [failed, result, firth], primaryTest: 'fisher' }
+    })
+    expect(wrapper.findAll('.gene-symbol').map((cell) => cell.text())).toEqual([
+      'FIRTH',
+      'GENE1',
+      'BROKEN'
+    ])
+    const notes = wrapper.findAll('[data-testid="burden-note"]')
+    expect(notes.map((note) => note.attributes('title'))).toEqual([
+      expect.stringContaining('penalised likelihood-ratio test'),
+      expect.stringContaining('the tests failed')
+    ])
+  })
 })

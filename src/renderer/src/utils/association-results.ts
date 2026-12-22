@@ -3,7 +3,12 @@
  * excluded sites of a gene, and the TSV export.
  */
 import { escapeDelimitedCell } from '../../../shared/utils/delimited-text'
-import { ASSOCIATION_TESTED_TEXT, untestedGeneReason } from '../../../shared/config/domain.config'
+import {
+  ASSOCIATION_GENE_FAILED,
+  ASSOCIATION_TESTED_TEXT,
+  ASSOCIATION_WARNING_TEXT,
+  untestedGeneReason
+} from '../../../shared/config/domain.config'
 
 /** Shown with every result and written into every export. VarLens stores no callability. */
 export const BURDEN_REFERENCE_NOTE =
@@ -41,6 +46,8 @@ export interface AssociationResultRow {
     ci_lower: number | null
     ci_upper: number | null
     used_firth: boolean
+    /** The test behind p_value (LogisticBurdenResult in src/main/statistics/types.ts). */
+    p_value_test?: 'wald' | 'penalized_likelihood_ratio'
     warning?: string
   }
   q_value: number | null
@@ -71,6 +78,23 @@ export function nonAutosomalNote(count: number): string | null {
     : `${count} qualifying variants were left out because they are not on chromosomes 1-22.`
 }
 
+/** Shown at a burden p-value that is not the usual Wald test, or missing; null otherwise. */
+export function burdenNote(fit: AssociationResultRow['logistic_burden']): string | null {
+  if (fit.used_firth && fit.p_value !== null) {
+    return 'Firth-corrected fit: p from the penalised likelihood-ratio test; β and SE from the Firth fit'
+  }
+  if (fit.p_value !== null || fit.warning === undefined) return null
+  return ASSOCIATION_WARNING_TEXT[fit.warning] ?? fit.warning
+}
+
+/** What happened to a gene, for the export. */
+function geneStatus(r: AssociationResultRow): string {
+  if (!isTestedGene(r)) return untestedGeneReason(r.sites_excluded)
+  return r.logistic_burden.warning === ASSOCIATION_GENE_FAILED
+    ? ASSOCIATION_WARNING_TEXT[ASSOCIATION_GENE_FAILED]
+    : ASSOCIATION_TESTED_TEXT
+}
+
 const TSV_HEADER = [
   'Gene',
   'Variants',
@@ -87,7 +111,8 @@ const TSV_HEADER = [
   'Excluded_missing_call',
   'Excluded_conflicting_calls',
   'Excluded_no_called_alleles',
-  'Status'
+  'Status',
+  'Burden_p_test'
 ]
 
 /** The results as TSV. `#` comment lines first: the stated assumption, then the non-autosomal count. */
@@ -112,7 +137,8 @@ export function buildAssociationTsv(
       r.sites_excluded.missing_call,
       r.sites_excluded.conflicting_calls,
       r.sites_excluded.no_called_alleles,
-      isTestedGene(r) ? ASSOCIATION_TESTED_TEXT : untestedGeneReason(r.sites_excluded)
+      geneStatus(r),
+      r.logistic_burden.p_value_test ?? ''
     ].join('\t')
   )
   const skipped = nonAutosomalNote(nonAutosomalVariants)

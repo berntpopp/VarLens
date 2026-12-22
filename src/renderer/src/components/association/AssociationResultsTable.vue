@@ -96,10 +96,11 @@
         <span>
           {{ formatPValue(item.logistic_burden?.p_value) }}
           <v-icon
-            v-if="item.logistic_burden?.used_firth"
+            v-if="burdenNote(item.logistic_burden) !== null"
             size="x-small"
             color="warning"
-            title="Firth correction applied"
+            data-testid="burden-note"
+            :title="burdenNote(item.logistic_burden)"
             :icon="mdiAlertCircleOutline"
           />
         </span>
@@ -115,6 +116,7 @@ import { mdiAlertCircleOutline, mdiDownload, mdiMagnify } from '@mdi/js'
 import {
   BURDEN_REFERENCE_NOTE,
   buildAssociationTsv,
+  burdenNote,
   isTestedGene,
   excludedSiteCount,
   excludedSitesLabel,
@@ -167,7 +169,14 @@ const headers = [
   },
   { title: 'Burden SE', key: 'burden_se', sortable: false, align: 'end' as const },
   { title: 'Burden p', key: 'burden_p', sortable: false, align: 'end' as const },
-  { title: 'q-value', key: 'q_value', sortable: true, align: 'end' as const }
+  {
+    title: 'q-value',
+    key: 'q_value',
+    sortable: true,
+    align: 'end' as const,
+    // A gene without a q-value comes after every gene that has one (q is at most 1).
+    sort: (a: number | null, b: number | null): number => (a ?? 2) - (b ?? 2)
+  }
 ]
 
 const filteredResults = computed(() => {
