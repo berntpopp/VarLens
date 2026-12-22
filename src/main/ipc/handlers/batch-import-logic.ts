@@ -8,6 +8,8 @@
 import type { ImportFieldProfile } from '../../../shared/config/import-fields.config'
 import { basename } from 'path'
 import { randomUUID } from 'node:crypto'
+import { errorForLog } from '../error-for-log'
+import { ConflictError, ImportFileError } from '../errors'
 import { mainLogger } from '../../services/MainLogger'
 import { jobRunner } from '../../services/jobs/runner'
 import { checkDuplicates } from '../../import/batch-utils'
@@ -90,7 +92,7 @@ export function checkDuplicateFiles(
     // A DB/lookup failure here is not the same as "no duplicates found" — let
     // it propagate so wrapHandler structures it and the caller sees an error
     // instead of a falsely-empty duplicate check.
-    mainLogger.error(`checkDuplicates error: ${error}`, 'import')
+    mainLogger.error(`checkDuplicates error: ${errorForLog(error)}`, 'import')
     throw error
   }
 }
@@ -180,7 +182,7 @@ export async function startBatchImport(
     )
     return await handle.result
   } catch (error) {
-    mainLogger.error(`batch-import:start error: ${error}`, 'import')
+    mainLogger.error(`batch-import:start error: ${errorForLog(error)}`, 'import')
     // A worker that died mid-batch may have left the summary behind.
     if (db !== undefined) {
       await settleCohortSummaryAfterImport(db, callbacks.onCohortStale, undefined, stale)
@@ -342,7 +344,7 @@ export async function testZipPassword(
     const success = await testZipPasswordOffThread(zipPath, password)
     return { success }
   } catch (error) {
-    mainLogger.error(`batch-import:testZipPassword error: ${error}`, 'import')
+    mainLogger.error(`batch-import:testZipPassword error: ${errorForLog(error)}`, 'import')
     throw error
   }
 }
@@ -361,7 +363,9 @@ export async function extractZip(
   try {
     retryOrphanedZipCleanups()
     if (zipExtractions.size >= MAX_ACTIVE_ZIP_EXTRACTIONS) {
-      throw new Error('Too many active ZIP extractions; clean up an existing extraction first')
+      throw new ConflictError(
+        'Too many active ZIP extractions; clean up an existing extraction first'
+      )
     }
     const targetDir = manager.create()
     const extraction: ActiveZipExtraction = { manager, enrolledPaths: [] }
@@ -374,7 +378,7 @@ export async function extractZip(
     // Fail the whole archive on any candidate error; the catch below removes
     // the temporary directory so already-written files cannot be imported.
     if (result.errors.length > 0) {
-      throw new Error(
+      throw new ImportFileError(
         `ZIP extraction failed for ${result.errors.length} candidate ` +
           `entr${result.errors.length === 1 ? 'y' : 'ies'}: ${result.errors.join('; ')}`
       )
@@ -403,7 +407,7 @@ export async function extractZip(
     // archive, fs failure, or the all-entries-failed case thrown above) is an
     // infrastructure fault and must not be reshaped into a fake-success
     // zero-file result.
-    mainLogger.error(`batch-import:extractZip error: ${error}`, 'import')
+    mainLogger.error(`batch-import:extractZip error: ${errorForLog(error)}`, 'import')
     try {
       cleanupZipTemp(extractionId)
     } catch (cleanupError) {

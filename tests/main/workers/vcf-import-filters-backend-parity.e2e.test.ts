@@ -427,14 +427,19 @@ describe('VCF import filters: every file, both backends', () => {
     }, 60_000)
 
     it('rejects a file of another reference assembly before inserting its rows', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
       const outcome = await importCase([file('snv'), file('grch37')], undefined, {
         genomeBuild: 'GRCh38'
       })
       expect(outcome.errors).toEqual({
         'grch37.vcf': expect.stringMatching(
-          /Genome build mismatch: case is locked to GRCh38 but .*grch37\.vcf declares GRCh37/
+          // The file name only: a web user must not see the server's folders.
+          /^Genome build mismatch: case is locked to GRCh38 but grch37\.vcf declares GRCh37/
         )
       })
+      // File names often hold the patient's name.
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('grch37.vcf')
+      warn.mockRestore()
       expect(outcome.rows).toEqual([...ROWS.snv].sort())
     }, 60_000)
 

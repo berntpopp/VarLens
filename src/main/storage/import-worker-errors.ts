@@ -67,7 +67,8 @@ export function workerErrorToError(fields: WorkerErrorFields): Error {
   const code = fields.code
   if (code === ErrorCode.RESOURCE_LIMIT) return new ImportResourceLimitError(fields.message)
   if (code !== undefined && KNOWN_ERROR_CODES.has(code) && TYPED_WORKER_CODES.has(code)) {
-    return new AppError(code as ErrorCode, fields.message, fields.userMessage ?? fields.message)
+    // The worker's raw text can be the driver's, with a path or a table name in it.
+    return new AppError(code as ErrorCode, fields.userMessage ?? fields.message)
   }
   return new Error(fields.message)
 }

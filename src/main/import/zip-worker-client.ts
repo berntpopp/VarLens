@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { Worker } from 'worker_threads'
+import { workerErrorToError } from '../storage/import-worker-errors'
 import { ZipExtractor, type ZipExtractionResult } from './ZipExtractor'
 import type { ZipWorkerRequest, ZipWorkerResponse } from './zip-worker-protocol'
 
@@ -60,8 +61,8 @@ function runZipTask(request: ZipWorkerRequest): Promise<boolean | ZipExtractionR
           resolvePromise(response.result)
           return
         }
-        const error = new Error(response.error.message)
-        error.name = response.error.name
+        const error = workerErrorToError(response.error)
+        if (response.error.code === undefined) error.name = response.error.name
         reject(error)
       })
     })

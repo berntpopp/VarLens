@@ -5,6 +5,7 @@
  * (./af-out-of-range.ts), and turned into the warnings of the import result,
  * so that a file that yields nothing never looks like a plain success.
  */
+import { ImportFileError } from '../ipc/errors'
 import { IMPORT_MESSAGES } from '../../shared/config/import.config'
 
 /** Distinct skip reasons a warning names, and how much of each. */
@@ -94,7 +95,7 @@ export function emptyReplacementError(
   caseName: string,
   warnings: readonly string[] | undefined
 ): Error {
-  return new Error(
+  return new ImportFileError(
     [IMPORT_MESSAGES.emptyReplacement(caseName), ...(warnings ?? [])].join(' ').trim()
   )
 }

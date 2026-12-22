@@ -7,6 +7,7 @@ import { compose, type Readable, type Transform } from 'node:stream'
 import { pick } from 'stream-json/filters/pick.js'
 import { parser } from 'stream-json'
 import { streamArray } from 'stream-json/streamers/stream-array.js'
+import { ImportFileError } from '../ipc/errors'
 import { createJsonRecordBudget, type JsonRecordBudgetTransform } from './json-resource-budget'
 import { createDecompressedStream } from './stream-utils'
 import type { FormatInfo } from './types'
@@ -76,6 +77,6 @@ export function jsonVariantPaths(formatInfo: FormatInfo): { data: string[]; head
         'VCF files cannot be processed through the JSON data pipeline. Use the VCF import pipeline instead.'
       )
     default:
-      throw new Error(`Unsupported format: ${String(format)}`)
+      throw new ImportFileError(`Unsupported JSON format: ${String(format)}`)
   }
 }

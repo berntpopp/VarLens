@@ -7,6 +7,7 @@
  * Resource limits and path validation stay in {@link ZipExtractor}.
  */
 import { parentPort } from 'worker_threads'
+import { classifyWorkerError } from '../storage/import-worker-errors'
 import { ZipExtractor, type ZipExtractionResult } from './ZipExtractor'
 import type { ZipWorkerRequest, ZipWorkerResponse } from './zip-worker-protocol'
 
@@ -34,7 +35,8 @@ port.once('message', (request: ZipWorkerRequest) => {
         ok: false,
         error: {
           name: error instanceof Error ? error.name : 'Error',
-          message: error instanceof Error ? error.message : String(error)
+          message: error instanceof Error ? error.message : String(error),
+          ...classifyWorkerError(error)
         }
       } satisfies ZipWorkerResponse)
   )

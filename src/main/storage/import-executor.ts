@@ -92,6 +92,8 @@ export interface StorageImportMultiFileResult extends ImportDataReport {
     variantType: string
     variantCount: number
     error?: string
+    /** Set when `error` is written for the user; without it `error` is a raw message. */
+    errorCode?: string
   }>
   skipped: number
   /**
