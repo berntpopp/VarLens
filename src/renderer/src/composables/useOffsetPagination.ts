@@ -254,6 +254,13 @@ export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
       heldLoad = true
       return Promise.resolve()
     }
+    // A page or sort click can arrive before the paused reload of a filter
+    // change: it is then the first request for that filter set, so the total
+    // and the page number of the previous one no longer apply.
+    if (lastIssuedFilterKey !== undefined && options.filterKey?.value !== lastIssuedFilterKey) {
+      resetCount()
+      page.value = 1
+    }
     const offset = (page.value - 1) * itemsPerPage.value
     const signature = `${buildPrefetchKey(offset)}|count:${cachedTotalCount === null ? 'need' : 'cached'}`
     if (inFlight !== null && inFlight.signature === signature) {
