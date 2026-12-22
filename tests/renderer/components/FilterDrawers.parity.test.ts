@@ -167,18 +167,30 @@ describe.each([
     expect(params().gnomad_af_max).toBe(0.0005)
   })
 
-  it('drops the filter for text that is no number, and says so', async () => {
+  it('keeps the filter from before the edit for text that is no number, and says so', async () => {
     await open()
     await field('Max gnomAD AF').setValue('0.5')
+    await field('Max gnomAD AF').trigger('blur')
     await settle()
     for (const text of ['1e', '1,000.5', '1.000,5']) {
       await field('Max gnomAD AF').setValue(text)
       await field('Max gnomAD AF').trigger('blur')
       await settle()
-      expect(params().gnomad_af_max).toBeUndefined()
+      expect(params().gnomad_af_max).toBe(0.005)
       expect(field('Max gnomAD AF').element.value).toBe(text)
       expect(host.text()).toContain('Enter a plain number')
+      expect(host.text()).toContain('The filter stays at 0.5 %.')
     }
+  })
+
+  it('never filters by a part of unusable text', async () => {
+    await open()
+    for (const text of ['2', '2,', '2,0', '2,00', '2,000']) {
+      await field('Max gnomAD AF').setValue(text)
+    }
+    await settle()
+    expect(params().gnomad_af_max).toBeUndefined()
+    expect(host.text()).toContain('The filter stays off.')
   })
 
   it('exposes the threshold presets as toggle buttons', async () => {

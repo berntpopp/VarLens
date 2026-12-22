@@ -140,8 +140,10 @@ describe('ShortlistRankingDialog', () => {
     window.confirm = () => true
     const w = await mountDialog(3)
     const field = () => w.find('[data-problem-key="baseFilters.maxGnomadAf"]')
+    await w.find('[data-problem-key="topN"] input').setValue('25') // something to save
     await field().find('input').setValue('1,000.5')
     expect(w.find('[data-testid="ranking-save"]').attributes('disabled')).toBeDefined()
+    expect(w.find('[data-testid="ranking-problems"]').text()).toContain('1 problem')
 
     await w
       .findAll('[data-testid="ranking-list"] .v-list-item')
@@ -150,6 +152,20 @@ describe('ShortlistRankingDialog', () => {
     await flushPromises()
     expect(field().find('input').element.value).toBe('')
     expect(field().text()).not.toContain('Enter a plain number')
+  })
+
+  it('keeps Save off for unusable points, also when their group is closed', async () => {
+    const w = await mountDialog(3)
+    const group = () => w.findAll('[data-testid="ranking-group"]')[0]
+    await group().find('button').trigger('click')
+    await flushPromises()
+    await w.find('[data-problem-key="topN"] input').setValue('25')
+    await group().find('.points-input input').setValue('1x')
+    await group().find('button').trigger('click')
+    await flushPromises()
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    expect(group().text()).toContain('1 problem')
+    expect(w.find('[data-testid="ranking-save"]').attributes('disabled')).toBeDefined()
   })
 
   it('takes rule points with a decimal comma', async () => {

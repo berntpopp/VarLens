@@ -44,6 +44,7 @@
             <DecimalField
               v-if="selectedDefinition.value_type === 'numeric'"
               v-model="numericInput"
+              v-model:invalid="numericInvalid"
               :label="selectedDefinition.unit ? `Value (${selectedDefinition.unit})` : 'Value'"
               style="max-width: 200px"
             />
@@ -213,6 +214,7 @@ const reportSaveError = useSaveErrorSnack('metrics')
 const selectedDefinition = ref<MetricDefinition | null>(null)
 const searchQuery = ref('')
 const numericInput = ref<number | null>(null)
+const numericInvalid = ref(false)
 const textInput = ref('')
 const dateInput = ref('')
 const isSaving = ref(false)
@@ -245,7 +247,7 @@ const hasValidInput = computed(() => {
   if (!selectedDefinition.value) return false
   switch (selectedDefinition.value.value_type) {
     case 'numeric':
-      return numericInput.value !== null && numericInput.value !== undefined
+      return numericInput.value != null && !numericInvalid.value
     case 'text':
       return textInput.value.trim().length > 0
     case 'date':

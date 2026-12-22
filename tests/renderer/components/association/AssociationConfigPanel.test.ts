@@ -282,4 +282,28 @@ describe('AssociationConfigPanel (post-migration to shared FilterState)', () => 
     await chip(wrapper, '>= 20').trigger('click')
     expect(vm.filters.minCadd).toBeNull()
   })
+
+  it('does not run while a number field holds unusable text, and names the field', async () => {
+    const wrapper = mountPanel()
+    const vm = wrapper.vm as unknown as PanelVm
+    vm.groupAIds.push(1)
+    vm.groupBIds.push(2)
+    const cadd = wrapper
+      .findAllComponents({ name: 'VTextField' })
+      .find((f) => f.props('label') === 'Min CADD score')!
+      .find('input')
+    const run = () =>
+      wrapper
+        .findAllComponents({ name: 'VBtn' })
+        .find((b) => b.text() === 'Run Analysis')!
+        .props('disabled')
+    await cadd.setValue('2')
+    expect(run()).toBe(false)
+    await cadd.setValue('2,000')
+    expect(run()).toBe(true)
+    expect(vm.filters.minCadd).toBeNull()
+    expect(wrapper.text()).toContain('Correct first: Min CADD score')
+    await cadd.setValue('20')
+    expect(run()).toBe(false)
+  })
 })

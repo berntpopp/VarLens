@@ -19,6 +19,7 @@
           ref="field"
           v-model="filterValue"
           v-model:invalid="invalid"
+          :integer="integer"
           :placeholder="`${columnTitle} value`"
           :aria-label="`${columnTitle} filter value`"
         />
@@ -62,6 +63,8 @@ import type { ColumnFilterOperator } from '../../../../shared/types/column-filte
 interface Props {
   /** Column display name shown in the card title */
   columnTitle: string
+  /** The column holds whole numbers */
+  integer?: boolean
   /** Minimum value hint from column metadata */
   min?: number
   /** Maximum value hint from column metadata */

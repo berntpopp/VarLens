@@ -152,5 +152,12 @@ describe('NumericColumnFilter', () => {
       await applyBtn!.trigger('click')
       expect(wrapper.emitted('apply')).toBeFalsy()
     })
+
+    it('refuses "1.000" for a column of whole numbers', async () => {
+      const wrapper = mountFilter({ integer: true })
+      await wrapper.find('input[inputmode="decimal"]').setValue('1.000')
+      const apply = wrapper.findAllComponents({ name: 'VBtn' }).find((b) => b.text() === 'Apply')!
+      expect(apply.props('disabled')).toBe(true)
+    })
   })
 })

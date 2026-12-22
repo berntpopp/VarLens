@@ -55,7 +55,7 @@ const scopeLabel = computed(() =>
         {{ COPY.errors.count(problemCount) }}
       </v-chip>
     </v-expansion-panel-title>
-    <v-expansion-panel-text>
+    <v-expansion-panel-text :eager="problemCount > 0">
       <div v-if="!readOnly" class="group-fields">
         <v-text-field
           v-model="group.label"
