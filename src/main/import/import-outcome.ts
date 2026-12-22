@@ -17,6 +17,7 @@ let rowsSkipped = 0
 const reasons = new Set<string>()
 let importedSample = ''
 const otherSamples = new Set<string>()
+let referenceMismatches = 0
 /** Sample names come from the file: count no more than this. */
 const MAX_OTHER_SAMPLES = 10_000
 
@@ -26,6 +27,7 @@ export function resetImportOutcome(): void {
   rowsSkipped = 0
   reasons.clear()
   otherSamples.clear()
+  referenceMismatches = 0
 }
 
 /** A data row of a VCF was read (whatever becomes of it). */
@@ -48,6 +50,11 @@ export function noteRowSkipped(reason: string): void {
 export function noteOtherSample(imported: string, other: string): void {
   importedSample = imported
   if (otherSamples.size < MAX_OTHER_SAMPLES) otherSamples.add(other)
+}
+
+/** An indel's REF is not what the configured reference FASTA holds at its position. */
+export function noteReferenceMismatch(): void {
+  referenceMismatches += 1
 }
 
 /** Note the samples of a VCF that was imported without choosing one: its first is read. */
@@ -74,6 +81,9 @@ export function takeImportWarnings(variantCount: number): string[] | undefined {
   else if (outcome.skipped > 0) warnings.push(IMPORT_MESSAGES.rowsSkipped(outcome))
   if (otherSamples.size > 0) {
     warnings.push(IMPORT_MESSAGES.otherSamples(importedSample, otherSamples.size))
+  }
+  if (referenceMismatches > 0) {
+    warnings.push(IMPORT_MESSAGES.referenceMismatch(referenceMismatches))
   }
   resetImportOutcome()
   return warnings.length > 0 ? warnings : undefined

@@ -56,6 +56,10 @@ export const IMPORT_MESSAGES = {
   otherSamples: (imported: string, others: number): string =>
     `The file holds ${(others + 1).toLocaleString('en-US')} samples; only "${imported}" was ` +
     `imported.`,
+  /** VARLENS_REFERENCE_FASTA does not fit the file, most likely another genome build. */
+  referenceMismatch: (count: number): string =>
+    `${count.toLocaleString('en-US')} indel(s) were not left-aligned: their REF allele differs ` +
+    `from the reference FASTA (VARLENS_REFERENCE_FASTA). Is it the same genome build?`,
   /** Files of a ZIP archive that are not variant files. */
   ignoredFiles: ({ count, names }: IgnoredFiles): string =>
     `${count.toLocaleString('en-US')} file${count === 1 ? ' in the archive is' : 's in the archive are'} ` +

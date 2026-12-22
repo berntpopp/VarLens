@@ -12,6 +12,7 @@ import { resolveColumnIndices } from '../import/config/fieldMapping'
 import { createJsonArrayStream, jsonVariantPaths } from '../import/json-array-stream'
 import { createJsonRecordBudget, JSON_HEADER_LIMITS } from '../import/json-resource-budget'
 import { noteOtherSample } from '../import/import-outcome'
+import { openConfiguredFastaReader } from '../import/vcf/FastaIndexedReader'
 import { FieldProfileResolver } from '../../shared/utils/import-field-profile'
 
 /**
@@ -34,24 +35,25 @@ export async function createMapperPipeline(
   // with that count so batches can be bounded by size without re-measuring.
   const budget = createJsonRecordBudget({ trackRecordBytes: true })
   const paths = jsonVariantPaths(formatInfo)
-  let mapper: Transform
+  const header = paths.header === undefined ? null : await parseHeader(filePath, paths.header)
 
-  if (paths.header === undefined) {
-    mapper = createObjectFormatMapper(budget.takeRecordBytes, onSkip, fields)
-  } else {
-    const { dictionaries, columnIndices, columnCount, headerItems } = await parseHeader(
-      filePath,
-      paths.header
-    )
-    mapper = createFieldMapper(
-      dictionaries,
-      columnIndices,
-      budget.takeRecordBytes,
-      onSkip,
-      columnCount,
-      { header: headerItems, fields }
-    )
-  }
+  // Repeat left-alignment as in the VCF imports, so both store one spelling.
+  const reference = openConfiguredFastaReader()
+  const referenceLookup =
+    reference !== null ? (chr: string) => reference.windowForContig(chr) : null
+  const mapper: Transform =
+    header === null
+      ? createObjectFormatMapper(budget.takeRecordBytes, onSkip, fields, referenceLookup)
+      : createFieldMapper(
+          header.dictionaries,
+          header.columnIndices,
+          budget.takeRecordBytes,
+          onSkip,
+          header.columnCount,
+          { header: header.headerItems, fields },
+          referenceLookup
+        )
+  mapper.once('close', () => reference?.close())
 
   return createJsonArrayStream(filePath, paths.data, {
     budget,

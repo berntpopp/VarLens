@@ -17,6 +17,7 @@ import { parseAnnotationsForAlleles } from './vcf-annotation-parser'
 import { isVepClinSigAlleleSpecific, normalizeVepClinSig } from './vep-clin-sig'
 import { parseGenotype, sumAdVector } from './vcf-genotype-parser'
 import { applyInfoFieldRegistry } from './info-field-registry'
+import { noteReferenceMismatch } from '../import-outcome'
 import { detectVariantType } from './variant-type-detector'
 import { extractSvFields, extractCnvFields, extractStrFields } from './extension-parsers'
 import {
@@ -170,7 +171,13 @@ export function mapVcfRecord(
     // SV/CNV/STR records keep theirs: their identity is the locus (POS..END).
     const recordType = detectVariantType(rec.ref, altAllele, rec.info, callerName)
     const { pos, ref, alt } = isTrimmableVariantType(recordType)
-      ? leftAlignAlleles(rec.pos, rec.ref, altAllele, referenceLookup?.(rec.chrom))
+      ? leftAlignAlleles(
+          rec.pos,
+          rec.ref,
+          altAllele,
+          referenceLookup?.(rec.chrom),
+          noteReferenceMismatch
+        )
       : { pos: rec.pos, ref: rec.ref, alt: altAllele }
     const mapped: VcfMappedVariant = {
       chr: rec.chrom,

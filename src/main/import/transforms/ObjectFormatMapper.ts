@@ -3,6 +3,7 @@ import type { Variant } from '../../database/types'
 import type { TranscriptInsertRow } from '../../../shared/types/transcript'
 import { canonicalizeTranscriptSemantics } from '../../../shared/types/transcript'
 import { setRecordBytes } from '../bounded-batcher'
+import { noteReferenceMismatch } from '../import-outcome'
 import { parseFiniteFloat } from '../numeric-value'
 import { OBJECT_FORMAT_COLUMNS } from '../../../shared/config/import-fields.config'
 import { FieldProfileResolver, jsonValueText } from '../../../shared/utils/import-field-profile'
@@ -201,7 +202,13 @@ export class ObjectFormatMapper extends Transform {
       // Minimal alleles (#587), so a padded spelling matches the VCF import's.
       Object.assign(
         mapped,
-        leftAlignAlleles(mapped.pos, mapped.ref, mapped.alt, this.referenceLookup?.(mapped.chr))
+        leftAlignAlleles(
+          mapped.pos,
+          mapped.ref,
+          mapped.alt,
+          this.referenceLookup?.(mapped.chr),
+          noteReferenceMismatch
+        )
       )
       mapped.variant_type ??= mapped.ref.length === 1 && mapped.alt.length === 1 ? 'snv' : 'indel'
       if (recordBytes !== undefined) setRecordBytes(mapped, recordBytes)
