@@ -1,6 +1,22 @@
 import { describe, it, expect } from 'vitest'
-import { buildRowViewModels } from '../../../../src/renderer/src/components/variant-table/useVariantRowViewModel'
+import {
+  buildRowViewModels,
+  type AnnotationReader
+} from '../../../../src/renderer/src/components/variant-table/useVariantRowViewModel'
 import type { Variant } from '../../../../src/main/database/types'
+
+/** Annotations of case 1: by variant id, and global ones by position. */
+const reader = (
+  perCase: Record<number, object> = {},
+  global: Record<number, object> = {}
+): AnnotationReader => ({
+  getCaseAnnotation: ((_caseId: number, id: number) => perCase[id]) as never,
+  getGlobalAnnotation: ((_chr: string, pos: number) => global[pos]) as never
+})
+const ANNOTATED = reader(
+  { 100: { starred: 1, acmg_classification: 'LP', per_case_comment: 'test' } },
+  { 100: { starred: 0, acmg_classification: 'VUS', global_comment: '' } }
+)
 
 describe('buildRowViewModels', () => {
   const makeVariant = (
@@ -21,19 +37,10 @@ describe('buildRowViewModels', () => {
       ...overrides
     }) as unknown as Variant
 
-  it('should precompute annotation flags from cache', () => {
+  it('should precompute annotation flags', () => {
     const variants = [makeVariant('1', 100, 'A', 'T')]
-    const annotationCache = new Map([
-      [
-        '1:100:A:T',
-        {
-          perCase: { starred: 1, acmg_classification: 'LP' as const, comment: 'test' },
-          global: { starred: 0, acmg_classification: 'VUS' as const, comment: '' }
-        }
-      ]
-    ])
 
-    const result = buildRowViewModels(variants, annotationCache, {})
+    const result = buildRowViewModels(variants, ANNOTATED, {})
 
     const vm = result.get(100)
     expect(vm).toBeDefined()
@@ -47,7 +54,7 @@ describe('buildRowViewModels', () => {
 
   it('should handle missing annotations gracefully', () => {
     const variants = [makeVariant('1', 200, 'G', 'C')]
-    const result = buildRowViewModels(variants, new Map(), {})
+    const result = buildRowViewModels(variants, reader(), {})
 
     const vm = result.get(200)
     expect(vm).toBeDefined()
@@ -67,7 +74,7 @@ describe('buildRowViewModels', () => {
       }
     }
 
-    const result = buildRowViewModels(variants, new Map(), linkConfig)
+    const result = buildRowViewModels(variants, reader(), linkConfig)
 
     const vm = result.get(100)
     expect(vm!.links.chr).toBe('https://ucsc.edu/1:100')
@@ -76,18 +83,9 @@ describe('buildRowViewModels', () => {
 
   it('reuses an existing row view model when the derived state is unchanged', () => {
     const variants = [makeVariant('1', 100, 'A', 'T')]
-    const annotationCache = new Map([
-      [
-        '1:100:A:T',
-        {
-          perCase: { starred: 1, acmg_classification: 'LP' as const, comment: 'test' },
-          global: { starred: 0, acmg_classification: 'VUS' as const, comment: '' }
-        }
-      ]
-    ])
-    const previous = buildRowViewModels(variants, annotationCache, {})
+    const previous = buildRowViewModels(variants, ANNOTATED, {})
 
-    const next = buildRowViewModels(variants, annotationCache, {}, previous)
+    const next = buildRowViewModels(variants, ANNOTATED, {}, previous)
 
     expect(next.get(100)).toBe(previous.get(100))
   })
@@ -103,15 +101,15 @@ describe('buildRowViewModels', () => {
         resolve: (item: Variant) => `https://omim.org/${String(item.gene_symbol)}`
       }
     }
-    const annotationCache = new Map([['1:100:A:T', { perCase: { starred: 1 }, global: null }]])
+    const annotations = reader({ 1: { starred: 1 } }, { 100: { starred: 1 } })
 
-    const result = buildRowViewModels(variants, annotationCache, linkConfig)
+    const result = buildRowViewModels(variants, annotations, linkConfig)
 
     expect(result.size).toBe(2)
     expect(result.get(1)!.links.gene_symbol).toBe('https://omim.org/GENE_A')
     expect(result.get(2)!.links.gene_symbol).toBe('https://omim.org/GENE_B')
-    // Annotations are locus-scoped, so both rows still see the star.
-    expect(result.get(1)!.isStarred).toBe(true)
-    expect(result.get(2)!.isStarred).toBe(true)
+    // A case star belongs to its row, a global one to the locus.
+    expect([1, 2].map((id) => result.get(id)!.isStarred)).toEqual([true, false])
+    expect([1, 2].map((id) => result.get(id)!.isGlobalStarred)).toEqual([true, true])
   })
 })

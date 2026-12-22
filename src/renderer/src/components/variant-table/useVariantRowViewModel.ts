@@ -7,17 +7,17 @@
  *
  * Rows are keyed by `variant.id`, NOT by locus: one locus can appear on
  * several rows (different transcripts/genes/consequences), and a locus key
- * would collapse them onto a single cached row. Annotations, however, are
- * locus-scoped, so the annotation cache is still looked up by chr:pos:ref:alt.
+ * would collapse them onto a single cached row. So are case annotations;
+ * global ones belong to the locus.
  *
  * This turns O(rows × columns × function calls) into O(rows) for annotation
  * and link lookups.
  */
 
-import { computed, type Ref, type ShallowRef } from 'vue'
+import { computed, type Ref } from 'vue'
 import type { AcmgClassification } from '../../../../shared/config/domain.config'
 import type { Variant } from '../../../../shared/types/api'
-import { getPerCaseByVariantId, hasPerCaseByVariantId } from '../../composables/annotation-cache'
+import type { useAnnotations } from '../../composables/useAnnotations'
 
 export interface RowViewModel {
   links: Record<string, string | null>
@@ -34,36 +34,16 @@ export interface LinkConfig {
   resolve: (item: Variant) => string | null
 }
 
-type AnnotationEntry = {
-  perCase: {
-    variant_id?: number
-    case_id?: number
-    starred?: number
-    acmg_classification?: AcmgClassification | null
-    per_case_comment?: string | null
-    /** short-form alias used in tests */
-    comment?: string | null
-  } | null
-  global: {
-    starred?: number
-    acmg_classification?: AcmgClassification | null
-    global_comment?: string | null
-    /** short-form alias used in tests */
-    comment?: string | null
-  } | null
-}
+export type AnnotationReader = Pick<
+  ReturnType<typeof useAnnotations>,
+  'getCaseAnnotation' | 'getGlobalAnnotation'
+>
 
-function variantKey(chr: string, pos: number, ref: string, alt: string): string {
-  return `${chr}:${pos}:${ref}:${alt}`
-}
-
-interface ReadableMap<K, V> {
-  get(key: K): V | undefined
-}
+const isFilled = (text: string | null | undefined): boolean => text != null && text !== ''
 
 export function buildRowViewModels(
   variants: Variant[],
-  annotationCache: ReadableMap<string, AnnotationEntry>,
+  annotations: AnnotationReader,
   linkConfig: Record<string, LinkConfig>,
   previous: Map<number, RowViewModel> = new Map()
 ): Map<number, RowViewModel> {
@@ -71,37 +51,22 @@ export function buildRowViewModels(
 
   for (const v of variants) {
     const key = v.id
-    const coordKey = variantKey(v.chr, v.pos, v.ref, v.alt)
-    const ann = annotationCache.get(coordKey)
-    const perCase: AnnotationEntry['perCase'] =
-      typeof v.case_id === 'number' &&
-      typeof v.id === 'number' &&
-      hasPerCaseByVariantId(v.case_id, v.id)
-        ? (getPerCaseByVariantId(v.case_id, v.id, coordKey) ?? null)
-        : ann?.perCase &&
-            typeof ann.perCase.variant_id === 'number' &&
-            typeof v.id === 'number' &&
-            ann.perCase.variant_id !== v.id
-          ? null
-          : (ann?.perCase ?? null)
-    const global = ann?.global ?? null
+    const perCase = annotations.getCaseAnnotation(v.case_id, v.id)
+    const global = annotations.getGlobalAnnotation(v.chr, v.pos, v.ref, v.alt)
 
     const links: Record<string, string | null> = {}
     for (const [column, config] of Object.entries(linkConfig)) {
       links[column] = config.resolve(v)
     }
 
-    // Support both the DB field names and the short 'comment' form used in tests
-    const perCaseComment = perCase ? (perCase.per_case_comment ?? perCase.comment ?? null) : null
-    const globalComment = global ? (global.global_comment ?? global.comment ?? null) : null
     const nextModel: RowViewModel = {
       links,
-      isStarred: (perCase?.starred ?? 0) === 1,
-      isGlobalStarred: (global?.starred ?? 0) === 1,
+      isStarred: perCase?.starred === 1,
+      isGlobalStarred: global?.starred === 1,
       acmgClassification: perCase?.acmg_classification ?? null,
       globalAcmgClassification: global?.acmg_classification ?? null,
-      hasComment: perCaseComment !== null && perCaseComment !== '',
-      hasGlobalComment: globalComment !== null && globalComment !== ''
+      hasComment: isFilled(perCase?.per_case_comment),
+      hasGlobalComment: isFilled(global?.global_comment)
     }
     const previousModel = previous.get(key)
 
@@ -144,12 +109,12 @@ function sameLinks(
 
 export function useVariantRowViewModel(
   variants: Ref<Variant[]>,
-  annotationCache: ShallowRef<ReadableMap<string, AnnotationEntry>>,
+  annotations: AnnotationReader,
   linkConfig: Ref<Record<string, LinkConfig>>
 ) {
   const rowViewModels = computed<Map<number, RowViewModel>>(
     (previous?: Map<number, RowViewModel>) =>
-      buildRowViewModels(variants.value, annotationCache.value, linkConfig.value, previous)
+      buildRowViewModels(variants.value, annotations, linkConfig.value, previous)
   )
 
   function getViewModel(variantId: number): RowViewModel | undefined {

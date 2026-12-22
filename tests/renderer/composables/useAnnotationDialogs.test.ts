@@ -1,15 +1,18 @@
 import { ref } from 'vue'
 import { describe, expect, it, vi } from 'vitest'
+import { caseRow, globalRow } from '../../../src/renderer/src/composables/annotation-cache'
 import { useAnnotationDialogs } from '../../../src/renderer/src/composables/useAnnotationDialogs'
+import { cacheAnnotation } from '../helpers/annotation-database'
 
 const VARIANT = { id: 11, chr: 'chr1', pos: 100, ref: 'A', alt: 'G' }
+const build = (): string => 'GRCh38'
 
 function setup(saved: boolean) {
   const annotations = {
     upsertGlobalComment: vi.fn(async () => saved),
     upsertPerCaseComment: vi.fn(async () => saved)
   }
-  const dialogs = useAnnotationDialogs(ref(1), annotations as never)
+  const dialogs = useAnnotationDialogs(ref(1), annotations as never, ref('case'), build)
   dialogs.openCommentDialog(VARIANT as never)
   return dialogs
 }
@@ -37,7 +40,12 @@ describe('useAnnotationDialogs comment save', () => {
 
   it('never closes as if saved when no case can take the comment', async () => {
     const upsertPerCaseComment = vi.fn(async () => true)
-    const dialogs = useAnnotationDialogs(ref(1), { upsertPerCaseComment } as never, ref('all'))
+    const dialogs = useAnnotationDialogs(
+      ref(1),
+      { upsertPerCaseComment } as never,
+      ref('all'),
+      build
+    )
     dialogs.openCommentDialog(VARIANT as never)
     await dialogs.handleCommentSave({ ...CHANGED, globalChanged: false })
 
@@ -51,7 +59,7 @@ describe('useAnnotationDialogs comment save', () => {
       const held = () => new Promise<boolean>((resolve) => answers.push(resolve))
       const caseId = ref<number | null>(1)
       const annotations = { upsertGlobalComment: vi.fn(held), upsertPerCaseComment: vi.fn(held) }
-      const dialogs = useAnnotationDialogs(caseId, annotations as never)
+      const dialogs = useAnnotationDialogs(caseId, annotations as never, ref('case'), build)
       dialogs.openCommentDialog(VARIANT as never)
       return { answers, caseId, annotations, dialogs }
     }
@@ -88,11 +96,9 @@ describe('useAnnotationDialogs comment save', () => {
 describe('useAnnotationDialogs hasAcmgEvidence', () => {
   const EVIDENCE = '{"pathogenic":["PM2","PP3"]}'
   function withEvidence(scope: 'case' | 'all', perCase: string | null, global: string | null) {
-    const annotations = {
-      getAcmgEvidence: vi.fn(() => perCase),
-      getGlobalAcmgEvidence: vi.fn(() => global)
-    }
-    return useAnnotationDialogs(ref(1), annotations as never, ref(scope))
+    cacheAnnotation(caseRow(1, VARIANT.id, VARIANT), { acmg_evidence: perCase })
+    cacheAnnotation(globalRow('GRCh38', VARIANT)!, { acmg_evidence: global })
+    return useAnnotationDialogs(ref(1), {} as never, ref(scope), build)
   }
 
   it.each([

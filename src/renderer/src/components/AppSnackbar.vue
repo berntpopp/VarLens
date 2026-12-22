@@ -9,7 +9,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onBeforeUnmount, ref } from 'vue'
 import { APP_CONFIG } from '../../../shared/config'
 
 const snackbar = ref(false)
@@ -27,7 +27,19 @@ interface ShowOptions {
   timeout?: number
 }
 
+/** An error stays this long before a success message may take its place. */
+const MIN_ERROR_MS = 2500
+let errorShownUntil = 0
+let nextMessage: ReturnType<typeof setTimeout> | undefined
+
 const show = (msg: string, type: 'success' | 'error' = 'success', options?: ShowOptions): void => {
+  clearTimeout(nextMessage)
+  const now = Date.now()
+  if (type === 'error') errorShownUntil = now + MIN_ERROR_MS
+  else if (snackbar.value && now < errorShownUntil) {
+    nextMessage = setTimeout(() => show(msg, type, options), errorShownUntil - now)
+    return
+  }
   message.value = msg
   color.value = type
   timeout.value =
@@ -37,6 +49,8 @@ const show = (msg: string, type: 'success' | 'error' = 'success', options?: Show
   actionCallback.value = options?.action?.callback ?? null
   snackbar.value = true
 }
+
+onBeforeUnmount(() => clearTimeout(nextMessage))
 
 const handleAction = (): void => {
   // Closed first: the action may show the next message.

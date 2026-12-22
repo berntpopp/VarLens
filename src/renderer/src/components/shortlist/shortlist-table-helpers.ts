@@ -3,7 +3,6 @@ import { clinvarRank, impactRank } from '../../../../shared/config'
 import { formatHgvs } from '../../utils/formatters'
 import { UNKNOWN_VALUE_GLYPH } from '../../config/displayConfig'
 import { formatBpLength } from '../../utils/variant-interval'
-import { getPerCaseByVariantId, variantKey } from '../../composables/annotation-cache'
 
 export interface VariantCell {
   primary: string
@@ -96,24 +95,4 @@ export function targetTabFor(t: ShortlistRow['variant_type']): 'snv' | 'sv' | 'c
 
 export function displayVariantType(t: ShortlistRow['variant_type']): string {
   return (t ?? 'snv').toUpperCase()
-}
-
-export function hasCommentFor(
-  item: ShortlistRow,
-  cache: {
-    get(key: string):
-      | {
-          global?: { global_comment?: string | null } | null
-        }
-      | undefined
-  }
-): boolean {
-  const key = variantKey(item)
-  const perCase = getPerCaseByVariantId(item.case_id, item.id, key)
-  const perCaseComment = perCase?.per_case_comment
-  const global = cache.get(key)?.global?.global_comment
-  return (
-    (perCaseComment !== undefined && perCaseComment !== null && perCaseComment !== '') ||
-    (global !== undefined && global !== null && global !== '')
-  )
 }

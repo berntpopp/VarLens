@@ -38,7 +38,7 @@
     },
     {
       "path": "src/renderer/src/components/CohortTable.vue",
-      "lines": 632,
+      "lines": 604,
       "threshold": 600,
       "category": "source",
       "reason": "existing large renderer component; must not grow before component split. Baseline synced after already-merged web changes; this audit-contract branch does not add new CohortTable responsibility. The parity capability gate (+1 import for useCapabilityStore, hiding the desktop-only \"Open folder\" action in web) is a one-line read that cannot live elsewhere."

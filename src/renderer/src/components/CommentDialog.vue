@@ -77,7 +77,7 @@
 import { ref, watch } from 'vue'
 import { mdiCommentTextOutline } from '@mdi/js'
 import { usePermissions } from '../composables/usePermissions'
-import type { StoredAnnotationState } from '../composables/useStoredAnnotations'
+import type { StoredAnnotationState } from '../composables/useStoredAnnotation'
 import StoredAnnotationNotice from './StoredAnnotationNotice.vue'
 
 interface Props {

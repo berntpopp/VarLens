@@ -1,7 +1,7 @@
 <template>
   <div class="comments-section">
     <h3 class="text-title-small mb-2">Comments</h3>
-    <StoredAnnotationNotice v-if="storedState === 'failed'" state="failed" @retry="retry" />
+    <StoredAnnotationNotice v-if="hasFailed" state="failed" @retry="retry" />
 
     <!-- Global comment -->
     <div class="comment-block mb-3">
@@ -21,10 +21,10 @@
       </div>
       <!-- Keyed by row: an editor kept open by a failed save must not follow to the next one -->
       <InlineEditableText
-        :key="rowKey"
+        :key="editorKey"
         :model-value="globalComment"
-        :placeholder="placeholder(COMMENT_PLACEHOLDERS.global)"
-        :disabled="storedState !== 'ready'"
+        :placeholder="placeholder(globalNote, COMMENT_PLACEHOLDERS.global)"
+        :disabled="globalNote.state.value !== 'ready'"
         :loading="globalSaving"
         :readonly="!canWrite"
         :save="saveGlobal"
@@ -55,10 +55,10 @@
       </div>
       <!-- Keyed by row: an editor kept open by a failed save must not follow to the next one -->
       <InlineEditableText
-        :key="rowKey"
+        :key="editorKey"
         :model-value="perCaseComment"
-        :placeholder="placeholder(COMMENT_PLACEHOLDERS.perCase)"
-        :disabled="storedState !== 'ready'"
+        :placeholder="placeholder(caseNote, COMMENT_PLACEHOLDERS.perCase)"
+        :disabled="caseNote.state.value !== 'ready'"
         :loading="perCaseSaving"
         :readonly="!canWrite"
         :save="savePerCase"
@@ -89,19 +89,24 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
-import { useAnnotations } from '../composables/useAnnotations'
-import { getPerCaseByVariantId, variantKey } from '../composables/annotation-cache'
-import { buildGetter } from '../composables/annotation-write-scope'
-import { storedTargetOf, useStoredAnnotations } from '../composables/useStoredAnnotations'
+import { ref, computed, watch, type Ref } from 'vue'
+import { useAnnotationSaver } from '../composables/useAnnotations'
+import { buildGetter } from '../composables/annotation-scope'
+import {
+  annotationTimestamps,
+  caseRow,
+  globalRow,
+  rowKey,
+  variantKey,
+  type AnnotationRowRef
+} from '../composables/annotation-cache'
+import { useStoredAnnotation, type StoredAnnotation } from '../composables/useStoredAnnotation'
 import InlineEditableText from './InlineEditableText.vue'
 import StoredAnnotationNotice from './StoredAnnotationNotice.vue'
 import { COMMENT_PLACEHOLDERS } from '../config/commentConfig'
 import type { Variant } from '../../../shared/types/api'
 import type { CohortVariant } from '../../../shared/types/cohort'
-import type { AnnotationScope } from '../../../shared/types/annotations'
 import { mdiDelete } from '@mdi/js'
-import { logService } from '../services/LogService'
 import { usePermissions } from '../composables/usePermissions'
 
 interface Props {
@@ -113,146 +118,74 @@ interface Props {
 const props = defineProps<Props>()
 const { canWrite } = usePermissions()
 
-const {
-  getAnnotations,
-  upsertGlobalComment,
-  upsertPerCaseComment,
-  deleteGlobalComment,
-  deletePerCaseComment
-} = useAnnotations()
+const save = useAnnotationSaver()
+const build = buildGetter({})
 
 const globalSaving = ref(false)
 const perCaseSaving = ref(false)
 const deleteDialogOpen = ref(false)
 const deleteTarget = ref<'global' | 'case'>('global')
 
-const scope = (): AnnotationScope => (props.mode === 'case' ? 'case' : 'all')
-const {
-  state: storedState,
-  retry,
-  keepKnown
-} = useStoredAnnotations(() => storedTargetOf(props.variant, props.caseId, scope()))
-
-const build = buildGetter({})
-/** The row edited here: sibling rows of one case share their coordinates. */
-const rowKey = computed(() => {
-  const { variant, caseId } = props
-  const id = 'id' in variant ? variant.id : ''
-  return `${build() ?? ''}:${caseId ?? ''}:${id}:${variantKey(variant)}`
+const globalTarget = computed(() => globalRow(build(), props.variant))
+/** A cohort row has no annotation of one case. */
+const caseTarget = computed(() => {
+  const { mode, caseId, variant } = props
+  return mode === 'case' && caseId !== null && 'id' in variant && typeof variant.id === 'number'
+    ? caseRow(caseId, variant.id, variant)
+    : null
 })
-/** Bound to the row the editor was rendered for: a late blur must not save on the next one. */
-const saveFor = <T,>(save: (value: T) => Promise<boolean>): ((value: T) => Promise<boolean>) => {
-  const row = rowKey.value
-  return async (value) => row === rowKey.value && (await save(value))
+const globalNote = useStoredAnnotation(() => globalTarget.value)
+const caseNote = useStoredAnnotation(() => caseTarget.value)
+const hasFailed = computed(() =>
+  [globalNote, caseNote].some(({ state }) => state.value === 'failed')
+)
+const retry = (): void => {
+  void globalNote.retry()
+  void caseNote.retry()
 }
-const saveGlobal = computed(() => saveFor(handleGlobalSave))
-const savePerCase = computed(() => saveFor(handlePerCaseSave))
+
+/**
+ * The row edited here: sibling rows of one case share their coordinates. A
+ * case row does not name its build, which may only become known while the user
+ * is typing.
+ */
+const editorKey = computed(() => {
+  const { variant } = props
+  if (caseTarget.value !== null) return rowKey(caseTarget.value)
+  return `${'genome_build' in variant ? variant.genome_build : ''}:${variantKey(variant)}`
+})
 // A question about one row's comment must not be answered for another's.
-watch(rowKey, () => (deleteDialogOpen.value = false))
+watch(editorKey, () => (deleteDialogOpen.value = false))
 
 /** "Add a comment" only once it is known that there is none. */
-const placeholder = (add: string): string =>
-  storedState.value === 'ready' ? add : COMMENT_PLACEHOLDERS[storedState.value]
+const placeholder = ({ state }: StoredAnnotation, add: string): string =>
+  state.value === 'ready' ? add : COMMENT_PLACEHOLDERS[state.value]
 
-// Get comments from cache
-const globalComment = keepKnown('global', () => {
-  const annotations = getAnnotations(
-    props.variant.chr,
-    props.variant.pos,
-    props.variant.ref,
-    props.variant.alt
-  )
-  return annotations?.global?.global_comment ?? null
-})
+const globalComment = computed(() => globalNote.stored.value?.global_comment ?? null)
+const perCaseComment = computed(() => caseNote.stored.value?.per_case_comment ?? null)
+const globalTimestamps = computed(() => annotationTimestamps(globalNote.stored.value))
+const perCaseTimestamps = computed(() => annotationTimestamps(caseNote.stored.value))
 
-const perCaseEntry = computed(() => {
-  const vid = 'id' in props.variant ? props.variant.id : undefined
-  if (props.mode === 'case' && props.caseId !== null && typeof vid === 'number') {
-    return getPerCaseByVariantId(props.caseId, vid, variantKey(props.variant)) ?? null
+/**
+ * Bound to the row the editor was rendered for, so a late blur still saves on
+ * that one. Resolves false when nothing was saved: the editor keeps the text.
+ */
+const saverOf =
+  (
+    row: AnnotationRowRef | null,
+    field: 'global_comment' | 'per_case_comment',
+    saving: Ref<boolean>
+  ) =>
+  async (text: string | null): Promise<boolean> => {
+    saving.value = true
+    try {
+      return await save(row, { [field]: text }, 'comment')
+    } finally {
+      saving.value = false
+    }
   }
-  const annotations = getAnnotations(
-    props.variant.chr,
-    props.variant.pos,
-    props.variant.ref,
-    props.variant.alt
-  )
-  return annotations?.perCase ?? null
-})
-
-const perCaseComment = keepKnown('scoped', () => perCaseEntry.value?.per_case_comment ?? null)
-
-// Get timestamps
-const globalTimestamps = computed(() => {
-  const annotations = getAnnotations(
-    props.variant.chr,
-    props.variant.pos,
-    props.variant.ref,
-    props.variant.alt
-  )
-  return annotations?.global
-    ? {
-        created_at: annotations.global.created_at,
-        updated_at: annotations.global.updated_at
-      }
-    : null
-})
-
-const perCaseTimestamps = computed(() =>
-  perCaseEntry.value
-    ? {
-        created_at: perCaseEntry.value.created_at,
-        updated_at: perCaseEntry.value.updated_at
-      }
-    : null
-)
-
-// Save handlers: resolve false when nothing was saved, so the editor keeps the text
-const handleGlobalSave = async (value: string | null): Promise<boolean> => {
-  globalSaving.value = true
-  try {
-    return await upsertGlobalComment(
-      props.variant.chr,
-      props.variant.pos,
-      props.variant.ref,
-      props.variant.alt,
-      value
-    )
-  } finally {
-    globalSaving.value = false
-  }
-}
-
-const handlePerCaseSave = async (value: string | null): Promise<boolean> => {
-  if (props.caseId === null) return false
-
-  // For Variant type, we have id directly
-  // For CohortVariant, we don't have a per-case variant ID - this shouldn't be called in cohort mode
-  if (props.mode === 'cohort') {
-    logService.warn('Per-case comment save called in cohort mode', 'comments')
-    return false
-  }
-
-  const variantId = (props.variant as Variant).id
-  if (typeof variantId !== 'number') {
-    logService.error('Variant ID not available for per-case comment', 'comments')
-    return false
-  }
-
-  perCaseSaving.value = true
-  try {
-    return await upsertPerCaseComment(
-      props.caseId,
-      variantId,
-      props.variant.chr,
-      props.variant.pos,
-      props.variant.ref,
-      props.variant.alt,
-      value
-    )
-  } finally {
-    perCaseSaving.value = false
-  }
-}
+const saveGlobal = computed(() => saverOf(globalTarget.value, 'global_comment', globalSaving))
+const savePerCase = computed(() => saverOf(caseTarget.value, 'per_case_comment', perCaseSaving))
 
 // Delete confirmation
 const confirmDeleteGlobal = () => {
@@ -267,42 +200,7 @@ const confirmDeletePerCase = () => {
 
 const executeDelete = async () => {
   deleteDialogOpen.value = false
-
-  if (deleteTarget.value === 'global') {
-    globalSaving.value = true
-    try {
-      await deleteGlobalComment(
-        props.variant.chr,
-        props.variant.pos,
-        props.variant.ref,
-        props.variant.alt
-      )
-    } finally {
-      globalSaving.value = false
-    }
-  } else {
-    if (props.caseId === null) return
-
-    const variantId = (props.variant as Variant).id
-    if (typeof variantId !== 'number') {
-      logService.error('Variant ID not available for per-case comment deletion', 'comments')
-      return
-    }
-
-    perCaseSaving.value = true
-    try {
-      await deletePerCaseComment(
-        props.caseId,
-        variantId,
-        props.variant.chr,
-        props.variant.pos,
-        props.variant.ref,
-        props.variant.alt
-      )
-    } finally {
-      perCaseSaving.value = false
-    }
-  }
+  await (deleteTarget.value === 'global' ? saveGlobal : savePerCase).value(null)
 }
 
 // Format timestamp for display

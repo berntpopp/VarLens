@@ -9,6 +9,7 @@ import type { Pinia } from 'pinia'
 
 import AcmgEvidenceGrid from '@renderer/components/acmg/AcmgEvidenceGrid.vue'
 import { _resetAnnotationsForTesting, useAnnotations } from '@renderer/composables/useAnnotations'
+import { clearAnnotationCache } from '@renderer/composables/annotation-cache'
 import type { AnnotationScope } from '../../../src/shared/types/annotations'
 import {
   CASE_ID,
@@ -183,13 +184,12 @@ describe.each(ENTRY_POINTS)('annotation dialogs opened on %s', (_name, caseId, s
   })
 })
 
-it('waits for the table batch in flight, even if a page change discards its result', async () => {
+it('waits for the table batch in flight', async () => {
   store.mode = 'held'
   const dialogs = mountDialogs(CASE_ID, 'case')
   const table = useAnnotations({ genomeBuild: 'GRCh38' })
   void table.loadAnnotationsBatch(CASE_ID, [CASE_ROW])
   dialogs().openCommentDialog(CASE_ROW as never)
-  table.invalidateAnnotationGeneration()
   store.release()
   await flushPromises()
 
@@ -202,8 +202,7 @@ it('keeps the text typed in the comment dialog when the annotations load again',
   await flushPromises()
   await type('half a sentence')
 
-  const { evictAnnotationCacheKeys } = await import('@renderer/composables/annotation-cache')
-  evictAnnotationCacheKeys(['1:5:A:G'])
+  clearAnnotationCache()
   await flushPromises()
 
   expect(activeField()?.value).toBe('half a sentence')
@@ -213,14 +212,13 @@ it('keeps the text typed in the comment dialog when the annotations load again',
 it('keeps showing the comments of the open panel when the cache is emptied', async () => {
   await mountPanel('case')
   const loads = store.api.annotations.batchGet.mock.calls.length
-  const { evictAnnotationCacheKeys } = await import('@renderer/composables/annotation-cache')
-  evictAnnotationCacheKeys(['1:5:A:G'])
+  clearAnnotationCache()
   await flushPromises()
 
   const section = wrapper.find('.comments-section')
   expect(section.text()).toContain('stored global comment')
   expect(section.text()).toContain('stored case comment')
-  // Loading again could empty the cache for a table of another build (#577).
+  // The table that emptied it loads its rows itself.
   expect(store.api.annotations.batchGet.mock.calls.length).toBe(loads)
 
   const editors = wrapper.findAll('.comments-section .editable-text')

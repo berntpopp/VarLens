@@ -176,16 +176,8 @@ const {
   deactivate
 } = useCohortData()
 const { filters, searchTerm, selectedImpactPresets, clearAllFilters, clearFilter } = useFilters()
-const {
-  isGlobalStarred,
-  getGlobalAcmgClassification,
-  getGlobalAcmgEvidence,
-  getGlobalComment,
-  toggleGlobalStar,
-  upsertGlobalComment,
-  getAnnotations
-} = useAnnotations()
-const { setGlobalAcmgClassification, setGlobalAcmgClassificationWithEvidence } = useAcmgUndo()
+const annotationActions = { ...useAnnotations(), ...useAcmgUndo() }
+const { isGlobalStarred, getGlobalAcmgClassification, getGlobalComment } = annotationActions
 const { prefs, resetToDefaults, toggleColumnVisibility, setColumnOrder } =
   useColumnPreferences('cohort-table')
 const {
@@ -437,26 +429,6 @@ const exportToExcel = async (format?: 'csv' | 'xlsx'): Promise<void> => {
   } finally {
     exporting.value = false
   }
-}
-
-// Annotation actions passed to AnnotationDialogs
-const annotationActions = {
-  // Per-case stubs (not used in cohort mode, but required by interface)
-  getAcmgEvidence: getGlobalAcmgEvidence,
-  toggleStar: async () => false,
-  setAcmgClassification: async () => false,
-  setAcmgClassificationWithEvidence: async () => false,
-  upsertPerCaseComment: async () => false,
-  // Shared
-  upsertGlobalComment,
-  getAnnotations,
-  getGlobalComment,
-  getPerCaseComment: () => null,
-  // Global methods
-  toggleGlobalStar,
-  setGlobalAcmgClassification,
-  setGlobalAcmgClassificationWithEvidence,
-  getGlobalAcmgEvidence
 }
 
 const handleFilterChange = () => {
