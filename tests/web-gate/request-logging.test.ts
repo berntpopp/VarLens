@@ -1,10 +1,13 @@
 import { describe, expect, test } from 'vitest'
 import {
   redactRequestLogUrl,
+  serializeErrorForTechnicalLog,
   serializeRequestForTechnicalLog
 } from '../../src/web/server/request-logging'
 
 import fastify from 'fastify'
+
+import { ConflictError } from '../../src/main/ipc/errors'
 
 describe('web request technical logging', () => {
   test('redacts OIDC callback query credentials while retaining the route', () => {
@@ -36,6 +39,40 @@ describe('web request technical logging', () => {
       remoteAddress: '203.0.113.5',
       remotePort: 41234
     })
+  })
+
+  test('logs a driver error with its table and constraint, without its data', () => {
+    const cause = Object.assign(
+      new Error('insert violates foreign key constraint "tags_case_fk"'),
+      {
+        code: '23503',
+        table: 'case_tags',
+        constraint: 'tags_case_fk',
+        detail: 'Key (name)=(Mustermann) is not present in table "cases".'
+      }
+    )
+    const logged = serializeErrorForTechnicalLog(
+      Object.assign(new Error("ENOENT: no such file, open '/data/Mustermann.vcf'"), {
+        code: 'ENOENT',
+        path: '/data/Mustermann.vcf',
+        cause
+      })
+    )
+
+    expect(logged).toMatchObject({
+      type: 'Error',
+      message: "ENOENT: no such file, open '[REDACTED:PATH]'",
+      code: 'ENOENT',
+      cause: { code: '23503', table: 'case_tags', constraint: 'tags_case_fk' }
+    })
+    expect(logged.stack).toMatch(/\n\s+at /)
+    expect(JSON.stringify(logged)).not.toContain('Mustermann')
+  })
+
+  test('logs only the kind of an error that is written for the user', () => {
+    const logged = serializeErrorForTechnicalLog(new ConflictError('Mustermann is there already'))
+    expect(logged.message).toBe('ConflictError (CONFLICT)')
+    expect(JSON.stringify(logged)).not.toContain('Mustermann')
   })
 
   test('leaves routes without a query unchanged', () => {

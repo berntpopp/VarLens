@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
 import { toSerializableError } from '../../../src/main/ipc/errorHandler'
-import { InvalidParametersError } from '../../../src/main/ipc/errors'
+import { errorForLog } from '../../../src/main/ipc/error-for-log'
+import { ImportFileError, InvalidParametersError } from '../../../src/main/ipc/errors'
+import { Utf16FileError } from '../../../src/main/import/stream-utils'
 import { ColumnFilterValueError } from '../../../src/shared/filters/column-filter-validation'
 import { PanelRegionsUnavailableError } from '../../../src/shared/filters/panel-intervals'
 import { ErrorCode } from '../../../src/shared/types/errors'
@@ -50,6 +52,39 @@ describe('toSerializableError -> unreadable files', () => {
 
     expect(result.code).toBe(ErrorCode.UNKNOWN)
     expect(result.userMessage).not.toMatch(/file/i)
+  })
+})
+
+describe('toSerializableError -> import files', () => {
+  it('keeps the path of a missing file out of the envelope', () => {
+    const error = Object.assign(new Error("ENOENT: no such file, open '/srv/Mustermann.vcf'"), {
+      code: 'ENOENT'
+    })
+    const result = toSerializableError(error)
+
+    expect(result.code).toBe(ErrorCode.FILE_NOT_FOUND)
+    expect(JSON.stringify(result)).not.toContain('/srv')
+  })
+
+  it('says why a file is refused, and that a cut-off archive is damaged', () => {
+    expect(toSerializableError(new Utf16FileError())).toMatchObject({
+      code: ErrorCode.VALIDATION,
+      userMessage: expect.stringContaining('UTF-16')
+    })
+    const cutOff = Object.assign(new Error('unexpected end of file'), { code: 'Z_BUF_ERROR' })
+    expect(toSerializableError(cutOff)).toMatchObject({
+      code: ErrorCode.PARSE_ERROR,
+      userMessage: expect.stringContaining('damaged or incomplete')
+    })
+  })
+
+  it('logs an error written for the user by its kind, any other without its paths', () => {
+    expect(errorForLog(new ImportFileError('Duplicate flattened basename Mustermann.vcf'))).toBe(
+      'ImportFileError (VALIDATION)'
+    )
+    expect(errorForLog(new Error("EACCES: permission denied, open '/srv/Mustermann.vcf'"))).toBe(
+      "EACCES: permission denied, open '[REDACTED:PATH]'"
+    )
   })
 })
 

@@ -5,7 +5,9 @@
  * Extracts sample names, INFO/FORMAT definitions, contigs, and annotation type.
  */
 
+import { basename } from 'node:path'
 import { createInterface } from 'node:readline'
+import { ImportFileError } from '../../ipc/errors'
 import { createCappedLineStream } from '../stream-utils'
 import { detectGenomeBuild, detectionBuild } from '../../../shared/genome/genome-build'
 import type { VcfHeader, InfoFieldDef, FormatFieldDef, ContigDef, AnnotationType } from './types'
@@ -329,9 +331,9 @@ export function assertGenomeBuildMatches(
   filePath: string
 ): void {
   if (lockedBuild == null || declaredBuild == null || declaredBuild === lockedBuild) return
-  throw new Error(
+  throw new ImportFileError(
     `Genome build mismatch: case is locked to ${lockedBuild} but ` +
-      `${filePath} declares ${declaredBuild}. All files in a multi-file ` +
+      `${basename(filePath)} declares ${declaredBuild}. All files in a multi-file ` +
       `import must share the same reference assembly.`
   )
 }

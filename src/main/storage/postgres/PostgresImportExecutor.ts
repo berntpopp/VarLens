@@ -290,7 +290,7 @@ export class PostgresImportExecutor implements StorageImportExecutor {
     ImportDataReport & {
       caseId: number
       variantCount: number
-      files?: Array<{ filePath: string; variantType: string; variantCount: number; error?: string }>
+      files?: StorageImportMultiFileResult['files']
       skipped: number
       errors: string[]
       elapsed: number
@@ -331,7 +331,7 @@ export class PostgresImportExecutor implements StorageImportExecutor {
         },
         onError: (msg) => {
           mainLogger.error(
-            `PostgresImportExecutor worker error: ${msg.message}`,
+            `PostgresImportExecutor worker error: ${msg.code ?? msg.message}`,
             'PostgresImportExecutor'
           )
           reject(workerErrorToError(msg))

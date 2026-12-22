@@ -205,7 +205,8 @@ describe('SQLite import stores severity ranks (#469)', () => {
         .map((call) => String(call[0]))
         .filter((m) => /ClinVar/.test(m))
       expect(reports).toEqual([
-        '[import-worker] Import "odd": 2 ClinVar significance value(s) are not in the severity ' +
+        // Without the case name, which often is the patient's.
+        '[import-worker] 2 ClinVar significance value(s) are not in the severity ' +
           'configuration and rank as unknown: "reviewed: fine", "see notes"'
       ])
       // The same strings travel with the result, per file, so the import
@@ -252,7 +253,7 @@ describe('SQLite import stores severity ranks (#469)', () => {
       expect(done?.type === 'complete' && done.results.details[0].csqAmbiguousSites).toBe(1)
       expect(
         warn.mock.calls.map((call) => String(call[0])).filter((m) => /allele_number/.test(m))
-      ).toEqual([`[import-worker] minimal: ${IMPORT_MESSAGES.csqAmbiguousSites(1)}`])
+      ).toEqual([`[import-worker] ${IMPORT_MESSAGES.csqAmbiguousSites(1)}`])
     } finally {
       warn.mockRestore()
     }
@@ -288,7 +289,7 @@ describe('SQLite import stores severity ranks (#469)', () => {
       expect(done?.type === 'complete' && done.results.details[1].afOutOfRange).toBeUndefined()
       expect(
         warn.mock.calls.map((call) => String(call[0])).filter((m) => /gnomAD AF/.test(m))
-      ).toEqual([`[import-worker] af: ${IMPORT_MESSAGES.afOutOfRange(2)}`])
+      ).toEqual([`[import-worker] ${IMPORT_MESSAGES.afOutOfRange(2)}`])
       const stored = db
         .prepare(
           `SELECT v.gnomad_af FROM variants v JOIN cases c ON c.id = v.case_id

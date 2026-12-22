@@ -55,6 +55,8 @@ export interface SessionBatchCallbacks {
    * message is what went wrong afterwards; the file is reported as failed with it.
    */
   onImported?: (event: { caseId: number; replacedCaseId?: number }) => Promise<string | undefined>
+  /** The text a failed file is reported with. Default: the error's own message. */
+  describeFailure?: (error: unknown) => string
 }
 
 const DELETE_CASE_TASK_TYPE = 'cases:delete'
@@ -281,7 +283,8 @@ export async function runSessionBatchImport(params: {
         return
       }
       result.failed++
-      const message = formatErrorMessage(error, 'Import failed')
+      const message =
+        callbacks.describeFailure?.(error) ?? formatErrorMessage(error, 'Import failed')
       finish({ ...base, status: 'failed', error: message }, { error: message })
     }
   }

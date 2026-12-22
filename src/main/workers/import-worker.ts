@@ -181,7 +181,7 @@ export async function runImportSession(
       const onSkip = (reason: string): void => {
         noteRowSkipped(reason)
         if (skipTracker.record(reason)) {
-          console.warn(`[import-worker] Record skipped in ${fileName}:`, reason)
+          console.warn(`[import-worker] Record skipped in file ${fileIndex + 1}:`, reason)
         }
       }
       const skipCancelled = (): void => {
@@ -191,7 +191,7 @@ export async function runImportSession(
       /** Tell the main process the file is in: only then does it count as imported. */
       const reportImported = (caseId: number, variantCount: number): void => {
         checkpointBetweenFiles(workerDb)
-        const extra = takeImportDataReport('import-worker', file.caseName, variantCount)
+        const extra = takeImportDataReport('import-worker', variantCount)
         port.postMessage({
           type: 'file-complete',
           fileIndex,

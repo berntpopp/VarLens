@@ -24,6 +24,7 @@ import {
   settleAfterWorkerImport,
   type EmitCohortStale
 } from './cohort-summary-settle'
+import { errorForLog } from '../error-for-log'
 import { assertGenomeBuildMatches, resolveCaseSample } from '../../import/vcf/vcf-header-parser'
 import type {
   StorageImportFileFilters,
@@ -205,6 +206,8 @@ export interface MultiFileImportFileResult {
   variantType: string
   variantCount: number
   error?: string
+  /** Set when `error` is written for the user; without it `error` is a raw message. */
+  errorCode?: string
 }
 
 /**
@@ -445,7 +448,9 @@ function fileWarnings(
 /** A file of a multi-file case that was not appended, logged. */
 function appendFailure(spec: MultiFileImportSpec, error: unknown): MultiFileImportFileResult {
   const message = error instanceof Error ? error.message : String(error)
-  mainLogger.error(`Failed to import a ${spec.variantType} file: ${message}`, 'import')
+  // The worker's messages are plain text that may name the file or its samples.
+  const reason = error instanceof Error ? errorForLog(error) : 'reason in the import result'
+  mainLogger.error(`Failed to import a ${spec.variantType} file: ${reason}`, 'import')
   return { filePath: spec.filePath, variantType: spec.variantType, variantCount: 0, error: message }
 }
 

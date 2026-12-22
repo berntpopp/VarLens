@@ -3,10 +3,10 @@
  *
  * Events are hints on top of pollable APIs (parity spec §4.5, Limin L10):
  *
- * - Every event carries an `id:` (`<bootId>.<seq>`). A bounded in-memory ring
- *   lets a reconnecting `EventSource` resume via `Last-Event-ID`; when the gap
- *   cannot be filled (server restart, ring overflow) the stream sends
- *   `events:resync` so clients re-poll.
+ * - Every event carries an `id:` (`<bootId>.<seq>`), and a stream starts with
+ *   the current one. A bounded in-memory ring lets a reconnecting `EventSource`
+ *   resume via `Last-Event-ID`; when the gap cannot be filled (server restart,
+ *   ring overflow) the stream sends `events:resync` so clients re-poll.
  * - A comment heartbeat every 15 s keeps proxies from idling the stream out.
  * - On every heartbeat the stream re-validates its session against the live
  *   user row (deactivation, password reset, role change). An invalid session,
@@ -108,6 +108,11 @@ export class WebEventHub {
     return this.ring
       .filter((event) => event.seq > seq && visibleTo(event, viewer))
       .map(({ id, type, payload }) => ({ id, type, payload }))
+  }
+
+  /** Where a stream opened now starts: nothing up to here is missing from it. */
+  currentId(): string {
+    return `${this.bootId}.${this.seq}`
   }
 
   /** Close every stream opened by one browser session (logout). */
@@ -298,6 +303,10 @@ export function registerEventStream(
         }
       }
     }
+
+    // An id without data moves the browser's Last-Event-ID and fires no event. A
+    // stream that ends before its first event then resumes here as well.
+    safeWrite(`id: ${events.currentId()}\n\n`)
 
     unsubscribe = events.subscribe(
       viewer,

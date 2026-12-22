@@ -37,6 +37,7 @@ import type { StorageWriteTask } from '../../main/storage/write-executor'
 import { ErrorCode, type SerializableError } from '../../shared/types/errors'
 import {
   applyJsonResponseHeaders,
+  logThrownError,
   safeIdentifier,
   toSerializableWebError,
   toThrownWebError
@@ -132,11 +133,10 @@ async function invokeAsIpcResult(
     // sanitised SerializableError built by toThrownWebError. The
     // status comes from the error code (parity spec §4.4): a name clash is
     // a 409, an ownership failure a 403, and only real faults stay 500.
-    const { status, body } = toThrownWebError(error)
-    reply.code(status)
-    if (status >= 500) reply.log.error({ err: error }, 'web dispatcher: handler threw')
-    else reply.log.info({ code: body.code }, 'web dispatcher: handler rejected request')
-    return body
+    const answer = toThrownWebError(error)
+    reply.code(answer.status)
+    logThrownError(reply.log, error, answer, 'web dispatcher')
+    return answer.body
   }
 }
 

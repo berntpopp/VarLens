@@ -25,7 +25,7 @@ import { GenomeBuildIdSchema } from '../../../shared/ipc/domains/import-schemas'
 import { addDetectedBuilds } from '../../../main/import/batch-utils'
 import { batchImportRuns, type BatchImportAccepted } from '../batch-import-runs'
 import { recordApiWriteAudit } from '../audit'
-import { toThrownWebError } from '../dispatcher-errors'
+import { logThrownError, toThrownWebError } from '../dispatcher-errors'
 import type { AuditTarget } from '../security/audit-targets'
 import {
   WEB_EVENT_BATCH_IMPORT_COMPLETE,
@@ -162,8 +162,9 @@ export function buildBatchImportOverrides(): Record<string, OverrideHandler> {
           },
           (error: unknown) => {
             releaseUploads(false)
-            const { status, body } = toThrownWebError(error)
-            if (status >= 500) request.log.error({ err: error }, 'batch import failed')
+            const answer = toThrownWebError(error)
+            const { body } = answer
+            logThrownError(request.log, error, answer, 'batch import')
             batchImportRuns.fail(validRunId, userId, body)
             events.publish(userId, WEB_EVENT_BATCH_IMPORT_FAILED, {
               runId: validRunId,
@@ -435,7 +436,7 @@ async function recordImportedCase(
  */
 function webBatchCallbacks(
   deps: DispatcherDeps,
-  log: Pick<FastifyBaseLogger, 'error'>,
+  log: FastifyBaseLogger,
   userId: number,
   runId: string
 ): SessionBatchCallbacks {
@@ -448,6 +449,11 @@ function webBatchCallbacks(
       events.publish(userId, WEB_EVENT_BATCH_IMPORT_FILE_COMPLETE, { ...event, runId }),
     onImported: ({ caseId, replacedCaseId }) =>
       recordImportedCase(deps, log, { case_id: caseId, replaced_case_id: replacedCaseId }),
+    describeFailure: (error) => {
+      const answer = toThrownWebError(error)
+      logThrownError(log, error, answer, 'batch import: file')
+      return answer.body.userMessage
+    },
     onComplete: (result) =>
       events.publish(userId, WEB_EVENT_BATCH_IMPORT_COMPLETE, { ...result, runId })
   }

@@ -23,7 +23,10 @@ import {
 } from '../../src/web/server/routes/upload-staging'
 import { makeDeps, startBatchAndAwaitResult } from './helpers/dispatcher-adapters'
 
-const REQUEST = { session: { user: { id: 7, username: 'admin', role: 'admin' } } }
+const REQUEST = {
+  log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
+  session: { user: { id: 7, username: 'admin', role: 'admin' } }
+}
 let root: string
 
 async function stage(): Promise<StagedUpload> {
