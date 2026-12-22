@@ -13,10 +13,12 @@ permissions:
   pull-requests: read
 
 # Cancel stale in-flight runs on the same PR branch when a new push arrives.
-# Gated on pull_request so a push-to-main or release run is never cancelled
-# mid-flight. Pattern: https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency
+# Every other event gets a group of its own: `cancel-in-progress: false` only
+# protects the *running* job, while GitHub keeps one *pending* run per group, so
+# quick pushes to main dropped commits that release.yml then refused to publish.
+# Pattern: https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

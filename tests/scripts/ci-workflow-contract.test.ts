@@ -25,6 +25,16 @@ describe('hosted gate contracts', () => {
     expect(job(build, 'ci')).toContain('node scripts/ci/workflow-policy.mjs aggregate')
   })
 
+  test('superseded PR runs are cancelled, but every push to main keeps its own Build run', () => {
+    // release.yml refuses a SHA without a successful Build run. GitHub keeps one
+    // pending run per concurrency group, so main pushes must not share a group.
+    const block = workflow('build').split('\nconcurrency:\n')[1]?.split('\n\n')[0] ?? ''
+    expect(block).toContain(
+      "group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}"
+    )
+    expect(block).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}")
+  })
+
   test('ready PRs retain all platform installers and main retains coverage', () => {
     const build = workflow('build')
     for (const os of ['ubuntu-latest', 'windows-latest', 'macos-latest'])
