@@ -7,20 +7,17 @@ import type {
   OverviewPhenotype,
   OverviewTag
 } from '../../../shared/types/database-overview'
+import { annotationTotalsSql, readAnnotationTotals } from './annotation-totals-sql'
 import { cohortVariantTotalsSql } from './cohort-gene-summary-sql'
 import { checkCohortReadFreshness } from './cohort-read-freshness'
 import { quoteIdentifier } from './identifiers'
 import { runNamed } from './named-query'
+import { toNumber, type Row } from './row-values'
 
 type Queryable = Pick<Pool, 'query'>
-type Row = Record<string, unknown>
-
-function numberValue(value: unknown): number {
-  return Number(value ?? 0)
-}
 
 function firstNumber(result: QueryResult<Row>, key: string): number {
-  return numberValue(result.rows[0]?.[key])
+  return toNumber(result.rows[0]?.[key])
 }
 
 export class PostgresOverviewRepository {
@@ -53,6 +50,7 @@ export class PostgresOverviewRepository {
       totalVariantsResult,
       uniqueVariantsResult,
       genesWithVariantsResult,
+      annotationTotalsResult,
       casesResult,
       cohortGroupsResult,
       topPhenotypesResult,
@@ -82,6 +80,7 @@ export class PostgresOverviewRepository {
         values: [],
         schema: this.schema
       }),
+      this.pool.query<Row>(annotationTotalsSql(this.table('variant_annotations'))),
       this.pool.query<Row>(
         `
           SELECT c.id, c.name, c.variant_count, c.created_at, cm.affected_status
@@ -97,7 +96,7 @@ export class PostgresOverviewRepository {
           FROM ${this.table('cohort_groups')} cg
           LEFT JOIN ${this.table('case_cohort_links')} ccl ON cg.id = ccl.cohort_id
           GROUP BY cg.id, cg.name, cg.description, cg.created_at
-          ORDER BY cg.name
+          ORDER BY cg.name COLLATE "C"
         `
       ),
       this.pool.query<Row>(
@@ -116,7 +115,7 @@ export class PostgresOverviewRepository {
           FROM ${this.table('tags')} t
           LEFT JOIN ${this.table('variant_tags')} vt ON t.id = vt.tag_id
           GROUP BY t.id, t.name, t.color
-          ORDER BY t.name
+          ORDER BY t.name COLLATE "C"
         `
       )
     ])
@@ -131,14 +130,7 @@ export class PostgresOverviewRepository {
         unique_variants: firstNumber(uniqueVariantsResult, 'unique_variants'),
         avg_variants_per_case: totalCases > 0 ? totalVariants / totalCases : 0,
         genes_with_variants: firstNumber(genesWithVariantsResult, 'genes_with_variants'),
-        starred_variants: 0,
-        acmg_counts: {
-          pathogenic: 0,
-          likely_pathogenic: 0,
-          vus: 0,
-          likely_benign: 0,
-          benign: 0
-        }
+        ...readAnnotationTotals(annotationTotalsResult.rows[0] ?? {})
       },
       cases: casesResult.rows.map((row) => this.toOverviewCase(row)),
       cohortGroups: cohortGroupsResult.rows.map((row) => this.toOverviewCohortGroup(row)),
@@ -154,30 +146,30 @@ export class PostgresOverviewRepository {
 
   private toOverviewCase(row: Row): OverviewCase {
     return {
-      id: numberValue(row.id),
+      id: toNumber(row.id),
       name: String(row.name),
-      variant_count: numberValue(row.variant_count),
-      created_at: numberValue(row.created_at),
+      variant_count: toNumber(row.variant_count),
+      created_at: toNumber(row.created_at),
       affected_status: row.affected_status === null ? null : String(row.affected_status)
     }
   }
 
   private toOverviewCohortGroup(row: Row): OverviewCohortGroup {
     return {
-      id: numberValue(row.id),
+      id: toNumber(row.id),
       name: String(row.name),
       description: row.description === null ? null : String(row.description),
-      created_at: numberValue(row.created_at),
-      member_count: numberValue(row.member_count)
+      created_at: toNumber(row.created_at),
+      member_count: toNumber(row.member_count)
     }
   }
 
   private toOverviewTag(row: Row): OverviewTag {
     return {
-      id: numberValue(row.id),
+      id: toNumber(row.id),
       name: String(row.name),
       color: String(row.color),
-      usage_count: numberValue(row.usage_count)
+      usage_count: toNumber(row.usage_count)
     }
   }
 
@@ -185,7 +177,7 @@ export class PostgresOverviewRepository {
     return {
       hpo_id: String(row.hpo_id),
       hpo_label: String(row.hpo_label),
-      case_count: numberValue(row.case_count)
+      case_count: toNumber(row.case_count)
     }
   }
 }

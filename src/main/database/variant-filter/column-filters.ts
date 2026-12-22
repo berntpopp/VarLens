@@ -136,6 +136,16 @@ function excludedContigs(sqlColumn: string, operator: '=' | '!=', value: unknown
 }
 
 /**
+ * PostgreSQL types a parameter by the column it is compared with, so `1.5` or
+ * `3e9` against an integer column fails the query. Any number outside `int4`
+ * is compared as `float8`, as SQLite does.
+ */
+function postgresNumberBinder(bind: ColumnFilterTranslationOptions['bind']): typeof bind {
+  return (value) =>
+    typeof value === 'number' && value !== (value | 0) ? `${bind(value)}::float8` : bind(value)
+}
+
+/**
  * Shared dialect-aware bare column filter translator across SQL variant query paths (Path 2 and 3).
  * Translates null checks, IN, LIKE/ILIKE, equality, and range comparisons.
  */
@@ -156,6 +166,9 @@ export function translateBareColumnFilter(
     )
   }
 
+  if (options.dialect === 'postgres' && options.numericColumn) {
+    options = { ...options, bind: postgresNumberBinder(options.bind) }
+  }
   const parsed = parseBareColumnFilter(
     filterDef,
     options.numericColumn,

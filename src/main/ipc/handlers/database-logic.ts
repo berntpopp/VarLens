@@ -8,12 +8,11 @@
 import { existsSync } from 'fs'
 import { unlink } from 'fs/promises'
 import { extname, resolve } from 'path'
-import { Pool } from 'pg'
+import type { Pool } from 'pg'
 import { z } from 'zod'
 import { mainLogger } from '../../services/MainLogger'
 import { convertBigInts } from '../../utils/convertBigInts'
 import {
-  buildPostgresPoolConfig,
   buildPostgresStorageConfigFromProfile,
   redactPostgresConnectionUrl,
   type PostgresStorageConfig
@@ -23,6 +22,7 @@ import { PostgresStorageSession } from '../../storage/postgres/PostgresStorageSe
 import { createPostgresStorageSession } from '../../storage/postgres/createPostgresStorageSession'
 import { PostgresMigrationRunner } from '../../storage/postgres/migrations/PostgresMigrationRunner'
 import { POSTGRES_MIGRATIONS } from '../../storage/postgres/migrations/definitions'
+import { createPostgresPool } from '../../storage/postgres/postgres-pool'
 import { PostgresConnectionProfileInputSchema } from '../../storage/postgres/postgres-profile-validation'
 import type { DatabaseService } from '../../database/DatabaseService'
 import type { DatabaseManager } from '../../services/DatabaseManager'
@@ -69,7 +69,7 @@ export interface PostgresProfileOpenDependencies {
 }
 
 export function createDefaultPostgresPool(config: PostgresStorageConfig): PostgresPoolLike {
-  return new Pool(buildPostgresPoolConfig(config))
+  return createPostgresPool(config)
 }
 
 export function createDefaultPostgresSession(

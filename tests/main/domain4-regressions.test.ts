@@ -52,7 +52,7 @@ describe('Domain 4 storage & SQL regression suite', () => {
     const filterSort = buildPostgresVariantQueryParts({ case_id: 1 }, '"public"', [
       { key: 'filter', order: 'asc' }
     ])
-    expect(filterSort.orderBySql).toContain('v.filter ASC')
+    expect(filterSort.orderBySql).toContain('v.filter COLLATE "C" ASC')
     expect(resolveSortColumn('filter')).toEqual({ sql: 'variants.filter', isExtension: false })
   })
 
@@ -211,6 +211,8 @@ describe('Domain 4 storage & SQL regression suite', () => {
     const connect = vi.fn(async () => ({
       query: clientQuery,
       release,
+      on: vi.fn(),
+      off: vi.fn(),
       connectionParameters: { query_timeout: 30_000 }
     }))
     const poolQuery = vi.fn(async (sql: string) => {

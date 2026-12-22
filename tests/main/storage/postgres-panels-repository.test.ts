@@ -154,7 +154,7 @@ describe('PostgresPanelsRepository', () => {
     expect(client.query).toHaveBeenLastCalledWith('COMMIT')
     expect(client.release).toHaveBeenCalledTimes(1)
     expect(pool.query).toHaveBeenCalledWith(
-      'SELECT * FROM "public"."panel_genes" WHERE panel_id = $1 ORDER BY symbol',
+      'SELECT * FROM "public"."panel_genes" WHERE panel_id = $1 ORDER BY symbol COLLATE "C"',
       [1]
     )
   })

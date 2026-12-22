@@ -1,7 +1,7 @@
 import { offeredFilterValues } from '../../../shared/config/severity.config'
 import type { FilterOptions } from '../../../shared/types/api'
 import type { ColumnFilterMeta } from '../../../shared/types/column-filters'
-import { toNumber } from './identifiers'
+import { toNumber } from './row-values'
 
 /**
  * Sprint A PR-3 C4 — read-side helpers for the per-case `cohort_column_meta`

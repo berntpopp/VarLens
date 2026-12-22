@@ -1,4 +1,4 @@
-import type { Pool, PoolClient, QueryResult } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 
 import type { GeneList, GeneListWithCount, RegionFile } from '../../../shared/types/database'
 import type {
@@ -9,13 +9,13 @@ import type {
   PanelWithCount
 } from '../../../shared/types/panels'
 import { quoteIdentifier } from './identifiers'
+import { rowReaders, type Row } from './row-values'
 import { withTransaction } from './transaction'
 import { MAX_BED_FILTER_DECOMPRESSED_BYTES } from '../../import/vcf/bed-filter'
 import { readBedEntries, type BedEntry, type BedReaderOptions } from '../../import/vcf/bed-reader'
 import { resolveMaxDecompressedBytes } from '../../import/stream-utils'
 
 type Queryable = Pick<Pool, 'query' | 'connect'>
-type Row = Record<string, unknown>
 
 export const REGION_FILE_INSERT_CHUNK_SIZE = 10_000
 
@@ -34,25 +34,7 @@ const integerFields = new Set([
   'updated_at'
 ])
 
-function normalizeRow<T extends Row>(row: T): Row {
-  const normalized: Row = { ...row }
-  for (const field of integerFields) {
-    const value = normalized[field]
-    if (typeof value === 'string') {
-      normalized[field] = Number(value)
-    }
-  }
-  return normalized
-}
-
-function firstNormalized<T>(result: QueryResult<Row>): T | null {
-  const row = result.rows[0]
-  return row === undefined ? null : (normalizeRow(row) as T)
-}
-
-function allNormalized<T>(result: QueryResult<Row>): T[] {
-  return result.rows.map((row) => normalizeRow(row) as T)
-}
+const { firstNormalized, allNormalized } = rowReaders(integerFields)
 
 export class PostgresPanelsRepository {
   constructor(
@@ -77,7 +59,7 @@ export class PostgresPanelsRepository {
         FROM ${this.table('panels')} p
         LEFT JOIN ${this.table('panel_genes')} pg ON p.id = pg.panel_id
         GROUP BY p.id
-        ORDER BY p.name
+        ORDER BY p.name COLLATE "C"
       `,
       []
     )
@@ -142,7 +124,7 @@ export class PostgresPanelsRepository {
 
   async getGenes(panelId: number): Promise<PanelGeneRow[]> {
     const result = await this.pool.query<Row>(
-      `SELECT * FROM ${this.table('panel_genes')} WHERE panel_id = $1 ORDER BY symbol`,
+      `SELECT * FROM ${this.table('panel_genes')} WHERE panel_id = $1 ORDER BY symbol COLLATE "C"`,
       [panelId]
     )
     return allNormalized<PanelGeneRow>(result)
@@ -165,7 +147,7 @@ export class PostgresPanelsRepository {
       })
 
       const genesResult = await client.query<Row>(
-        `SELECT * FROM ${this.table('panel_genes')} WHERE panel_id = $1 ORDER BY symbol`,
+        `SELECT * FROM ${this.table('panel_genes')} WHERE panel_id = $1 ORDER BY symbol COLLATE "C"`,
         [id]
       )
       const genes = allNormalized<PanelGeneRow>(genesResult)
@@ -221,7 +203,7 @@ export class PostgresPanelsRepository {
         LEFT JOIN ${this.table('panel_genes')} pg ON p.id = pg.panel_id
         WHERE cap.case_id = $1
         GROUP BY cap.case_id, cap.panel_id, cap.padding_bp, cap.activated_at, p.name
-        ORDER BY p.name
+        ORDER BY p.name COLLATE "C"
       `,
       [caseId]
     )
@@ -235,7 +217,7 @@ export class PostgresPanelsRepository {
         FROM ${this.table('gene_lists')} gl
         LEFT JOIN ${this.table('gene_list_items')} gli ON gl.id = gli.gene_list_id
         GROUP BY gl.id
-        ORDER BY gl.name
+        ORDER BY gl.name COLLATE "C"
       `,
       []
     )
@@ -298,7 +280,7 @@ export class PostgresPanelsRepository {
 
   async getGeneListGenes(listId: number): Promise<string[]> {
     const result = await this.pool.query<{ gene_symbol: string }>(
-      `SELECT gene_symbol FROM ${this.table('gene_list_items')} WHERE gene_list_id = $1 ORDER BY gene_symbol`,
+      `SELECT gene_symbol FROM ${this.table('gene_list_items')} WHERE gene_list_id = $1 ORDER BY gene_symbol COLLATE "C"`,
       [listId]
     )
     return result.rows.map((row) => row.gene_symbol)
@@ -331,7 +313,7 @@ export class PostgresPanelsRepository {
 
   async listRegionFiles(): Promise<RegionFile[]> {
     const result = await this.pool.query<Row>(
-      `SELECT * FROM ${this.table('region_files')} ORDER BY name`,
+      `SELECT * FROM ${this.table('region_files')} ORDER BY name COLLATE "C"`,
       []
     )
     return allNormalized<RegionFile>(result)

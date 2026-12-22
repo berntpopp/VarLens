@@ -217,9 +217,16 @@ export function buildPostgresClientConfig(config: PostgresStorageConfig): Client
   }
 }
 
+/**
+ * Pooled queries read one page or one aggregate: compiling them costs hundreds
+ * of milliseconds and saves none. `options` in the connection URL overrides it.
+ */
+export const POOL_SESSION_OPTIONS = '-c jit=off'
+
 export function buildPostgresPoolConfig(config: PostgresStorageConfig): PoolConfig {
   return {
     ...buildPostgresClientConfig(config),
+    options: POOL_SESSION_OPTIONS,
     max: config.poolMax
   }
 }
@@ -232,8 +239,9 @@ export function buildPostgresStorageConfigFromProfile(
   url.hostname = profile.host
   url.port = String(profile.port)
   url.pathname = `/${profile.database}`
-  url.username = profile.username
-  url.password = secrets.password
+  // The setters leave `%41` as it is, and the driver would decode it to `A`.
+  url.username = encodeURIComponent(profile.username)
+  url.password = encodeURIComponent(secrets.password)
 
   return {
     url: url.toString(),

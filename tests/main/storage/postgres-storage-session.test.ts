@@ -477,7 +477,9 @@ describe('createPostgresStorageSession', () => {
 
     const session = await createPostgresStorageSession(makeConfig({ schema: 'workspace_a' }))
 
-    expect(events).toEqual(['migrate', 'session'])
+    // The pool gets its connection-loss listeners at once, the session's own last.
+    expect(events.slice(-2)).toEqual(['migrate', 'session'])
+    expect(events.filter((event) => event === 'migrate')).toHaveLength(1)
     await expect(session.collectDiagnostics()).resolves.toMatchObject({
       currentMigration: '001'
     })

@@ -1,0 +1,124 @@
+import { randomBytes } from 'node:crypto'
+
+import { Pool } from 'pg'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+
+import { POSTGRES_MIGRATIONS } from '../../../src/main/storage/postgres/migrations/definitions'
+import { PostgresMigrationRunner } from '../../../src/main/storage/postgres/migrations/PostgresMigrationRunner'
+import {
+  emitCaseSearchTermSql,
+  searchIndexPays
+} from '../../../src/main/storage/postgres/postgres-case-search-sql'
+import { PostgresVariantReadRepository } from '../../../src/main/storage/postgres/PostgresVariantReadRepository'
+
+const RUN = process.env.VARLENS_RUN_POSTGRES_E2E === '1'
+const PG_URL =
+  process.env.VARLENS_PG_URL ??
+  'postgres://varlens:varlens_dev_password@127.0.0.1:55432/varlens_dev'
+
+function emit(term: string): { sql: string; params: unknown[] } {
+  const params: unknown[] = []
+  const sql = emitCaseSearchTermSql(term, '"s"', (value) => `$${params.push(value)}`)
+  return { sql, params }
+}
+
+describe('case search term SQL', () => {
+  it('binds the word as written, as a prefix', () => {
+    expect(emit('HLA-A').params).toEqual(["'hla-a':*", "'HLA-A'"])
+    expect(emit('BRCA1').params).toEqual(["'brca1':*"])
+  })
+
+  it.each(['*', '( )', '-', '§'])('matches nothing for %s', (term) => {
+    expect(emit(term)).toEqual({ sql: 'FALSE', params: [] })
+  })
+
+  it('quotes backslashes and quotes inside a word', () => {
+    expect(emit("a'b\\c").params[0]).toBe("'a''b\\\\c':*")
+  })
+
+  it('hides the search index unless told that it pays', () => {
+    expect(emit('BRCA1').sql).toContain('(v.search_document @@ $1::tsquery) IS TRUE')
+  })
+})
+
+describe.skipIf(!RUN)('case search index use on a real PostgreSQL', () => {
+  const schema = `varlens_test_case_search_${Date.now()}_${randomBytes(4).toString('hex')}`
+  const pool = new Pool({ connectionString: PG_URL, max: 2 })
+  let large: number
+  let small: number
+
+  beforeAll(async () => {
+    await pool.query(`CREATE SCHEMA "${schema}"`)
+    await new PostgresMigrationRunner(pool, schema, POSTGRES_MIGRATIONS).migrate()
+    const addCase = async (name: string, rows: number): Promise<number> => {
+      const { rows: created } = await pool.query<{ id: string }>(
+        `INSERT INTO "${schema}".cases (name, file_path, file_size, created_at, genome_build, variant_count)
+         VALUES ($1, '/x', 0, 0, 'GRCh38', $2) RETURNING id`,
+        [name, rows]
+      )
+      await pool.query(
+        `INSERT INTO "${schema}".variants (case_id, chr, pos, ref, alt, variant_type, gene_symbol)
+         SELECT $1, '1', i, 'A', 'G', 'snv',
+                CASE WHEN i <= 5 THEN 'HLA-A' ELSE 'LINC' || (i % 900) END
+         FROM generate_series(1, $2::int) i`,
+        [created[0].id, rows]
+      )
+      return Number(created[0].id)
+    }
+    large = await addCase('large', 25_000)
+    small = await addCase('small', 100)
+    await pool.query(
+      `INSERT INTO "${schema}".cohort_gene_summary
+         (gene_symbol, variant_count, unique_variant_count, affected_case_count)
+       SELECT gene_symbol, COUNT(*), COUNT(*), 1 FROM "${schema}".variants GROUP BY 1`
+    )
+    await pool.query(`ANALYZE "${schema}".variants_all`)
+  }, 120_000)
+
+  afterAll(async () => {
+    await pool.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`)
+    await pool.end()
+  }, 60_000)
+
+  it.each([
+    ['HLA-A', true],
+    ['LINC', false], // every row of every case starts with it
+    ['LINC1 missense', false],
+    ['missense', false], // no gene: unknown breadth
+    ['a_b%', false],
+    ['', false]
+  ])('decides for %s from the gene summary', async (term, pays) => {
+    expect(await searchIndexPays(pool, `"${schema}"`, large, term)).toBe(pays)
+  })
+
+  it('leaves a small case to a single pass', async () => {
+    expect(await searchIndexPays(pool, `"${schema}"`, small, 'HLA-A')).toBe(false)
+  })
+
+  it('answers a selective term from the search index', async () => {
+    const plan = async (useIndex: boolean): Promise<string> => {
+      const params: unknown[] = [large]
+      const sql = emitCaseSearchTermSql(
+        'HLA-A',
+        `"${schema}"`,
+        (value) => `$${params.push(value)}`,
+        useIndex
+      )
+      const { rows } = await pool.query<{ 'QUERY PLAN': string }>(
+        `EXPLAIN SELECT 1 FROM "${schema}".variants v WHERE v.case_id = $1 AND ${sql}`,
+        params
+      )
+      return rows.map((row) => row['QUERY PLAN']).join('\n')
+    }
+    expect(await plan(true)).toMatch(/Bitmap Index Scan on \S*search\S*/)
+    expect(await plan(false)).not.toMatch(/Bitmap Index Scan on \S*search\S*/)
+  })
+
+  it('finds the same rows either way', async () => {
+    const repository = new PostgresVariantReadRepository(pool, schema)
+    for (const caseId of [large, small]) {
+      const page = await repository.queryVariants({ case_id: caseId, search_query: 'HLA-A' }, 50)
+      expect(page.total_count).toBe(5)
+    }
+  })
+})

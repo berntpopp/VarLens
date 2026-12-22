@@ -3,6 +3,7 @@ import type { Pool } from 'pg'
 import { DatabaseError, NotFoundError, UniqueConstraintError } from '../../database/errors'
 import type { Tag } from '../../database/types'
 import { quoteIdentifier } from './identifiers'
+import { isUniqueViolation } from './row-values'
 import { withTransaction, type TransactionCapablePool } from './transaction'
 
 interface TagRow {
@@ -31,7 +32,7 @@ export class PostgresTagsRepository {
 
   async listTags(): Promise<Tag[]> {
     const result = await this.pool.query<TagRow>(
-      `SELECT id, name, color, created_at FROM ${this.table('tags')} ORDER BY name`,
+      `SELECT id, name, color, created_at FROM ${this.table('tags')} ORDER BY name COLLATE "C"`,
       []
     )
 
@@ -141,7 +142,7 @@ export class PostgresTagsRepository {
         FROM ${this.table('tags')} AS t
         INNER JOIN ${this.table('variant_tags')} AS vt ON t.id = vt.tag_id
         WHERE vt.case_id = $1 AND vt.variant_id = $2
-        ORDER BY t.name
+        ORDER BY t.name COLLATE "C"
       `,
       [caseId, variantId]
     )
@@ -210,13 +211,4 @@ function toTag(row: TagRow): Tag {
     color: String(row.color),
     created_at: Number(row.created_at)
   }
-}
-
-function isUniqueViolation(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    (error as { code?: unknown }).code === '23505'
-  )
 }

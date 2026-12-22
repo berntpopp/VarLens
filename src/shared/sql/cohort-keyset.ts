@@ -15,7 +15,8 @@
  * columns, so it is total and a cursor never skips a tied row.
  *
  * Both backends index this exact expression list (`idx_cvs_carrier_keyset`,
- * SQLite migration v37 / PostgreSQL 0021); emit it only through these helpers.
+ * SQLite migration v37 / PostgreSQL 0021; up to `pos` since PostgreSQL 0043,
+ * whose btree cannot hold a long allele); emit it only through these helpers.
  */
 import { chrRankSql, type SqlDialect } from './chromosome-order'
 

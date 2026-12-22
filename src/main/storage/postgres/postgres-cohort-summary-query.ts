@@ -10,6 +10,7 @@ import {
   COHORT_SUMMARY_FILTER_COLUMNS,
   UnsupportedCohortColumnFilterError
 } from '../../../shared/filters/cohort-column-filter-keys'
+import { funcTermFilterSql } from '../../../shared/filters/func-term-filter'
 import type { ColumnFilter } from '../../../shared/types/column-filters'
 import type { CohortSearchParams } from '../../../shared/types/cohort'
 import { POSTGRES_VARIANT_COLUMN_DEFINITIONS } from './postgres-variant-columns'
@@ -17,6 +18,7 @@ import {
   cohortPhenotypeScoreSql,
   PHENOTYPE_SCORE_KEY
 } from '../../../shared/sql/phenotype-score-sql'
+import { isNonEmptyArray } from './row-values'
 import { HGVS_TOKEN, hgvsSearchSql } from './postgres-variant-column-filters'
 import { translateBareColumnFilter } from '../../database/variant-filter/column-filters'
 import { booleanSearchSql } from '../../../shared/utils/boolean-search'
@@ -161,26 +163,26 @@ export interface BuildSummaryResult {
  * Sort key → direct `cvs` column. Aggregate sorts in the live builder
  * (e.g. `ORDER BY carrier_count`) become direct column sorts on `cvs`.
  * `cadd_phred` maps to the stored `cadd` column; `cohort_frequency` is the
- * read-time expression.
+ * read-time expression. Text sorts bytewise, as on SQLite.
  */
 const SUMMARY_SORT_COLUMNS: Record<string, string> = {
   chr: 'cvs.chr',
   pos: 'cvs.pos',
-  gene_symbol: 'cvs.gene_symbol',
-  cdna: 'cvs.cdna',
-  aa_change: 'cvs.aa_change',
+  gene_symbol: 'cvs.gene_symbol COLLATE "C"',
+  cdna: 'cvs.cdna COLLATE "C"',
+  aa_change: 'cvs.aa_change COLLATE "C"',
   carrier_count: 'cvs.carrier_count',
   cohort_frequency: SUMMARY_FREQUENCY_SQL,
   het_count: 'cvs.het_count',
   hom_count: 'cvs.hom_count',
-  consequence: 'cvs.consequence',
-  func: 'cvs.func',
-  clinvar: 'cvs.clinvar',
+  consequence: 'cvs.consequence COLLATE "C"',
+  func: 'cvs.func COLLATE "C"',
+  clinvar: 'cvs.clinvar COLLATE "C"',
   gnomad_af: 'cvs.gnomad_af',
   cadd_phred: 'cvs.cadd',
-  transcript: 'cvs.transcript',
+  transcript: 'cvs.transcript COLLATE "C"',
   end_pos: 'cvs.end_pos',
-  sv_type: 'cvs.sv_type',
+  sv_type: 'cvs.sv_type COLLATE "C"',
   sv_length: 'cvs.sv_length',
   phenotype_score: 'phenotype_score' // resolved with the schema in buildSummaryQueryParts
 }
@@ -215,10 +217,6 @@ const NUMERIC_COLUMN_FILTERS = new Set<string>([
 const EXTENSION_COLUMN_KEYS = new Set<string>(
   Object.keys(POSTGRES_VARIANT_COLUMN_DEFINITIONS).filter((key) => key.includes('.'))
 )
-
-function isNonEmptyArray(value: unknown): value is unknown[] {
-  return Array.isArray(value) && value.length > 0
-}
 
 type ExtensionPrefix = 'sv' | 'cnv' | 'str'
 
@@ -435,7 +433,13 @@ export function buildSummaryQueryParts(
   }
 
   if (isNonEmptyArray(params.funcs)) {
-    whereParts.push(`cvs.func IN (${params.funcs.map((value) => addParam(value)).join(', ')})`)
+    whereParts.push(
+      funcTermFilterSql(params.funcs, {
+        column: 'cvs.func',
+        dialect: 'postgres',
+        bind: addParam
+      }) as string
+    )
   }
 
   if (isNonEmptyArray(params.clinvars)) {

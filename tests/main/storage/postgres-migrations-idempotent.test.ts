@@ -182,7 +182,8 @@ describe.skipIf(!RUN)('Postgres migrations: real-instance idempotency', () => {
       '0039',
       '0040',
       '0041',
-      '0042'
+      '0042',
+      '0043'
     ])
 
     // 0033 decodes VEP escapes in rows imported before #547.

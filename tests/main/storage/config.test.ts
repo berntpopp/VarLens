@@ -1,3 +1,4 @@
+import { Client } from 'pg'
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -174,6 +175,15 @@ describe('buildPostgresPoolConfig', () => {
     expect(buildPostgresPoolConfig(config!).keepAlive).toBe(true)
   })
 
+  it('turns JIT off for pooled queries only', () => {
+    const config = getPostgresStorageConfig({
+      VARLENS_PG_URL: 'postgres://varlens:secret@127.0.0.1:55432/varlens_dev'
+    })!
+
+    expect(buildPostgresPoolConfig(config).options).toBe('-c jit=off')
+    expect(buildPostgresClientConfig(config).options).toBeUndefined()
+  })
+
   it('rejects ssl mode prefer until fallback semantics are implemented correctly', () => {
     const config = getPostgresStorageConfig({
       VARLENS_PG_URL: 'postgres://varlens:secret@127.0.0.1:55432/varlens_dev',
@@ -219,6 +229,33 @@ describe('buildPostgresStorageConfigFromProfile', () => {
     })
     expect(config.url).toContain('varlens_app:secret@db.example.org:5432/varlens')
   })
+
+  it.each(['p%41ss', '100%', 'a@b:c/d?e#f', 'ü ß', "'"])(
+    'hands the password %s to the driver unchanged',
+    (password) => {
+      const { url } = buildPostgresStorageConfigFromProfile(
+        {
+          id: 'profile-1',
+          name: 'Lab PG',
+          host: 'db.example.org',
+          port: 5432,
+          database: 'varlens',
+          username: password,
+          schema: 'public',
+          sslMode: 'disable',
+          poolMax: 3,
+          connectionTimeoutMillis: 4000,
+          statementTimeoutMs: 25000,
+          lockTimeoutMs: 2000,
+          idleInTransactionSessionTimeoutMs: 9000,
+          caCertificateConfigured: false
+        },
+        { password }
+      )
+      const client = new Client({ connectionString: url })
+      expect([client.user, client.password]).toEqual([password, password])
+    }
+  )
 })
 
 describe('buildPostgresClientConfig', () => {

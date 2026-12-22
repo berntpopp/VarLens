@@ -50,6 +50,8 @@ describe('buildSummaryQueryParts', () => {
       '%BRCA1%',
       'HIGH',
       'MODERATE',
+      // Once for the whole text, once for the single terms.
+      'missense_variant',
       'missense_variant',
       'Pathogenic',
       0.01,

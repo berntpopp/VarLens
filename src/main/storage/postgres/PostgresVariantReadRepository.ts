@@ -6,12 +6,12 @@ import { carrierRanks } from './cohort-summary-representative-sql'
 import { caseCarrierFrequencySql } from './postgres-carrier-frequency-sql'
 import { carrierTotalsSql } from './postgres-carrier-totals'
 import { contigQueryNames } from '../../../shared/utils/contig'
+import { funcTermFilterSql } from '../../../shared/filters/func-term-filter'
 import {
   addPostgresColumnFilters,
-  hasPostgresColumnFilterPrefix,
-  HGVS_TOKEN,
-  hgvsSearchSql
+  hasPostgresColumnFilterPrefix
 } from './postgres-variant-column-filters'
+import { emitCaseSearchTermSql, searchIndexPays } from './postgres-case-search-sql'
 import { booleanSearchSql } from '../../../shared/utils/boolean-search'
 import type { Pool } from 'pg'
 
@@ -26,7 +26,8 @@ import type {
 } from '../../../shared/types/database'
 import type { FilterOptions } from '../../../shared/types/api'
 import type { ColumnFilterMeta } from '../../../shared/types/column-filters'
-import { quoteIdentifier, toNumber } from './identifiers'
+import { quoteIdentifier } from './identifiers'
+import { isNonEmptyArray, toNumber } from './row-values'
 import {
   columnMetaRowToFilterMeta,
   emptyColumnMeta,
@@ -38,7 +39,7 @@ import {
   getNumericColumnMetaLive
 } from './postgres-variant-column-meta-live'
 import { runNamed, runNamedDynamic } from './named-query'
-import { POSTGRES_VARIANT_COLUMN_DEFINITIONS } from './postgres-variant-columns'
+import { POSTGRES_VARIANT_COLUMN_DEFINITIONS, postgresSortSql } from './postgres-variant-columns'
 import type { PostgresVariantColumnDefinition } from './postgres-variant-columns'
 import { addPostgresClinicalVariantFilters } from './postgres-variant-clinical-filter-sql'
 import { PostgresPanelIntervalResolver } from './postgres-panel-interval-resolver'
@@ -65,14 +66,16 @@ import {
 
 // The column definitions' SQL: `sv_length` sorts unsigned, as displayed.
 // Includes all sortable extension columns (sv.*, cnv.*, str.*) and `filter`.
-const POSTGRES_BASE_SORT_COLUMNS: Record<string, string> = Object.fromEntries([
-  ...Object.keys(BASE_SORTABLE_COLUMNS).map((k) => [k, POSTGRES_VARIANT_COLUMN_DEFINITIONS[k].sql]),
-  ...[...EXTENSION_SORTABLE_DOTTED_KEYS]
-    .filter((k) => POSTGRES_VARIANT_COLUMN_DEFINITIONS[k] !== undefined)
-    .map((k) => [k, POSTGRES_VARIANT_COLUMN_DEFINITIONS[k].sql])
-])
+const POSTGRES_BASE_SORT_COLUMNS: Record<string, string> = Object.fromEntries(
+  [
+    ...Object.keys(BASE_SORTABLE_COLUMNS),
+    ...[...EXTENSION_SORTABLE_DOTTED_KEYS].filter(
+      (k) => POSTGRES_VARIANT_COLUMN_DEFINITIONS[k] !== undefined
+    )
+  ].map((k) => [k, postgresSortSql(POSTGRES_VARIANT_COLUMN_DEFINITIONS[k])])
+)
 POSTGRES_BASE_SORT_COLUMNS.id = 'v.id'
-POSTGRES_BASE_SORT_COLUMNS.filter = 'v.filter'
+POSTGRES_BASE_SORT_COLUMNS.filter = 'v.filter COLLATE "C"'
 POSTGRES_BASE_SORT_COLUMNS.phenotype_score = POSTGRES_VARIANT_COLUMN_DEFINITIONS.phenotype_score.sql
 
 const NUMERIC_VARIANT_FIELDS = new Set(
@@ -88,63 +91,6 @@ const CNV_PROJECTIONS = ['cnv.copy_number AS _cnv_copy_number', 'cnv.copy_number
 // prettier-ignore
 const STR_PROJECTIONS = ['str_ext.repeat_id AS _str_repeat_id', 'str_ext.repeat_unit AS _str_repeat_unit', 'str_ext.variant_catalog_id AS _str_variant_catalog_id', 'str_ext.display_repeat_unit AS _str_display_ru', 'str_ext.ref_copies AS _str_ref_copies', 'str_ext.alt_copies AS _str_alt_copies', 'str_ext.str_status AS _str_status', 'str_ext.normal_max AS _str_normal_max', 'str_ext.pathologic_min AS _str_pathologic_min', 'str_ext.disease AS _str_disease', 'str_ext.inheritance_mode AS _str_inheritance_mode', 'str_ext.rank_score AS _str_rank_score']
 
-function searchTokens(query: string): string[] {
-  return query.trim().split(/\s+/)
-}
-
-// Dots stay: the 'simple' parser keeps them inside a lexeme ('007294.4').
-function toPrefixTsQuery(query: string): string {
-  return searchTokens(query)
-    .filter((token) => !HGVS_TOKEN.test(token))
-    .map((token) => token.replace(/[^A-Za-z0-9_.]/g, ''))
-    .filter((token) => token.length > 0)
-    .map((token) => `${token}:*`)
-    .join(' & ')
-}
-
-function emitCaseSearchTermSql(
-  term: string,
-  schemaName: string,
-  addParam: (value: unknown) => string
-): string {
-  const coordMatch = term.match(/^(?:chr)?(\d{1,2}|X|Y|MT?):(\d+)$/i)
-  if (coordMatch) {
-    const names = contigQueryNames(coordMatch[1]).map(addParam).join(', ')
-    return `(v.chr IN (${names}) AND v.pos = ${addParam(Number(coordMatch[2]))})`
-  }
-  const tokens = searchTokens(term)
-  const hgvsTokens = tokens.filter((t) => HGVS_TOKEN.test(t))
-  const nonHgvsQuery = tokens.filter((t) => !HGVS_TOKEN.test(t)).join(' ')
-  const conditions: string[] = []
-
-  for (const hgvs of hgvsTokens) {
-    conditions.push(`COALESCE(${hgvsSearchSql('v', hgvs, addParam)}, FALSE)`)
-  }
-
-  const tsQuery = toPrefixTsQuery(nonHgvsQuery)
-  if (tsQuery !== '') {
-    const tsParam = addParam(tsQuery)
-    conditions.push(`(
-        v.search_document @@ to_tsquery('simple', ${tsParam})
-        OR EXISTS (
-          SELECT 1 FROM ${schemaName}."variant_sv" sv_search
-          WHERE sv_search.variant_id = v.id
-            AND sv_search.search_document @@ to_tsquery('simple', ${tsParam})
-        )
-        OR EXISTS (
-          SELECT 1 FROM ${schemaName}."variant_str" str_search
-          WHERE str_search.variant_id = v.id
-            AND str_search.search_document @@ to_tsquery('simple', ${tsParam})
-        )
-      )`)
-  }
-
-  if (conditions.length === 0) return 'TRUE'
-  return conditions.length === 1 ? conditions[0] : `(${conditions.join(' AND ')})`
-}
-
-export const toPrefixTsQueryForTest = toPrefixTsQuery
-
 export function normalizeVariantRow(row: Record<string, unknown>): Variant {
   const normalized: Record<string, unknown> = { ...row }
   for (const field of NUMERIC_VARIANT_FIELDS) {
@@ -152,10 +98,6 @@ export function normalizeVariantRow(row: Record<string, unknown>): Variant {
     if (typeof value === 'string') normalized[field] = Number(value)
   }
   return normalized as unknown as Variant
-}
-
-function isNonEmptyArray(value: unknown): value is unknown[] {
-  return Array.isArray(value) && value.length > 0
 }
 
 export interface PostgresVariantQueryParts {
@@ -170,7 +112,8 @@ export function buildPostgresVariantQueryParts(
   filter: VariantFilter,
   schemaName: string,
   sortBy?: SortItem[],
-  carrierTotals?: string // cached denominators (postgres-carrier-totals.ts), else computed here
+  carrierTotals?: string, // cached denominators (postgres-carrier-totals.ts), else computed here
+  searchIndex: boolean = false // the search is selective (searchIndexPays)
 ): PostgresVariantQueryParts {
   assertSupportedPostgresVariantFilter(filter)
 
@@ -217,7 +160,13 @@ export function buildPostgresVariantQueryParts(
   }
 
   if (isNonEmptyArray(filter.funcs)) {
-    addWhere(`v.func IN (${filter.funcs.map((value) => addParam(value)).join(', ')})`)
+    addWhere(
+      funcTermFilterSql(filter.funcs, {
+        column: 'v.func',
+        dialect: 'postgres',
+        bind: addParam
+      }) as string
+    )
   }
 
   if (isNonEmptyArray(filter.clinvars)) {
@@ -247,10 +196,11 @@ export function buildPostgresVariantQueryParts(
 
   const searchQuery = (filter.search_query ?? '').trim()
   if (searchQuery !== '') {
-    const searchSql = booleanSearchSql(searchQuery, (term) =>
-      emitCaseSearchTermSql(term, schemaName, addParam)
+    addWhere(
+      booleanSearchSql(searchQuery, (term) =>
+        emitCaseSearchTermSql(term, schemaName, addParam, searchIndex)
+      )
     )
-    if (searchSql !== '' && searchSql !== 'TRUE') addWhere(searchSql)
   }
 
   if (filter.chr !== undefined && filter.chr !== '') {
@@ -372,8 +322,8 @@ export class PostgresVariantReadRepository {
 
   async getGeneSymbols(caseId: number, query: string, limit: number): Promise<string[]> {
     const result = await runNamed<{ gene_symbol: string }>(this.pool as Pool, {
-      name: 'variants:gene_symbols:v2',
-      text: `SELECT DISTINCT gene_symbol FROM ${this.schemaName}."variants" WHERE case_id = $1 AND gene_symbol IS NOT NULL AND gene_symbol ILIKE $2 ESCAPE '\\' ORDER BY gene_symbol LIMIT $3`,
+      name: 'variants:gene_symbols:v3',
+      text: `SELECT DISTINCT gene_symbol COLLATE "C" AS gene_symbol FROM ${this.schemaName}."variants" WHERE case_id = $1 AND gene_symbol IS NOT NULL AND gene_symbol ILIKE $2 ESCAPE '\\' ORDER BY 1 LIMIT $3`,
       values: [caseId, `${escapeLikePattern(query)}%`, limit],
       schema: this.schema
     })
@@ -381,13 +331,7 @@ export class PostgresVariantReadRepository {
   }
 
   async searchVariants(caseId: number, query: string, limit: number): Promise<Variant[]> {
-    if (
-      toPrefixTsQuery(query) === '' &&
-      !searchTokens(query).some((t) => HGVS_TOKEN.test(t)) &&
-      !/\b(AND|OR|NOT)\b/.test(query)
-    ) {
-      return []
-    }
+    if (query.trim() === '') return []
     const result = await this.queryVariants(
       { case_id: caseId, search_query: query },
       limit,
@@ -410,8 +354,12 @@ export class PostgresVariantReadRepository {
   ): Promise<PaginatedResult<Variant> & { unfiltered_count?: number } & VariantPageResult> {
     const filter = await this.panelIntervals.resolveCaseFilter(requestedFilter)
     const totals = await carrierTotalsSql(this.pool, this.schema)
+    const search = filter.search_query ?? ''
+    const searchIndex =
+      search.trim() !== '' &&
+      (await searchIndexPays(this.pool, this.schemaName, filter.case_id, search))
     const { fromAndWhereSql, orderBySql, orderTerms, params, projections } =
-      buildPostgresVariantQueryParts(filter, this.schemaName, sortBy, totals)
+      buildPostgresVariantQueryParts(filter, this.schemaName, sortBy, totals, searchIndex)
 
     let totalCount = 0
     if (skipCount !== true) {
@@ -493,7 +441,7 @@ export class PostgresVariantReadRepository {
           : Promise.resolve(null),
         partnerParts !== null && phasingGenes !== null
           ? this.pool.query(
-              `SELECT v.chr, v.pos, v.ref, v.alt, v.gene_symbol, v.gt_num, v.ps ${partnerParts.fromAndWhereSql} AND v.gene_symbol = ANY($${partnerParts.params.length + 1}::text[])`,
+              `SELECT v.chr, v.pos, v.ref, v.alt, v.gene_symbol, v.gt_num, v.ps ${partnerParts.fromAndWhereSql} AND v.gene_symbol COLLATE "C" = ANY($${partnerParts.params.length + 1}::text[])`,
               [...partnerParts.params, phasingGenes]
             )
           : Promise.resolve(null)

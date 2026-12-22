@@ -9,6 +9,7 @@ import type {
 } from '../../../shared/types/filter-presets'
 import { quoteIdentifier } from './identifiers'
 import { runNamed } from './named-query'
+import { isUniqueViolation, toBoolean } from './row-values'
 import { withTransaction, type TransactionCapablePool } from './transaction'
 
 interface PresetRow extends QueryResultRow {
@@ -26,19 +27,6 @@ interface PresetRow extends QueryResultRow {
 
 type Queryable = Pick<Pool, 'query'>
 type TransactionPool = Pick<Pool, 'connect'>
-function isUniqueViolation(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    (error as { code?: unknown }).code === '23505'
-  )
-}
-
-function toBoolean(value: unknown): boolean {
-  return value === true || value === 1 || value === '1'
-}
-
 function rowToPreset(row: PresetRow): FilterPreset {
   const kind: FilterPresetKind = row.kind === 'shortlist' ? 'shortlist' : 'filter'
 
@@ -75,7 +63,7 @@ export class PostgresFilterPresetsRepository {
       text: `
       SELECT *
       FROM ${this.tableName()}
-      ORDER BY sort_order, name
+      ORDER BY sort_order, name COLLATE "C"
     `,
       values: [],
       schema: this.schema

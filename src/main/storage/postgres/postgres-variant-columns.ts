@@ -6,6 +6,16 @@ export interface PostgresVariantColumnDefinition {
   kind: PostgresVariantColumnKind
 }
 
+/**
+ * Text sorts bytewise, as on SQLite and whatever the database's own collation
+ * (chromosome-order.ts). `chr` gets its collation from the shared chromosome
+ * order, and a boolean has none.
+ */
+export function postgresSortSql({ key, sql, kind }: PostgresVariantColumnDefinition): string {
+  const isText = kind === 'categorical' && key !== 'chr' && key !== 'sv.sv_is_precise'
+  return isText ? `${sql} COLLATE "C"` : sql
+}
+
 export const POSTGRES_VARIANT_COLUMN_DEFINITIONS: Record<string, PostgresVariantColumnDefinition> =
   {
     chr: { key: 'chr', sql: 'v.chr', kind: 'categorical' },
