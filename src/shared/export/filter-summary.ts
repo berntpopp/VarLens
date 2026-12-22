@@ -8,6 +8,7 @@
  * filter without deciding how the sheet names it fails typecheck.
  */
 import { findColumn } from '../dsl/column-registry'
+import { MAX_CELL_CHARS, SHORTENED_CELL_MARK } from './xlsx-stream'
 import type { CohortSearchParams } from '../types/cohort'
 import type { ColumnFilter, ColumnFiltersParam } from '../types/column-filters'
 import type { VariantFilter } from '../types/database'
@@ -215,6 +216,8 @@ export interface ExportedRowCounts {
   /** Rows matching the filters, when counted; more than `rowCount` means the file is cut. */
   totalCount?: number
   truncated: boolean
+  /** Cells holding only the beginning of their text (Excel's cell limit). */
+  shortenedCells?: number
 }
 
 /** Info-sheet rows of an export cut at the Excel row cap; none for a complete file. */
@@ -236,6 +239,19 @@ export function truncationRows({
   ]
 }
 
+/** Info-sheet row for cells cut at Excel's cell limit; none when every text is whole. */
+export function shortenedCellRows({ shortenedCells = 0 }: ExportedRowCounts): SummaryRow[] {
+  if (shortenedCells === 0) return []
+  return [
+    [
+      'Shortened Cells',
+      `${shortenedCells.toLocaleString('en-US')} cell(s), for example long alleles, hold only the ` +
+        `beginning of their text (Excel limit: ${MAX_CELL_CHARS.toLocaleString('en-US')} characters). ` +
+        `They start with "${SHORTENED_CELL_MARK}". Export CSV, where available, for the full text.`
+    ]
+  ]
+}
+
 /** Info sheet of a case export. */
 export function caseExportInfoRows(
   caseName: string,
@@ -245,6 +261,7 @@ export function caseExportInfoRows(
   return [
     ['Export Information'],
     ...truncationRows(counts),
+    ...shortenedCellRows(counts),
     ['Case Name', caseName],
     ['Total Variants', counts.rowCount],
     ['Export Date', new Date().toISOString()],
@@ -261,6 +278,7 @@ export function cohortExportInfoRows(
   return [
     ['Cohort Export Information'],
     ...truncationRows(counts),
+    ...shortenedCellRows(counts),
     ...(totalCases !== undefined ? [['Total Cases in Cohort', totalCases]] : []),
     ['Unique Variants Exported', counts.rowCount],
     ['Export Date', new Date().toISOString()],
