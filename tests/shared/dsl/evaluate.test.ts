@@ -53,6 +53,33 @@ describe('compileRule — semantics', () => {
     expect(pred('gene_symbol:~:ä')(row({ gene_symbol: 'Ä' }))).toBe(false)
   })
 
+  it('func = reads a compound VEP / SnpEff value as its most severe term', () => {
+    const match = (rule: string, func: string): boolean => pred(rule)(row({ func }))
+    expect(match('func:=:stop_gained', 'stop_gained&splice_region_variant')).toBe(true)
+    expect(match('func:=:stop_gained', 'splice_region_variant&stop_gained')).toBe(true)
+    expect(match('func:=:splice_region_variant', 'stop_gained&splice_region_variant')).toBe(false)
+    expect(match('func:!=:stop_gained', 'stop_gained&splice_region_variant')).toBe(false)
+    expect(match('func:!=:missense_variant', 'stop_gained&splice_region_variant')).toBe(true)
+    // ~ still searches the whole text, and the exact compound value still matches
+    expect(match('func:~:splice_region', 'stop_gained&splice_region_variant')).toBe(true)
+    const compound = 'stop_gained&splice_region_variant'
+    expect(match(`func:=:"${compound}"`, compound)).toBe(true)
+  })
+
+  it('func = inframe_indel also means the in-frame terms of VEP and SnpEff', () => {
+    for (const func of [
+      'inframe_indel',
+      'inframe_deletion',
+      'inframe_insertion&splice_region_variant',
+      'disruptive_inframe_deletion',
+      'conservative_inframe_insertion'
+    ]) {
+      expect(pred('func:=:inframe_indel')(row({ func })), func).toBe(true)
+    }
+    expect(pred('func:=:inframe_indel')(row({ func: 'stop_gained&inframe_insertion' }))).toBe(false)
+    expect(pred('func:=:inframe_deletion')(row({ func: 'inframe_indel' }))).toBe(false)
+  })
+
   it('chr = and != ignore the contig spelling of the build', () => {
     expect(pred('chr:=:X')(row({ chr: 'chrX' }))).toBe(true)
     expect(pred('chr:=:chrX')(row({ chr: 'X' }))).toBe(true)

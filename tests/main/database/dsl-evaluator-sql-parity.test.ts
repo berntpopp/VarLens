@@ -3,7 +3,8 @@
  * SQLite filter path (spec §3.1): for every translator-accepted expression the
  * matched IDs are equal once the filter bar's `includeEmpty` is switched off;
  * the one documented difference (numeric ranges keep empty values in the
- * filter bar) is asserted explicitly.
+ * filter bar) is asserted explicitly. The fixture has single-term `func` values:
+ * a rule also matches the most severe term of a compound one (evaluate.test.ts).
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import Database from 'better-sqlite3-multiple-ciphers'
