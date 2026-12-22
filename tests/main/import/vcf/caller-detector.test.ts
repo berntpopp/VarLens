@@ -16,10 +16,17 @@ describe('detectCaller', () => {
     expect(result.defaultFilters.passOnly).toBe(false)
   })
 
-  it('detects Straglr', () => {
-    const result = detectCaller(['##source=strglr_1.4.5'])
-    expect(result.name).toBe('Straglr')
-    expect(result.defaultVariantType).toBe('str')
+  it.each([
+    ['##source=straglr_1.4.5', 'Straglr', '1.4.5', 'str'],
+    ['##source=Straglr-1.5.0', 'Straglr', '1.5.0', 'str'],
+    // The spelling of the synthetic fixture and of files imported so far.
+    ['##source=strglr_1.4.5', 'Straglr', '1.4.5', 'str'],
+    ['##source=CNVkit v0.9.10', 'CNVkit', '0.9.10', 'cnv'],
+    ['##source=ExomeDepth', 'ExomeDepth', null, 'cnv'],
+    ['##source=PostprocessGermlineCNVCalls', 'GATK_gCNV', null, 'cnv'],
+    ['##source=GenerateSVCandidates 1.6.0', 'Manta', '1.6.0', 'sv']
+  ])('detects %s', (line, name, version, defaultVariantType) => {
+    expect(detectCaller([line])).toMatchObject({ name, version, defaultVariantType })
   })
 
   it('detects Clair3 with quality default', () => {

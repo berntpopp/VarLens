@@ -6,17 +6,13 @@ import { importDataNotices, logImportDataWarnings } from '../utils/unranked-clin
 export type ImportPhase =
   'idle' | 'uploading' | 'importing' | 'finalizing' | 'complete' | 'error' | 'cancelled'
 
-export interface ImportFileDetail {
+export interface ImportFileDetail extends ImportDataReport {
   filePath: string
   fileName: string
   caseName: string
   status: 'pending' | 'importing' | 'success' | 'failed' | 'skipped'
   variantCount?: number
   error?: string
-  unrankedClinvar?: string[]
-  /** Variants whose gnomAD AF lies outside [0, 1] (stored as imported). */
-  afOutOfRange?: number
-  csqAmbiguousSites?: number
 }
 
 export const useImportStatusStore = defineStore('importStatus', () => {

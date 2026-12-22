@@ -3,17 +3,16 @@
  * workers: decompress -> parse -> pick -> record budget -> streamArray ->
  * format mapper. No database access.
  */
-import { compose, type Readable, type Transform } from 'node:stream'
-import { parser } from 'stream-json'
-import { pick } from 'stream-json/filters/pick.js'
-import { streamArray } from 'stream-json/streamers/stream-array.js'
+import type { Readable, Transform } from 'node:stream'
 
 import type { DataDictionaries, FormatInfo } from '../import/types'
 import { createFieldMapper, type ColumnarHeaderItem } from '../import/transforms/FieldMapper'
 import { createObjectFormatMapper } from '../import/transforms/ObjectFormatMapper'
 import { resolveColumnIndices } from '../import/config/fieldMapping'
-import { createDecompressedStream } from '../import/stream-utils'
-import { createJsonRecordBudget } from '../import/json-resource-budget'
+import { createJsonArrayStream, jsonVariantPaths } from '../import/json-array-stream'
+import { createJsonRecordBudget, JSON_HEADER_LIMITS } from '../import/json-resource-budget'
+import { noteOtherSample } from '../import/import-outcome'
+import { openConfiguredFastaReader } from '../import/vcf/FastaIndexedReader'
 import { FieldProfileResolver } from '../../shared/utils/import-field-profile'
 
 /**
@@ -35,52 +34,60 @@ export async function createMapperPipeline(
   // The budget already counts each record's bytes; the mapper tags its output
   // with that count so batches can be bounded by size without re-measuring.
   const budget = createJsonRecordBudget({ trackRecordBytes: true })
-  let filter: string
-  let mapper: Transform
+  const paths = jsonVariantPaths(formatInfo)
+  const header = paths.header === undefined ? null : await parseHeader(filePath, paths.header)
 
-  switch (formatInfo.format) {
-    case 'simple':
-      filter = 'variants'
-      mapper = createObjectFormatMapper(budget.takeRecordBytes, onSkip, fields)
-      break
+  // Repeat left-alignment as in the VCF imports, so both store one spelling.
+  const reference = openConfiguredFastaReader()
+  const referenceLookup =
+    reference !== null ? (chr: string) => reference.windowForContig(chr) : null
+  const mapper: Transform =
+    header === null
+      ? createObjectFormatMapper(budget.takeRecordBytes, onSkip, fields, referenceLookup)
+      : createFieldMapper(
+          header.dictionaries,
+          header.columnIndices,
+          budget.takeRecordBytes,
+          onSkip,
+          header.columnCount,
+          { header: header.headerItems, fields },
+          referenceLookup
+        )
+  mapper.once('close', () => reference?.close())
 
-    case 'object':
-      filter = `samples.${formatInfo.caseKey}.variants`
-      mapper = createObjectFormatMapper(budget.takeRecordBytes, onSkip, fields)
-      break
-
-    case 'columnar': {
-      const wrapped = formatInfo.wrapped !== false
-      const headerPath = wrapped ? `${formatInfo.caseKey}.header` : 'header'
-      filter = wrapped ? `${formatInfo.caseKey}.data` : 'data'
-
-      const { dictionaries, columnIndices, columnCount, headerItems } = await parseHeader(
-        filePath,
-        headerPath
-      )
-      mapper = createFieldMapper(
-        dictionaries,
-        columnIndices,
-        budget.takeRecordBytes,
-        onSkip,
-        columnCount,
-        { header: headerItems, fields }
-      )
-      break
-    }
-
-    default:
-      throw new Error(`Unsupported format: ${String((formatInfo as FormatInfo).format)}`)
-  }
-
-  return compose(
-    createDecompressedStream(filePath),
-    parser.asStream(),
-    pick.asStream({ filter }),
+  return createJsonArrayStream(filePath, paths.data, {
     budget,
-    streamArray.asStream(),
-    mapper
-  )
+    mapper,
+    onOtherPath: otherSampleCounter(formatInfo)
+  })
+}
+
+/**
+ * One import reads one sample. An object export can hold several samples, a
+ * wrapped columnar one several cases: count the others, so the import can say so.
+ */
+function otherSampleCounter({
+  format,
+  caseKey,
+  wrapped
+}: FormatInfo): ((path: ReadonlyArray<string | number | null>) => void) | undefined {
+  const isOther = (key: string | number | null): key is string =>
+    typeof key === 'string' && key !== caseKey
+  if (format === 'object') {
+    return (path) => {
+      if (path.length === 2 && path[0] === 'samples' && isOther(path[1])) {
+        noteOtherSample(caseKey, path[1])
+      }
+    }
+  }
+  if (format === 'columnar' && wrapped !== false) {
+    return (path) => {
+      if (path.length === 2 && path[1] === 'data' && isOther(path[0])) {
+        noteOtherSample(caseKey, path[0])
+      }
+    }
+  }
+  return undefined
 }
 
 /**
@@ -88,7 +95,7 @@ export async function createMapperPipeline(
  */
 export async function parseHeader(
   filePath: string,
-  headerPath: string
+  headerPath: readonly string[]
 ): Promise<{
   dictionaries: DataDictionaries
   columnIndices: ReturnType<typeof resolveColumnIndices>
@@ -108,13 +115,11 @@ export async function parseHeader(
     const fieldsToExtract = new Set(['Gene', 'Transcript', 'HpoSimScore', 'MoI'])
     let resolved = false
 
-    const stream = compose(
-      createDecompressedStream(filePath),
-      parser.asStream(),
-      pick.asStream({ filter: headerPath }),
-      createJsonRecordBudget(),
-      streamArray.asStream()
-    )
+    // Read to the end of the header only: the rows are parsed by the import itself.
+    const stream = createJsonArrayStream(filePath, headerPath, {
+      budget: createJsonRecordBudget({ limits: JSON_HEADER_LIMITS }),
+      once: true
+    })
 
     const cleanup = (): void => {
       stream.destroy()

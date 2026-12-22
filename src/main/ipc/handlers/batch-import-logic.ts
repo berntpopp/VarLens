@@ -19,6 +19,7 @@ import {
 } from '../../import/zip-worker-client'
 import { ImportWorkerClient } from '../../workers/import-worker-client'
 import { importDataReport } from '../../import/unranked-clinvar'
+import type { ImportDataReport, ZipExtraction } from '../../../shared/types/import'
 import { API_CONFIG } from '../../../shared/config'
 import type { FileImportRequest } from '../../../shared/types/import-worker'
 import type { DatabaseService } from '../../database/DatabaseService'
@@ -100,18 +101,16 @@ export interface BatchImportResult {
   failed: number
   skipped: number
   cancelled: boolean
-  details: Array<{
-    filePath: string
-    fileName: string
-    status: string
-    caseName?: string
-    variantCount?: number
-    error?: string
-    unrankedClinvar?: string[]
-    /** Variants whose gnomAD AF lies outside [0, 1] (stored as imported). */
-    afOutOfRange?: number
-    csqAmbiguousSites?: number
-  }>
+  details: Array<
+    ImportDataReport & {
+      filePath: string
+      fileName: string
+      status: string
+      caseName?: string
+      variantCount?: number
+      error?: string
+    }
+  >
 }
 
 /** Params tracked on the `import_batch` job (see {@link JobRunner}). */
@@ -140,6 +139,7 @@ export async function startBatchImport(
   fieldProfile?: ImportFieldProfile
 ): Promise<BatchImportResult> {
   let db: DatabaseService | undefined
+  let fileEvents: BatchFileEventReporter | undefined
   const stale = createCohortStaleAnnouncer(callbacks.onCohortStale)
   try {
     db = getDb()
@@ -157,6 +157,13 @@ export async function startBatchImport(
     }))
 
     const database = db
+    const events = new BatchFileEventReporter(files, (event) => {
+      // An imported file changed the summary the cohort filter metadata is
+      // cached from; drop it before the renderer is told to refresh.
+      if (event.status === 'success') invalidateCohortReadCaches(database)
+      callbacks.onFileComplete?.(event)
+    })
+    fileEvents = events
     const handle = jobRunner.enqueue<BatchImportParams, BatchImportResult>(
       'import_batch',
       { files },
@@ -165,7 +172,7 @@ export async function startBatchImport(
         workerClient = client
         ctx.registerCancel(() => client.cancel())
         try {
-          return await runBatchWorker(database, p.files, callbacks, client, stale)
+          return await runBatchWorker(database, p.files, callbacks, client, stale, events)
         } finally {
           if (workerClient === client) workerClient = null
         }
@@ -178,17 +185,22 @@ export async function startBatchImport(
     if (db !== undefined) {
       await settleCohortSummaryAfterImport(db, callbacks.onCohortStale, undefined, stale)
     }
-    return {
-      succeeded: 0,
-      failed: filePaths.length,
-      skipped: 0,
-      cancelled: false,
-      details: filePaths.map((fp) => ({
-        filePath: fp,
-        fileName: basename(fp) || 'unknown',
+    // Files done before the worker died stay imported: only the others failed.
+    const details = filePaths.map((filePath, index) => ({
+      filePath,
+      fileName: basename(filePath) || 'unknown',
+      ...(fileEvents?.outcomes[index] ?? {
         status: 'failed' as const,
         error: formatBatchImportError(error)
-      }))
+      })
+    }))
+    const count = (status: string): number => details.filter((d) => d.status === status).length
+    return {
+      succeeded: count('success'),
+      failed: count('failed'),
+      skipped: count('skipped'),
+      cancelled: false,
+      details
     }
   }
 }
@@ -206,14 +218,9 @@ function runBatchWorker(
   files: FileImportRequest[],
   callbacks: BatchImportCallbacks,
   client: ImportWorkerClient,
-  stale: CohortStaleAnnouncer
+  stale: CohortStaleAnnouncer,
+  fileEvents: BatchFileEventReporter
 ): Promise<BatchImportResult> {
-  const fileEvents = new BatchFileEventReporter(files, (event) => {
-    // An imported file changed the summary the cohort filter metadata is
-    // cached from; drop it before the renderer is told to refresh.
-    if (event.status === 'success') invalidateCohortReadCaches(db)
-    callbacks.onFileComplete?.(event)
-  })
   return new Promise((resolve, reject) => {
     client.start({
       files,
@@ -348,7 +355,7 @@ export async function extractZip(
   password?: string,
   onExtractedFile?: (filePath: string) => void,
   onRemoveExtractedFile?: (filePath: string) => void
-): Promise<{ files: string[]; errors: string[]; extractionId: string }> {
+): Promise<ZipExtraction> {
   const manager = new TempDirectoryManager()
   const extractionId = randomUUID()
   try {
@@ -385,6 +392,7 @@ export async function extractZip(
       JSON.stringify({
         files: result.extractedFiles,
         errors: result.errors,
+        ignored: result.ignored,
         extractionId
       })
     )

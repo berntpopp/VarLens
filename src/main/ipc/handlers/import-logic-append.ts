@@ -10,17 +10,15 @@ import { ImportWorkerClient } from '../../workers/import-worker-client'
 import { trackDatabaseWorker } from '../../services/jobs/database-activity'
 import { importDataReport } from '../../import/unranked-clinvar'
 import { API_CONFIG } from '../../../shared/config/api.config'
+import type { ImportDataReport } from '../../../shared/types/import'
 import type { FileImportRequest } from '../../../shared/types/import-worker'
 import type { VcfImportOptions } from './import-logic'
 
 /** Outcome of one appended file; `error` set when it was not appended. */
-export interface AppendedFile {
+export interface AppendedFile extends ImportDataReport {
   variantCount: number
   skipped: number
   error?: string
-  unrankedClinvar?: string[]
-  afOutOfRange?: number
-  csqAmbiguousSites?: number
 }
 
 export interface AppendFilesParams {

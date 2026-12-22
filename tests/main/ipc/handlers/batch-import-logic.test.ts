@@ -586,6 +586,29 @@ describe('startBatchImport — Sprint A D3 (iii) / Gate 12', () => {
     expect(result.details[0].error).toBe('worker boom')
   })
 
+  it('(d) fatal worker error: files imported before it stay reported as imported', async () => {
+    const db = makeDb()
+    const files = ['/data/a.json', '/data/b.json', '/data/c.json']
+    const promise = startBatchImport(() => db, files, 'skip', undefined, {})
+    await new Promise((r) => queueMicrotask(r as () => void))
+
+    const w = FakeImportWorkerClient.instances[0]
+    w.emit({
+      type: 'file-complete',
+      fileIndex: 1, // the worker said nothing of a.json: a skipped duplicate
+      result: { caseId: 7, caseName: 'b', variantCount: 5, skipped: 0, elapsed: 1 }
+    } as WorkerMessage)
+    w.emit({ type: 'error', fileIndex: -1, error: 'worker boom', phase: 'worker' })
+
+    const result = await promise
+    expect(result).toMatchObject({ succeeded: 1, failed: 1, skipped: 1 })
+    expect(result.details).toMatchObject([
+      { filePath: '/data/a.json', status: 'skipped' },
+      { filePath: '/data/b.json', status: 'success', caseName: 'b', variantCount: 5 },
+      { filePath: '/data/c.json', status: 'failed', error: 'worker boom' }
+    ])
+  })
+
   it('(a) duplicate strategy: isDuplicate flag is forwarded to the worker files', async () => {
     const db = makeDb({ existingNames: new Set(['a']) })
     const promise = startBatchImport(() => db, ['/data/a.json'], 'overwrite', undefined, {})

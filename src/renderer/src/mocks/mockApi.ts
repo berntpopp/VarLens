@@ -390,7 +390,12 @@ export const mockApi: WindowAPI = {
     onFileComplete: () => () => {},
     selectZip: async () => null,
     testZipPassword: async () => ({ success: false }),
-    extractZip: async () => ({ files: [], errors: [], extractionId: 'mock-extraction-id' }),
+    extractZip: async () => ({
+      files: [],
+      errors: [],
+      extractionId: 'mock-extraction-id',
+      ignored: { count: 0, names: [] }
+    }),
     cleanupZipTemp: async (_extractionId: string) => {}
   },
 

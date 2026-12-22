@@ -134,7 +134,12 @@ export function extractCnvFields(
 
   return {
     copy_number: cn,
-    copy_number_quality: parseIntOrNull(formatRaw.get('GQ')),
+    // CNVkit and gCNV intervals write CNQ, gCNV segments QS (their GQ, if any, is not
+    // the quality of the copy number); Spectre writes GQ.
+    copy_number_quality:
+      parseIntOrNull(formatRaw.get('CNQ')) ??
+      parseIntOrNull(formatRaw.get('QS')) ??
+      parseIntOrNull(formatRaw.get('GQ')),
     homozygosity_ref: hoRef,
     homozygosity_alt: hoAlt,
     sm: parseFloatOrNull(formatRaw.get('SM')),

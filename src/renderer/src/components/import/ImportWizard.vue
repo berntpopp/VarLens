@@ -204,6 +204,7 @@ import { useVcfImportExecution } from '../../composables/useVcfImportExecution'
 import { useZipImportCleanup } from '../../composables/useZipImportCleanup'
 import { useImportStatusStore } from '../../stores/importStatusStore'
 import { logService } from '../../services/LogService'
+import { IMPORT_MESSAGES } from '../../../../shared/config/import.config'
 import { unwrapIpcResult } from '../../../../shared/types/errors'
 import { formatErrorMessage } from '../../../../shared/errors/format-error-message'
 import BatchReviewPhase from '../batch-import/BatchReviewPhase.vue'
@@ -411,6 +412,7 @@ async function selectSource(mode: ImportMode): Promise<void> {
   const generation = sourceFlowGeneration
   selectedMode.value = mode
   sourceSelectionPending.value = true
+  cancelError.value = ''
   resetUploadState()
   try {
     if (mode === 'zip') {
@@ -466,7 +468,7 @@ async function extractAndAdvance(
   path: string,
   generation: number = sourceFlowGeneration
 ): Promise<void> {
-  const { files, extractionId } = unwrapIpcResult(
+  const { files, extractionId, ignored } = unwrapIpcResult(
     await api!.batchImport.extractZip(path, zipPassword.value || undefined)
   )
   if (generation !== sourceFlowGeneration || !dialog.value) {
@@ -474,10 +476,12 @@ async function extractAndAdvance(
     return
   }
   zipExtractionId.value = extractionId
+  const ignoredNotice = ignored.count > 0 ? IMPORT_MESSAGES.ignoredFiles(ignored) : ''
   if (files.length === 0) {
     abandonZipImport('empty ZIP extraction')
-    throw new Error('No importable files found in archive')
+    throw new Error(`No importable files found in archive. ${ignoredNotice}`.trim())
   }
+  cancelError.value = ignoredNotice
 
   selectedFilePaths.value = files
   zipPasswordNeeded.value = false

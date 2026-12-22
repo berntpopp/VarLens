@@ -3,6 +3,8 @@ import type { Variant } from '../../database/types'
 import type { TranscriptInsertRow } from '../../../shared/types/transcript'
 import { canonicalizeTranscriptSemantics } from '../../../shared/types/transcript'
 import { setRecordBytes } from '../bounded-batcher'
+import { noteReferenceMismatch } from '../import-outcome'
+import { parseFiniteFloat } from '../numeric-value'
 import { OBJECT_FORMAT_COLUMNS } from '../../../shared/config/import-fields.config'
 import { FieldProfileResolver, jsonValueText } from '../../../shared/utils/import-field-profile'
 import { hpoMatchText } from './hpo-match'
@@ -69,23 +71,6 @@ function normalizeString(value: unknown): string | null {
 }
 
 /**
- * Normalize a value that should be a number or null.
- * Handles edge cases like empty arrays, strings, etc.
- */
-function normalizeNumber(value: unknown): number | null {
-  if (value === null || value === undefined) return null
-  if (Array.isArray(value)) return value.length > 0 ? normalizeNumber(value[0]) : null
-  if (typeof value === 'number') return Number.isFinite(value) ? value : null
-  if (typeof value === 'string') {
-    const trimmed = value.trim()
-    if (trimmed === '') return null
-    const num = Number(trimmed)
-    return Number.isFinite(num) ? num : null
-  }
-  return null
-}
-
-/**
  * ObjectFormatMapper - Transform stream that maps object-based variants to database format.
  *
  * This handles the "new" export format where variants are full objects with named properties,
@@ -149,19 +134,19 @@ export class ObjectFormatMapper extends Transform {
       const mapped: MappedVariant = {
         chr: normalizeString(variant.chr) ?? '',
         // A missing position stays null and is rejected below, not stored as 0.
-        pos: normalizeNumber(variant.pos) as number,
+        pos: parseFiniteFloat(variant.pos) as number,
         ref: normalizeString(variant.ref) ?? '',
         alt: normalizeString(variant.alt) ?? '',
         gene_symbol: normalizeString(variant.gene_symbol),
         omim_mim_number: normalizeString(variant.omim_mim_number),
         consequence: semantics.consequence,
-        gnomad_af: normalizeNumber(variant.gnomad_af),
-        cadd: normalizeNumber(variant.cadd),
+        gnomad_af: parseFiniteFloat(variant.gnomad_af),
+        cadd: parseFiniteFloat(variant.cadd),
         clinvar: normalizeString(variant.clinvar),
         gt_num: normalizeString(variant.gt_num),
         func: semantics.func,
-        qual: normalizeNumber(variant.qual),
-        hpo_sim_score: normalizeNumber(variant.hpo_sim_score),
+        qual: parseFiniteFloat(variant.qual),
+        hpo_sim_score: parseFiniteFloat(variant.hpo_sim_score),
         transcript: normalizeString(variant.transcript),
         cdna: normalizeString(variant.cdna),
         aa_change: normalizeString(variant.aa_change),
@@ -217,7 +202,13 @@ export class ObjectFormatMapper extends Transform {
       // Minimal alleles (#587), so a padded spelling matches the VCF import's.
       Object.assign(
         mapped,
-        leftAlignAlleles(mapped.pos, mapped.ref, mapped.alt, this.referenceLookup?.(mapped.chr))
+        leftAlignAlleles(
+          mapped.pos,
+          mapped.ref,
+          mapped.alt,
+          this.referenceLookup?.(mapped.chr),
+          noteReferenceMismatch
+        )
       )
       mapped.variant_type ??= mapped.ref.length === 1 && mapped.alt.length === 1 ? 'snv' : 'indel'
       if (recordBytes !== undefined) setRecordBytes(mapped, recordBytes)

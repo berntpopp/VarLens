@@ -1,6 +1,6 @@
 # Importing Data
 
-VarLens supports importing variant data from JSON files in several layouts.
+VarLens imports annotated VCF files (`.vcf`, `.vcf.gz`) and JSON files in several layouts.
 
 ## Supported Formats
 
@@ -10,7 +10,7 @@ VarLens accepts several JSON formats for variant data:
 - **Object format:** `{ "metadata": {...}, "samples": { "sampleId": { "variants": [...] } } }` — structured variant objects
 - **Simple format:** `{ "variants": [...] }` — flat array of variant objects
 
-Files must be gzip-compressed (`.json.gz`); uncompressed `.json` files are not currently supported.
+Files may be gzip-compressed (`.json.gz`) or plain (`.json`).
 
 For detailed format specifications, see [Supported Formats](../reference/supported-formats.md).
 
@@ -72,6 +72,12 @@ Click the case name in the header bar to open the case metadata modal. Here you 
 ## Batch Import
 
 For importing multiple files at once, click the **+** button in the sidebar and choose **Import Multiple Files**, **Import Folder**, or **Import ZIP Archive**. Files are processed sequentially with duplicate detection and a summary on completion.
+
+A ZIP archive may hold the same files as a folder: `.vcf`, `.json` and `.gz` (which covers `.vcf.gz` and `.json.gz`). Other entries are ignored, and the wizard names them. Each file may be up to 128 MB unpacked, 512 MB in total; import larger files directly.
+
+**Overwriting an existing case.** The new file is imported completely before the old case is removed. A file that yields no variants (header only, no genotypes, wrong sample) never replaces a case: the import of that file fails, says why, and the old case stays as it is.
+
+**Rows that were left out.** The summary warns when rows of a file were skipped, with the count and the reasons, and when a new case ended up without variants. A VCF row without a `GT` genotype is skipped, because VarLens cannot tell whether the sample carries the variant (SV, CNV and STR rows are kept).
 
 ## Genome Build
 

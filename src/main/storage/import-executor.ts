@@ -1,4 +1,5 @@
 import type { MultiFileImportSpec } from '../../shared/types/api'
+import type { ImportDataReport } from '../../shared/types/import'
 import type { ImportFieldProfile } from '../../shared/config/import-fields.config'
 
 export interface StorageImportVcfOptions {
@@ -42,17 +43,12 @@ export interface StorageImportSingleFileParams {
   onSummaryStale?: () => void
 }
 
-export interface StorageImportSingleFileResult {
+export interface StorageImportSingleFileResult extends ImportDataReport {
   caseId: number
   variantCount: number
   skipped: number
   errors: string[]
   elapsed: number
-  /** ClinVar values of this import that the severity configuration does not know. */
-  unrankedClinvar?: string[]
-  /** Variants whose gnomAD AF lies outside [0, 1] (stored as imported). */
-  afOutOfRange?: number
-  csqAmbiguousSites?: number
 }
 
 /**
@@ -88,7 +84,7 @@ export interface StorageImportMultiFileParams {
   onFileComplete?: (event: ImportFileCompleteEvent) => void
 }
 
-export interface StorageImportMultiFileResult {
+export interface StorageImportMultiFileResult extends ImportDataReport {
   caseId: number
   variantCount: number
   files: Array<{
@@ -106,11 +102,6 @@ export interface StorageImportMultiFileResult {
    */
   errors: string[]
   elapsed: number
-  /** ClinVar values of all files that the severity configuration does not know. */
-  unrankedClinvar?: string[]
-  /** Variants whose gnomAD AF lies outside [0, 1] (stored as imported). */
-  afOutOfRange?: number
-  csqAmbiguousSites?: number
 }
 
 /**

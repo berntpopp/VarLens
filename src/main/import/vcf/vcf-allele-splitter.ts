@@ -10,7 +10,8 @@ import {
   MAX_VCF_ALT_ALLELES,
   splitBounded,
   splitGenotypeAlleles,
-  VcfResourceLimitError
+  VcfResourceLimitError,
+  withoutLeadingPhase
 } from './vcf-resource-limits'
 
 function splitAlleleValues(value: string): string[] {
@@ -266,11 +267,12 @@ function splitOneSampleFields(
  * - All other alleles become "." (missing): `1/2` is `1/.` on the first ALT's
  *   row, which every consumer reads as heterozygous (src/shared/utils/genotype.ts)
  *
- * @param gt - Original GT string (e.g. "0/2", "1/2")
+ * @param sourceGt - Original GT string (e.g. "0/2", "1/2")
  * @param originalAltAllele - 1-based allele number to keep (e.g. 2 for second ALT)
  * @returns Remapped GT string (e.g. "0/1", "1/.")
  */
-function remapGenotype(gt: string, originalAltAllele: number): string {
+function remapGenotype(sourceGt: string, originalAltAllele: number): string {
+  const gt = withoutLeadingPhase(sourceGt)
   // Determine separator
   const separator = gt.includes('|') ? '|' : '/'
   const alleles = splitGenotypeAlleles(gt)

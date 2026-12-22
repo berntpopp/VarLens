@@ -33,6 +33,7 @@ import {
 import type { ImportCallbacks, MultiFileImportSpec } from './import-logic'
 import type { StorageSession } from '../../storage/session'
 import type { VcfMultiPreviewResult } from '../../../shared/types/import'
+import { IMPORTABLE_VARIANT_EXTENSIONS } from '../../../shared/utils/importable-file'
 import { getJsonFieldPreview } from '../../import/json-preview'
 
 /**
@@ -105,7 +106,7 @@ export function registerImportHandlers({
         defaultPath: settings.lastImportDirectory,
         properties: ['openFile'],
         filters: [
-          { name: 'Variant Files', extensions: ['vcf', 'json', 'gz'] },
+          { name: 'Variant Files', extensions: [...IMPORTABLE_VARIANT_EXTENSIONS] },
           { name: 'VCF Files', extensions: ['vcf', 'gz'] },
           { name: 'JSON Files', extensions: ['json', 'gz'] },
           { name: 'All Files', extensions: ['*'] }

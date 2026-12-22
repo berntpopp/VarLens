@@ -2,123 +2,24 @@
  * High-performance cohort simulation engine.
  * Orchestrates multi-worker parallel generation or single-thread execution.
  */
-import { mkdirSync, renameSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
-import { join, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { GeneCatalog } from './catalog'
-import { createCohortSharedPool, generateSampleVariants } from './generator'
-import { deriveSeed, DeterministicRandom } from './random'
+import { createCohortSharedPool } from './generator'
+import { deriveSeed } from './random'
+import { generateSample } from './sample'
 import type {
-  CanonicalVariant,
   CohortManifest,
   GeneratedSampleResult,
-  SampleMetadata,
   SimulatorOptions,
   SimulatorProgress
 } from './types'
 import type { WorkerMessage, WorkerPayload } from './worker'
-import { writeColumnarJson } from './writers/columnar-json-writer'
 import { writeCohortFiles } from './writers/manifest-writer'
-import { writeSimpleJson } from './writers/simple-json-writer'
-import { writeVcf } from './writers/vcf-writer'
-import { writeXlsx } from './writers/xlsx-writer'
 
 const DEFAULT_MASTER_SEED = 20261006
-
-export async function runSampleInProcess(
-  idx: number,
-  masterSeed: number,
-  options: SimulatorOptions,
-  catalog: GeneCatalog,
-  sharedPool: CanonicalVariant[]
-): Promise<GeneratedSampleResult> {
-  const startTime = Date.now()
-  const sampleSeed = deriveSeed(masterSeed, idx, 'sample')
-  const rng = new DeterministicRandom(sampleSeed)
-
-  let variantCount: number
-  if (options.variantsPerSample !== undefined) {
-    variantCount = options.variantsPerSample
-  } else if (options.variantsMin !== undefined && options.variantsMax !== undefined) {
-    variantCount = rng.intBetween(options.variantsMin, options.variantsMax)
-  } else if (options.preset === 'panel') {
-    variantCount = rng.intBetween(3550, 3900)
-  } else if (options.preset === 'exome') {
-    variantCount = rng.intBetween(25000, 35000)
-  } else if (options.preset === 'smoke') {
-    variantCount = rng.intBetween(80, 120)
-  } else {
-    variantCount = 3700
-  }
-
-  const paddedId = String(idx + 1).padStart(4, '0')
-  const limsId = `SIM-${paddedId}`
-  const sample: SampleMetadata = {
-    lims_id: limsId,
-    person_id: 1000 + idx + 1,
-    analysis_id: 5000 + idx + 1,
-    case_name: `Simulated Case ${limsId}`
-  }
-
-  const variants = generateSampleVariants(sample, variantCount, sampleSeed, catalog, sharedPool)
-  const generatedFiles: string[] = []
-  const gzip = options.gzip ?? true
-
-  for (const fmt of options.formats) {
-    let finalPath: string
-    let tmpPath: string
-
-    switch (fmt) {
-      case 'simple-json': {
-        const ext = gzip ? '.json.gz' : '.json'
-        finalPath = join(options.outDir, `${limsId}${ext}`)
-        tmpPath = `${finalPath}.tmp-${process.pid}-${idx}`
-        await writeSimpleJson(sample, variants, { outputPath: tmpPath, gzip })
-        renameSync(tmpPath, finalPath)
-        generatedFiles.push(finalPath)
-        break
-      }
-
-      case 'columnar-json': {
-        const ext = gzip ? '.columnar.json.gz' : '.columnar.json'
-        finalPath = join(options.outDir, `${limsId}${ext}`)
-        tmpPath = `${finalPath}.tmp-${process.pid}-${idx}`
-        await writeColumnarJson(sample, variants, { outputPath: tmpPath, gzip, wrapped: true })
-        renameSync(tmpPath, finalPath)
-        generatedFiles.push(finalPath)
-        break
-      }
-
-      case 'vcf': {
-        const ext = gzip ? '.vcf.gz' : '.vcf'
-        finalPath = join(options.outDir, `${limsId}${ext}`)
-        tmpPath = `${finalPath}.tmp-${process.pid}-${idx}`
-        await writeVcf(sample, variants, { outputPath: tmpPath, gzip })
-        renameSync(tmpPath, finalPath)
-        generatedFiles.push(finalPath)
-        break
-      }
-
-      case 'xlsx': {
-        finalPath = join(options.outDir, `${limsId}.xlsx`)
-        tmpPath = `${finalPath}.tmp-${process.pid}-${idx}`
-        writeXlsx(sample, variants, { outputPath: tmpPath })
-        renameSync(tmpPath, finalPath)
-        generatedFiles.push(finalPath)
-        break
-      }
-    }
-  }
-
-  return {
-    sample,
-    variantCount,
-    seed: sampleSeed,
-    generatedFiles,
-    elapsedMs: Date.now() - startTime
-  }
-}
 
 /**
  * Runs the simulation according to options.
@@ -167,7 +68,7 @@ export async function simulateCohort(options: SimulatorOptions): Promise<CohortM
       if (options.signal?.aborted === true) {
         throw new Error('Simulation cancelled by abort signal')
       }
-      const res = await runSampleInProcess(idx, masterSeed, options, catalog, sharedPool)
+      const res = await generateSample(idx, masterSeed, options, catalog, sharedPool)
       results[idx] = res
       completedSamples++
       totalVariants += res.variantCount
@@ -240,7 +141,7 @@ export async function simulateCohort(options: SimulatorOptions): Promise<CohortM
         // Fallback for this worker's chunk: run in-process
         for (let idx = startIdx; idx < endIdx; idx++) {
           if (options.signal?.aborted === true) throw new Error('Simulation cancelled')
-          const res = await runSampleInProcess(idx, masterSeed, options, catalog, sharedPool)
+          const res = await generateSample(idx, masterSeed, options, catalog, sharedPool)
           results[idx] = res
           completedSamples++
           totalVariants += res.variantCount

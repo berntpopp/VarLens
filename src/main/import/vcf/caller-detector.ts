@@ -28,7 +28,26 @@ const CALLER_PATTERNS: CallerPattern[] = [
     defaultFilters: { passOnly: false }
   },
   {
-    pattern: /strglr[_ ]?([\d.]+)?/i,
+    pattern: /CNVkit[_ ]?v?([\d.]+)?/i,
+    name: 'CNVkit',
+    defaultVariantType: 'cnv',
+    defaultFilters: { passOnly: false }
+  },
+  {
+    pattern: /ExomeDepth[_ ]?v?([\d.]+)?/i,
+    name: 'ExomeDepth',
+    defaultVariantType: 'cnv',
+    defaultFilters: { passOnly: false }
+  },
+  {
+    // The GATK tool that writes the gCNV call files names itself in `##source`.
+    pattern: /PostprocessGermlineCNVCalls|GermlineCNVCaller|gCNV/i,
+    name: 'GATK_gCNV',
+    defaultVariantType: 'cnv',
+    defaultFilters: { passOnly: false }
+  },
+  {
+    pattern: /stra?glr[_ -]?v?([\d.]+)?/i,
     name: 'Straglr',
     defaultVariantType: 'str',
     defaultFilters: { passOnly: true }
@@ -52,7 +71,8 @@ const CALLER_PATTERNS: CallerPattern[] = [
     defaultFilters: { passOnly: true }
   },
   {
-    pattern: /Manta[_ ]?([\d.]+)?/i,
+    // GenerateSVCandidates is the Manta tool that names itself in `##source`.
+    pattern: /(?:Manta|GenerateSVCandidates)[_ ]?([\d.]+)?/i,
     name: 'Manta',
     defaultVariantType: 'sv',
     defaultFilters: { passOnly: true }

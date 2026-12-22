@@ -1,5 +1,6 @@
 import type { BatchResult, DuplicateCheckResult, DuplicateChoice } from '../../types/api'
 import type { IpcResult } from '../../types/errors'
+import type { ZipExtraction } from '../../types/import'
 import type { ImportFieldProfile } from '../../config/import-fields.config'
 
 export interface BatchImportDomainContract {
@@ -23,9 +24,6 @@ export interface BatchImportDomainContract {
   cancel: () => Promise<IpcResult<void>>
   selectZip: () => Promise<IpcResult<{ filePath: string; isEncrypted: boolean } | null>>
   testZipPassword: (zipPath: string, password: string) => Promise<IpcResult<{ success: boolean }>>
-  extractZip: (
-    zipPath: string,
-    password?: string
-  ) => Promise<IpcResult<{ files: string[]; errors: string[]; extractionId: string }>>
+  extractZip: (zipPath: string, password?: string) => Promise<IpcResult<ZipExtraction>>
   cleanupZipTemp: (extractionId: string) => Promise<IpcResult<void>>
 }

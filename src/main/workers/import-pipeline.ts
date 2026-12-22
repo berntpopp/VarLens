@@ -10,6 +10,7 @@ import { createInterface } from 'node:readline'
 import { DATABASE_CONFIG } from '../../shared/config'
 import { deleteCaseSqls } from '../database/case-dependents'
 import { clinvarRankForImport, impactRank } from '../../shared/config/severity.config'
+import { noteOtherVcfSamples, noteRowFiltered, noteRowRead } from '../import/import-outcome'
 import { noteGnomadAf } from '../import/af-out-of-range'
 import { canonicalContig } from '../../shared/utils/contig'
 import { createBoundedBatcher, getRecordBytes } from '../import/bounded-batcher'
@@ -439,6 +440,7 @@ export async function streamInsertVcf(
         header = parseVcfHeaderFromLines(headerLines)
         activeSampleColumn = resolveVcfSelectedSampleColumn(header.samples, vcfSelectedSamples?.[0])
         activeSample = activeSampleColumn.name
+        noteOtherVcfSamples(activeSample, vcfSelectedSamples?.[0], header.samples)
         seedVcfFields(fields, header, DEFAULT_INFO_FIELD_MAPPINGS)
 
         // Detect caller from header lines for variant type routing
@@ -449,10 +451,15 @@ export async function streamInsertVcf(
       // Parse the data line. `full` is acted on after the try: a failed
       // insert must fail the import, not be logged as an unparseable line.
       let full = false
+      if (line === '') continue // A blank line (usually a trailing one) is no row
+      noteRowRead()
       try {
         const record = parseVcfLine(line, header.samples, onSkip, activeSampleColumn ?? undefined)
         if (record === null) continue // Skip truncated/corrupt lines
-        if (!passesPreMappingFilters(record, filters)) continue
+        if (!passesPreMappingFilters(record, filters)) {
+          noteRowFiltered()
+          continue
+        }
         const mapped = mapVcfRecord(
           record,
           header,
@@ -465,8 +472,9 @@ export async function streamInsertVcf(
 
         // Every variant split from one line is charged the whole line: each
         // may retain that line's INFO payload.
-        for (const variant of mapped) {
-          if (!passesPostMappingFilters(variant, filters)) continue
+        const passing = mapped.filter((variant) => passesPostMappingFilters(variant, filters))
+        if (passing.length === 0 && mapped.length > 0) noteRowFiltered()
+        for (const variant of passing) {
           fillGene(variant)
           full = batch.add(variant as unknown as MappedRow, line.length) || full
         }

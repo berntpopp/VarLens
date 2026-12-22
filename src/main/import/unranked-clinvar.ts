@@ -59,6 +59,7 @@ export function importDataReport(result: ImportDataReport): ImportDataReport {
     ...(result.afOutOfRange !== undefined ? { afOutOfRange: result.afOutOfRange } : {}),
     ...(result.csqAmbiguousSites !== undefined
       ? { csqAmbiguousSites: result.csqAmbiguousSites }
-      : {})
+      : {}),
+    ...(result.warnings !== undefined ? { warnings: result.warnings } : {})
   }
 }

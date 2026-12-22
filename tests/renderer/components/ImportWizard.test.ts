@@ -694,6 +694,7 @@ describe('ImportWizard ZIP password unlock', () => {
     mockApi.batchImport.extractZip = vi.fn().mockResolvedValue({
       files: ['/tmp/varlens-zip-entry/case.json'],
       errors: [],
+      ignored: { count: 0, names: [] },
       extractionId: '11111111-1111-4111-8111-111111111111'
     })
     mockApi.batchImport.checkDuplicates = vi.fn().mockResolvedValue({
@@ -811,6 +812,22 @@ describe('ImportWizard ZIP password unlock', () => {
     expect(document.body.querySelector('.v-progress-circular')).toBeNull()
   })
 
+  it('names the archive entries that are not variant files', async () => {
+    prepareSuccessfulZipReview()
+    mockApi.batchImport.extractZip = vi.fn().mockResolvedValue({
+      files: ['/tmp/varlens-zip-entry/case.json'],
+      errors: [],
+      ignored: { count: 12, names: ['report.pdf', 'case.vcf.gz.tbi'] },
+      extractionId: '11111111-1111-4111-8111-111111111111'
+    })
+    const wrapper = mountWizard()
+    await openZipReview(wrapper)
+    expect(document.body.textContent).toContain(
+      '12 files in the archive are not importable (.vcf, .json, .gz) and were ignored: ' +
+        'report.pdf, case.vcf.gz.tbi and 10 more'
+    )
+  })
+
   it('surfaces an archive with no importable files instead of silently doing nothing', async () => {
     mockApi.batchImport.selectZip = vi.fn().mockResolvedValue({
       filePath: '/tmp/empty.zip',
@@ -819,6 +836,7 @@ describe('ImportWizard ZIP password unlock', () => {
     mockApi.batchImport.extractZip = vi.fn().mockResolvedValue({
       files: [],
       errors: [],
+      ignored: { count: 0, names: [] },
       extractionId: '11111111-1111-4111-8111-111111111111'
     })
 
@@ -938,6 +956,7 @@ describe('ImportWizard ZIP password unlock', () => {
       .mockResolvedValueOnce({
         files: ['/tmp/current/case.json'],
         errors: [],
+        ignored: { count: 0, names: [] },
         extractionId: '22222222-2222-4222-8222-222222222222'
       })
     mockApi.batchImport.checkDuplicates = vi.fn().mockResolvedValue({
@@ -965,6 +984,7 @@ describe('ImportWizard ZIP password unlock', () => {
     staleExtraction.resolve({
       files: ['/tmp/stale/case.json'],
       errors: [],
+      ignored: { count: 0, names: [] },
       extractionId: '11111111-1111-4111-8111-111111111111'
     })
     await flushPromises()

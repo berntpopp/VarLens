@@ -139,9 +139,21 @@ export class DecompressionRatioExceededError extends Error {
   }
 }
 
+/** Thrown for UTF-16 text, which neither parser reads. */
+export class Utf16FileError extends Error {
+  constructor() {
+    super('The file is UTF-16 text. Save it as UTF-8 and import it again.')
+    this.name = 'Utf16FileError'
+  }
+}
+
+/** Windows editors put a byte order mark first, which neither parser expects. */
+const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf])
+const UTF16_BOMS = [Buffer.from([0xff, 0xfe]), Buffer.from([0xfe, 0xff])]
+
 /**
  * Counts bytes flowing through and errors once `maxBytes` is exceeded.
- * Defeats a gzip bomb regardless of line structure.
+ * Defeats a gzip bomb regardless of line structure. Drops a UTF-8 byte order mark.
  */
 class ByteCapTransform extends Transform {
   private totalBytes = 0
@@ -151,12 +163,17 @@ class ByteCapTransform extends Transform {
   }
 
   override _transform(chunk: Buffer, _encoding: BufferEncoding, callback: TransformCallback): void {
+    const isStart = this.totalBytes === 0
     this.totalBytes += chunk.length
     if (this.totalBytes > this.maxBytes) {
       callback(new DecompressedSizeExceededError(this.maxBytes))
       return
     }
-    callback(null, chunk)
+    if (isStart && UTF16_BOMS.some((bom) => chunk.subarray(0, 2).equals(bom))) {
+      callback(new Utf16FileError())
+      return
+    }
+    callback(null, isStart && chunk.subarray(0, 3).equals(UTF8_BOM) ? chunk.subarray(3) : chunk)
   }
 }
 

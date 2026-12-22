@@ -25,6 +25,7 @@ import type {
 } from '../../../shared/types/postgres-import-worker'
 import { workerErrorToError } from '../import-worker-errors'
 import { importDataReport } from '../../import/unranked-clinvar'
+import type { ImportDataReport } from '../../../shared/types/import'
 import { ConflictError } from '../../ipc/errors'
 import {
   openImportLease,
@@ -285,18 +286,16 @@ export class PostgresImportExecutor implements StorageImportExecutor {
     onClient: (client: PostgresImportWorkerClient) => void = (client) => {
       this.currentClient = client
     }
-  ): Promise<{
-    caseId: number
-    variantCount: number
-    files?: Array<{ filePath: string; variantType: string; variantCount: number; error?: string }>
-    skipped: number
-    errors: string[]
-    elapsed: number
-    unrankedClinvar?: string[]
-    /** Variants whose gnomAD AF lies outside [0, 1] (stored as imported). */
-    afOutOfRange?: number
-    csqAmbiguousSites?: number
-  }> {
+  ): Promise<
+    ImportDataReport & {
+      caseId: number
+      variantCount: number
+      files?: Array<{ filePath: string; variantType: string; variantCount: number; error?: string }>
+      skipped: number
+      errors: string[]
+      elapsed: number
+    }
+  > {
     const factory = this.options.workerClientFactory ?? (() => new PostgresImportWorkerClient())
     const client = factory()
     onClient(client)

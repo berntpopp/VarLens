@@ -11,6 +11,8 @@ import type { RawVariantRow } from '../types'
 import type { TranscriptInsertRow } from '../../../shared/types/transcript'
 import { canonicalizeTranscriptSemantics } from '../../../shared/types/transcript'
 import { setRecordBytes } from '../bounded-batcher'
+import { noteReferenceMismatch } from '../import-outcome'
+import { parseFiniteFloat } from '../numeric-value'
 import { COLUMNAR_TRANSCRIPT_FIELDS } from '../../../shared/config/import-fields.config'
 import {
   canonicalFieldFor,
@@ -148,15 +150,16 @@ export class FieldMapper extends Transform {
           undefined
         ) as string | null,
         consequence: semantics.consequence,
-        gnomad_af: this.extractValue(row, this.cols.GNOMAD_AF, selectedTranscript, false) as
-          number | null,
-        cadd: this.extractValue(row, this.cols.CADD, selectedTranscript, false) as number | null,
+        gnomad_af: parseFiniteFloat(
+          this.extractValue(row, this.cols.GNOMAD_AF, selectedTranscript, false)
+        ),
+        cadd: parseFiniteFloat(this.extractValue(row, this.cols.CADD, selectedTranscript, false)),
         clinvar: this.extractValue(row, this.cols.CLINVAR, selectedTranscript, false) as
           string | null,
         gt_num: this.extractValue(row, this.cols.GT_NUM, selectedTranscript, false) as
           string | null,
         func: semantics.func,
-        qual: this.extractValue(row, this.cols.QUAL, selectedTranscript, false) as number | null,
+        qual: parseFiniteFloat(this.extractValue(row, this.cols.QUAL, selectedTranscript, false)),
         hpo_sim_score: this.extractNumericFromDict(
           row,
           this.cols.HPO_SIM_SCORE,
@@ -217,7 +220,13 @@ export class FieldMapper extends Transform {
       // Minimal alleles (#587), the same as the object-format and VCF imports.
       Object.assign(
         mapped,
-        leftAlignAlleles(mapped.pos, mapped.ref, mapped.alt, this.referenceLookup?.(mapped.chr))
+        leftAlignAlleles(
+          mapped.pos,
+          mapped.ref,
+          mapped.alt,
+          this.referenceLookup?.(mapped.chr),
+          noteReferenceMismatch
+        )
       )
       mapped.variant_type ??= mapped.ref.length === 1 && mapped.alt.length === 1 ? 'snv' : 'indel'
       const output: MappedVariantWithTranscripts = mapped
@@ -321,9 +330,7 @@ export class FieldMapper extends Transform {
     }
 
     // Look up in dictionary
-    const key = String(selected)
-    const result = dictionary[key]
-    return result !== undefined ? result : null
+    return parseFiniteFloat(dictionary[String(selected)])
   }
 
   /**

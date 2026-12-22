@@ -42,6 +42,14 @@ export function splitBounded(value: string, delimiter: string, maxParts: number)
   return parts.length > maxParts ? null : parts
 }
 
+/**
+ * VCF 4.4 may write the phasing of the first allele (`/0/1`, `|0|1`). It says
+ * nothing about zygosity, and every genotype list expects the shorter form.
+ */
+export function withoutLeadingPhase(gt: string): string {
+  return /^[/|]./.test(gt) ? gt.slice(1) : gt
+}
+
 export function splitGenotypeAlleles(value: string): string[] | null {
   const parts = value.split(/[/|]/, MAX_VCF_GENOTYPE_ALLELES + 1)
   return parts.length > MAX_VCF_GENOTYPE_ALLELES ? null : parts

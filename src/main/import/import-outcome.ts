@@ -1,0 +1,100 @@
+/**
+ * What became of the rows of an import that are not in the case: skipped as
+ * unreadable, removed by the import filters, or without an ALT allele for the
+ * selected sample. Counted per worker thread, like the gnomAD AF range check
+ * (./af-out-of-range.ts), and turned into the warnings of the import result,
+ * so that a file that yields nothing never looks like a plain success.
+ */
+import { IMPORT_MESSAGES } from '../../shared/config/import.config'
+
+/** Distinct skip reasons a warning names, and how much of each. */
+const MAX_REASONS = 3
+const MAX_REASON_CHARS = 200
+
+let rowsRead = 0
+let rowsFiltered = 0
+let rowsSkipped = 0
+const reasons = new Set<string>()
+let importedSample = ''
+const otherSamples = new Set<string>()
+let referenceMismatches = 0
+/** Sample names come from the file: count no more than this. */
+const MAX_OTHER_SAMPLES = 10_000
+
+export function resetImportOutcome(): void {
+  rowsRead = 0
+  rowsFiltered = 0
+  rowsSkipped = 0
+  reasons.clear()
+  otherSamples.clear()
+  referenceMismatches = 0
+}
+
+/** A data row of a VCF was read (whatever becomes of it). */
+export function noteRowRead(): void {
+  rowsRead++
+}
+
+/** The import filters removed every variant of a row. */
+export function noteRowFiltered(): void {
+  rowsFiltered++
+}
+
+/** A row (or JSON record) was skipped as unreadable. */
+export function noteRowSkipped(reason: string): void {
+  rowsSkipped++
+  if (reasons.size <= MAX_REASONS) reasons.add(reason.slice(0, MAX_REASON_CHARS))
+}
+
+/** The file holds `other` besides the one sample this import reads, unasked. */
+export function noteOtherSample(imported: string, other: string): void {
+  importedSample = imported
+  if (otherSamples.size < MAX_OTHER_SAMPLES) otherSamples.add(other)
+}
+
+/** An indel's REF is not what the configured reference FASTA holds at its position. */
+export function noteReferenceMismatch(): void {
+  referenceMismatches += 1
+}
+
+/** Note the samples of a VCF that was imported without choosing one: its first is read. */
+export function noteOtherVcfSamples(
+  imported: string,
+  requested: string | undefined,
+  samples: readonly string[]
+): void {
+  if (requested !== undefined && requested !== '') return
+  for (const sample of samples) if (sample !== imported) noteOtherSample(imported, sample)
+}
+
+/** The warnings of the import since the last call (undefined when none), and start over. */
+export function takeImportWarnings(variantCount: number): string[] | undefined {
+  const outcome = {
+    read: Math.max(rowsRead, rowsSkipped),
+    filtered: rowsFiltered,
+    skipped: rowsSkipped,
+    reasons: [...reasons].slice(0, MAX_REASONS),
+    moreReasons: reasons.size > MAX_REASONS
+  }
+  const warnings: string[] = []
+  if (variantCount === 0) warnings.push(IMPORT_MESSAGES.noVariants(outcome))
+  else if (outcome.skipped > 0) warnings.push(IMPORT_MESSAGES.rowsSkipped(outcome))
+  if (otherSamples.size > 0) {
+    warnings.push(IMPORT_MESSAGES.otherSamples(importedSample, otherSamples.size))
+  }
+  if (referenceMismatches > 0) {
+    warnings.push(IMPORT_MESSAGES.referenceMismatch(referenceMismatches))
+  }
+  resetImportOutcome()
+  return warnings.length > 0 ? warnings : undefined
+}
+
+/** Why an import that yielded no variants must not replace an existing case. */
+export function emptyReplacementError(
+  caseName: string,
+  warnings: readonly string[] | undefined
+): Error {
+  return new Error(
+    [IMPORT_MESSAGES.emptyReplacement(caseName), ...(warnings ?? [])].join(' ').trim()
+  )
+}
