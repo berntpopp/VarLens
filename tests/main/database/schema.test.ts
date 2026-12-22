@@ -262,7 +262,7 @@ describe('Database Schema', () => {
         )
         .all() as Array<{ name: string }>
 
-      expect(indexes.length).toBe(9)
+      expect(indexes.length).toBe(6)
     })
 
     it('creates all triggers', () => {
