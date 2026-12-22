@@ -68,6 +68,8 @@ Click **Import PanelApp** to search and import expert-curated disease gene panel
 
 Imported panels track their source, version, and confidence threshold.
 
+When PanelApp cannot be reached, the dialog says so. If only one of the two regions answers, its panels are listed together with a note on the region that failed.
+
 ## Generating from StringDB
 
 Click **StringDB Generate** to create interaction panels from protein-protein interaction data.

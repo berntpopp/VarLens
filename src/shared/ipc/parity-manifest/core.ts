@@ -62,14 +62,11 @@ export const importManifest = {
 
 export const systemManifest = {
   getVersion: adapter('client'),
-  getUserDataPath: desktopOnly('desktopDiagnostics', 'Hidden: no user data folder in web.'),
   getCpuCount: desktopOnly(
     'workerThreads',
     'Hidden: browser CPU count is irrelevant to the server.'
   ),
   setWorkerThreads: desktopOnly('workerThreads', 'Hidden: import concurrency is operator config.'),
-  getWorkerThreads: desktopOnly('workerThreads', 'Hidden: import concurrency is operator config.'),
-  getLogFilePath: desktopOnly('desktopDiagnostics', 'Hidden: server logs go to the operator.'),
   getCapabilities: sharedExempt('capability document is read on every page load')
 } satisfies DomainManifest<'system'>
 

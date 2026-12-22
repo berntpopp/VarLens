@@ -61,13 +61,14 @@
             :variant-id="mode === 'case' && 'id' in variant ? (variant as Variant).id : null"
             :vep-transcripts="allTranscripts"
             :vep-loading="vepLoading"
+            :vep-error="vepError"
             :mode="mode"
             :variant-chr="variant.chr"
             :variant-pos="variant.pos"
             :variant-ref="variant.ref"
             :variant-alt="variant.alt"
-            :fetch-vep="vepFetchAvailable ? fetchVepForBuild : undefined"
-            :fetch-vep-unavailable-reason="capabilities.capabilityReason('vepEnrichment')"
+            :fetch-vep="vepUnavailableReason === null ? fetchVepForBuild : undefined"
+            :fetch-vep-unavailable-reason="vepUnavailableReason"
             class="mb-4"
             @transcript-switched="emit('variant-updated')"
           />
@@ -345,7 +346,12 @@ const appState = inject(AppStateKey, null)
 // External lookups: always on in desktop; an admin-controlled, default-off
 // server setting in web; read from the capability document (fail-closed).
 const capabilities = useCapabilityStore()
-const vepFetchAvailable = computed(() => capabilities.canUse('vepEnrichment'))
+// Never guess the build: the same position is another base in GRCh37 and GRCh38.
+const vepUnavailableReason = computed<string | null>(
+  () =>
+    capabilities.capabilityReason('vepEnrichment') ??
+    (genomeBuild.value === null ? 'The genome build of this variant is not known.' : null)
+)
 
 // The protein view is the shell's (ProteinViewHost), shared with the row menu and `p`.
 function openProteinView(tab: ProteinViewTab): void {
@@ -388,6 +394,7 @@ const {
 // Use VEP enrichment composable (fetches VEP, myvariant.info, and SpliceAI in parallel)
 const {
   vepLoading,
+  vepError,
   isOffline,
   isCached,
   cachedAt,
@@ -401,7 +408,7 @@ const {
   isLoading,
   fetchVep,
   clearData: clearVepData
-} = useVepEnrichment()
+} = useVepEnrichment({ geneSymbol: () => props.variant?.gene_symbol ?? null })
 
 const fetchVepForBuild = (chr: string, pos: number, ref: string, alt: string): Promise<void> =>
   fetchVep(chr, pos, ref, alt, genomeBuild.value ?? undefined)

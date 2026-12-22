@@ -300,11 +300,8 @@ export const mockApi: WindowAPI = {
   },
   system: {
     getVersion: async () => ({ app: '0.6.0-mock', electron: 'browser-mode' }),
-    getUserDataPath: async () => '/mock/user/data',
     getCpuCount: async () => 4,
     setWorkerThreads: async () => {},
-    getWorkerThreads: async () => 0,
-    getLogFilePath: async () => '/mock/logs/main.log',
     getCapabilities: async () =>
       computeCapabilityDocument({
         runtime: 'desktop',
@@ -1058,7 +1055,7 @@ export const mockApi: WindowAPI = {
     resolutionStatus: mockPanelResolutionStatus,
     validateSymbols: async () => [],
     autocomplete: async () => [],
-    searchPanelApp: async () => [],
+    searchPanelApp: async () => ({ results: [], failures: [] }),
     importPanelApp: async () => ({
       id: 1,
       name: 'Imported Panel',

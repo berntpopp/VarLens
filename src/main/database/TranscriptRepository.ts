@@ -6,6 +6,10 @@ import {
   type TranscriptAnnotation,
   type TranscriptInsertRow
 } from '../../shared/types/transcript'
+import {
+  withGeneLevelAnnotation,
+  type GeneLevelAnnotation
+} from '../../shared/utils/transcript-gene-annotation'
 
 export interface TranscriptSwitchOutcome {
   cohortSummaryStale: boolean
@@ -150,30 +154,73 @@ export class TranscriptRepository extends BaseRepository {
     })
   }
 
+  /**
+   * Store a transcript the import did not have (from VEP) and select it. The
+   * variant's current transcript is kept as a row first, so the switch can be
+   * undone, and an existing row is only completed, never overwritten.
+   */
   insertTranscriptAndSwitch(
     variantId: number,
     transcript: TranscriptInsertRow
   ): TranscriptSwitchOutcome {
     return this.runTransaction(() => {
+      this.keepCurrentTranscript(variantId)
+      const row = withGeneLevelAnnotation(transcript, this.geneLevelAnnotations(variantId))
       this.execRun(
         this.kysely
           .insertInto('variant_transcripts')
           .values({
             variant_id: variantId,
-            transcript_id: transcript.transcript_id,
-            gene_symbol: transcript.gene_symbol,
-            consequence: transcript.consequence,
-            func: transcript.func,
-            cdna: transcript.cdna,
-            aa_change: transcript.aa_change,
-            hpo_sim_score: transcript.hpo_sim_score,
-            moi: transcript.moi,
+            transcript_id: row.transcript_id,
+            gene_symbol: row.gene_symbol,
+            consequence: row.consequence,
+            func: row.func,
+            cdna: row.cdna,
+            aa_change: row.aa_change,
+            hpo_sim_score: row.hpo_sim_score,
+            moi: row.moi,
             is_selected: 0
           })
-          .onConflict((oc) => oc.doNothing())
+          .onConflict((oc) =>
+            oc.columns(['variant_id', 'transcript_id']).doUpdateSet((eb) => ({
+              cdna: eb.fn.coalesce('variant_transcripts.cdna', 'excluded.cdna'),
+              aa_change: eb.fn.coalesce('variant_transcripts.aa_change', 'excluded.aa_change'),
+              hpo_sim_score: eb.fn.coalesce(
+                'variant_transcripts.hpo_sim_score',
+                'excluded.hpo_sim_score'
+              ),
+              moi: eb.fn.coalesce('variant_transcripts.moi', 'excluded.moi')
+            }))
+          )
       )
 
       return this.switchSelectedTranscript(variantId, transcript.transcript_id)
     })
+  }
+
+  /** Imports may store a variant's transcript on the variant alone. */
+  private keepCurrentTranscript(variantId: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO variant_transcripts
+         (variant_id, transcript_id, gene_symbol, consequence, func, cdna, aa_change,
+          hpo_sim_score, moi, is_selected)
+       SELECT id, transcript, gene_symbol, consequence, func, cdna, aa_change,
+              hpo_sim_score, moi, 0
+         FROM variants
+        WHERE id = ? AND transcript IS NOT NULL AND transcript <> ''
+       ON CONFLICT (variant_id, transcript_id) DO NOTHING`
+      )
+      .run(variantId)
+  }
+
+  private geneLevelAnnotations(variantId: number): GeneLevelAnnotation[] {
+    return this.db
+      .prepare(
+        `SELECT gene_symbol, hpo_sim_score, moi FROM variants WHERE id = ?
+       UNION ALL
+       SELECT gene_symbol, hpo_sim_score, moi FROM variant_transcripts WHERE variant_id = ?`
+      )
+      .all(variantId, variantId) as GeneLevelAnnotation[]
   }
 }

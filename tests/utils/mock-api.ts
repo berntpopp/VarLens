@@ -204,8 +204,7 @@ export function createMockApi(): MockApi {
     },
 
     system: {
-      getVersion: vi.fn().mockResolvedValue('0.0.0-test'),
-      getUserDataPath: vi.fn().mockResolvedValue('/tmp/test')
+      getVersion: vi.fn().mockResolvedValue('0.0.0-test')
     },
 
     export: {
@@ -370,6 +369,9 @@ export function createMockApi(): MockApi {
       }),
       validateSymbols: vi.fn().mockResolvedValue([]),
       autocomplete: vi.fn().mockResolvedValue([]),
+      searchPanelApp: vi.fn().mockResolvedValue({ results: [], failures: [] }),
+      importPanelApp: vi.fn().mockResolvedValue({ id: 1 }),
+      generateStringDb: vi.fn().mockResolvedValue({ id: 1 }),
       exportBed: vi.fn().mockResolvedValue({ success: true })
     },
 

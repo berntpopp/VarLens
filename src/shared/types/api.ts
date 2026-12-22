@@ -97,6 +97,7 @@ import type {
   PanelWithCount,
   PanelGeneRow,
   ActivePanelRow,
+  PanelAppSearchResponse,
   PanelAppSearchResult
 } from './panels'
 import type {
@@ -120,6 +121,9 @@ import type { HpoDataApi } from '../ipc/domains/hpo-data'
 import type { CaseMetadataDomainContract } from '../ipc/domains/case-metadata'
 import type { ImportDomainContract } from '../ipc/domains/import'
 import type { AuthDomainContract } from '../ipc/domains/auth'
+import type { AnalysisGroupsDomainContract } from '../ipc/domains/analysis-groups'
+import type { AuditLogDomainContract } from '../ipc/domains/audit-log'
+import type { RegionFilesDomainContract } from '../ipc/domains/region-files'
 import type { ExportOptions, ExportProgress } from '../ipc/domains/export'
 export type { DatabaseInfo, DatabaseOpenResult, RecentDatabase } from '../ipc/domains/database'
 
@@ -168,6 +172,7 @@ export type {
   GeneAutocompleteResult,
   GeneRefInfo,
   AssemblyInfo,
+  PanelAppSearchResponse,
   PanelAppSearchResult
 }
 
@@ -271,11 +276,8 @@ export interface ImportAPI extends ImportDomainContract {
 
 export interface SystemAPI {
   getVersion: () => Promise<IpcResult<{ app: string; electron: string }>>
-  getUserDataPath: () => Promise<IpcResult<string>>
   getCpuCount: () => Promise<IpcResult<number>>
   setWorkerThreads: (count: number) => Promise<IpcResult<void>>
-  getWorkerThreads: () => Promise<IpcResult<number>>
-  getLogFilePath: () => Promise<IpcResult<string>>
   /** Per-session capability document (src/shared/ipc/capability-document.ts). */
   getCapabilities: () => Promise<IpcResult<CapabilityDocument>>
 }
@@ -455,7 +457,7 @@ export interface CohortAPI {
   getGeneBurden: () => Promise<IpcResult<GeneBurden[]>>
   getColumnMeta: () => Promise<IpcResult<ColumnFilterMeta[]>>
   getSummaryStatus: () => Promise<IpcResult<{ is_stale: boolean; last_rebuilt_at: number }>>
-  rebuildSummary: () => Promise<void>
+  rebuildSummary: () => Promise<IpcResult<void>>
   /**
    * Subscribe to cohort summary rebuild events.
    *
@@ -480,7 +482,7 @@ export interface CohortAPI {
     }) => void
   ) => () => void
   runAssociation: (config: unknown) => Promise<IpcResult<unknown>>
-  cancelAssociation: () => Promise<void>
+  cancelAssociation: () => Promise<IpcResult<void>>
   onAssociationProgress: (
     callback: (progress: { completed: number; total: number }) => void
   ) => () => void
@@ -664,18 +666,7 @@ export interface LogsAPI {
   onMessage: (callback: (log: LogMessage) => void) => () => void
 }
 
-export interface AuditLogAPI {
-  getByEntity: (entityKey: string) => Promise<IpcResult<AuditLogEntry[]>>
-  query: (params: {
-    action_type?: string
-    entity_type?: string
-    entity_key?: string
-    from_timestamp?: number
-    to_timestamp?: number
-    limit?: number
-    offset?: number
-  }) => Promise<{ data: AuditLogEntry[]; total_count: number }>
-}
+export type AuditLogAPI = AuditLogDomainContract
 
 export interface GeneListsAPI {
   list: () => Promise<IpcResult<GeneListWithCount[]>>
@@ -685,12 +676,7 @@ export interface GeneListsAPI {
   setGenes: (listId: number, genes: string[]) => Promise<IpcResult<string[]>>
 }
 
-export interface RegionFilesAPI {
-  list: () => Promise<RegionFile[]>
-  create: (name: string, description: string | null) => Promise<RegionFile>
-  delete: (id: number) => Promise<void>
-  importBed: (fileId: number, filePath: string) => Promise<RegionFile>
-}
+export type RegionFilesAPI = RegionFilesDomainContract
 
 export interface PanelsAPI {
   list: () => Promise<IpcResult<PanelWithCount[]>>
@@ -729,7 +715,7 @@ export interface PanelsAPI {
   searchPanelApp: (
     keyword: string,
     region: 'uk' | 'aus' | 'both'
-  ) => Promise<IpcResult<PanelAppSearchResult[]>>
+  ) => Promise<IpcResult<PanelAppSearchResponse>>
   importPanelApp: (params: {
     panelId: number
     region: 'uk' | 'aus'
@@ -786,26 +772,7 @@ export interface AnalysisGroupMember {
   individual_id: string | null
 }
 
-export interface AnalysisGroupsAPI {
-  list: () => Promise<IpcResult<AnalysisGroup[]>>
-  get: (id: number) => Promise<AnalysisGroup & { members: AnalysisGroupMember[] }>
-  create: (params: {
-    name: string
-    groupType?: string
-    description?: string
-  }) => Promise<AnalysisGroup>
-  update: (id: number, params: { name?: string; description?: string }) => Promise<AnalysisGroup>
-  delete: (id: number) => Promise<void>
-  addMember: (params: {
-    groupId: number
-    caseId: number
-    role: string
-    affectedStatus?: string
-    individualId?: string
-  }) => Promise<AnalysisGroupMember>
-  removeMember: (groupId: number, caseId: number) => Promise<void>
-  getForCase: (caseId: number) => Promise<AnalysisGroup | null>
-}
+export type AnalysisGroupsAPI = AnalysisGroupsDomainContract
 
 export interface ProteinAPI {
   getMapping: (geneSymbol: string) => Promise<IpcResult<ProteinMappingResult | ProteinApiError>>

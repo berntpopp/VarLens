@@ -23,6 +23,6 @@ export function createPanelsApi(): PanelsDomainContract {
     importPanelApp: (params) => ipcRenderer.invoke('panels:import-panelapp', params),
     generateStringDb: (params) => ipcRenderer.invoke('panels:generate-stringdb', params),
     exportBed: (panelId, assembly, paddingBp) =>
-      ipcRenderer.invoke('panels:export-bed', panelId, assembly, paddingBp)
+      ipcRenderer.invoke('panels:export-bed', { panelId, assembly, paddingBp })
   }
 }

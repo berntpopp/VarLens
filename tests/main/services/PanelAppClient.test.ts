@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { ErrorCode } from '../../../src/shared/types/errors'
 import { PanelAppClient } from '../../../src/main/services/api/PanelAppClient'
 import { stalledBody } from './api/stalled-fetch'
 
@@ -107,7 +108,7 @@ describe('PanelAppClient', () => {
         })
       )
 
-      const results = await client.searchPanels('epilepsy', 'uk')
+      const { results } = await client.searchPanels('epilepsy', 'uk')
 
       expect(results).toHaveLength(1)
       expect(results[0].region).toBe('uk')
@@ -127,9 +128,12 @@ describe('PanelAppClient', () => {
           : new Response(JSON.stringify(makePanelListResponse([makeRawPanel({ id: 2 })])))
       )
 
-      const results = await client.searchPanels('epilepsy', 'both')
+      const { results, failures } = await client.searchPanels('epilepsy', 'both')
 
       expect(results.map((r) => r.region)).toEqual(['aus'])
+      expect(failures).toEqual([
+        { region: 'uk', message: expect.stringContaining('PanelApp UK did not answer in time') }
+      ])
     })
 
     it('searches AUS region', async () => {
@@ -139,7 +143,7 @@ describe('PanelAppClient', () => {
         })
       )
 
-      const results = await client.searchPanels('cardiac', 'aus')
+      const { results } = await client.searchPanels('cardiac', 'aus')
 
       expect(results).toHaveLength(1)
       expect(results[0].region).toBe('aus')
@@ -161,7 +165,7 @@ describe('PanelAppClient', () => {
         })
       })
 
-      const results = await client.searchPanels('test', 'both')
+      const { results } = await client.searchPanels('test', 'both')
 
       expect(results).toHaveLength(2)
       expect(results[0].region).toBe('uk')
@@ -169,18 +173,27 @@ describe('PanelAppClient', () => {
       expect(fetchSpy).toHaveBeenCalledTimes(2)
     })
 
-    it('returns empty array on API error for a region', async () => {
-      fetchSpy.mockResolvedValueOnce(new Response('Server Error', { status: 500 }))
+    // A failed search is not "no panels found".
+    it.each([
+      ['an HTTP error', () => Promise.resolve(new Response('oops', { status: 500 })), /HTTP 500/],
+      ['a network failure', () => Promise.reject(new Error('fetch failed')), /not be reached/],
+      ['a changed API', () => Promise.resolve(new Response('{"panels":[]}')), /cannot read/],
+      ['an HTML page', () => Promise.resolve(new Response('<html>')), /cannot read/]
+    ])('fails with a message for the user on %s', async (_name, respond, userMessage) => {
+      fetchSpy.mockImplementation(respond)
 
-      const results = await client.searchPanels('test', 'uk')
-      expect(results).toEqual([])
+      await expect(client.searchPanels('test', 'uk')).rejects.toMatchObject({
+        code: ErrorCode.UNAVAILABLE_UPSTREAM,
+        userMessage: expect.stringMatching(userMessage)
+      })
     })
 
-    it('returns empty array on network failure', async () => {
-      fetchSpy.mockRejectedValueOnce(new Error('fetch failed'))
+    it('fails when both regions fail, naming both', async () => {
+      fetchSpy.mockImplementation(async () => new Response('oops', { status: 502 }))
 
-      const results = await client.searchPanels('test', 'uk')
-      expect(results).toEqual([])
+      await expect(client.searchPanels('test', 'both')).rejects.toMatchObject({
+        userMessage: expect.stringMatching(/PanelApp UK .*PanelApp Australia /)
+      })
     })
 
     it('handles empty results', async () => {
@@ -188,8 +201,10 @@ describe('PanelAppClient', () => {
         new Response(JSON.stringify(makePanelListResponse([])), { status: 200 })
       )
 
-      const results = await client.searchPanels('nonexistent', 'uk')
-      expect(results).toEqual([])
+      await expect(client.searchPanels('nonexistent', 'uk')).resolves.toEqual({
+        results: [],
+        failures: []
+      })
     })
   })
 

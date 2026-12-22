@@ -8,7 +8,7 @@ import { createWindowApi } from './window-api/create-window-api'
  * - cases:list, cases:delete
  * - variants:query, variants:filterOptions
  * - import:selectFile, import:start, import:progress, import:cancel
- * - system:version, system:userDataPath
+ * - system:version
  * - shell:openExternal
  */
 

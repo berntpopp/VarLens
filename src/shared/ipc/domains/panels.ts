@@ -3,7 +3,7 @@ import type {
   PanelRow,
   PanelGeneRow,
   ActivePanelRow,
-  PanelAppSearchResult,
+  PanelAppSearchResponse,
   PanelResolutionRequest,
   PanelResolutionStatus
 } from '../../types/panels'
@@ -53,7 +53,7 @@ export interface PanelsDomainContract {
   searchPanelApp: (
     keyword: string,
     region: 'uk' | 'aus' | 'both'
-  ) => Promise<IpcResult<PanelAppSearchResult[]>>
+  ) => Promise<IpcResult<PanelAppSearchResponse>>
   importPanelApp: (params: {
     panelId: number
     region: 'uk' | 'aus'

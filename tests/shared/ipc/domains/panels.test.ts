@@ -96,7 +96,10 @@ describe('panels preload domain behavior', () => {
         { hgnc_id: 'HGNC:1', symbol: 'GENE1', priority: 'exact' },
         { hgnc_id: 'HGNC:2', symbol: 'GENE2', priority: 'partial' }
       ])
-      .mockResolvedValueOnce([{ id: 1, name: 'Test Panel', version: '1.0', confidence: 'green' }])
+      .mockResolvedValueOnce({
+        results: [{ id: 1, name: 'Test Panel', version: '1.0', region: 'uk' }],
+        failures: []
+      })
       .mockResolvedValueOnce({
         id: 4,
         name: 'Imported Panel',
@@ -223,9 +226,10 @@ describe('panels preload domain behavior', () => {
     expect(autocompleteResults[0]).toMatchObject({ hgnc_id: 'HGNC:1', symbol: 'GENE1' })
 
     // Test searchPanelApp
-    await expect(api.searchPanelApp('cancer', 'both')).resolves.toMatchObject([
-      { id: 1, name: 'Test Panel' }
-    ])
+    await expect(api.searchPanelApp('cancer', 'both')).resolves.toMatchObject({
+      results: [{ id: 1, name: 'Test Panel' }],
+      failures: []
+    })
 
     // Test importPanelApp
     await expect(
@@ -305,7 +309,12 @@ describe('panels preload domain behavior', () => {
       requiredScore: 0.5,
       networkType: 'physical'
     })
-    expect(invoke).toHaveBeenNthCalledWith(17, 'panels:export-bed', 1, 'GRCh38', 5000)
+    // One object, as the handler's PanelExportBedSchema expects.
+    expect(invoke).toHaveBeenNthCalledWith(17, 'panels:export-bed', {
+      panelId: 1,
+      assembly: 'GRCh38',
+      paddingBp: 5000
+    })
 
     // resolutionStatus: the request object is forwarded untouched
     await expect(api.resolutionStatus({ panelIds: [1], caseId: 7 })).resolves.toMatchObject({

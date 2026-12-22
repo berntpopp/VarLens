@@ -90,7 +90,7 @@ describe('Domain 2 Electron main, IPC & external services regression suite', () 
         revel: { score: [0.85, 0.7] },
         cadd: { phred: 28.4 },
         sift: { score: [0.01], pred: ['D'] },
-        polyphen2: { hdiv: { score: [0.5, 0.99], pred: ['D'] } },
+        polyphen2: { hdiv: { score: [0.5, 0.99], pred: ['B', 'D'] } },
         alphamissense: { score: 0.94, pred: 'P' }
       }
     } as never)
@@ -99,8 +99,33 @@ describe('Domain 2 Electron main, IPC & external services regression suite', () 
     expect(scores.sift_score).toBe(0.01)
     expect(scores.sift_pred).toBe('D')
     expect(scores.polyphen_score).toBe(0.99)
+    expect(scores.polyphen_pred).toBe('D')
     expect(scores.alphamissense_score).toBe(0.94)
     expect(scores.alphamissense_pred).toBe('P')
+  })
+
+  it('MyVariant: a prediction belongs to the transcript of the score shown with it', () => {
+    const client = new MyVariantApiClient(
+      new ApiCache(() => {
+        throw new Error('offline')
+      })
+    )
+
+    // One entry per transcript: the worst score is not the first one.
+    const scores = client.extractScores({
+      dbnsfp: {
+        sift: { score: [0.3, 0.01], pred: ['T', 'D'] },
+        polyphen2: { hdiv: { score: [0.2, 0.99], pred: ['B', 'D'] } }
+      }
+    })
+    expect([scores.sift_score, scores.sift_pred]).toEqual([0.01, 'D'])
+    expect([scores.polyphen_score, scores.polyphen_pred]).toEqual([0.99, 'D'])
+
+    // Lists of different length cannot be matched up.
+    const unmatched = client.extractScores({
+      dbnsfp: { sift: { score: [0.3, 0.01], pred: ['T'] } }
+    })
+    expect([unmatched.sift_score, unmatched.sift_pred]).toEqual([0.01, null])
   })
 
   it('Finding 15: JobRunner.waitForIdle awaits async job teardown after cancel and bounds hung jobs', async () => {

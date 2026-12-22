@@ -5,6 +5,8 @@
 
 import { isTranscriptImpact, type TranscriptAnnotation } from '../../../shared/types/transcript'
 import type { VepTranscriptConsequence } from '../../../shared/types/vep'
+import { decodeVepHgvs } from '../../../shared/utils/hgvs'
+import { normalizeTranscriptId, vepCompletes, vepFunc } from './vepTranscriptRow'
 import { IMPACT_RANK_BY_LEVEL, MAX_IMPACT_RANK } from '../../../shared/config/severity.config'
 
 /** Where a transcript row came from */
@@ -19,7 +21,7 @@ export interface UnifiedTranscriptRow {
   gene_symbol: string | null
   consequence: string | null
   impact: string | null
-  /** Sequence Ontology term (missense_variant, stop_gained, ...), joined if multiple. */
+  /** Sequence Ontology terms (missense_variant, stop_gained, ...), joined with '&'. */
   func: string | null
   consequence_terms: string[] | null
   cdna: string | null
@@ -45,21 +47,6 @@ function impactSortPosition(impact: string | null): number {
 }
 
 /**
- * Strip version suffix from transcript ID.
- * ENST00000357654.9 → ENST00000357654
- */
-export function normalizeTranscriptId(id: string): string {
-  const dotIndex = id.lastIndexOf('.')
-  if (dotIndex === -1) return id
-  // Only strip if what follows the dot looks like a version number
-  const suffix = id.substring(dotIndex + 1)
-  if (/^\d+$/.test(suffix)) {
-    return id.substring(0, dotIndex)
-  }
-  return id
-}
-
-/**
  * Merge DB-imported transcripts with VEP API transcripts.
  *
  * - DB rows are authoritative for selection state, cdna, aa_change
@@ -76,8 +63,10 @@ export function mergeTranscripts(
   // Insert DB rows first (authoritative)
   for (const db of dbTranscripts) {
     const normId = normalizeTranscriptId(db.transcript_id)
-    map.set(normId, {
-      transcript_id: normId,
+    // Two stored versions of one transcript are two rows; neither may hide the other.
+    const key = map.has(normId) ? db.transcript_id : normId
+    map.set(key, {
+      transcript_id: key,
       original_id: db.transcript_id,
       gene_symbol: db.gene_symbol,
       consequence: db.consequence,
@@ -109,8 +98,11 @@ export function mergeTranscripts(
       existing.vep_source = vep.source ?? null
       existing.impact = vep.impact ?? null
       existing.consequence_terms = vep.consequence_terms ?? null
-      existing.func =
-        vep.consequence_terms.length > 0 ? vep.consequence_terms.join(', ') : existing.func
+      existing.func = vepFunc(vep) ?? existing.func
+      if (existing._dbRow !== null && vepCompletes(existing._dbRow, vep)) {
+        existing.cdna = decodeVepHgvs(vep.hgvsc ?? null)
+        existing.aa_change ??= decodeVepHgvs(vep.hgvsp ?? null)
+      }
       existing.biotype = vep.biotype ?? null
       // Fill in MANE/canonical from VEP if DB didn't have them
       if (existing.is_mane_select === null && vep.mane_select !== undefined) {
@@ -127,10 +119,10 @@ export function mergeTranscripts(
         gene_symbol: vep.gene_symbol ?? null,
         consequence: vep.impact ?? null,
         impact: vep.impact ?? null,
-        func: vep.consequence_terms.length > 0 ? vep.consequence_terms.join(', ') : null,
+        func: vepFunc(vep),
         consequence_terms: vep.consequence_terms ?? null,
-        cdna: null,
-        aa_change: null,
+        cdna: decodeVepHgvs(vep.hgvsc ?? null),
+        aa_change: decodeVepHgvs(vep.hgvsp ?? null),
         is_selected: false,
         is_mane_select: vep.mane_select !== undefined ? true : null,
         is_canonical: vep.canonical !== undefined ? vep.canonical === 1 : null,

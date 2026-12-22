@@ -1,13 +1,11 @@
 import { wrapHandler } from '../errorHandler'
 import type { HandlerDependencies } from '../types'
-import {
-  SpliceAIApiClient,
-  buildSpliceAiVariantId,
-  resolveSpliceAiAssembly
-} from '../../services/api/SpliceAIApiClient'
+import { SpliceAIApiClient, resolveSpliceAiAssembly } from '../../services/api/SpliceAIApiClient'
 import { ApiCache } from '../../services/api/ApiCache'
+import { OFFLINE_WITHOUT_CACHE } from '../../services/api/offline-result'
 import { networkStatus } from '../../services/network/NetworkStatus'
 import { VariantCoordsSchema } from '../../../shared/types/ipc-schemas'
+import type { SpliceAIFetchResult } from '../../../shared/types/api-enrichment'
 import { mainLogger } from '../../services/MainLogger'
 
 /**
@@ -42,7 +40,7 @@ export function registerSpliceAIHandlers({ ipcMain, getDb }: HandlerDependencies
       alt: unknown,
       genomeBuild?: unknown
     ) => {
-      return wrapHandler(async () => {
+      return wrapHandler(async (): Promise<SpliceAIFetchResult> => {
         // ANTI-07: Runtime validation at IPC boundary
         const validated = VariantCoordsSchema.safeParse({ chr, pos, ref, alt, genomeBuild })
         if (!validated.success) {
@@ -54,36 +52,10 @@ export function registerSpliceAIHandlers({ ipcMain, getDb }: HandlerDependencies
         const assembly = resolveSpliceAiAssembly(validated.data.genomeBuild)
         const isOnline = networkStatus.getStatus()
 
-        // If offline, try to get cached data
+        // If offline, answer from the cache
         if (!isOnline) {
-          const variantId = buildSpliceAiVariantId(
-            validated.data.chr,
-            validated.data.pos,
-            validated.data.ref,
-            validated.data.alt
-          )
-          const cacheKey = `spliceai:${assembly}:${variantId}`
-          const cached = client.getCached(cacheKey)
-
-          if (cached) {
-            const scores = client.extractScores(cached.data)
-            if (scores) {
-              return {
-                success: true,
-                scores,
-                cacheInfo: {
-                  cached: true,
-                  cachedAt: cached.createdAt
-                }
-              }
-            }
-          }
-
-          return {
-            success: false,
-            error: 'No network connection and no cached data available',
-            offline: true
-          }
+          const { chr, pos, ref, alt } = validated.data
+          return client.cachedScores(chr, pos, ref, alt, assembly) ?? OFFLINE_WITHOUT_CACHE
         }
 
         // Online - fetch normally

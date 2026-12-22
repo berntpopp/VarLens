@@ -99,6 +99,10 @@ export interface SpliceAIFetchError {
 
 export type SpliceAIResult = SpliceAIFetchResult | SpliceAIFetchError
 
+function spliceAiCacheKey(assembly: '38' | '37', variantId: string): string {
+  return `spliceai:${assembly}:${variantId}`
+}
+
 export class SpliceAIApiClient {
   private cache: ApiCache
   private limiter: Bottleneck
@@ -147,32 +151,10 @@ export class SpliceAIApiClient {
 
     // Format: 17-43092919-G-A
     const variantId = buildSpliceAiVariantId(chr, pos, ref, alt)
-    const cacheKey = `spliceai:${assembly}:${variantId}`
+    const cacheKey = spliceAiCacheKey(assembly, variantId)
 
-    // Check cache first
-    const cached = this.cache.get(cacheKey)
-    if (cached) {
-      try {
-        const data = SpliceAIResponseSchema.parse(JSON.parse(cached.data))
-        const scores = this.extractScores(data)
-        if (scores) {
-          return {
-            success: true,
-            scores,
-            cacheInfo: {
-              cached: true,
-              cachedAt: cached.createdAt
-            }
-          }
-        }
-      } catch (e) {
-        mainLogger.warn(
-          `Corrupted SpliceAI cache entry for ${cacheKey}: ` +
-            (e instanceof Error ? e.message : String(e)),
-          'api'
-        )
-      }
-    }
+    const cached = this.cachedScores(chr, pos, ref, alt, assembly)
+    if (cached !== null) return cached
 
     try {
       const rawResponse = await this.limiter.schedule(() => this.makeRequest(variantId, assembly))
@@ -285,21 +267,25 @@ export class SpliceAIApiClient {
     }
   }
 
-  /**
-   * Get cached response
-   */
-  getCached(cacheKey: string): { data: SpliceAIResponse; createdAt: number } | null {
+  /** The stored scores of a variant, or null; same result shape as a fresh lookup. */
+  cachedScores(
+    chr: string,
+    pos: number,
+    ref: string,
+    alt: string,
+    assembly: '38' | '37' = '38'
+  ): SpliceAIFetchResult | null {
+    const cacheKey = spliceAiCacheKey(assembly, buildSpliceAiVariantId(chr, pos, ref, alt))
     const cached = this.cache.get(cacheKey)
     if (!cached) return null
 
     try {
-      const data = SpliceAIResponseSchema.parse(JSON.parse(cached.data))
-      return { data, createdAt: cached.createdAt }
+      const scores = this.extractScores(SpliceAIResponseSchema.parse(JSON.parse(cached.data)))
+      if (scores === null) return null
+      return { success: true, scores, cacheInfo: { cached: true, cachedAt: cached.createdAt } }
     } catch (e) {
       mainLogger.warn(
-        'Corrupted SpliceAI cache entry for ' +
-          cacheKey +
-          ': ' +
+        `Corrupted SpliceAI cache entry for ${cacheKey}: ` +
           (e instanceof Error ? e.message : String(e)),
         'api'
       )

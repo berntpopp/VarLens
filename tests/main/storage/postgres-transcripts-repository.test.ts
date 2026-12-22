@@ -217,6 +217,8 @@ describe('PostgresTranscriptsRepository', () => {
       .fn()
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] }) // summary write lock: taken
+      .mockResolvedValueOnce({ rows: [] }) // current transcript kept as a row
+      .mockResolvedValueOnce({ rows: [] }) // gene-level values of this variant
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({
@@ -246,21 +248,21 @@ describe('PostgresTranscriptsRepository', () => {
 
     expect(query).toHaveBeenNthCalledWith(1, 'BEGIN')
     expect(query).toHaveBeenNthCalledWith(
-      3,
-      expect.stringContaining('ON CONFLICT (variant_id, transcript_id)\n         DO NOTHING'),
+      5,
+      expect.stringContaining('ON CONFLICT (variant_id, transcript_id) DO UPDATE'),
       [9, 'NM_000059.4', 'BRCA2', 'HIGH', 'missense_variant', 'c.1A>G', 'p.M1V', 0.8, 'AD']
     )
     expect(query).toHaveBeenNthCalledWith(
-      4,
+      6,
       'UPDATE "case_schema".variant_transcripts SET is_selected = 0 WHERE variant_id = $1',
       [9]
     )
-    expect(query).toHaveBeenNthCalledWith(5, expect.stringContaining('RETURNING'), [
+    expect(query).toHaveBeenNthCalledWith(7, expect.stringContaining('RETURNING'), [
       9,
       'NM_000059.4'
     ])
     // The gene does not change, so the per-gene aggregates are left alone.
-    expect(query).toHaveBeenNthCalledWith(6, expect.stringContaining('IS DISTINCT FROM'), [
+    expect(query).toHaveBeenNthCalledWith(8, expect.stringContaining('IS DISTINCT FROM'), [
       9,
       'BRCA2'
     ])
@@ -270,16 +272,16 @@ describe('PostgresTranscriptsRepository', () => {
       'case_schema'
     ])
     expect(query).toHaveBeenNthCalledWith(
-      7,
+      9,
       expect.stringContaining('UPDATE "case_schema".variants'),
       [9, 'NM_000059.4', 'BRCA2', 'HIGH', 'missense_variant', 'c.1A>G', 'p.M1V', 0.8, 'AD', 4]
     )
     expect(query).toHaveBeenNthCalledWith(
-      8,
+      10,
       expect.stringContaining('UPDATE "case_schema"."cohort_variant_summary"'),
       [9]
     )
-    expect(query).toHaveBeenNthCalledWith(9, 'COMMIT')
+    expect(query).toHaveBeenNthCalledWith(11, 'COMMIT')
     expect(query.mock.calls.some(([sql]) => String(sql).includes('"cohort_gene_summary"'))).toBe(
       false
     )
