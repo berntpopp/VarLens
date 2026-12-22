@@ -21,7 +21,8 @@ const layers = (names, message, extra = {}) => ({
     {
       paths: extra.paths ?? [],
       patterns: [
-        { regex: `(^|/)\\.\\./(${names.join('|')})(/|$)`, message },
+        // Also `../../src/main/x`, which leaves src/ and comes back in.
+        { regex: `(^|/)(\\.\\.|src|src/web)/(${names.join('|')})(/|$)`, message },
         ...(extra.patterns ?? [])
       ]
     }

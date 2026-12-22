@@ -53,6 +53,9 @@ updates:
       # Electron major updates need manual migration
       - dependency-name: "electron"
         update-types: ["version-update:semver-major"]
+      # The types follow the Node version in .nvmrc and Electron, not the latest Node
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
 
   # Enable security updates for GitHub Actions
   - package-ecosystem: "github-actions"

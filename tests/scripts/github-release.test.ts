@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -138,5 +139,31 @@ describe('release.yml', () => {
     const uploads = release.split('uses: actions/upload-artifact@').slice(1)
     expect(uploads).toHaveLength(3)
     for (const upload of uploads) expect(upload.split('\n      - ')[0]).toContain('overwrite: true')
+  })
+})
+
+describe('ensure-draft', () => {
+  test('a reused draft gets the notes of this run', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'github-release-'))
+    const log = join(dir, 'gh.log')
+    const notes = join(dir, 'notes.md')
+    writeFileSync(notes, 'notes of the fixed commit')
+    writeFileSync(
+      join(dir, 'gh'),
+      `#!/bin/sh
+echo "$*" >> '${log}'
+case "$*" in *PATCH*) echo '{}' ;; *) echo '[[{"id":2,"tag_name":"${TAG}","draft":true}]]' ;; esac
+`,
+      { mode: 0o755 }
+    )
+    execFileSync(
+      process.execPath,
+      [
+        resolve(__dirname, '..', '..', 'scripts/release/github-release.mjs'),
+        ...['ensure-draft', '--repo', 'o/r', '--tag', TAG, '--notes', notes]
+      ],
+      { env: { ...process.env, GITHUB_OUTPUT: '', PATH: `${dir}:${process.env.PATH}` } }
+    )
+    expect(readFileSync(log, 'utf8')).toContain(`PATCH repos/o/r/releases/2 -F body=@${notes}`)
   })
 })

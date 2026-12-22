@@ -16,6 +16,7 @@ describe('process boundaries', () => {
   it.each([
     ['src/renderer/src/a.ts', '../../main/database/x'],
     ['src/renderer/src/a.ts', '../../web/client/x'],
+    ['src/renderer/src/a.ts', '../../../src/main/database/x'],
     ['src/renderer/src/a.ts', 'electron'],
     ['src/shared/a.ts', '../main/ipc/errors'],
     ['src/shared/a.ts', '../renderer/src/x'],
@@ -28,6 +29,7 @@ describe('process boundaries', () => {
     ['src/web/server/a.ts', '../client/api'],
     ['src/web/server/routes/a.ts', '../../../renderer/src/x'],
     ['src/web/client/a.ts', '../server/x'],
+    ['src/web/client/a.ts', '../../../src/web/server/x'],
     ['src/web/client/a.ts', '../../main/ipc/errors']
   ])('%s must not import %s', async (file, specifier) => {
     expect(await importErrors(file, specifier)).toHaveLength(1)

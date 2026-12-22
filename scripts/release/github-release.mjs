@@ -114,7 +114,9 @@ const ghPages = (path) => JSON.parse(gh(['api', '--paginate', '--slurp', path]))
 function ensureDraft({ repo, tag, notes }) {
   const existing = selectDraft(ghPages(`repos/${repo}/releases?per_page=100`), tag)
   if (existing) {
-    process.stdout.write(`reusing draft release ${existing.id} for ${tag}\n`)
+    // A tag moved to a fixed commit since the failed run has other notes.
+    gh(['api', '-X', 'PATCH', `repos/${repo}/releases/${existing.id}`, '-F', `body=@${notes}`])
+    process.stdout.write(`reusing draft release ${existing.id} for ${tag} with its current notes\n`)
     return existing.id
   }
   const created = JSON.parse(
