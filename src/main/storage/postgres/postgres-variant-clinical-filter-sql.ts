@@ -191,7 +191,7 @@ function addInheritanceFilters(
   }
 
   if (modes.includes('candidate_compound_het')) {
-    conditions.push(candidateCompoundHetSql('v', qualifyingRowsSql()))
+    conditions.push(candidateCompoundHetSql('v', qualifyingRowsSql(), 'postgres'))
   }
 
   // Bound only when a trio mode reads them: PostgreSQL rejects a parameter

@@ -149,6 +149,22 @@ describe.skipIf(!RUN)('inheritance filters select the same rows on both backends
     expect(await matching({ inheritance_modes: ['homozygous', 'de_novo'] })).toEqual([500])
   })
 
+  it('candidate compound het tells genes apart that share their first 200 characters', async () => {
+    // PostgreSQL joins by those characters; SnpEff writes such lists for large deletions.
+    const shared = 'GENE-'.repeat(40)
+    await seed([
+      { pos: 600, gene: `${shared}A`, gt: '0/1', ...RARE },
+      { pos: 610, gene: `${shared}A`, gt: '0/1', ...RARE },
+      { pos: 620, gene: `${shared}B`, gt: '0/1', ...RARE },
+      { pos: 630, gene: shared, gt: '0/1', ...RARE },
+      { pos: 640, gene: shared.slice(0, 199), gt: '0/1', ...RARE },
+      { pos: 650, gene: shared.slice(0, 199), gt: '0/1', ...RARE }
+    ])
+    expect(await matching({ inheritance_modes: ['candidate_compound_het'] })).toEqual([
+      100, 200, 300, 400, 600, 610, 640, 650
+    ])
+  })
+
   it('candidate compound het counts only rows that pass the other filters (#579)', async () => {
     const mode = { inheritance_modes: ['candidate_compound_het'] }
     expect(await matching(mode)).toEqual([100, 200, 300, 400])

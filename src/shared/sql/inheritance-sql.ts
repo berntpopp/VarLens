@@ -3,7 +3,7 @@
  * way. Table names and parameter placeholders come from the caller; the
  * genotype classes come from ./genotype-dosage.ts.
  */
-import { chrRankSql, chromosomeRank } from './chromosome-order'
+import { chrRankSql, chromosomeRank, type SqlDialect } from './chromosome-order'
 import {
   ALT_GT_SQL,
   gtCallRankSql,
@@ -13,6 +13,7 @@ import {
   HOM_GT_SQL,
   notReferenceGtSql
 } from './genotype-dosage'
+import { INDEXED_PREFIX_CHARS, indexedPrefixSql } from './indexed-text'
 import { PAR_REGIONS } from '../utils/par-regions'
 
 /** One variant, however many rows (transcripts, duplicates) a case stores for it. */
@@ -39,12 +40,42 @@ export const QUALIFYING_ROW_COLUMNS = [
  * instead let two common SNPs qualify any gene. Same idea as the evidence
  * shortlist, which counts het alleles among the gated candidates only.
  */
-export function candidateCompoundHetSql(row: string, qualifyingRows: string): string {
-  return `(${row}.gt_num IN ${HET_GT_SQL} AND ${row}.gene_symbol IN (
-            SELECT qv.gene_symbol FROM ${qualifyingRows} qv
-            WHERE qv.gt_num IN ${HET_GT_SQL} AND qv.gene_symbol IS NOT NULL
+export function candidateCompoundHetSql(
+  row: string,
+  qualifyingRows: string,
+  dialect: SqlDialect = 'sqlite'
+): string {
+  const identity = variantIdentitySql('qv')
+  const isHet = `${row}.gt_num IN ${HET_GT_SQL}`
+  const hetRows = `${qualifyingRows} qv
+            WHERE qv.gt_num IN ${HET_GT_SQL} AND qv.gene_symbol IS NOT NULL`
+  if (dialect === 'sqlite') {
+    return `(${isHet} AND ${row}.gene_symbol IN (
+            SELECT qv.gene_symbol FROM ${hetRows}
             GROUP BY qv.gene_symbol
-            HAVING COUNT(DISTINCT ${variantIdentitySql('qv')}) >= 2
+            HAVING COUNT(DISTINCT ${identity}) >= 2
+          ))`
+  }
+  // PostgreSQL indexes a gene's prefix and has statistics for it, so the rows are
+  // grouped and joined by that alone. Genes that fill the prefix may share it:
+  // those are counted again by their whole text.
+  const prefix = (alias: string): string => indexedPrefixSql(`${alias}.gene_symbol COLLATE "C"`)
+  const fills = `FILTER (WHERE length(qv.gene_symbol) >= ${INDEXED_PREFIX_CHARS})`
+  return `(${isHet} AND EXISTS (
+            SELECT 1 FROM (
+              SELECT ${prefix('qv')} AS prefix, ARRAY(
+                SELECT l.gene FROM unnest(
+                  array_agg(qv.gene_symbol) ${fills}, array_agg(${identity}) ${fills}
+                ) AS l(gene, identity)
+                GROUP BY l.gene HAVING COUNT(DISTINCT l.identity) >= 2
+              ) AS long_genes
+              FROM ${hetRows}
+              GROUP BY ${prefix('qv')}
+              HAVING COUNT(DISTINCT ${identity}) >= 2
+            ) hit
+            WHERE hit.prefix = ${prefix(row)}
+              AND (length(${row}.gene_symbol) < ${INDEXED_PREFIX_CHARS}
+                OR ${row}.gene_symbol = ANY (hit.long_genes))
           ))`
 }
 

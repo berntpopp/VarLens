@@ -50,13 +50,13 @@ export function funcTermFilterSql(
   const terms = texts.filter(isSingleTerm)
   if (terms.length > 0) {
     const joined = `replace(${column}, '${LEGACY_SEPARATOR}', '${TERM_SEPARATOR}')`
+    // Only multi-term texts, a small minority, pay for the per-term search.
     if (dialect === 'postgres') {
       parts.push(
-        `string_to_array(${joined}, '${TERM_SEPARATOR}') && ARRAY[${terms.map(bind).join(', ')}]::text[]`
+        `((${column} LIKE '%${TERM_SEPARATOR}%' OR ${column} LIKE '%${LEGACY_SEPARATOR}%') AND string_to_array(${joined}, '${TERM_SEPARATOR}') && ARRAY[${terms.map(bind).join(', ')}]::text[])`
       )
     } else {
-      // instr is case-sensitive and has no wildcards. Only multi-term texts,
-      // a small minority, pay for the per-term search.
+      // instr is case-sensitive and has no wildcards.
       const hasTerm = terms.map(
         (term) =>
           `instr('${TERM_SEPARATOR}' || ${joined} || '${TERM_SEPARATOR}', ${bind(`${TERM_SEPARATOR}${term}${TERM_SEPARATOR}`)}) > 0`

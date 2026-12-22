@@ -26,6 +26,7 @@ const UTF16 = 'The file is UTF-16 text. Save it as UTF-8 and import it again.'
 const NOT_JSON = 'Failed to parse the file. Please check the file format.'
 const DAMAGED = 'The compressed file is damaged or incomplete. Copy or download it again.'
 const UNSTORABLE = 'The input contains a character that cannot be stored. Remove it and try again.'
+const TOO_LONG = 'The input contains a value that is too long to be stored.'
 
 const VCF =
   '##fileformat=VCFv4.2\n' +
@@ -71,8 +72,12 @@ const BAD_FILES: Record<string, [content: string | Buffer, text: string, raw?: s
 /** Gene symbols that PostgreSQL cannot store; SQLite does. */
 const UNSTORABLE_GENES: Array<[file: string, gene: string, text: string]> = [
   ['nul.json', '\\u0000', UNSTORABLE],
-  ['half-pair.json', '\\ud800', UNSTORABLE]
+  ['half-pair.json', '\\ud800', UNSTORABLE],
+  // 0.9 MB of distinct words: with their positions, too much for the full-text column.
+  ['many-genes.json', Array.from({ length: 90_000 }, (_, i) => `GENE${i}`).join(' '), TOO_LONG]
 ]
+/** Too long for an index entry, which holds a prefix of it. */
+const LONG_GENE = randomBytes(6000).toString('base64')
 const withGene = (gene: string): string =>
   `{"variants":[{"chr":"chr1","pos":1,"ref":"A","alt":"G","gene_symbol":"${gene}"}]}`
 
@@ -159,8 +164,8 @@ describe.each(APP_BACKENDS)('a bad file says what is wrong with it: %s', (name, 
     else expect(error).toBe('imported')
   })
 
-  it('stores a gene text longer than an index entry', async () => {
-    const file = write('long-gene.json', withGene(randomBytes(6000).toString('base64')))
-    expect(await importError(file, 'long-gene.json')).toBe('imported')
+  it('imports a gene symbol longer than an index entry', async () => {
+    const file = write('long-gene.json', withGene(LONG_GENE))
+    expect(await app.importFile(file, 'long-gene')).toMatchObject({ variantCount: 1 })
   })
 })

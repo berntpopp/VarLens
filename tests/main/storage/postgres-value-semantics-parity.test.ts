@@ -250,6 +250,17 @@ describe.skipIf(!RUN)('value semantics: PostgreSQL equals SQLite', () => {
     ).toMatch(/idx_cvs_gene_covering.*\n.*Index Cond: .*gene_symbol/)
   })
 
+  it('compound-het candidates find the rows of a gene by its index, and by no other', async () => {
+    const parts = buildPostgresVariantQueryParts(
+      { case_id: pgCase, inheritance_modes: ['candidate_compound_het'] },
+      `"${schema}"`
+    )
+    const text = await plan(`SELECT v.id ${parts.fromAndWhereSql}`, parts.params)
+    expect(text).toMatch(/idx_variants_case_gene.*\n.*Index Cond: .*gene_symbol.* = \("left"/)
+    // The trigram index spans every case: each lookup would read it whole.
+    expect(text).not.toContain('variants_gene_trgm')
+  })
+
   it('the case and cohort gene sorts read their index', async () => {
     const byGene = (column: string): string =>
       buildVariantOrderTerms(
