@@ -2,6 +2,7 @@
 /**
  * A file that yields no variants (wrong file, no genotypes, header only) must
  * never replace an existing case, and must never look like a plain success.
+ * Neither must a file of which only a part (one sample, some rows) came in.
  * PostgreSQL needs VARLENS_RUN_POSTGRES_E2E=1 and a reachable VARLENS_PG_URL.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -89,6 +90,43 @@ function contract(open: () => Promise<ImportTarget>): void {
     const [detail] = await target.batch({ 'P1.vcf': GOOD + bad + '\n\n' })
     expect(detail).toMatchObject({ status: 'success', variantCount: 1 })
     expect(detail.warnings).toEqual([expect.stringMatching(/^1 row skipped, not imported \(/)])
+  })
+
+  it.each([
+    [
+      'an object export',
+      'P1.json',
+      JSON.stringify({
+        metadata: {},
+        samples: Object.fromEntries(
+          ['S1', 'S2', 'S3'].map((name, i) => [
+            name,
+            { variants: [{ chr: '1', pos: 100 + i, ref: 'A', alt: 'T' }] }
+          ])
+        )
+      })
+    ],
+    [
+      'a columnar export',
+      'P1.json',
+      JSON.stringify(
+        Object.fromEntries(
+          ['S1', 'S2', 'S3'].map((name, i) => [
+            name,
+            {
+              header: ['Chr', 'Pos', 'Ref', 'Alt'].map((id) => ({ id })),
+              data: [['1', 100 + i, 'A', 'T']]
+            }
+          ])
+        )
+      )
+    ],
+    ['a VCF', 'P1.vcf', GOOD.replace('\tS1\n', '\tS1\tS2\tS3\n').replace(/\n$/, '\t0/0\t0/1\n')]
+  ])('says that only the first sample of %s was imported', async (_what, name, content) => {
+    const [detail] = await target.batch({ [name]: content })
+    expect(detail).toMatchObject({ status: 'success', variantCount: 1 })
+    expect(detail.warnings).toEqual(['The file holds 3 samples; only "S1" was imported.'])
+    expect(await stored()).toEqual(PREVIOUS)
   })
 
   it('says nothing about a clean file, even one that ends in blank lines', async () => {

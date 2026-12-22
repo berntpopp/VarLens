@@ -5,12 +5,37 @@ export const MAX_JSON_RECORD_TOKENS = 50_000
 export const MAX_JSON_RECORD_CONTAINER_ENTRIES = 10_000
 export const MAX_JSON_RECORD_DEPTH = 64
 
+export interface JsonRecordLimits {
+  bytes: number
+  tokens: number
+  containerEntries: number
+}
+
+const RECORD_LIMITS: JsonRecordLimits = {
+  bytes: MAX_JSON_RECORD_BYTES,
+  tokens: MAX_JSON_RECORD_TOKENS,
+  containerEntries: MAX_JSON_RECORD_CONTAINER_ENTRIES
+}
+
+/**
+ * Limits of one column description of a columnar file. It carries the column's
+ * dictionary, one entry per gene or transcript of the case, so an exome's is far
+ * larger than any variant record; a genome's transcript dictionary still fits.
+ */
+export const JSON_HEADER_LIMITS: JsonRecordLimits = {
+  bytes: 64 * 1024 * 1024,
+  tokens: 4_000_000,
+  containerEntries: 1_000_000
+}
+
 interface JsonToken {
   name: string
-  value?: string
+  value?: string | boolean | null
 }
 
 export interface JsonRecordBudgetOptions {
+  /** Limits per array element; the default fits variant records. */
+  limits?: JsonRecordLimits
   /**
    * Queue each completed record's byte count for {@link
    * JsonRecordBudgetTransform.takeRecordBytes}. Only enable it when a mapper
@@ -29,7 +54,8 @@ export class JsonRecordLimitError extends Error {
 /**
  * Reject oversized array elements before stream-json's streamArray materializes
  * them into JavaScript objects. The transform is placed after `pick`, where the
- * selected value must be the array consumed by streamArray.
+ * selected value must be the array consumed by streamArray. It reads the packed
+ * tokens of json-array-stream.ts: one per key and per value.
  */
 export class JsonRecordBudgetTransform extends Transform {
   private rootStarted = false
@@ -40,9 +66,11 @@ export class JsonRecordBudgetTransform extends Transform {
   private recordContainerEntries = 0
   private readonly containers: Array<'array' | 'object'> = []
   private readonly completedRecordBytes: number[] | null
+  private readonly limits: JsonRecordLimits
 
   constructor(options: JsonRecordBudgetOptions = {}) {
     super({ objectMode: true })
+    this.limits = options.limits ?? RECORD_LIMITS
     this.completedRecordBytes = options.trackRecordBytes === true ? [] : null
   }
 
@@ -87,16 +115,14 @@ export class JsonRecordBudgetTransform extends Transform {
 
     if (this.inRecord) {
       this.recordTokens += 1
-      if (this.recordTokens > MAX_JSON_RECORD_TOKENS) {
-        throw new JsonRecordLimitError(
-          `JSON import record exceeds ${MAX_JSON_RECORD_TOKENS} tokens`
-        )
+      if (this.recordTokens > this.limits.tokens) {
+        throw new JsonRecordLimitError(`JSON import record exceeds ${this.limits.tokens} tokens`)
       }
-      if (token.name === 'stringChunk' || token.name === 'numberChunk') {
-        this.recordBytes += Buffer.byteLength(token.value ?? '', 'utf8')
-        if (this.recordBytes > MAX_JSON_RECORD_BYTES) {
+      if (typeof token.value === 'string') {
+        this.recordBytes += Buffer.byteLength(token.value, 'utf8')
+        if (this.recordBytes > this.limits.bytes) {
           throw new JsonRecordLimitError(
-            `JSON import record exceeds ${MAX_JSON_RECORD_BYTES} encoded bytes`
+            `JSON import record exceeds ${this.limits.bytes} encoded bytes`
           )
         }
       }
@@ -107,9 +133,9 @@ export class JsonRecordBudgetTransform extends Transform {
           isJsonValueStart(token.name))
       ) {
         this.recordContainerEntries += 1
-        if (this.recordContainerEntries > MAX_JSON_RECORD_CONTAINER_ENTRIES) {
+        if (this.recordContainerEntries > this.limits.containerEntries) {
           throw new JsonRecordLimitError(
-            `JSON import record exceeds ${MAX_JSON_RECORD_CONTAINER_ENTRIES} container entries`
+            `JSON import record exceeds ${this.limits.containerEntries} container entries`
           )
         }
       }
@@ -152,8 +178,8 @@ function isJsonValueStart(tokenName: string): boolean {
   return (
     tokenName === 'startObject' ||
     tokenName === 'startArray' ||
-    tokenName === 'startString' ||
-    tokenName === 'startNumber' ||
+    tokenName === 'stringValue' ||
+    tokenName === 'numberValue' ||
     tokenName === 'nullValue' ||
     tokenName === 'trueValue' ||
     tokenName === 'falseValue'

@@ -10,7 +10,7 @@ import { createInterface } from 'node:readline'
 import { DATABASE_CONFIG } from '../../shared/config'
 import { deleteCaseSqls } from '../database/case-dependents'
 import { clinvarRankForImport, impactRank } from '../../shared/config/severity.config'
-import { noteRowFiltered, noteRowRead } from '../import/import-outcome'
+import { noteOtherVcfSamples, noteRowFiltered, noteRowRead } from '../import/import-outcome'
 import { noteGnomadAf } from '../import/af-out-of-range'
 import { canonicalContig } from '../../shared/utils/contig'
 import { createBoundedBatcher, getRecordBytes } from '../import/bounded-batcher'
@@ -440,6 +440,7 @@ export async function streamInsertVcf(
         header = parseVcfHeaderFromLines(headerLines)
         activeSampleColumn = resolveVcfSelectedSampleColumn(header.samples, vcfSelectedSamples?.[0])
         activeSample = activeSampleColumn.name
+        noteOtherVcfSamples(activeSample, vcfSelectedSamples?.[0], header.samples)
         seedVcfFields(fields, header, DEFAULT_INFO_FIELD_MAPPINGS)
 
         // Detect caller from header lines for variant type routing

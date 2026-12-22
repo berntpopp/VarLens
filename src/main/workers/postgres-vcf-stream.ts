@@ -9,7 +9,7 @@ import {
   passesPreMappingFilters,
   type ImportFilters
 } from '../import/vcf/import-filters'
-import { noteRowFiltered, noteRowRead } from '../import/import-outcome'
+import { noteOtherVcfSamples, noteRowFiltered, noteRowRead } from '../import/import-outcome'
 import { mapVcfRecord, seedVcfFields } from '../import/vcf/VcfMapper'
 import { openConfiguredFastaReader } from '../import/vcf/FastaIndexedReader'
 import { FieldProfileResolver } from '../../shared/utils/import-field-profile'
@@ -77,6 +77,7 @@ export async function* streamMappedVcfRows(
           appendedTo !== undefined
         )
         activeSample = activeSampleColumn.name
+        noteOtherVcfSamples(activeSample, selectedSample, header.samples)
         seedVcfFields(fields, header, DEFAULT_INFO_FIELD_MAPPINGS)
         const callerInfo = detectCaller(headerLines)
         callerName = callerInfo.name !== 'unknown' ? callerInfo.name : null

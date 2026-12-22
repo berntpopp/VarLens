@@ -52,6 +52,10 @@ export const IMPORT_MESSAGES = {
     ]
     return `No variants were imported: ${parts.join(', ')}.`
   },
+  /** A file with several samples was imported without choosing one. */
+  otherSamples: (imported: string, others: number): string =>
+    `The file holds ${(others + 1).toLocaleString('en-US')} samples; only "${imported}" was ` +
+    `imported.`,
   /** Files of a ZIP archive that are not variant files. */
   ignoredFiles: ({ count, names }: IgnoredFiles): string =>
     `${count.toLocaleString('en-US')} file${count === 1 ? ' in the archive is' : 's in the archive are'} ` +

@@ -15,12 +15,17 @@ let rowsRead = 0
 let rowsFiltered = 0
 let rowsSkipped = 0
 const reasons = new Set<string>()
+let importedSample = ''
+const otherSamples = new Set<string>()
+/** Sample names come from the file: count no more than this. */
+const MAX_OTHER_SAMPLES = 10_000
 
 export function resetImportOutcome(): void {
   rowsRead = 0
   rowsFiltered = 0
   rowsSkipped = 0
   reasons.clear()
+  otherSamples.clear()
 }
 
 /** A data row of a VCF was read (whatever becomes of it). */
@@ -39,6 +44,22 @@ export function noteRowSkipped(reason: string): void {
   if (reasons.size <= MAX_REASONS) reasons.add(reason.slice(0, MAX_REASON_CHARS))
 }
 
+/** The file holds `other` besides the one sample this import reads, unasked. */
+export function noteOtherSample(imported: string, other: string): void {
+  importedSample = imported
+  if (otherSamples.size < MAX_OTHER_SAMPLES) otherSamples.add(other)
+}
+
+/** Note the samples of a VCF that was imported without choosing one: its first is read. */
+export function noteOtherVcfSamples(
+  imported: string,
+  requested: string | undefined,
+  samples: readonly string[]
+): void {
+  if (requested !== undefined && requested !== '') return
+  for (const sample of samples) if (sample !== imported) noteOtherSample(imported, sample)
+}
+
 /** The warnings of the import since the last call (undefined when none), and start over. */
 export function takeImportWarnings(variantCount: number): string[] | undefined {
   const outcome = {
@@ -48,10 +69,14 @@ export function takeImportWarnings(variantCount: number): string[] | undefined {
     reasons: [...reasons].slice(0, MAX_REASONS),
     moreReasons: reasons.size > MAX_REASONS
   }
+  const warnings: string[] = []
+  if (variantCount === 0) warnings.push(IMPORT_MESSAGES.noVariants(outcome))
+  else if (outcome.skipped > 0) warnings.push(IMPORT_MESSAGES.rowsSkipped(outcome))
+  if (otherSamples.size > 0) {
+    warnings.push(IMPORT_MESSAGES.otherSamples(importedSample, otherSamples.size))
+  }
   resetImportOutcome()
-  if (variantCount === 0) return [IMPORT_MESSAGES.noVariants(outcome)]
-  if (outcome.skipped > 0) return [IMPORT_MESSAGES.rowsSkipped(outcome)]
-  return undefined
+  return warnings.length > 0 ? warnings : undefined
 }
 
 /** Why an import that yielded no variants must not replace an existing case. */
