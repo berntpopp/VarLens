@@ -303,12 +303,20 @@ describe('GzipRatioPolicy', () => {
     const policy = new GzipRatioPolicy(MAX_GZIP_COMPRESSION_RATIO)
     const minifiedJson = Buffer.alloc(MAX_GZIP_FORMAT_INSPECTION_BYTES * 256, 0x61)
     minifiedJson.write('{"variants":[')
-    const startedAt = performance.now()
+    let bytesRead = 0
+    const counted = Object.assign(Buffer.from(minifiedJson.buffer), {
+      *[Symbol.iterator]() {
+        for (const byte of minifiedJson) {
+          bytesRead += 1
+          yield byte
+        }
+      }
+    }) as Buffer
 
-    policy.observe(minifiedJson)
+    policy.observe(counted)
 
-    expect(performance.now() - startedAt).toBeLessThan(100)
-    expect(MAX_GZIP_FORMAT_INSPECTION_BYTES).toBeLessThan(minifiedJson.length)
+    expect(bytesRead).toBeGreaterThan(0)
+    expect(bytesRead).toBeLessThanOrEqual(MAX_GZIP_FORMAT_INSPECTION_BYTES + 1)
     expect(policy.maxRatio()).toBe(MAX_GZIP_COMPRESSION_RATIO)
   })
 })
