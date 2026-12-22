@@ -190,6 +190,18 @@ export const TOUCH_SUMMARY_CONTENT_SQL = `
 `
 
 /**
+ * Meta key of a token that changes whenever a stored variant row is edited in
+ * place (a transcript switch), whether or not the summary could be patched: the
+ * per-case column metadata cache (variant-column-meta.ts) checks it.
+ */
+export const VARIANT_EDIT_STAMP_KEY = 'variant_edit_stamp'
+
+export const TOUCH_VARIANT_EDIT_SQL = `
+  INSERT OR REPLACE INTO cohort_summary_meta (key, value)
+  VALUES ('${VARIANT_EDIT_STAMP_KEY}', lower(hex(randomblob(8))));
+`
+
+/**
  * Last step of every full rebuild, in its transaction.
  *
  * The rebuild made the summary match every variant committed so far, so it

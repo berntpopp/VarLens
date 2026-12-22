@@ -25,6 +25,7 @@ import {
   CHECK_TABLE_EXISTS_SQL,
   MARK_STALE_SQL,
   TOUCH_SUMMARY_CONTENT_SQL,
+  TOUCH_VARIANT_EDIT_SQL,
   geneBurdenInsertSql,
   perCaseAnnotationFlagsSql,
   variantSummaryInsertSql
@@ -88,7 +89,10 @@ export function applyVariantAnnotationChange(
   geneBefore: string | null,
   geneAfter: string | null
 ): boolean {
-  if (!isCohortSummaryMaintained(db)) return false
+  const tables = db.prepare(CHECK_TABLE_EXISTS_SQL).get() as { c: number }
+  if (tables.c === 0) return false
+  db.exec(TOUCH_VARIANT_EDIT_SQL)
+  if (isCohortSummaryStale(db)) return false
   if (isImportSessionOpen(db)) {
     // An import session is writing (or died writing). Recomputing here would
     // (a) count the carriers of a half-inserted case, which the session then
