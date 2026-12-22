@@ -1058,7 +1058,7 @@ export const mockApi: WindowAPI = {
     resolutionStatus: mockPanelResolutionStatus,
     validateSymbols: async () => [],
     autocomplete: async () => [],
-    searchPanelApp: async () => [],
+    searchPanelApp: async () => ({ results: [], failures: [] }),
     importPanelApp: async () => ({
       id: 1,
       name: 'Imported Panel',

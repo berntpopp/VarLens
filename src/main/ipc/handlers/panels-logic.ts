@@ -7,6 +7,7 @@
  */
 import { mainLogger } from '../../services/MainLogger'
 import { canonicalContig } from '../../../shared/utils/contig'
+import type { PanelAppSearchResponse } from '../../../shared/types/panels'
 import type { DatabaseService } from '../../database/DatabaseService'
 import type { GeneReferenceDb } from '../../database/GeneReferenceDb'
 import type { PanelAppClient } from '../../services/api/PanelAppClient'
@@ -78,7 +79,7 @@ export async function searchPanelApp(
   keyword: string,
   region: 'uk' | 'aus' | 'both',
   client: PanelAppClient
-): Promise<unknown> {
+): Promise<PanelAppSearchResponse> {
   return client.searchPanels(keyword, region)
 }
 

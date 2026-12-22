@@ -97,6 +97,7 @@ import type {
   PanelWithCount,
   PanelGeneRow,
   ActivePanelRow,
+  PanelAppSearchResponse,
   PanelAppSearchResult
 } from './panels'
 import type {
@@ -168,6 +169,7 @@ export type {
   GeneAutocompleteResult,
   GeneRefInfo,
   AssemblyInfo,
+  PanelAppSearchResponse,
   PanelAppSearchResult
 }
 
@@ -729,7 +731,7 @@ export interface PanelsAPI {
   searchPanelApp: (
     keyword: string,
     region: 'uk' | 'aus' | 'both'
-  ) => Promise<IpcResult<PanelAppSearchResult[]>>
+  ) => Promise<IpcResult<PanelAppSearchResponse>>
   importPanelApp: (params: {
     panelId: number
     region: 'uk' | 'aus'

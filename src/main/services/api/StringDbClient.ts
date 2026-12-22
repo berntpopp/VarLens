@@ -10,6 +10,7 @@
 import { z } from 'zod'
 import { mainLogger } from '../MainLogger'
 import { apiFetch } from './http-fetch'
+import { UpstreamError } from './upstream-error'
 
 // ---------------------------------------------------------------------------
 // Zod schemas for runtime validation of API responses
@@ -148,18 +149,26 @@ export class StringDbClient {
       })
 
       if (!response.ok) {
-        throw new Error(`StringDB API error: ${response.status} ${response.statusText}`)
+        throw UpstreamError.http(
+          'STRING',
+          `StringDB API error: ${response.status} ${response.statusText}`,
+          response.status
+        )
       }
 
       const data = await response.json()
 
       const parseResult = StringDbResponseSchema.safeParse(data)
       if (!parseResult.success) {
-        mainLogger.warn(`StringDB response validation failed: ${parseResult.error.message}`, 'api')
-        return []
+        throw UpstreamError.invalidResponse(
+          'STRING',
+          `StringDB response validation failed: ${parseResult.error.message}`
+        )
       }
 
       return parseResult.data as unknown as StringDbInteraction[]
+    } catch (error) {
+      throw UpstreamError.from('STRING', error)
     } finally {
       clearTimeout(timer)
     }
