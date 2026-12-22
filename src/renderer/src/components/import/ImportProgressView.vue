@@ -91,6 +91,7 @@ import { computed } from 'vue'
 import type { VcfPreviewResult } from '../../../../shared/types/import'
 import { mdiAlertCircle, mdiCheckCircle, mdiCircleOutline } from '@mdi/js'
 import { IMPORT_A11Y_COPY } from '../../config/importConfig'
+import { fileName, fileTitle } from '../../utils/file-path'
 
 export type FileImportStatus = 'pending' | 'importing' | 'done' | 'error'
 
@@ -143,16 +144,6 @@ function rowClass(filePath: string): string {
   if (status === 'done') return 'file-progress-row--done'
   if (status === 'error') return 'file-progress-row--error'
   return ''
-}
-
-function fileName(filePath: string): string {
-  const normalized = filePath.replace(/\\/g, '/')
-  const idx = normalized.lastIndexOf('/')
-  return idx === -1 ? normalized : normalized.slice(idx + 1)
-}
-
-function fileTitle(filePath: string): string {
-  return /^(?:\/|\\|[A-Za-z]:[\\/])/.test(filePath) ? filePath : fileName(filePath)
 }
 </script>
 

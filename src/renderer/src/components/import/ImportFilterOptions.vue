@@ -172,7 +172,9 @@
 import { computed, ref } from 'vue'
 import { useApiService } from '../../composables/useApiService'
 import { logService } from '../../services/LogService'
-import { isIpcError, unwrapIpcResult } from '../../../../shared/types/errors'
+import { fileName, fileTitle } from '../../utils/file-path'
+import { unwrapIpcResult } from '../../../../shared/types/errors'
+import { formatError } from '../../utils/ipc-result'
 import {
   mdiClose,
   mdiFileDocumentOutline,
@@ -224,16 +226,6 @@ function toNumberOrZero(value: unknown, fallback: number): number {
   return Number.isFinite(num) ? num : fallback
 }
 
-function fileName(filePath: string): string {
-  const normalized = filePath.replace(/\\/g, '/')
-  const idx = normalized.lastIndexOf('/')
-  return idx === -1 ? normalized : normalized.slice(idx + 1)
-}
-
-function fileTitle(filePath: string): string {
-  return /^(?:\/|\\|[A-Za-z]:[\\/])/.test(filePath) ? filePath : fileName(filePath)
-}
-
 async function browseBed(): Promise<void> {
   if (api === undefined) return
   browsing.value = true
@@ -243,16 +235,7 @@ async function browseBed(): Promise<void> {
       update('bedPath', path)
     }
   } catch (err) {
-    logService.error(
-      `BED file selection failed: ${
-        err instanceof Error
-          ? err.message
-          : isIpcError(err)
-            ? (err.userMessage ?? err.message)
-            : String(err)
-      }`,
-      'ImportFilterOptions'
-    )
+    logService.error(`BED file selection failed: ${formatError(err)}`, 'ImportFilterOptions')
   } finally {
     browsing.value = false
   }

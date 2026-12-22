@@ -250,13 +250,14 @@ import type {
 } from '../../../../shared/types/api'
 import type { VcfMultiPreviewResult } from '../../../../shared/types/import'
 import { unwrapIpcResult } from '../../../../shared/types/errors'
-import { formatErrorMessage } from '../../../../shared/errors/format-error-message'
+import { formatError } from '../../utils/ipc-result'
 import { useApiService } from '../../composables/useApiService'
 import { useAppState } from '../../composables/useAppState'
 import { useImportStatusStore } from '../../stores/importStatusStore'
 import { useSettingsStore } from '../../stores/settingsStore'
 import { logService } from '../../services/LogService'
 import { logImportDataWarnings } from '../../utils/unranked-clinvar'
+import { fileName } from '../../utils/file-path'
 import VcfFileList, { type VariantTypeOverride } from './VcfFileList.vue'
 import ImportFilterOptions, { type ImportFilterState } from './ImportFilterOptions.vue'
 import ImportProgressView, { type FileStatusEntry } from './ImportProgressView.vue'
@@ -295,13 +296,9 @@ const emit = defineEmits<{
 }>()
 
 const { api } = useApiService()
-const { selectCase } = useAppState()
-// Shared store that drives the bottom `ImportStatusBar` pill. Wiring the VCF
-// wizard into the same store gives the multi-file import the same "Continue
-// in Background" capability the JSON batch importer already has: once the
-// user dismisses the dialog, the store keeps reflecting live progress via
-// the persistent status bar, and the user can expand the dialog again to
-// return to the full per-file view.
+const { selectCase, showSnack } = useAppState()
+// Shared store that drives the bottom `ImportStatusBar` pill, which keeps showing
+// progress (and an Expand button) after "Continue in Background".
 const importStore = useImportStatusStore()
 const settingsStore = useSettingsStore()
 
@@ -310,6 +307,8 @@ const settingsStore = useSettingsStore()
 // ---------------------------------------------------------------------------
 const phase = ref<Phase>('select')
 const errorMessage = ref<string | null>(null)
+/** An import ended with errors while the dialog was closed: keep them for the next opening. */
+let unseenOutcome = false
 
 const phaseLabels = ['Select', 'Review', 'Import', 'Done']
 const phaseOrder: Record<Phase, number> = { select: 0, review: 1, progress: 2, summary: 3 }
@@ -442,13 +441,10 @@ const importResult = ref<MultiFileImportResult | null>(null)
 watch(
   () => props.open,
   (open) => {
-    // Only reset when opening a FRESH session. If the user dismissed the
-    // dialog via "Continue in Background" while an import was running and
-    // is now reopening it (via ImportStatusBar's Expand button), we want
-    // to resume in the progress phase with the running state intact.
-    if (open && phase.value !== 'progress') {
-      resetToSelect()
-    }
+    // Only reset when opening a FRESH session. After "Continue in Background"
+    // reopening resumes the running import, or shows how it failed.
+    if (open && phase.value !== 'progress' && !unseenOutcome) resetToSelect()
+    if (open) unseenOutcome = false
   }
 )
 
@@ -671,9 +667,16 @@ async function startImport(): Promise<void> {
       caseName: caseName.value.trim(),
       variantCount: serverResult.totalVariants
     })
+    // After the success message of `case-imported`: this one must win.
+    const failed = serverResult.files.filter((file) => file.error !== undefined)
+    if (failed.length > 0) {
+      notifyIfClosed(
+        `Case "${caseName.value.trim()}" is incomplete. Not imported: ` +
+          failed.map((file) => fileName(file.filePath)).join(', ')
+      )
+    }
   } catch (err) {
-    // Preserve SerializableError user messages instead of stringifying the object.
-    const message = formatErrorMessage(err, String(err))
+    const message = formatError(err)
     logService.error(`Multi-file VCF import failed: ${message}`, 'VcfImportDialog')
     // Mark current file as errored
     if (currentFile.value !== null) {
@@ -684,18 +687,21 @@ async function startImport(): Promise<void> {
     importStore.reset()
     // Return to review so the user can retry or adjust
     phase.value = 'review'
+    notifyIfClosed(`VCF import of "${caseName.value.trim()}" did not finish: ${message}`)
   }
 }
 
-/**
- * Progress events from the backend are now tagged with an explicit
- * `fileIndex` + `filePath` (see `startMultiFileImport#wrapCallbacksForFile`
- * and the `ProgressUpdate` type). The previous implementation had to
- * infer file transitions from a "count reset" heuristic, which
- * occasionally misattributed counts between files (for example the CNV
- * file's card would display the SV file's cumulative count after a fast
- * transition). Now we trust the backend's identification completely.
- */
+/** Report errors of an import the user sent to the background; they stay until read. */
+function notifyIfClosed(message: string): void {
+  if (props.open) return
+  unseenOutcome = true
+  showSnack(message, 'error', {
+    timeout: -1,
+    action: { text: 'Details', callback: () => emit('update:open', true) }
+  })
+}
+
+/** Backend events name their file (`startMultiFileImport#wrapCallbacksForFile`). */
 function handleProgressUpdate(update: ProgressUpdate): void {
   if (phase.value !== 'progress' || previewResult.value === null) return
 
@@ -787,17 +793,8 @@ function handleViewCase(): void {
   handleClose()
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-function fileName(filePath: string): string {
-  const normalized = filePath.replace(/\\/g, '/')
-  const idx = normalized.lastIndexOf('/')
-  return idx === -1 ? normalized : normalized.slice(idx + 1)
-}
-
 function handleError(context: string, err: unknown): void {
-  const message = formatErrorMessage(err, String(err))
+  const message = formatError(err)
   errorMessage.value = `${context}: ${message}`
   logService.error(`${context}: ${message}`, 'VcfImportDialog')
 }
