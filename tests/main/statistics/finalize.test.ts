@@ -1,6 +1,14 @@
 import { describe, it, expect } from 'vitest'
-import { finalizeAssociationResults } from '../../../src/main/statistics/finalize'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import {
+  emptyAssociationResults,
+  finalizeAssociationResults
+} from '../../../src/main/statistics/finalize'
+import { failedGeneAssociation } from '../../../src/main/statistics/gene-tests'
+import {
+  ASSOCIATION_GENE_FAILED,
+  ASSOCIATION_UNMATCHED_GENES_TEXT,
   ASSOCIATION_WARNING_TEXT,
   untestedGeneReason
 } from '../../../src/shared/config/domain.config'
@@ -63,5 +71,54 @@ describe('finalizeAssociationResults warnings', () => {
     }
     const { warnings } = finalizeAssociationResults([untested], config, 0)
     expect(warnings).toEqual([`GENE1: ${untestedGeneReason(untested.sites_excluded)}`])
+  })
+
+  it('has a text for every code burden.ts can return', () => {
+    const source = readFileSync(
+      resolve(__dirname, '../../../src/main/statistics/burden.ts'),
+      'utf8'
+    )
+    const codes = [...source.matchAll(/'([A-Z]+_[A-Z_]+)'/g)].map((match) => match[1])
+    expect(codes).toContain('SINGLE_GROUP')
+    for (const code of codes) expect(ASSOCIATION_WARNING_TEXT).toHaveProperty(code)
+  })
+
+  it('a gene whose tests failed is listed with a warning and not counted in the FDR', () => {
+    const gene = (gene_symbol: string, p_value: number): GeneAssociationResult => {
+      const row = geneWithWarning('')
+      return { ...row, gene_symbol, logistic_burden: { ...row.logistic_burden, p_value } }
+    }
+    const failed = failedGeneAssociation({
+      gene_symbol: 'BROKEN',
+      groupA_carrier_count: 2,
+      groupA_non_carrier_count: 3,
+      groupB_carrier_count: 0,
+      groupB_non_carrier_count: 5,
+      sites_excluded: { missing_call: 0, conflicting_calls: 0, no_called_alleles: 0 },
+      samples: []
+    })
+    const { results, warnings } = finalizeAssociationResults(
+      [gene('A', 0.01), failed, gene('B', 0.03)],
+      config,
+      0
+    )
+    // Two genes with a p-value: q(A) = 0.01 * 2 / 1, q(B) = 0.03 * 2 / 2.
+    expect(results.map((r) => [r.gene_symbol, r.q_value])).toEqual([
+      ['A', 0.02],
+      ['B', 0.03],
+      ['BROKEN', null]
+    ])
+    expect(results[2]).toMatchObject({ groupA_carriers: 2, groupA_total: 5, groupB_total: 5 })
+    expect(warnings).toEqual([`BROKEN: ${ASSOCIATION_WARNING_TEXT[ASSOCIATION_GENE_FAILED]}`])
+  })
+
+  it('reports the listed genes that match nothing, also when no gene is left', () => {
+    const notes = { non_autosomal_variants: 0, unmatched_genes: ['BRAC1', 'TP35'] }
+    const text = `2 ${ASSOCIATION_UNMATCHED_GENES_TEXT}: BRAC1, TP35`
+    expect(finalizeAssociationResults([], config, 0, notes).warnings).toEqual([text])
+    expect(emptyAssociationResults(config, 'No genes', 0, notes).warnings).toEqual([
+      'No genes',
+      text
+    ])
   })
 })

@@ -2,6 +2,7 @@ import { Worker } from 'worker_threads'
 import { resolve } from 'path'
 import os from 'os'
 import { mainLogger } from '../services/MainLogger'
+import { failedGeneAssociation } from './gene-tests'
 import type {
   GeneContingencyData,
   GeneAssociationResult,
@@ -61,6 +62,8 @@ export class WorkerPool {
             onProgress?.(totalCompleted, genes.length)
           } else if (msg.type === 'error') {
             mainLogger.error(`Worker error for gene ${msg.gene_symbol}: ${msg.error}`, 'statistics')
+            const failed = batch.find((gene) => gene.gene_symbol === msg.gene_symbol)
+            if (failed !== undefined) batchResults.push(failedGeneAssociation(failed))
           }
         })
 

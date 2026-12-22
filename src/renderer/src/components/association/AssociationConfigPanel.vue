@@ -50,6 +50,7 @@
                 <v-chip
                   v-for="preset in impactPresets"
                   :key="preset.value"
+                  :value="preset.value"
                   :color="preset.color"
                   variant="outlined"
                   filter
@@ -65,10 +66,15 @@
               <v-col cols="4">
                 <div class="d-flex align-center mb-1">
                   <span class="text-body-2 text-medium-emphasis mr-2">Max gnomAD AF:</span>
-                  <v-chip-group v-model="selectedAfPreset" class="flex-grow-0">
+                  <v-chip-group
+                    :model-value="selectedAfPreset"
+                    class="flex-grow-0"
+                    @update:model-value="selectedAfPreset = $event ?? null"
+                  >
                     <v-chip
                       v-for="preset in afPresets"
                       :key="preset.value"
+                      :value="preset.value"
                       size="x-small"
                       variant="outlined"
                       filter
@@ -96,10 +102,15 @@
               <v-col cols="4">
                 <div class="d-flex align-center mb-1">
                   <span class="text-body-2 text-medium-emphasis mr-2">Min CADD:</span>
-                  <v-chip-group v-model="selectedCaddPreset" class="flex-grow-0">
+                  <v-chip-group
+                    :model-value="selectedCaddPreset"
+                    class="flex-grow-0"
+                    @update:model-value="selectedCaddPreset = $event ?? null"
+                  >
                     <v-chip
                       v-for="preset in caddPresets"
                       :key="preset.value"
+                      :value="preset.value"
                       size="x-small"
                       variant="outlined"
                       filter
@@ -129,7 +140,8 @@
                 </div>
                 <GroupedMultiSelect
                   v-model:model-value="filters.funcs"
-                  :config="consequenceGroupConfig"
+                  :config="consequenceGroups"
+                  :available-values="consequenceTerms"
                   label="Consequences"
                   :icon="mdiFilterVariant"
                 />
@@ -250,16 +262,18 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
+import { ref, computed } from 'vue'
 import GroupBuilder from './GroupBuilder.vue'
 import GroupedMultiSelect from '../GroupedMultiSelect.vue'
 import ExtensionColumnFilters from '../filters/ExtensionColumnFilters.vue'
 import FilterTypeNarrowingChip from '../filters/FilterTypeNarrowingChip.vue'
-import { createFilters } from '../../composables/useFilters'
+import { useFilterPresets } from '../../composables/useFilterPresets'
+import { parseGeneList } from '../../utils/association-filters'
 import { buildIpcParams } from '../../utils/filters'
-import { consequenceGroups, getGroupValues } from '../../config/filterGroups'
+import { consequenceGroups } from '../../config/filterGroups'
 import { mdiChevronDown, mdiChevronUp, mdiDna, mdiFilterVariant, mdiPlay } from '@mdi/js'
-import type { FilterIpcParams } from '../../../../shared/types/filters'
+import { createFilterState } from '../../../../shared/filters/filterDefaults'
+import type { FilterIpcParams, FilterState } from '../../../../shared/types/filters'
 import type { ColumnFiltersParam } from '../../../../shared/types/column-filters'
 
 interface CaseInfo {
@@ -278,6 +292,8 @@ interface CohortGroup {
 defineProps<{
   allCases: CaseInfo[]
   cohortGroups: CohortGroup[]
+  /** Consequence terms to offer besides those of the filter groups. */
+  consequenceTerms?: string[]
   running?: boolean
   hasResults?: boolean
   /** Capability reason when association tests are unavailable (Run disabled). */
@@ -307,15 +323,22 @@ const emit = defineEmits<{
   ]
 }>()
 
-// Panel-local shared FilterState instance (NOT the case-view instance).
-// createFilters() builds a fresh FilterState with its own maxGnomadAf/minCadd/
-// consequences/columnFilters refs; useFilters() is the inject-based consumer
-// variant and would throw here because this panel has no provider.
-//
-// We expose `filters` for the template + watchers, and use the panel's own
-// index-based preset chip refs (below) rather than the composable's
-// value-based preset refs because v-chip-group binds by index.
-const { filters } = createFilters()
+// Panel-local FilterState (NOT the case-view instance).
+const filters = ref<FilterState>(createFilterState())
+
+// The chips select by impact level, the stored impact column of every variant. Which
+// consequence terms belong to a level is the annotator's decision; the consequence selection
+// is a separate filter on top of it.
+const {
+  selectedImpactPresets,
+  selectedAfPreset,
+  selectedCaddPreset,
+  impactPresets,
+  afPresets,
+  caddPresets
+} = useFilterPresets(filters, () => {
+  filters.value.consequences = [...selectedImpactPresets.value]
+})
 
 const collapsed = ref(false)
 const groupAIds = ref<number[]>([])
@@ -324,96 +347,6 @@ const primaryTest = ref('fisher')
 const weightScheme = ref('uniform')
 const selectedCovariates = ref<string[]>([])
 const geneListText = ref('')
-
-// Impact presets (panel-specific UX — maps HIGH/MOD/LOW chips to the SO
-// consequence arrays that live on the shared filters.value.funcs field).
-const impactPresets = [
-  { label: 'HIGH', value: 'HIGH', color: 'error' },
-  { label: 'MOD', value: 'MODERATE', color: 'warning' },
-  { label: 'LOW', value: 'LOW', color: 'info' }
-]
-
-// Map impact levels to consequence groups
-const impactToConsequences: Record<string, string[]> = {
-  HIGH: [...getGroupValues(consequenceGroups, 'truncating')],
-  MODERATE: [
-    ...getGroupValues(consequenceGroups, 'missense_inframe'),
-    ...getGroupValues(consequenceGroups, 'splice_region')
-  ],
-  LOW: [...getGroupValues(consequenceGroups, 'synonymous')]
-}
-
-const selectedImpactPresets = ref<number[]>([])
-
-// Impact preset chips → shared filters.funcs.
-// Rebuild the preset-derived portion from the currently-selected chips on
-// every change: we strip every consequence that belongs to ANY impact
-// preset, then add back consequences for the currently-selected presets.
-// This preserves manual consequence selections (from GroupedMultiSelect)
-// that don't overlap any preset, while correctly handling deselection —
-// clicking HIGH off after HIGH+MOD now leaves only MOD consequences in
-// place, and deselecting all chips removes all preset-derived consequences.
-const allPresetConsequences = (() => {
-  const set = new Set<string>()
-  for (const preset of impactPresets) {
-    for (const v of impactToConsequences[preset.value] ?? []) set.add(v)
-  }
-  return set
-})()
-watch(selectedImpactPresets, (indices) => {
-  // Start from current consequences minus anything that belongs to a preset
-  // (preserves non-preset manual selections)
-  const next = new Set<string>(filters.value.funcs.filter((c) => !allPresetConsequences.has(c)))
-  // Add back consequences for currently-selected presets
-  for (const idx of indices) {
-    const preset = impactPresets[idx]
-    for (const v of impactToConsequences[preset.value] ?? []) next.add(v)
-  }
-  filters.value.funcs = [...next]
-})
-
-// gnomAD AF presets
-const afPresets = [
-  { label: '1%', value: 0.01 },
-  { label: '0.1%', value: 0.001 },
-  { label: '0.01%', value: 0.0001 }
-]
-
-const selectedAfPreset = ref<number | undefined>(undefined)
-
-// AF preset chip → shared filters.maxGnomadAf.
-// Deselecting a chip clears the filter (null) so presets behave as a
-// single-select mode switch. Users who want to keep a manual value
-// should not toggle a preset chip afterwards.
-watch(selectedAfPreset, (idx) => {
-  if (idx !== undefined && idx >= 0 && idx < afPresets.length) {
-    filters.value.maxGnomadAf = afPresets[idx].value
-  } else {
-    filters.value.maxGnomadAf = null
-  }
-})
-
-// CADD presets
-const caddPresets = [
-  { label: '15', value: 15 },
-  { label: '20', value: 20 },
-  { label: '25', value: 25 }
-]
-
-const selectedCaddPreset = ref<number | undefined>(undefined)
-
-// CADD preset chip → shared filters.minCadd.
-// Same deselect-clears semantic as the AF preset watcher above.
-watch(selectedCaddPreset, (idx) => {
-  if (idx !== undefined && idx >= 0 && idx < caddPresets.length) {
-    filters.value.minCadd = caddPresets[idx].value
-  } else {
-    filters.value.minCadd = null
-  }
-})
-
-// Consequence group config
-const consequenceGroupConfig = consequenceGroups
 
 const weightOptions = [
   { label: 'Uniform (equal)', value: 'uniform' },
@@ -425,13 +358,7 @@ const covariateOptions = ['sex', 'age']
 
 // Parse gene list from textarea — stays panel-local because the shared
 // FilterState has a single `geneSymbol` substring field, not a list.
-const parsedGeneList = computed(() => {
-  if (!geneListText.value.trim()) return []
-  return geneListText.value
-    .split(/[\n,;]+/)
-    .map((g) => g.trim().toUpperCase())
-    .filter((g) => g.length > 0)
-})
+const parsedGeneList = computed(() => parseGeneList(geneListText.value))
 
 const overlapCount = computed(() => {
   const setA = new Set(groupAIds.value)

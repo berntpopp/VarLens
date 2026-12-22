@@ -7,7 +7,7 @@ import {
 import { buildGeneContingencyData } from '../../../../src/main/statistics/contingency'
 import { computeGeneAssociation } from '../../../../src/main/statistics/gene-tests'
 import { finalizeAssociationResults } from '../../../../src/main/statistics/finalize'
-import type { AssociationConfig } from '../../../../src/main/statistics/types'
+import type { AssociationConfig, GeneContingencyData } from '../../../../src/main/statistics/types'
 import { toPostgresFragment } from '../../../../src/main/storage/postgres/PostgresAssociationDataBuilder'
 
 const CONFIG: AssociationConfig = {
@@ -62,7 +62,7 @@ const built = () => ({
 
 describe('association-logic (web in-process runner)', () => {
   it('matches the desktop pipeline: per-gene tests + shared FDR/sort tail', async () => {
-    const result = await runAssociationInProcess(CONFIG, async () => built(), { batchSize: 1 })
+    const result = await runAssociationInProcess(CONFIG, async () => built(), { sliceMs: 0 })
     const expected = finalizeAssociationResults(
       built().genes.map((g) => computeGeneAssociation(g, 'uniform')),
       CONFIG,
@@ -74,18 +74,79 @@ describe('association-logic (web in-process runner)', () => {
     expect(result.results[0].q_value).not.toBeNull()
   })
 
-  it('reports progress per batch and stops on abort', async () => {
+  it('reports progress per turn and stops on abort', async () => {
     const onProgress = vi.fn()
     const controller = new AbortController()
     onProgress.mockImplementation(() => controller.abort())
     const result = await runAssociationInProcess(CONFIG, async () => built(), {
-      batchSize: 1,
+      sliceMs: 0,
+      progressIntervalMs: 0,
       onProgress,
       signal: controller.signal
     })
     expect(onProgress).toHaveBeenCalledWith({ completed: 1, total: 2 })
     expect(result.results).toEqual([])
     expect(result.warnings).toEqual(['Analysis cancelled'])
+  })
+
+  /** 60 genes of 1500 samples: a few hundred milliseconds of statistics. */
+  const largeRun = (): GeneContingencyData[] =>
+    Array.from({ length: 60 }, (_, g) => ({
+      ...built().genes[0],
+      gene_symbol: `GENE${g}`,
+      samples: Array.from({ length: 1500 }, (_, i) => ({
+        group: (i % 2) as 0 | 1,
+        dosages: Array.from({ length: 30 }, (_, v) => ((i * 31 + v * 17 + g) % 97 === 0 ? 1 : 0)),
+        variant_mafs: Array(30).fill(0.01),
+        variant_cadds: Array(30).fill(null),
+        covariate_values: [20 + ((i * 7) % 60)]
+      }))
+    }))
+
+  it('lets other work run between genes, by elapsed time and not by gene count', async () => {
+    const genes = largeRun()
+    const start = performance.now()
+    for (const gene of genes) computeGeneAssociation(gene, 'beta_maf')
+    const work = performance.now() - start
+
+    let turns = 0
+    let running = true
+    const tick = (): void => {
+      turns++
+      if (running) setImmediate(tick)
+    }
+    setImmediate(tick)
+    const onProgress = vi.fn()
+    const result = await runAssociationInProcess(
+      { ...CONFIG, weight_scheme: 'beta_maf' },
+      async () => ({ genes, non_autosomal_variants: 0 }),
+      { onProgress, sliceMs: work / 20 }
+    )
+    running = false
+    expect(result.results).toHaveLength(60)
+    // A count of 25 genes per turn gives 3 turns whatever the genes cost.
+    expect(turns).toBeGreaterThan(6)
+    expect(onProgress).toHaveBeenLastCalledWith({ completed: 60, total: 60 })
+  })
+
+  it('keeps a gene whose tests throw, with a warning', async () => {
+    const { genes } = built()
+    const broken = { ...genes[1], samples: [null] as unknown as GeneContingencyData['samples'] }
+    broken.samples[0] = { ...genes[1].samples[0] }
+    Object.defineProperty(broken.samples[0], 'covariate_values', {
+      get: () => {
+        throw new Error('degenerate gene')
+      }
+    })
+    const result = await runAssociationInProcess(CONFIG, async () => ({
+      genes: [genes[0], broken],
+      non_autosomal_variants: 0
+    }))
+    expect(result.results.map((r) => [r.gene_symbol, r.fisher.p_value === null])).toEqual([
+      ['GENE1', false],
+      ['GENE2', true]
+    ])
+    expect(result.warnings).toContainEqual(expect.stringMatching(/^GENE2: the tests failed/))
   })
 
   it('rejects overlapping groups with the desktop message', async () => {

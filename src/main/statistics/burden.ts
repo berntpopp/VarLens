@@ -1,7 +1,14 @@
 import type { LogisticBurdenResult, SampleBurdenData, WeightScheme } from './types'
 import { hasCompleteCovariates } from './contingency'
-import { computeBurdenScore } from './weights'
-import { logisticRegression, firthLogisticRegression } from './logistic'
+import { checkPredictors } from './design'
+import { computeBurdenScores } from './weights'
+import { logisticRegression, firthLogisticRegression, type LogisticResult } from './logistic'
+
+/**
+ * Largest standard error (on the standardised scale of design.ts) of a trusted standard fit.
+ * Beyond it, carriers are practically confined to one group and the Firth fit is used.
+ */
+const SEPARATION_SE = 100
 
 export function logisticBurdenTest(
   samples: SampleBurdenData[],
@@ -15,88 +22,76 @@ export function logisticBurdenTest(
   return missing > 0 ? { ...result, n_missing_covariate: missing } : result
 }
 
+export function noLogisticResult(warning: string, used_firth = false): LogisticBurdenResult {
+  return {
+    p_value: null,
+    beta: null,
+    se: null,
+    ci_lower: null,
+    ci_upper: null,
+    used_firth,
+    warning
+  }
+}
+
 function fitLogisticBurden(
   samples: SampleBurdenData[],
   weightScheme: WeightScheme
 ): LogisticBurdenResult {
-  if (samples.length === 0) {
-    return {
-      p_value: null,
-      beta: null,
-      se: null,
-      ci_lower: null,
-      ci_upper: null,
-      used_firth: false,
-      warning: 'NO_SAMPLES'
-    }
-  }
+  if (samples.length === 0) return noLogisticResult('NO_SAMPLES')
 
-  const burdens = samples.map((s) =>
-    computeBurdenScore(s.dosages, s.variant_mafs, s.variant_cadds, weightScheme)
-  )
+  const burdens = computeBurdenScores(samples, weightScheme)
   const phenotypes = samples.map((s) => s.group)
-  const covariates =
-    samples[0].covariate_values.length > 0 ? samples.map((s) => s.covariate_values) : undefined
 
-  if (burdens.every((b) => b === 0)) {
-    return {
-      p_value: null,
-      beta: null,
-      se: null,
-      ci_lower: null,
-      ci_upper: null,
-      used_firth: false,
-      warning: 'ZERO_BURDEN'
-    }
+  // A constant covariate (sex in a single-sex cohort) or one the others determine adds nothing
+  // to the model but makes it unsolvable. Left out, the test is the one without it.
+  const allCovariates = samples.map((s) => s.covariate_values)
+  const { keptCovariates, droppedCovariates, burdenEstimable } = checkPredictors(
+    burdens,
+    allCovariates
+  )
+  const covariates = allCovariates.map((row) => keptCovariates.map((k) => row[k]))
+
+  const result = ((): LogisticBurdenResult => {
+    if (burdens.every((b) => b === 0)) return noLogisticResult('ZERO_BURDEN')
+    if (!phenotypes.includes(1) || !phenotypes.includes(0)) return noLogisticResult('SINGLE_GROUP')
+    if (!burdenEstimable) return noLogisticResult('COLLINEAR_BURDEN')
+    return fitWithFirthFallback(burdens, phenotypes, covariates)
+  })()
+  return droppedCovariates.length > 0
+    ? { ...result, dropped_covariates: droppedCovariates }
+    : result
+}
+
+function fitWithFirthFallback(
+  burdens: number[],
+  phenotypes: number[],
+  covariates: number[][]
+): LogisticBurdenResult {
+  const standard = logisticRegression(burdens, phenotypes, covariates)
+  if (standard.converged && standard.bse_max <= SEPARATION_SE) {
+    return { ...estimates(standard), used_firth: false, p_value_test: 'wald' }
   }
 
-  if (!phenotypes.some((g) => g === 1) || !phenotypes.some((g) => g === 0)) {
-    return {
-      p_value: null,
-      beta: null,
-      se: null,
-      ci_lower: null,
-      ci_upper: null,
-      used_firth: false,
-      warning: 'SINGLE_GROUP'
-    }
-  }
-
-  const stdResult = logisticRegression(burdens, phenotypes, covariates)
-
-  if (stdResult.converged && stdResult.bse_max <= 100) {
-    return {
-      p_value: stdResult.p_value,
-      beta: stdResult.beta,
-      se: stdResult.se,
-      ci_lower: stdResult.ci_lower,
-      ci_upper: stdResult.ci_upper,
-      used_firth: false
-    }
-  }
-
-  const firthResult = firthLogisticRegression(burdens, phenotypes, covariates)
-  const warning = !stdResult.converged ? 'PERFECT_SEPARATION' : 'QUASI_SEPARATION'
-
-  if (!firthResult.converged) {
-    return {
-      p_value: null,
-      beta: null,
-      se: null,
-      ci_lower: null,
-      ci_upper: null,
-      used_firth: true,
-      warning: 'FIRTH_CONVERGE_FAIL'
-    }
-  }
-
+  const firth = firthLogisticRegression(burdens, phenotypes, covariates)
+  if (!firth.converged) return noLogisticResult('FIRTH_CONVERGE_FAIL', true)
   return {
-    p_value: firthResult.p_value,
-    beta: firthResult.beta,
-    se: firthResult.se,
-    ci_lower: firthResult.ci_lower,
-    ci_upper: firthResult.ci_upper,
+    ...estimates(firth),
     used_firth: true,
-    warning
+    p_value_test: 'penalized_likelihood_ratio',
+    warning: standard.converged ? 'QUASI_SEPARATION' : 'PERFECT_SEPARATION'
   }
+}
+
+function estimates({
+  p_value,
+  beta,
+  se,
+  ci_lower,
+  ci_upper
+}: LogisticResult): Pick<
+  LogisticBurdenResult,
+  'p_value' | 'beta' | 'se' | 'ci_lower' | 'ci_upper'
+> {
+  return { p_value, beta, se, ci_lower, ci_upper }
 }

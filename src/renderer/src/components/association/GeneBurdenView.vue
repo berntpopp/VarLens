@@ -4,6 +4,7 @@
     <AssociationConfigPanel
       :all-cases="cases"
       :cohort-groups="cohortGroups"
+      :consequence-terms="consequenceTerms"
       :running="isRunning"
       :has-results="results !== null"
       :unavailable-reason="unavailableReason"
@@ -69,7 +70,8 @@
     <!-- Results summary -->
     <v-alert v-if="results" type="success" variant="tonal" density="compact" class="mb-3">
       Analysis complete: {{ testedResults.length }} genes tested, {{ significantCount }} significant
-      (FDR &lt; 0.05) in {{ (results.elapsed_ms / 1000).toFixed(1) }}s
+      (FDR &lt; 0.05 over {{ correctedCount }} {{ correctedCount === 1 ? 'gene' : 'genes' }} with a
+      p-value) in {{ (results.elapsed_ms / 1000).toFixed(1) }}s
       <span v-if="untestedCount > 0">
         ({{ untestedCount }} {{ untestedCount === 1 ? 'gene' : 'genes' }}
         {{ ASSOCIATION_UNTESTED_SUMMARY_TEXT }})
@@ -139,11 +141,13 @@ const {
   cancelAssociation: apiCancelAssociation,
   onAssociationProgress,
   loadCasesWithMetadata,
+  loadConsequenceTerms,
   unavailableReason
 } = useAssociation()
 
 const cases = ref<CaseInfo[]>([])
 const cohortGroups = ref<CohortGroup[]>([])
+const consequenceTerms = ref<string[]>([])
 const results = shallowRef<AssociationResultsData | null>(null)
 const isRunning = ref(false)
 const error = ref<string | null>(null)
@@ -166,11 +170,17 @@ const untestedCount = computed(
   () => (results.value?.results.length ?? 0) - testedResults.value.length
 )
 
+// The denominator of the FDR correction: a gene without a primary p-value has no q-value.
+const correctedCount = computed(
+  () => results.value?.results.filter((r) => r.q_value !== null).length ?? 0
+)
+
 let cleanupProgress: (() => void) | null = null
 
 async function loadCases(): Promise<void> {
   try {
-    const data = await loadCasesWithMetadata()
+    const [data, terms] = await Promise.all([loadCasesWithMetadata(), loadConsequenceTerms()])
+    consequenceTerms.value = terms
     cases.value = data.cases
     cohortGroups.value = data.cohortGroups
   } catch (err) {

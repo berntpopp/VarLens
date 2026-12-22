@@ -31,6 +31,26 @@ describe('WorkerPool', { timeout: 10_000 }, () => {
     expect(onProgress).toHaveBeenLastCalledWith(25, 25)
   })
 
+  it('returns a row for a gene whose tests failed instead of dropping it', async () => {
+    const failing = {
+      gene_symbol: 'FAIL',
+      groupA_carrier_count: 3,
+      groupA_non_carrier_count: 7,
+      groupB_carrier_count: 1,
+      groupB_non_carrier_count: 9,
+      samples: [{ dosages: [1, 0] }]
+    } as unknown as GeneContingencyData
+    const results = await new WorkerPool(4, FIXTURE).run([failing, ...genes('G0')], 'uniform')
+    expect(results.map((r) => r.gene_symbol).sort()).toEqual(['FAIL', 'G0'])
+    expect(results.find((r) => r.gene_symbol === 'FAIL')).toMatchObject({
+      n_variants: 2,
+      groupA_carriers: 3,
+      groupB_total: 10,
+      fisher: { p_value: null },
+      logistic_burden: { p_value: null, warning: 'GENE_FAILED' }
+    })
+  })
+
   it('rejects when a worker exits non-zero instead of returning partial results', async () => {
     await expect(new WorkerPool(4, FIXTURE).run(genes('G0', 'CRASH'), 'uniform')).rejects.toThrow(
       /exited with code 3/

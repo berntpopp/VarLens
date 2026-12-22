@@ -75,7 +75,11 @@ export interface FisherResult {
   ci_upper: number | null
 }
 
-/** Logistic burden test result */
+/**
+ * Logistic burden test result. `beta`, `se` and the 95% interval are those of the fit in use:
+ * maximum likelihood, or Firth's penalised likelihood when `used_firth`. The interval is
+ * beta +/- 1.96 se, so under separation it can include 0 although `p_value` is small.
+ */
 export interface LogisticBurdenResult {
   p_value: number | null
   beta: number | null
@@ -83,9 +87,14 @@ export interface LogisticBurdenResult {
   ci_lower: number | null
   ci_upper: number | null
   used_firth: boolean
+  /** Test that produced `p_value`; absent without a p-value. */
+  p_value_test?: 'wald' | 'penalized_likelihood_ratio'
+  /** Code of ASSOCIATION_WARNING_TEXT (src/shared/config/domain.config.ts). */
   warning?: string
   /** Samples excluded from the regression because a selected covariate was missing. */
   n_missing_covariate?: number
+  /** Indices of selected covariates left out: constant, or determined by the others. */
+  dropped_covariates?: number[]
 }
 
 /** Combined result for one gene */
@@ -107,6 +116,8 @@ export interface AssociationBuildResult {
   genes: GeneContingencyData[]
   /** Qualifying variants left out because they are not on an autosome (1..22). */
   non_autosomal_variants: number
+  /** Entries of `filters.gene_list` that no stored gene symbol of the selected cases matches. */
+  unmatched_genes?: string[]
 }
 
 /** Final results with FDR correction applied */
@@ -122,6 +133,7 @@ export interface AssociationResults {
 
 /** Gene result with FDR q-value on primary test */
 export interface GeneAssociationResultWithFDR extends GeneAssociationResult {
+  /** Benjamini-Hochberg over the genes with a primary p-value; null for every other gene. */
   q_value: number | null
 }
 

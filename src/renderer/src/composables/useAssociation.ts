@@ -10,7 +10,9 @@ import { useApiService } from './useApiService'
 import { useCapabilityStore } from '../stores/capabilityStore'
 import { logService } from '../services/LogService'
 import { unwrapIpcResult } from '../../../shared/types/errors'
+import { consequenceTerms } from '../utils/association-filters'
 import { formatError } from '../utils/ipc-result'
+import type { CaseWithCohorts, WindowAPI } from '../../../shared/types/api'
 
 interface CaseInfo {
   id: number
@@ -24,6 +26,34 @@ interface CaseInfo {
 interface CohortGroup {
   id: number
   name: string
+}
+
+/** Rows per request: the most the case query accepts. */
+const CASE_PAGE_SIZE = 1000
+
+/**
+ * Every case of the database, newest first. A group that silently misses cases gives wrong
+ * statistics, so this reads page after page until one is not full. Pages follow the case name,
+ * which is unique: cases imported together can share a creation time, and pages cut through
+ * equal keys can repeat or lose a row.
+ */
+async function queryAllCases(query: WindowAPI['cases']['query']): Promise<CaseWithCohorts[]> {
+  const byId = new Map<number, CaseWithCohorts>()
+  for (let offset = 0; ; offset += CASE_PAGE_SIZE) {
+    const page = unwrapIpcResult(
+      await query({
+        limit: CASE_PAGE_SIZE,
+        offset,
+        sort_by: 'name',
+        sort_order: 'asc',
+        _count_needed: false
+      })
+    ).data
+    // An import between two pages shifts the later ones; the id keeps a case from counting twice.
+    for (const row of page) byId.set(row.id, row)
+    if (page.length < CASE_PAGE_SIZE) break
+  }
+  return [...byId.values()].sort((a, b) => b.created_at - a.created_at)
 }
 
 export function useAssociation() {
@@ -67,9 +97,7 @@ export function useAssociation() {
     const cohorts = unwrapIpcResult(cohortsResult)
 
     if (typeof api.cases.query === 'function') {
-      const queryResult = await api.cases.query({ limit: 1000, offset: 0, _count_needed: false })
-      const paginated = unwrapIpcResult(queryResult)
-      const rawCases = paginated?.data ?? []
+      const rawCases = await queryAllCases((params) => api.cases.query(params))
       const cases: CaseInfo[] = rawCases.map((c) => ({
         id: c.id,
         name: c.name,
@@ -106,11 +134,27 @@ export function useAssociation() {
     return { cases, cohortGroups: cohorts }
   }
 
+  /** Consequence terms to offer for the `func` filter, from the terms stored in the database. */
+  async function loadConsequenceTerms(): Promise<string[]> {
+    if (!api) return []
+    try {
+      const meta = unwrapIpcResult(await api.cohort.getColumnMeta())
+      return consequenceTerms(meta.find((column) => column.key === 'func')?.distinctValues)
+    } catch (e) {
+      logService.warn(
+        'Failed to load the consequence terms: ' + formatError(e, 'unknown error'),
+        'association'
+      )
+      return consequenceTerms(undefined)
+    }
+  }
+
   return {
     runAssociation,
     cancelAssociation,
     onAssociationProgress,
     loadCasesWithMetadata,
+    loadConsequenceTerms,
     unavailableReason
   }
 }

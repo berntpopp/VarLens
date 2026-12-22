@@ -21,6 +21,7 @@ vi.mock('../../../../src/renderer/src/composables/useAssociation', () => ({
     cancelAssociation: vi.fn(),
     onAssociationProgress: vi.fn(() => () => {}),
     loadCasesWithMetadata: mockLoadCasesWithMetadata,
+    loadConsequenceTerms: vi.fn().mockResolvedValue(['intron_variant']),
     unavailableReason: null
   })
 }))
@@ -44,6 +45,7 @@ describe('GeneBurdenView', () => {
     expect(panel.exists()).toBe(true)
     expect(panel.props('allCases')).toEqual(mockCases)
     expect(panel.props('cohortGroups')).toEqual(mockGroups)
+    expect(panel.props('consequenceTerms')).toEqual(['intron_variant'])
 
     const vm = wrapper.vm as unknown as { refresh: () => Promise<void> }
     expect(typeof vm.refresh).toBe('function')
@@ -53,16 +55,16 @@ describe('GeneBurdenView', () => {
   })
 
   it('counts tested genes like the table and names the untested ones', async () => {
-    const gene = (gene_symbol: string, n_variants: number) => ({
+    const gene = (gene_symbol: string, n_variants: number, q_value: number | null = null) => ({
       gene_symbol,
       n_variants,
       sites_excluded: { missing_call: 0, conflicting_calls: 0, no_called_alleles: 0 },
-      q_value: null,
+      q_value,
       fisher: { p_value: null },
       logistic_burden: { p_value: null }
     })
     mockRunAssociation.mockResolvedValue({
-      results: [gene('TESTED', 2), gene('EMPTY', 0)],
+      results: [gene('TESTED', 2, 0.2), gene('FAILED', 2), gene('EMPTY', 0)],
       warnings: [],
       elapsed_ms: 1000,
       primary_test: 'fisher',
@@ -77,8 +79,10 @@ describe('GeneBurdenView', () => {
 
     // The table gets every gene (it lists the tested ones and exports all with a status).
     const rows = wrapper.findComponent(AssociationResultsTable).props('results') as unknown[]
-    expect(rows).toHaveLength(2)
-    expect(wrapper.text()).toContain('1 genes tested')
+    expect(rows).toHaveLength(3)
+    expect(wrapper.text()).toContain('2 genes tested')
+    // The gene whose tests failed has no q-value and is not in the denominator.
+    expect(wrapper.text().replace(/\s+/g, ' ')).toContain('FDR < 0.05 over 1 gene with a p-value')
     expect(wrapper.text()).toContain(`1 gene ${ASSOCIATION_UNTESTED_SUMMARY_TEXT}`)
   })
 })
