@@ -10,7 +10,7 @@ import { PATHOGENIC_CODES, getDefaultStrength } from '../utils/acmg/types'
 import { calculateClassification } from '../utils/acmg/acmg-calculator'
 import { generateSuggestions, type VariantAnnotationData } from '../utils/acmg/acmg-suggestions'
 import { serializeEvidence, deserializeEvidence } from '../utils/acmg/acmg-serialization'
-import { keptClassReason } from '../utils/acmg/kept-class'
+import { isKeptClassReason, keptClassReason } from '../../../shared/acmg/acmg-evidence'
 
 export function useAcmgEvidence() {
   const pathogenicCodes = ref<AcmgEvidenceCode[]>([])
@@ -35,7 +35,7 @@ export function useAcmgEvidence() {
       isOverride.value ? overrideClassification.value : null
     ])
   )
-  /** The stored class, the decision it was saved with, and its reason if it is no override. */
+  /** The stored class, the decision it was saved with, and its reason unless the user can edit it. */
   const saved = ref({
     classification: null as AcmgClassification | null,
     decision: decision.value,
@@ -54,6 +54,14 @@ export function useAcmgEvidence() {
       ? derived
       : null
   })
+
+  /** Setting a class against the evidence takes the user's own reason (#567). */
+  const overrideReasonMissing = computed(
+    () =>
+      isOverride.value &&
+      overrideReason.value.trim() === '' &&
+      !(keepsSavedClass.value && isKeptClassReason(saved.value.reason))
+  )
 
   const effectiveClassification = computed(() => {
     if (keepsSavedClass.value) return saved.value.classification
@@ -137,7 +145,9 @@ export function useAcmgEvidence() {
       benignCodes.value = state.benign
       notes.value = state.notes
       isOverride.value = state.is_override
-      overrideReason.value = state.is_override ? state.override_reason : ''
+      // An automatic reason is not the user's: another class must not inherit it.
+      overrideReason.value =
+        state.is_override && !isKeptClassReason(state.override_reason) ? state.override_reason : ''
       if (state.is_override && state.calculated_classification) {
         overrideClassification.value = state.calculated_classification
       } else {
@@ -151,7 +161,8 @@ export function useAcmgEvidence() {
   /** Load the stored evidence and the class stored with it. */
   function loadSaved(jsonString: string | null, classification: AcmgClassification | null): void {
     loadState(jsonString)
-    const reason = isOverride.value ? '' : (deserializeEvidence(jsonString)?.override_reason ?? '')
+    const stored = deserializeEvidence(jsonString)?.override_reason ?? ''
+    const reason = overrideReason.value === '' ? stored : ''
     saved.value = { classification, decision: decision.value, reason }
     useDerived.value = false
   }
@@ -169,11 +180,16 @@ export function useAcmgEvidence() {
   }
 
   function reasonToStore(): string {
-    if (isOverride.value) return overrideReason.value.trim()
+    const own = overrideReason.value.trim()
+    if (isOverride.value && (own !== '' || overrideReasonMissing.value)) return own
     const derived = classificationResult.value.classification
+    const classification = effectiveClassification.value
     // The write rule (#567) wants a reason for a class its criteria do not give.
-    if (derived === null || derived === effectiveClassification.value) return ''
-    return saved.value.reason.trim() || keptClassReason(derived)
+    if (!isOverride.value && (derived === null || derived === classification)) return ''
+    const reason = saved.value.reason.trim()
+    return reason === '' || isKeptClassReason(reason)
+      ? keptClassReason(classification, derived)
+      : reason
   }
 
   function toState(): AcmgEvidenceState {
@@ -220,6 +236,7 @@ export function useAcmgEvidence() {
     isOverride,
     overrideClassification,
     overrideReason,
+    overrideReasonMissing,
     classificationResult,
     effectiveClassification,
     toggleCode,

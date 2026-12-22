@@ -18,9 +18,10 @@ interface AcmgCells {
 }
 
 function acmgCells(call: ExportedAnnotation | null): AcmgCells {
-  const { points, overrideReason } = acmgEvidenceFields(call?.acmg_evidence)
+  const classification = call?.acmg_classification ?? null
+  const { points, overrideReason } = acmgEvidenceFields(call?.acmg_evidence, classification)
   return {
-    acmg_classification: call?.acmg_classification ?? null,
+    acmg_classification: classification,
     acmg_points: points,
     acmg_override_reason: overrideReason
   }

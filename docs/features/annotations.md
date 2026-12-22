@@ -27,7 +27,7 @@ When the selected criteria meet both a pathogenic and a benign rule, the evidenc
 
 A class that is already saved never changes by itself, and editing only the note keeps it. If the current rules give another class for its criteria (for example because the evidence now counts as contradictory), the editor names both classes. The saved class changes only when you change a criterion or its strength, set an override, or choose the class the criteria give. Before you apply such a change, the editor shows the saved class and the class that will replace it.
 
-**Undo** after a change restores the previous class and evidence, also where the current rules would give another class. A class that is kept or restored in this way is saved with an automatic reason saying that it was not reassessed; the reason appears in the activity log and in exports.
+**Undo** after a change restores the previous class and evidence, also where the current rules would give another class. A class that is kept or restored in this way is saved with an automatic reason saying that it was not reassessed; the reason appears in the activity log and in exports. It holds for that class only: to set any other class against the evidence, also in bulk, give your own reason in the editor.
 
 Classifications can exist at both per-case and global levels.
 

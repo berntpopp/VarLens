@@ -9,7 +9,7 @@ import {
 import { overrideReasonMissing } from '../../../../src/shared/acmg/acmg-evidence'
 
 const REASON =
-  'Automatic: earlier class kept, not reassessed. By the current rules the criteria give: Uncertain significance.'
+  'Automatic: earlier class Benign kept, not reassessed. By the current rules the criteria give: Uncertain significance.'
 
 describe('planAcmgUndo', () => {
   it('restores a legacy override without a reason, and says that it was not reassessed (#567)', () => {
