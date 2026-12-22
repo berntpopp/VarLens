@@ -81,6 +81,7 @@ export const GATE_MANIFEST = [
   { id: 'release-contracts', side: 'both', lane: 'code', action: 'release-contracts' },
   { id: 'electron', side: 'both', lane: 'electron', action: 'electron' },
   { id: 'startup', side: 'both', lane: 'electron', action: 'startup' },
+  { id: 'core-flows', side: 'both', lane: 'linux-package', action: 'core-flows' },
   { id: 'interactions', side: 'both', lane: 'linux-package', action: 'interactions' },
   {
     id: 'package',

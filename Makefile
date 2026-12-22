@@ -1,4 +1,4 @@
-.PHONY: quick preflight preflight-full workflows hooks-install tools-setup web-gate-postgres-tests help rebuild dev dev-postgres web-dev build build-web build-web-server build-web-renderer preview lint lint-check agent-check test test-watch test-coverage perf-build perf-build-compare web-ci web-gate web-gate-static web-gate-integration web-gate-postgres web-gate-parity web-parity-e2e web-smoke web-test-report web-data-gather web-data-prepare web-data-verify web-ipc-fixtures typecheck dist dist-linux dist-mac dist-win package package-linux package-mac package-win clean clean-all install reinstall all ci ci-full ci-build ci-checks ci-startup-smoke ci-package-linux ci-packaged-smoke-linux ci-actions docs docs-dev docs-preview docs-screenshots pg-up pg-down pg-logs pg-psql pg-query-perf pg-seed-dev pg-hosted-smoke pg-reset ui-gates ui-gates-build ui-gates-axe ui-gates-lighthouse perf-interaction-gates simulate
+.PHONY: quick preflight preflight-full workflows hooks-install tools-setup web-gate-postgres-tests help rebuild dev dev-postgres web-dev build build-web build-web-server build-web-renderer preview lint lint-check agent-check test test-watch test-coverage perf-build perf-build-compare web-ci web-gate web-gate-static web-gate-integration web-gate-postgres web-gate-parity web-parity-e2e web-smoke web-test-report web-data-gather web-data-prepare web-data-verify web-ipc-fixtures typecheck dist dist-linux dist-mac dist-win package package-linux package-mac package-win clean clean-all install reinstall all ci ci-full ci-build ci-checks ci-startup-smoke ci-package-linux ci-packaged-smoke-linux ci-actions docs docs-dev docs-preview docs-screenshots pg-up pg-down pg-logs pg-psql pg-query-perf pg-seed-dev pg-hosted-smoke pg-reset ui-gates ui-gates-build ui-gates-axe ui-gates-lighthouse core-flow-gates perf-interaction-gates simulate
 
 # Default target - show help
 .DEFAULT_GOAL := help
@@ -300,6 +300,9 @@ ui-gates-axe: ## Run the axe gate only (5 key states x light/dark, 0 serious/cri
 
 ui-gates-lighthouse: ## Run the Lighthouse gate only (desktop budgets gated, mobile recorded)
 	@$(ui_gates_pg_env) $(UI_GATES_PLAYWRIGHT) tests/ui-gates/lighthouse.gate.ts
+
+core-flow-gates: ## VCF import, filter, export, classify and delete through the Electron UI (needs `make rebuild build`)
+	$(XVFB_RUN)npx playwright test tests/e2e/core-flows.e2e.ts --workers=1
 
 perf-interaction-gates: ## Electron table interaction gates: CLS/INP per interaction, 1 query per sort, no stale render (needs `make rebuild build`)
 	$(XVFB_RUN)npx playwright test tests/e2e/renderer-perf-phase1.e2e.ts -g "interaction quality" --workers=1

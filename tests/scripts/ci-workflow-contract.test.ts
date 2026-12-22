@@ -35,6 +35,14 @@ describe('hosted gate contracts', () => {
     expect(block).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}")
   })
 
+  test('core flows run on the built app before anything is packaged', () => {
+    const steps = job(workflow('build'), 'package')
+    const at = (text: string) => steps.indexOf(text)
+    expect(at('run: make core-flow-gates')).toBeGreaterThan(at('npx electron-vite build'))
+    expect(at('run: make core-flow-gates')).toBeLessThan(at('npx electron-builder --'))
+    expect(read('Makefile')).toContain('playwright test tests/e2e/core-flows.e2e.ts')
+  })
+
   test('ready PRs retain all platform installers and main retains coverage', () => {
     const build = workflow('build')
     for (const os of ['ubuntu-latest', 'windows-latest', 'macos-latest'])
