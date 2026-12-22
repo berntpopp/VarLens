@@ -215,6 +215,11 @@ const MIGRATION_FILES: readonly MigrationFile[] = [
     version: '0042',
     name: 'case_phenotype_scores',
     fileName: '0042_case_phenotype_scores.sql'
+  },
+  {
+    version: '0043',
+    name: 'long_allele_indexes',
+    fileName: '0043_long_allele_indexes.sql'
   }
 ]
 

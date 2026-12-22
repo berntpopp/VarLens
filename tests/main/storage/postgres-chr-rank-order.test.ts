@@ -27,6 +27,12 @@ import {
 } from '../../../src/shared/sql/chromosome-order'
 import { cohortKeysetOrderByClause } from '../../../src/shared/sql/cohort-keyset'
 
+/**
+ * The cohort indexes end at pos since 0043 (a btree cannot hold a long
+ * allele), so the few rows of one position are sorted incrementally.
+ */
+const FULL_SORT = /(?<!Incremental )\bSort {2}\(/
+
 const RUN = process.env.VARLENS_RUN_POSTGRES_E2E === '1'
 const PG_URL =
   process.env.VARLENS_PG_URL ??
@@ -208,7 +214,7 @@ describe.skipIf(!RUN)('natural chromosome order — PostgreSQL', () => {
       []
     )
     expect(byCarrier).toContain('idx_cvs_carrier_keyset')
-    expect(byCarrier).not.toMatch(/\bSort\b/)
+    expect(byCarrier).not.toMatch(FULL_SORT)
 
     const byChr = await planFor(
       `SELECT cvs.chr FROM "${schema}"."cohort_variant_summary" cvs
@@ -216,6 +222,6 @@ describe.skipIf(!RUN)('natural chromosome order — PostgreSQL', () => {
       []
     )
     expect(byChr).toContain('idx_cvs_chr_rank')
-    expect(byChr).not.toMatch(/\bSort\b/)
+    expect(byChr).not.toMatch(FULL_SORT)
   })
 })

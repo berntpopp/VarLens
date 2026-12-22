@@ -14,7 +14,7 @@ import { POSTGRES_MIGRATIONS } from '../../../src/main/storage/postgres/migratio
 
 describe('Postgres migration definitions', () => {
   it('loads the PostgreSQL migrations with SQL and sha256 checksums', () => {
-    expect(POSTGRES_MIGRATIONS).toHaveLength(42)
+    expect(POSTGRES_MIGRATIONS).toHaveLength(43)
     expect(POSTGRES_MIGRATIONS.map((migration) => migration.version)).toEqual([
       '0001',
       '0002',
@@ -57,7 +57,8 @@ describe('Postgres migration definitions', () => {
       '0039',
       '0040',
       '0041',
-      '0042'
+      '0042',
+      '0043'
     ])
     expect(POSTGRES_MIGRATIONS.map((migration) => migration.name)).toEqual([
       'create_cases',
@@ -101,7 +102,8 @@ describe('Postgres migration definitions', () => {
       'variant_phase_set',
       'allele_trim',
       'case_hpo_term_flags',
-      'case_phenotype_scores'
+      'case_phenotype_scores',
+      'long_allele_indexes'
     ])
 
     for (const migration of POSTGRES_MIGRATIONS) {

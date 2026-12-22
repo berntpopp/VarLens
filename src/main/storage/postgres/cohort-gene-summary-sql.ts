@@ -31,6 +31,7 @@
 import type { PoolClient } from 'pg'
 
 import { carrierRowSql } from '../../../shared/sql/genotype-dosage'
+import { alleleKeySql } from './allele-key-sql'
 import { uniqueVariantsSql } from './cohort-unique-variants-sql'
 import { quoteIdentifier } from './identifiers'
 
@@ -108,7 +109,7 @@ function addSql(tbl: Tbl, perPairCte: string): string {
   pair_upsert AS (
     INSERT INTO ${pairs} AS e (gene_symbol, chr, pos, ref, alt, carrier_count)
     SELECT gene_symbol, chr, pos, ref, alt, 1 FROM per_pair WHERE carrier_delta > 0
-    ON CONFLICT (gene_symbol, chr, pos, ref, alt) DO UPDATE SET
+    ON CONFLICT (gene_symbol, chr, pos, ${alleleKeySql(tbl)}) DO UPDATE SET
       carrier_count = e.carrier_count + 1
     RETURNING e.gene_symbol, e.carrier_count
   ),

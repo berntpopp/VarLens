@@ -15,6 +15,7 @@ import type {
 import { auditActorName } from '../../security/request-context'
 import { quoteIdentifier } from './identifiers'
 import { contigNamingFailed, scheduleContigNaming } from './postgres-contig-naming'
+import { alleleKeySql } from './allele-key-sql'
 import { withTransaction } from './transaction'
 
 export class PostgresBuildReviewRepository {
@@ -90,7 +91,7 @@ export class PostgresBuildReviewRepository {
            WHERE va.genome_build = $2 AND $1 <> $2
              AND EXISTS (SELECT 1 FROM ${this.schemaName}."variants_all" v WHERE v.case_id = $3
                AND v.chr = va.chr AND v.pos = va.pos AND v.ref = va.ref AND v.alt = va.alt)
-           ON CONFLICT (chr, pos, ref, alt, genome_build) DO NOTHING`,
+           ON CONFLICT (chr, pos, ${alleleKeySql((name) => `${this.schemaName}."${name}"`)}, genome_build) DO NOTHING`,
           [build, review.rows[0].genome_build, caseId]
         )
         await client.query(
