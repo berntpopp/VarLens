@@ -15,16 +15,23 @@ export { FILTER_DEFAULTS } from '../../../../shared/filters/filterDefaults'
 export { clearFilter, type FilterId } from './filterClearing'
 
 // IPC serialization
-export { buildFilterIpcParams, buildIpcParams } from './filterSerialization'
+export {
+  buildCohortFilterParams,
+  buildFilterIpcParams,
+  buildIpcParams
+} from './filterSerialization'
 
 // Active filters computation
 export {
   buildActiveFiltersList,
+  type FilterNames,
   formatAfPercent,
+  hasAnnotationFilters,
   summarizeCadd,
   summarizeGnomadAf,
   summarizeInternalFilters
 } from './activeFilters'
+export { isFilterGroupActive } from './filterGroups'
 export { activeMaxGnomadAf, activeMaxInternalAf, activeMinCadd } from './thresholds'
 export { activeMaxCarriers, maxCarriersLabel } from './maxCarriers'
 
@@ -54,6 +61,7 @@ export {
 // Database-backed preset application
 export {
   applyPresetStateToFilters,
-  buildPresetFilterJson,
+  presetJsonToSave,
+  readPresetFilterJson,
   isPresetDiverged
 } from './presetApplication'

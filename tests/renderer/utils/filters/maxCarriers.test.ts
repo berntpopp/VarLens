@@ -22,7 +22,7 @@ import {
 } from '../../../../src/renderer/src/utils/filters/maxCarriers'
 import {
   applyPresetStateToFilters,
-  buildPresetFilterJson,
+  presetJsonToSave,
   isPresetDiverged
 } from '../../../../src/renderer/src/utils/filters/presetApplication'
 import { createFilterState } from '../../../../src/shared/filters/filterDefaults'
@@ -177,7 +177,11 @@ describe.each([['case', caseView] as const, ['cohort', cohortView] as const])(
     })
 
     it('a saved preset round-trips the cap', () => {
-      const saved = buildPresetFilterJson(createFilterState({ maxGnomadAf: 0.01, maxCarriers: 3 }))
+      const saved = presetJsonToSave(
+        createFilterState({ maxGnomadAf: 0.01, maxCarriers: 3 }),
+        [],
+        'case'
+      )
       expect(saved).toEqual({ maxGnomadAf: 0.01, maxCarriers: 3 })
 
       const view = makeView()

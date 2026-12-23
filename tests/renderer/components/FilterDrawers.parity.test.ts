@@ -17,6 +17,8 @@ import CohortTable from '../../../src/renderer/src/components/CohortTable.vue'
 import FilterToolbar from '../../../src/renderer/src/components/FilterToolbar.vue'
 import GroupedMultiSelect from '../../../src/renderer/src/components/GroupedMultiSelect.vue'
 import { FiltersKey, createFilters } from '../../../src/renderer/src/composables/useFilters'
+import { useTags } from '../../../src/renderer/src/composables/useTags'
+import { resetAnalysisGroupsState } from '../../../src/renderer/src/composables/useAnalysisGroups'
 import { DOMAIN_CONFIG } from '../../../src/shared/config/domain.config'
 import { CohortSearchParamsSchema } from '../../../src/shared/types/ipc-schemas'
 import type { ColumnFilterMeta } from '../../../src/shared/types/column-filters'
@@ -80,7 +82,10 @@ let host: VueWrapper
 
 function mountInApp(component: unknown, props: Record<string, unknown>): VueWrapper {
   const App = defineComponent({
-    setup: () => () => h(components.VApp, () => h(component as never, props))
+    setup: () => {
+      void useTags().loadTags() // the view around the toolbar does it
+      return () => h(components.VApp, () => h(component as never, props))
+    }
   })
   return mount(App, {
     attachTo: document.body,
@@ -119,7 +124,7 @@ const chip = (text: string) => host.findAll('.v-chip').find((c) => c.text() === 
 describe.each([
   ['case', CASE],
   ['cohort', COHORT]
-])('filter drawer: %s', (_name, harness) => {
+])('filter drawer: %s', (view, harness) => {
   let params: () => Params
 
   async function open(columnMeta: ColumnFilterMeta[] = []): Promise<void> {
@@ -133,6 +138,7 @@ describe.each([
     pinia = createPinia()
     setActivePinia(pinia)
     installCapabilities()
+    resetAnalysisGroupsState()
     window.api = createMockApi() as unknown as typeof window.api
   })
 
@@ -297,6 +303,72 @@ describe.each([
     await field('Min CADD score').setValue('22')
     await settle()
     expect(params().cadd_min).toBe(22)
+  })
+
+  it('has the same panels for what a case has', async () => {
+    await open()
+    const titles = host.findAll('.v-expansion-panel-title').map((t) => t.text())
+    for (const panel of ['Tags', 'Annotations', 'Inheritance']) {
+      expect(titles.some((title) => title.startsWith(panel))).toBe(true)
+    }
+    expect(host.find('[role="group"][aria-label="Annotation scope"]').exists()).toBe(true)
+  })
+
+  it('filters by any of the selected tags and names them on the chip', async () => {
+    window.api.tags.list = vi.fn(async () => [
+      { id: 4, name: 'Candidate', color: '#F44336', created_at: 0 },
+      { id: 9, name: 'Reported', color: '#4CAF50', created_at: 0 }
+    ]) as never
+    await open()
+    const select = host
+      .findAllComponents({ name: 'VSelect' })
+      .find((s) => s.props('placeholder') === 'Filter by tags...')!
+    expect(select.props('items')).toHaveLength(2)
+    select.vm.$emit('update:modelValue', [4, 9])
+    await settle()
+    expect(params().tag_ids).toEqual([4, 9])
+    expect(CohortSearchParamsSchema.parse(params())).toMatchObject({ tag_ids: [4, 9] })
+    expect(host.find('.applied-filters-bar').text()).toContain('Tags')
+
+    await host.find('.applied-filters-bar .v-chip__close').trigger('click')
+    await settle()
+    expect(params().tag_ids).toBeUndefined()
+  })
+
+  it('sends the annotation scope with an annotation filter', async () => {
+    await open()
+    const scopeButton = (index: number) =>
+      host.find('[role="group"][aria-label="Annotation scope"]').findAll('button')[index]
+    const starred = host
+      .findAll('.filter-drawer button, button')
+      .find((b) => b.text() === 'Starred')!
+    expect(starred.attributes('aria-pressed')).toBe('false')
+    await starred.trigger('click')
+    await scopeButton(0).trigger('click')
+    await settle()
+    expect(starred.attributes('aria-pressed')).toBe('true')
+    expect(params().starred_only).toBe(true)
+    // The case query reads its own annotations unless it is told otherwise.
+    expect(params().annotation_scope ?? (view === 'case' ? 'case' : undefined)).toBe('case')
+
+    await scopeButton(1).trigger('click')
+    await settle()
+    expect(params()).toMatchObject({ starred_only: true, annotation_scope: 'all' })
+  })
+
+  it('filters by genotype without a family; "Clear all" ends it', async () => {
+    await open()
+    await chip('HOM').trigger('click')
+    await settle()
+    expect(chip('HOM').attributes('aria-pressed')).toBe('true')
+    expect(params().inheritance_modes).toEqual(['homozygous'])
+    expect(host.find('.applied-filters-bar').text()).toContain('Inheritance')
+
+    const clearAll = host.findAll('button').filter((b) => /^clear all$/i.test(b.text()))
+    await clearAll.at(-1)!.trigger('click')
+    await settle()
+    expect(host.find('.applied-filters-bar').text()).not.toContain('Inheritance')
+    expect(chip('HOM').attributes('aria-pressed')).toBe('false')
   })
 
   it('clearing the gene removes the filter and its Active mark', async () => {

@@ -11,6 +11,7 @@
         :variant="filters.starredOnly ? 'flat' : 'outlined'"
         size="small"
         rounded="pill"
+        :aria-pressed="filters.starredOnly"
         @click="filters.starredOnly = !filters.starredOnly"
       >
         <v-icon size="small" start :icon="mdiStar" />
@@ -21,6 +22,7 @@
         :variant="filters.hasCommentOnly ? 'flat' : 'outlined'"
         size="small"
         rounded="pill"
+        :aria-pressed="filters.hasCommentOnly"
         @click="filters.hasCommentOnly = !filters.hasCommentOnly"
       >
         <v-icon size="small" start :icon="mdiCommentText" />
@@ -37,6 +39,8 @@
         :variant="filters.acmgClassifications.includes(cls.value) ? 'flat' : 'outlined'"
         size="small"
         label
+        role="button"
+        :aria-pressed="filters.acmgClassifications.includes(cls.value)"
         @click="toggleAcmg(cls.value)"
       >
         {{ cls.label }}

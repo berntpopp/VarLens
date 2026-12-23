@@ -43,6 +43,14 @@ When you have filters active, the **Save** button appears in the preset bar:
 
 Your preset appears in the preset bar and persists across sessions (stored in the database).
 
+A preset stores every filter of the drawer except the text search, the gene and the gene panels. It works in case view and in cohort view:
+
+- **Tags, annotations and inheritance** mean in cohort view that [at least one carrier](./cohort-analysis.md#filters-on-what-a-carrier-has) meets them.
+- **Annotation scope** is stored together with a star, comment or ACMG filter, so the preset reads the same annotations in both views. Turning the preset off restores your previous scope.
+- **Family** — a preset saved in case view stores no family: it uses the family of the open case, and any family in cohort view. If the open case has no family, a preset with a segregation mode is not applied and VarLens says so. A preset saved in cohort view with a selected family uses that family in cohort view.
+
+A preset saved by an earlier version may lack its tag and inheritance filters. Save it again to add them.
+
 ## Managing Presets
 
 Click the **gear icon** in the preset bar to open the manage dialog:

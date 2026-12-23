@@ -19,7 +19,7 @@ import {
   type ViewStateSnapshot
 } from '../utils/url-state/view-state-memory'
 import { unwrapIpcResult } from '../../../shared/types/errors'
-import { createFilterState } from '../../../shared/filters/filterDefaults'
+import { createViewFilterState } from '../../../shared/filters/filterDefaults'
 import type { FilterState } from '../../../shared/types/filters'
 import {
   decodeFilterSnapshot,
@@ -138,11 +138,12 @@ export function useFilterUrlParam(
     key: 'f',
     priority: 2,
     history: 'replace',
-    read: () => encodeFilterSnapshot(filters.value, impactPresets.value),
+    read: () => encodeFilterSnapshot(filters.value, impactPresets.value, route),
     apply: (value) => {
       const { state, impact } = decodeFilterSnapshot(value)
       // Search text is owned by the `q` binding; keep it across filter restores.
-      filters.value = createFilterState({ ...state, searchQuery: filters.value.searchQuery })
+      const { searchQuery } = filters.value
+      filters.value = createViewFilterState(route, { ...state, searchQuery })
       impactPresets.value = impact
     }
   })

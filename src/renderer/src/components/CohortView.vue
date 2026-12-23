@@ -73,9 +73,11 @@ import CohortTable from './CohortTable.vue'
 import GeneBurdenView from './association/GeneBurdenView.vue'
 import { FiltersKey, createFilters } from '../composables/useFilters'
 import { CohortDataKey, useCohortData } from '../composables/useCohortData'
+import { useAnalysisGroups } from '../composables/useAnalysisGroups'
 import { useAppState } from '../composables/useAppState'
 import { useDatabaseStore } from '../stores/databaseStore'
 import { useLiveDataSignal } from '../composables/useLiveDataSignal'
+import { useTags } from '../composables/useTags'
 import type { CohortVariant } from '../../../shared/types/cohort'
 import type { AvailableBuild } from '../../../shared/types/database'
 import type { GeneCarriers } from '../config/proteinViewConfig'
@@ -90,7 +92,12 @@ import { usePanelFilterSync } from '../composables/usePanelFilterSync'
 import { AnnotationBuildKey } from '../composables/useAnnotations'
 
 // Create and provide filter state for child components (CohortTable, CohortFilterBar)
-const filtersInstance = createFilters()
+const { getTags, loadTags } = useTags()
+const { groups, loadGroups } = useAnalysisGroups()
+const filtersInstance = createFilters({
+  tag: (id) => getTags().find((tag) => tag.id === id)?.name,
+  family: (id) => groups.value.find((group) => group.id === id)?.name
+})
 provide(FiltersKey, filtersInstance)
 
 // Create and provide cohort data state so the genome build / variant type
@@ -181,6 +188,8 @@ const refresh = async (): Promise<void> => {
 }
 
 onMounted(async () => {
+  void loadTags()
+  void loadGroups()
   try {
     await loadAvailableBuilds()
     validateLinkedBuild()

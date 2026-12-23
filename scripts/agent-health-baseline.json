@@ -23,22 +23,8 @@
       "reason": "existing large renderer component; must not grow before component split"
     },
     {
-      "path": "src/renderer/src/components/cohort/CohortFilterBar.vue",
-      "lines": 604,
-      "threshold": 600,
-      "category": "source",
-      "reason": "existing large renderer component; must not grow before component split"
-    },
-    {
-      "path": "src/renderer/src/components/CohortTable.vue",
-      "lines": 604,
-      "threshold": 600,
-      "category": "source",
-      "reason": "existing large renderer component; must not grow before component split. Baseline synced after already-merged web changes; this audit-contract branch does not add new CohortTable responsibility. The parity capability gate (+1 import for useCapabilityStore, hiding the desktop-only \"Open folder\" action in web) is a one-line read that cannot live elsewhere."
-    },
-    {
       "path": "src/renderer/src/components/FilterToolbar.vue",
-      "lines": 725,
+      "lines": 652,
       "threshold": 600,
       "category": "source",
       "reason": "existing large renderer component; must not grow before component split"
@@ -87,7 +73,7 @@
     },
     {
       "path": "src/shared/types/ipc-schemas.ts",
-      "lines": 975,
+      "lines": 921,
       "threshold": 600,
       "category": "source",
       "reason": "existing shared contract surface; must not grow before contract split"

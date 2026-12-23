@@ -2,12 +2,12 @@
  * Clearing single filters.
  *
  * Every chip id names the state fields behind it; the cleared values always
- * come from createFilterState(), so a new default is picked up by itself.
- * "Clear all" is `Object.assign(filters.value, createFilterState())`.
+ * come from createViewFilterState(), so a new default is picked up by itself.
+ * "Clear all" is resetFilterState().
  */
 
 import type { FilterState } from '../../../../shared/types/filters'
-import { createFilterState } from '../../../../shared/filters/filterDefaults'
+import { createViewFilterState, type FilterView } from '../../../../shared/filters/filterDefaults'
 
 const FILTER_FIELDS = {
   search: ['searchQuery'],
@@ -50,8 +50,8 @@ export type FilterId = keyof typeof FILTER_FIELDS
  * Object.assign(filters.value, clearFilter(id))
  * ```
  */
-export function clearFilter(filterId: FilterId): Partial<FilterState> {
-  const defaults = createFilterState()
+export function clearFilter(filterId: FilterId, view: FilterView = 'case'): Partial<FilterState> {
+  const defaults = createViewFilterState(view)
   const fields: readonly (keyof FilterState)[] = FILTER_FIELDS[filterId] ?? []
   return Object.fromEntries(fields.map((field) => [field, defaults[field]]))
 }
