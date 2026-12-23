@@ -84,4 +84,13 @@ describe('changes are announced to other users', () => {
     await invoke()
     expect(publishHint).toHaveBeenCalled()
   })
+
+  test.each(['constructor', 'toString', '__proto__'])(
+    'no inherited method announces anything: %s',
+    (key) => {
+      const invoke = async (): Promise<unknown> => null
+      const hub = { publishHint: vi.fn() }
+      expect(announcingChange(key, [], {} as never, {} as never, hub, invoke)).toBe(invoke)
+    }
+  )
 })

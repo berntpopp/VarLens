@@ -72,6 +72,10 @@ export const ANNOTATION_CHANGES: Record<string, Where | undefined> = {
   'transcripts:insertAndSwitch': transcript
 }
 
+/** Maps, so that no name reaches a method every object inherits (`constructor`). */
+const ANNOTATIONS_OF = new Map(Object.entries(ANNOTATION_CHANGES))
+const CASES_OF = new Map(Object.entries(CASE_CHANGES))
+
 /** A random id the browser tab made up; anything else is not passed on. */
 function clientIdOf(request: FastifyRequest): string | undefined {
   const id = request.headers?.[WEB_CLIENT_ID_HEADER]
@@ -90,8 +94,8 @@ export function announcingChange(
   events: Pick<WebEventHub, 'publishHint'>,
   invoke: () => Promise<unknown>
 ): () => Promise<unknown> {
-  const annotations = ANNOTATION_CHANGES[key]
-  const cases = CASE_CHANGES[key]
+  const annotations = ANNOTATIONS_OF.get(key)
+  const cases = CASES_OF.get(key)
   if (annotations === undefined && cases === undefined) return invoke
   return async () => {
     const result = await invoke()
