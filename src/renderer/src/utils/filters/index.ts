@@ -59,10 +59,6 @@ export {
   type CreatePresetWatcherParams
 } from './presetSync'
 
-// Database-backed preset application
-export {
-  applyPresetStateToFilters,
-  presetJsonToSave,
-  readPresetFilterJson,
-  isPresetDiverged
-} from './presetApplication'
+// Database-backed presets
+export { presetFieldsIn, presetJsonToSave, readPresetFilterJson } from './presetApplication'
+export { isSameValue, nextPresetState, type PresetAction, type PresetState } from './presetRules'

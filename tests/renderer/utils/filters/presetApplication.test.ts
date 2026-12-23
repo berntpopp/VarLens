@@ -2,107 +2,50 @@
  * Preset → filter state → serialized IPC params, for the internal cohort
  * frequency threshold (`maxInternalAf` / `max_internal_af`) — issue #123.
  *
- * Both views apply presets through the same `applyPresetStateToFilters`
- * helper: the case view writes straight into its FilterState, the cohort view
- * additionally redirects consequences and owns `minCarriers`. Every behaviour
- * is asserted for both shapes so the two surfaces cannot drift.
+ * Both views apply presets by the same rules (`presetRules.ts`); every behaviour
+ * is asserted for both so that they cannot drift.
  */
 
 import { describe, it, expect } from 'vitest'
-import { ref } from 'vue'
-import type { Ref } from 'vue'
 import type { FilterState } from '../../../../src/shared/types/filters'
 import {
-  applyPresetStateToFilters,
-  isPresetDiverged,
   presetJsonToSave,
   readPresetFilterJson
 } from '../../../../src/renderer/src/utils/filters/presetApplication'
-import {
-  createFilterState,
-  createViewFilterState
-} from '../../../../src/shared/filters/filterDefaults'
+import { createFilterState } from '../../../../src/shared/filters/filterDefaults'
 import {
   buildCohortFilterParams,
   buildFilterIpcParams,
   buildVariantFilterFromState
 } from '../../../../src/renderer/src/utils/filters/filterSerialization'
+import { presetView } from '../../helpers/preset-view'
 
 const RARE_WITH_INTERNAL: Partial<FilterState> = { maxGnomadAf: 0.01, maxInternalAf: 0.01 }
 
-interface View {
-  name: 'case' | 'cohort'
-  filters: Ref<FilterState>
-  impact: Ref<string[]>
-  apply(presetState: Partial<FilterState>): void
-  diverged(presetFilterJson: Partial<FilterState>): boolean
-}
-
-function caseView(): View {
-  const filters = ref<FilterState>(createFilterState())
-  const impact = ref<string[]>([])
-  let previousState: Partial<FilterState> = {}
-  return {
-    name: 'case',
-    filters,
-    impact,
-    apply: (presetState) => {
-      applyPresetStateToFilters({ filters, presetState, previousState, consequencesTarget: impact })
-      previousState = presetState
-    },
-    diverged: (presetFilterJson) => isPresetDiverged({ filters: filters.value, presetFilterJson })
-  }
-}
-
-function cohortView(): View {
-  const filters = ref<FilterState>(createFilterState())
-  const impact = ref<string[]>([])
-  let previousState: Partial<FilterState> = {}
-  return {
-    name: 'cohort',
-    filters,
-    impact,
-    apply: (presetState) => {
-      applyPresetStateToFilters({
-        filters,
-        presetState,
-        previousState,
-        consequencesTarget: impact,
-        includeCohortFields: true
-      })
-      previousState = presetState
-    },
-    diverged: (presetFilterJson) =>
-      isPresetDiverged({
-        filters: filters.value,
-        presetFilterJson,
-        consequencesValue: impact.value
-      })
-  }
-}
-
-describe.each([['case', caseView] as const, ['cohort', cohortView] as const])(
+describe.each(['case', 'cohort'] as const)(
   'preset internal-frequency threshold — %s view',
-  (_name, makeView) => {
+  (name) => {
+    const makeView = () => presetView(name)
+
     it('applies maxInternalAf alongside maxGnomadAf', () => {
       const view = makeView()
 
-      view.apply(RARE_WITH_INTERNAL)
+      view.turnOn(RARE_WITH_INTERNAL)
 
-      expect(view.filters.value.maxGnomadAf).toBe(0.01)
-      expect(view.filters.value.maxInternalAf).toBe(0.01)
+      expect(view.filters().maxGnomadAf).toBe(0.01)
+      expect(view.filters().maxInternalAf).toBe(0.01)
     })
 
     it('serializes the applied threshold as max_internal_af', () => {
       const view = makeView()
 
-      view.apply(RARE_WITH_INTERNAL)
+      view.turnOn(RARE_WITH_INTERNAL)
 
-      expect(buildFilterIpcParams(view.filters.value)).toMatchObject({
+      expect(buildFilterIpcParams(view.filters())).toMatchObject({
         gnomad_af_max: 0.01,
         max_internal_af: 0.01
       })
-      expect(buildVariantFilterFromState(view.filters.value, view.impact.value)).toMatchObject({
+      expect(buildVariantFilterFromState(view.filters(), [])).toMatchObject({
         gnomad_af_max: 0.01,
         max_internal_af: 0.01
       })
@@ -110,34 +53,35 @@ describe.each([['case', caseView] as const, ['cohort', cohortView] as const])(
 
     it('clears maxInternalAf when the preset is toggled off', () => {
       const view = makeView()
-      view.apply(RARE_WITH_INTERNAL)
+      view.turnOn(RARE_WITH_INTERNAL)
 
-      view.apply({})
+      view.turnOff()
 
-      expect(view.filters.value.maxInternalAf).toBeNull()
-      expect(buildFilterIpcParams(view.filters.value).max_internal_af).toBeUndefined()
+      expect(view.filters().maxInternalAf).toBeNull()
+      expect(buildFilterIpcParams(view.filters()).max_internal_af).toBeUndefined()
     })
 
     it('leaves maxInternalAf unset for a preset that only sets gnomAD AF', () => {
       const view = makeView()
 
-      view.apply({ maxGnomadAf: 0.01 })
+      view.turnOn({ maxGnomadAf: 0.01 })
 
-      expect(view.filters.value.maxGnomadAf).toBe(0.01)
-      expect(view.filters.value.maxInternalAf).toBeNull()
-      expect(buildFilterIpcParams(view.filters.value).max_internal_af).toBeUndefined()
+      expect(view.filters().maxGnomadAf).toBe(0.01)
+      expect(view.filters().maxInternalAf).toBeNull()
+      expect(buildFilterIpcParams(view.filters()).max_internal_af).toBeUndefined()
     })
 
     // A preset must not widen the list by a filter the user did not touch.
     it('leaves every filter set by hand that no preset sets', () => {
       const view = makeView()
-      const byHand = {
+      const byHand: Partial<FilterState> = {
         tagIds: [3],
         inheritanceModes: ['de_novo', 'compound_het'],
         analysisGroupId: 1,
         considerPhasing: true,
         deNovoMinGq: 20,
         minCadd: 25,
+        consequences: ['HIGH'],
         funcs: ['stop_gained'],
         clinvars: ['Pathogenic'],
         starredOnly: true,
@@ -146,48 +90,41 @@ describe.each([['case', caseView] as const, ['cohort', cohortView] as const])(
         maxCarriers: 3,
         minCarriers: 2
       }
-      Object.assign(view.filters.value, structuredClone(byHand))
-      view.impact.value = ['HIGH']
+      view.edit(byHand)
 
-      view.apply({ maxGnomadAf: 0.01 })
-      expect(view.filters.value).toMatchObject({ ...byHand, maxGnomadAf: 0.01 })
-      view.apply({})
-      expect(view.filters.value).toMatchObject({ ...byHand, maxGnomadAf: null })
-      expect(view.impact.value).toEqual(['HIGH'])
+      view.turnOn({ maxGnomadAf: 0.01 })
+      expect(view.filters()).toMatchObject({ ...byHand, maxGnomadAf: 0.01 })
+      view.turnOff()
+      expect(view.filters()).toMatchObject({ ...byHand, maxGnomadAf: null })
     })
 
     it('replaces a filter set by hand only by a value of its own', () => {
       const view = makeView()
-      view.filters.value.tagIds = [3]
-      view.impact.value = ['LOW']
-      view.apply({ tagIds: [7], consequences: ['HIGH'] })
-      expect([view.filters.value.tagIds, view.impact.value]).toEqual([[7], ['HIGH']])
-      view.apply({})
-      expect([view.filters.value.tagIds, view.impact.value]).toEqual([[], []])
+      view.edit({ tagIds: [3], consequences: ['LOW'] })
+      view.turnOn({ tagIds: [7], consequences: ['HIGH'] })
+      expect(view.filters()).toMatchObject({ tagIds: [7], consequences: ['HIGH'] })
+      view.turnOff()
+      expect(view.filters()).toMatchObject({ tagIds: [], consequences: [] })
     })
 
     it('does not bring back thresholds of a de novo filter that is off', () => {
       const view = makeView()
-      view.filters.value.deNovoMinGq = 20
-      view.apply({ inheritanceModes: ['de_novo'] })
-      expect(view.filters.value.deNovoMinGq).toBeNull()
+      view.edit({ deNovoMinGq: 20 })
+      view.turnOn({ inheritanceModes: ['de_novo'] })
+      expect(view.filters().deNovoMinGq).toBeNull()
     })
 
-    it('reports divergence once the user changes the internal threshold', () => {
+    it('ends once the user changes the internal threshold', () => {
       const view = makeView()
-      view.apply(RARE_WITH_INTERNAL)
-      expect(view.diverged(RARE_WITH_INTERNAL)).toBe(false)
-
-      view.filters.value.maxInternalAf = 0.05
-      expect(view.diverged(RARE_WITH_INTERNAL)).toBe(true)
+      view.turnOn(RARE_WITH_INTERNAL)
+      expect(view.edit({ minCadd: 10 })).toBe(true)
+      expect(view.edit({ maxInternalAf: 0.05 })).toBe(false)
     })
 
-    it('does not treat maxInternalAf as divergence for presets that never set it', () => {
+    it('does not end by the internal threshold when it never set it', () => {
       const view = makeView()
-      view.apply({ maxGnomadAf: 0.01 })
-
-      view.filters.value.maxInternalAf = 0.05
-      expect(view.diverged({ maxGnomadAf: 0.01 })).toBe(false)
+      view.turnOn({ maxGnomadAf: 0.01 })
+      expect(view.edit({ maxInternalAf: 0.05 })).toBe(true)
     })
   }
 )
@@ -209,31 +146,21 @@ describe('presetJsonToSave', () => {
     })
   })
 
-  it('round-trips through applyPresetStateToFilters in the case and the cohort view', () => {
+  it('round-trips through a preset in the case and the cohort view', () => {
     const saved = presetJsonToSave(
       createFilterState({ maxGnomadAf: 0.001, starredOnly: true, minCarriers: 2 }),
       ['HIGH', 'MODERATE'],
       'case'
     )
+    const both = { maxGnomadAf: 0.001, starredOnly: true, consequences: ['HIGH', 'MODERATE'] }
 
-    const caseFilters = ref(createFilterState())
-    applyPresetStateToFilters({ filters: caseFilters, presetState: saved })
-    expect(caseFilters.value).toMatchObject({
-      maxGnomadAf: 0.001,
-      starredOnly: true,
-      consequences: ['HIGH', 'MODERATE']
-    })
+    const inCase = presetView('case')
+    inCase.turnOn(saved)
+    expect(inCase.filters()).toMatchObject({ ...both, minCarriers: null })
 
-    const cohortFilters = ref(createFilterState())
-    const impact = ref<string[]>([])
-    applyPresetStateToFilters({
-      filters: cohortFilters,
-      presetState: saved,
-      consequencesTarget: impact,
-      includeCohortFields: true
-    })
-    expect(cohortFilters.value).toMatchObject({ maxGnomadAf: 0.001, minCarriers: 2 })
-    expect(impact.value).toEqual(['HIGH', 'MODERATE'])
+    const inCohort = presetView('cohort')
+    inCohort.turnOn(saved)
+    expect(inCohort.filters()).toMatchObject({ ...both, minCarriers: 2 })
   })
 })
 
@@ -251,16 +178,10 @@ describe('presets with filters on what a case has', () => {
 
   it('filters the cohort like the case it was saved in, for any family', () => {
     const saved = presetJsonToSave(CASE_STATE, ['HIGH'], 'case')
-    const filters = ref(createViewFilterState('cohort'))
-    const impact = ref<string[]>([])
-    applyPresetStateToFilters({
-      filters,
-      presetState: saved,
-      consequencesTarget: impact,
-      includeCohortFields: true
-    })
+    const view = presetView('cohort')
+    view.turnOn(saved)
 
-    expect(buildCohortFilterParams(filters.value, impact.value)).toEqual({
+    expect(buildCohortFilterParams(view.filters(), [])).toEqual({
       consequences: ['HIGH'],
       tag_ids: [7, 9],
       has_comment: true,
@@ -282,11 +203,20 @@ describe('presets with filters on what a case has', () => {
   })
 
   it('ends with the preset, but leaves the family of the case and the scope alone', () => {
-    const filters = ref(createFilterState({ analysisGroupId: 3, annotationScope: 'all' }))
-    const presetState = { tagIds: [7], inheritanceModes: ['de_novo'], deNovoMinGq: 30 }
-    applyPresetStateToFilters({ filters, presetState })
-    applyPresetStateToFilters({ filters, presetState: {}, previousState: presetState })
-    expect(filters.value).toEqual(createFilterState({ analysisGroupId: 3, annotationScope: 'all' }))
+    const own = createFilterState({ analysisGroupId: 3, annotationScope: 'all' })
+    const view = presetView('case', own)
+    view.turnOn({
+      tagIds: [7],
+      inheritanceModes: ['de_novo'],
+      deNovoMinGq: 30,
+      starredOnly: true,
+      annotationScope: 'case',
+      analysisGroupId: 8
+    })
+    expect(view.filters()).toMatchObject({ tagIds: [7], annotationScope: 'all' })
+    expect(view.filters().analysisGroupId).toBe(3)
+    view.turnOff()
+    expect(view.filters()).toEqual(own)
   })
 
   it.each([
@@ -295,11 +225,10 @@ describe('presets with filters on what a case has', () => {
     ['annotationScope', 'all'],
     ['deNovoMinGq', 20]
   ])('a change of %s ends the preset', (field, value) => {
-    const saved = presetJsonToSave(CASE_STATE, [], 'case')
-    const filters = createFilterState({ ...CASE_STATE, analysisGroupId: 8 })
-    expect(isPresetDiverged({ filters, presetFilterJson: saved })).toBe(false)
-    const changed = createFilterState({ ...filters, [field]: value })
-    expect(isPresetDiverged({ filters: changed, presetFilterJson: saved })).toBe(true)
+    const view = presetView('cohort')
+    view.turnOn(presetJsonToSave(CASE_STATE, [], 'case'))
+    expect(view.edit({ analysisGroupId: 8 })).toBe(true)
+    expect(view.edit({ [field]: value })).toBe(false)
   })
 
   it('takes neither a default scope nor a family from a full state saved before #504', () => {

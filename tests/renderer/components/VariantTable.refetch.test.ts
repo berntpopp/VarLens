@@ -376,6 +376,23 @@ describe('VariantTable refetching', () => {
         expect(notice().props('outOfDate')).toBe(isOutOfDate)
       })
 
+      it('says nothing of an import that had begun before the list was read', async () => {
+        const list = (unfinished_members?: unknown[]) =>
+          vi.fn(async () => [
+            { id: 3, name: 'F', group_type: 'family', unfinished_members }
+          ]) as never
+        window.api.analysisGroups.list = list()
+        await useAnalysisGroups().loadGroups()
+        window.api.analysisGroups.list = list([{ case_name: 'Dad', role: 'father' }])
+        await mountTable(trio)
+        await flushPromises()
+        expect(notice().props('outOfDate')).toBe(false)
+        window.api.analysisGroups.list = list()
+        await useAnalysisGroups().loadGroups()
+        await flushPromises()
+        expect(notice().props('outOfDate')).toBe(true)
+      })
+
       it('a genotype filter does not read the family', async () => {
         await mountTable({ inheritance_modes: ['homozygous'], analysis_group_id: 3 })
         await change({ kind: 'families', id: 3 })

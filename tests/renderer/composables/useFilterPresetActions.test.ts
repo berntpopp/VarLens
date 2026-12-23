@@ -31,7 +31,9 @@ const PRESETS = [
   preset(3, 'Starred anywhere', { starredOnly: true, annotationScope: 'all' }),
   preset(4, 'Family 5', { inheritanceModes: ['de_novo'], analysisGroupId: 5 }),
   preset(5, 'CADD 20', { minCadd: 20 }),
-  preset(6, 'CADD 30', { minCadd: 30 })
+  preset(6, 'CADD 30', { minCadd: 30 }),
+  preset(7, 'High', { consequences: ['HIGH'], maxInternalAf: 0.05 }),
+  preset(8, 'Moderate', { consequences: ['MODERATE'], funcs: ['stop_gained'] })
 ]
 
 let host: VueWrapper
@@ -50,13 +52,14 @@ afterEach(() => host.unmount())
 
 async function open(view: 'case' | 'cohort') {
   const filters = ref(createViewFilterState(view))
+  const impact = ref<string[]>([])
   let actions!: ReturnType<typeof useFilterPresetActions>
   const Host = defineComponent({
     setup() {
       actions = useFilterPresetActions({
         view,
         filters,
-        impactPresets: ref<string[]>([]),
+        impactPresets: impact,
         canUsePresets: async () => true,
         caseId: view === 'case' ? () => 11 : undefined
       })
@@ -74,7 +77,7 @@ async function open(view: 'case' | 'cohort') {
     await actions.handlePresetToggle(id)
     await flushPromises()
   }
-  return { filters, actions, toggle }
+  return { filters, impact, actions, toggle }
 }
 
 describe('a segregation preset', () => {
@@ -93,6 +96,35 @@ describe('a segregation preset', () => {
     expect(actions.isPresetActive(1)).toBe(false)
     expect(filters.value).toEqual(createViewFilterState('case'))
     expect(showSnack).toHaveBeenCalledWith(expect.stringContaining('"De novo"'), 'warning')
+  })
+
+  // The chip went off, but its filter stayed and hid variants unseen.
+  it('lets another preset be turned off while it is on', async () => {
+    getForCase.mockResolvedValue({ id: 3, name: 'Smith' })
+    const { filters, actions, toggle } = await open('case')
+    await toggle(1)
+    await toggle(5)
+    expect(filters.value.minCadd).toBe(20)
+    await toggle(5)
+    expect(actions.isPresetActive(5)).toBe(false)
+    expect(filters.value).toMatchObject({ minCadd: null, inheritanceModes: ['de_novo'] })
+    getForCase.mockResolvedValue(null)
+    await toggle(1)
+    expect(actions.isPresetActive(1)).toBe(false)
+    expect(filters.value.inheritanceModes).toEqual([])
+  })
+
+  it('stays off when it is clicked again while the family is read', async () => {
+    let answer!: (family: object) => void
+    getForCase.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    const { filters, actions } = await open('case')
+    const first = actions.handlePresetToggle(1)
+    await flushPromises()
+    await actions.handlePresetToggle(1)
+    answer({ id: 3, name: 'Smith' })
+    await first
+    expect(actions.isPresetActive(1)).toBe(false)
+    expect(filters.value).toEqual(createViewFilterState('case'))
   })
 
   it('uses any family in the cohort view, or the one it was saved with', async () => {
@@ -130,6 +162,23 @@ describe('filters set by hand', () => {
     await flushPromises()
     expect([actions.isPresetActive(5), actions.isPresetActive(6)]).toEqual([false, false])
   })
+
+  it('end only the presets that set the edited field, also at the next edit', async () => {
+    const { filters, impact, actions, toggle } = await open('case')
+    await toggle(7)
+    await toggle(8)
+    filters.value.maxInternalAf = 0.1
+    await flushPromises()
+    filters.value.minCadd = 10
+    await flushPromises()
+    expect([actions.isPresetActive(7), actions.isPresetActive(8)]).toEqual([false, true])
+    // The list is not narrowed by an edit or a click that is about something else.
+    await toggle(5)
+    expect(impact.value).toEqual(['HIGH', 'MODERATE'])
+    impact.value = ['HIGH']
+    await flushPromises()
+    expect(actions.isPresetActive(8)).toBe(false)
+  })
 })
 
 // In the case view the scope also decides where a new star, class or comment is saved.
@@ -164,6 +213,18 @@ describe('the annotation scope of a preset', () => {
     expect(showSnack).not.toHaveBeenCalled()
   })
 
+  it('cohort view: comes back also after a preset was used in the case view', async () => {
+    const cohort = await open('cohort')
+    const cohortHost = host
+    await cohort.toggle(2)
+    const inCase = await open('case')
+    await inCase.toggle(5)
+    await inCase.toggle(5)
+    await cohort.toggle(2)
+    expect(cohort.filters.value.annotationScope).toBe('all')
+    cohortHost.unmount()
+  })
+
   it('stays as the user sets it after the preset has ended', async () => {
     const { filters, actions, toggle } = await open('cohort')
     await toggle(2)
@@ -172,5 +233,112 @@ describe('the annotation scope of a preset', () => {
     expect(actions.isPresetActive(2)).toBe(false)
     await toggle(1)
     expect(filters.value.annotationScope).toBe('case')
+  })
+})
+
+// The rules in presetRules.ts: the applied filter is what the active presets set plus what is set by hand.
+describe.each(['case', 'cohort'] as const)('any order of clicks and edits, %s view', (view) => {
+  type Fields = Record<string, unknown>
+  const ANY = [
+    ...PRESETS,
+    preset(9, 'Tag', { tagIds: [1], maxGnomadAf: 0.001 }),
+    preset(10, 'Compound', { inheritanceModes: ['compound_het'], tagIds: [2] }),
+    preset(11, 'Before #504', createViewFilterState(view, { tagIds: [3], minCadd: 25 }))
+  ]
+  const EDITS: Array<[string, unknown]> = [
+    ['maxGnomadAf', 0.05],
+    ['minCadd', 11],
+    ['minCadd', 20],
+    ['minCadd', null],
+    ['tagIds', [3, 9]],
+    ['starredOnly', true],
+    ['funcs', []],
+    ['inheritanceModes', ['homozygous']],
+    ['consequences', ['LOW']],
+    ['annotationScope', 'case'],
+    ['maxCarriers', 4]
+  ]
+  const ofCase = ['annotationScope', 'analysisGroupId']
+  const fieldsOf = (id: number): Fields =>
+    id === 11
+      ? { tagIds: [3], minCadd: 25 }
+      : Object.fromEntries(
+          Object.entries(ANY[id - 1].filterJson).filter(
+            ([key]) => view === 'cohort' || !ofCase.includes(key)
+          )
+        )
+  function together(ids: Iterable<number>): Fields {
+    const all: Fields = {}
+    for (const id of [...ids].sort((a, b) => a - b)) {
+      for (const [key, value] of Object.entries(fieldsOf(id))) {
+        all[key] = Array.isArray(value)
+          ? [...new Set([...((all[key] as unknown[]) ?? []), ...value])]
+          : value
+      }
+    }
+    return all
+  }
+  const sorted = (state: Fields): Fields =>
+    Object.fromEntries(
+      Object.entries(state).map(([key, value]) => [
+        key,
+        Array.isArray(value) ? [...value].sort() : value
+      ])
+    )
+
+  const isSame = (a: unknown, b: unknown): boolean =>
+    JSON.stringify(sorted({ value: a })) === JSON.stringify(sorted({ value: b }))
+
+  it.each(Array.from({ length: 60 }, (_, i) => i + 1))('sequence %i', async (start) => {
+    let seed = start
+    const pick = (n: number): number => (seed = (seed * 48271) % 2147483647) % n
+    pick(1)
+    window.api.presets.list = vi.fn(async () => ANY) as never
+    getForCase.mockResolvedValue({ id: 3, name: 'Smith' })
+    const { filters, impact, actions, toggle } = await open(view)
+    filters.value.analysisGroupId = view === 'case' ? 3 : null
+    await flushPromises()
+
+    const untouched: Fields = { ...filters.value }
+    const byHand: Fields = {}
+    const active = new Set<number>()
+    const steps: string[] = []
+    for (let step = 0; step < 12; step++) {
+      if (pick(3) > 0) {
+        const id = 1 + pick(ANY.length)
+        steps.push(`preset ${id}`)
+        const own = Object.keys(fieldsOf(id))
+        // The scope is not cleared: the one from before the presets comes back.
+        if (together(active).annotationScope === undefined) {
+          untouched.annotationScope = byHand.annotationScope ?? untouched.annotationScope
+          delete byHand.annotationScope
+        }
+        for (const key of own) delete byHand[key]
+        if (!active.delete(id)) active.add(id)
+        await toggle(id)
+      } else {
+        const [key, value] = EDITS[pick(EDITS.length)]
+        steps.push(`${key} = ${JSON.stringify(value)}`)
+        const before = { ...untouched, ...together(active), ...byHand }
+        if (isSame(together(active)[key], value)) delete byHand[key]
+        else if (!isSame(before[key], value)) {
+          byHand[key] = value
+          const applied = together(active)
+          for (const id of [...active].filter((id) => fieldsOf(id)[key] !== undefined)) {
+            active.delete(id)
+            for (const other of Object.keys(fieldsOf(id)))
+              if (!(other in byHand)) byHand[other] = applied[other]
+          }
+        }
+        if (key === 'consequences') impact.value = [...(value as string[])]
+        else Object.assign(filters.value, { [key]: value })
+        await flushPromises()
+      }
+      const shown = ANY.map(({ id }) => id).filter((id) => actions.isPresetActive(id))
+      expect(shown, steps.join('; ')).toEqual([...active].sort((a, b) => a - b))
+      expect(sorted({ ...filters.value, consequences: impact.value }), steps.join('; ')).toEqual(
+        sorted({ ...untouched, ...together(active), ...byHand })
+      )
+    }
   })
 })

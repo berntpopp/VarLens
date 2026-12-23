@@ -83,6 +83,10 @@ export class CaseDeletionInterruptedError extends Error {
 
 const DELETING_NAME_PREFIX = '__deleting__:'
 
+/** The name that a case in `cases_all` had before `hideCase` renamed it. */
+export const nameBeforeDeletion = (name: string): string =>
+  name.replace(new RegExp(`^${DELETING_NAME_PREFIX}\\d+:`), '')
+
 /**
  * Case deletion without global locks (2026-10 blocking audit, W-1).
  *

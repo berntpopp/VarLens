@@ -3,8 +3,6 @@
  * asserted for the case view and the cohort view so the two cannot drift.
  */
 import { describe, expect, it } from 'vitest'
-import { ref } from 'vue'
-import type { Ref } from 'vue'
 
 import { TYPED_FILTER_FIELDS } from '../../../../src/renderer/src/composables/useFilterEmitScheduler'
 import {
@@ -20,13 +18,10 @@ import {
   activeMaxCarriers,
   maxCarriersLabel
 } from '../../../../src/renderer/src/utils/filters/maxCarriers'
-import {
-  applyPresetStateToFilters,
-  presetJsonToSave,
-  isPresetDiverged
-} from '../../../../src/renderer/src/utils/filters/presetApplication'
+import { presetJsonToSave } from '../../../../src/renderer/src/utils/filters/presetApplication'
 import { createFilterState } from '../../../../src/shared/filters/filterDefaults'
 import type { FilterState } from '../../../../src/shared/types/filters'
+import { presetView } from '../../helpers/preset-view'
 
 const RARE_NOT_RECURRENT: Partial<FilterState> = { maxGnomadAf: 0.01, maxCarriers: 3 }
 
@@ -100,95 +95,51 @@ describe('carrier cap chip, summary and clearing', () => {
   })
 })
 
-interface View {
-  filters: Ref<FilterState>
-  apply(presetState: Partial<FilterState>, previousState?: Partial<FilterState>): void
-  diverged(presetFilterJson: Partial<FilterState>): boolean
-}
+describe.each(['case', 'cohort'] as const)('preset carrier cap, %s view', (name) => {
+  const makeView = () => presetView(name)
 
-function caseView(): View {
-  const filters = ref<FilterState>(createFilterState())
-  return {
-    filters,
-    apply: (presetState, previousState) =>
-      applyPresetStateToFilters({ filters, presetState, previousState }),
-    diverged: (presetFilterJson) => isPresetDiverged({ filters: filters.value, presetFilterJson })
-  }
-}
+  it('applies the cap and serializes it', () => {
+    const view = makeView()
+    view.turnOn(RARE_NOT_RECURRENT)
 
-function cohortView(): View {
-  const filters = ref<FilterState>(createFilterState())
-  const impact = ref<string[]>([])
-  return {
-    filters,
-    apply: (presetState, previousState) =>
-      applyPresetStateToFilters({
-        filters,
-        presetState,
-        previousState,
-        consequencesTarget: impact,
-        includeCohortFields: true
-      }),
-    diverged: (presetFilterJson) =>
-      isPresetDiverged({
-        filters: filters.value,
-        presetFilterJson,
-        consequencesValue: impact.value
-      })
-  }
-}
-
-describe.each([['case', caseView] as const, ['cohort', cohortView] as const])(
-  'preset carrier cap, %s view',
-  (_name, makeView) => {
-    it('applies the cap and serializes it', () => {
-      const view = makeView()
-      view.apply(RARE_NOT_RECURRENT)
-
-      expect(view.filters.value).toMatchObject({ maxGnomadAf: 0.01, maxCarriers: 3 })
-      expect(buildFilterIpcParams(view.filters.value)).toMatchObject({
-        gnomad_af_max: 0.01,
-        carrier_count_max: 3
-      })
+    expect(view.filters()).toMatchObject({ maxGnomadAf: 0.01, maxCarriers: 3 })
+    expect(buildFilterIpcParams(view.filters())).toMatchObject({
+      gnomad_af_max: 0.01,
+      carrier_count_max: 3
     })
+  })
 
-    it('turns the cap off when the preset is toggled off', () => {
-      const view = makeView()
-      view.apply(RARE_NOT_RECURRENT)
-      view.apply({}, { maxCarriers: 3 })
+  it('turns the cap off when the preset is toggled off', () => {
+    const view = makeView()
+    view.turnOn(RARE_NOT_RECURRENT)
+    view.turnOff()
 
-      expect(view.filters.value.maxCarriers).toBeNull()
-      expect(buildFilterIpcParams(view.filters.value)).not.toHaveProperty('carrier_count_max')
-    })
+    expect(view.filters().maxCarriers).toBeNull()
+    expect(buildFilterIpcParams(view.filters())).not.toHaveProperty('carrier_count_max')
+  })
 
-    it('reports divergence once the user changes the cap', () => {
-      const view = makeView()
-      view.apply(RARE_NOT_RECURRENT)
-      expect(view.diverged(RARE_NOT_RECURRENT)).toBe(false)
+  it('ends once the user changes the cap', () => {
+    const view = makeView()
+    view.turnOn(RARE_NOT_RECURRENT)
+    expect(view.edit({ maxCarriers: 5 })).toBe(false)
+  })
 
-      view.filters.value.maxCarriers = 5
-      expect(view.diverged(RARE_NOT_RECURRENT)).toBe(true)
-    })
+  it('does not end by the cap when it never set it', () => {
+    const view = makeView()
+    view.turnOn({ maxGnomadAf: 0.01 })
+    expect(view.edit({ maxCarriers: 5 })).toBe(true)
+  })
 
-    it('does not treat the cap as divergence for a preset that never set it', () => {
-      const view = makeView()
-      view.apply({ maxGnomadAf: 0.01 })
+  it('a saved preset round-trips the cap', () => {
+    const saved = presetJsonToSave(
+      createFilterState({ maxGnomadAf: 0.01, maxCarriers: 3 }),
+      [],
+      'case'
+    )
+    expect(saved).toEqual({ maxGnomadAf: 0.01, maxCarriers: 3 })
 
-      view.filters.value.maxCarriers = 5
-      expect(view.diverged({ maxGnomadAf: 0.01 })).toBe(false)
-    })
-
-    it('a saved preset round-trips the cap', () => {
-      const saved = presetJsonToSave(
-        createFilterState({ maxGnomadAf: 0.01, maxCarriers: 3 }),
-        [],
-        'case'
-      )
-      expect(saved).toEqual({ maxGnomadAf: 0.01, maxCarriers: 3 })
-
-      const view = makeView()
-      view.apply(saved)
-      expect(view.filters.value).toMatchObject({ maxGnomadAf: 0.01, maxCarriers: 3 })
-    })
-  }
-)
+    const view = makeView()
+    view.turnOn(saved)
+    expect(view.filters()).toMatchObject({ maxGnomadAf: 0.01, maxCarriers: 3 })
+  })
+})

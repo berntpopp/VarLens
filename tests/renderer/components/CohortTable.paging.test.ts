@@ -30,7 +30,7 @@ import {
 import { bumpPanelRevision } from '../../../src/renderer/src/composables/usePanelRevision'
 import { useSettingsStore } from '../../../src/renderer/src/stores/settingsStore'
 import { _resetAnnotationsForTesting } from '../../../src/renderer/src/composables/useAnnotations'
-import { applyPresetStateToFilters } from '../../../src/renderer/src/utils/filters/presetApplication'
+import { presetFieldsIn } from '../../../src/renderer/src/utils/filters/presetApplication'
 import { COHORT_CARRIER_LIMIT } from '../../../src/renderer/src/config/proteinViewConfig'
 
 const vuetify = createVuetify({ components, directives })
@@ -454,11 +454,7 @@ describe('CohortTable paging', () => {
     window.api.export.cohort = exportCohort as never
     const bar = wrapper.findComponent({ name: 'CohortFilterBar' })
 
-    applyPresetStateToFilters({
-      filters: filtersCtx.filters,
-      presetState: { minCarriers: 3 },
-      includeCohortFields: true
-    })
+    Object.assign(filtersCtx.filters.value, presetFieldsIn('cohort', { minCarriers: 3 }))
     await bar.vm.$emit('filter-change')
     await vi.waitFor(() => expect(queries().at(-1)).toMatchObject({ carrier_count_min: 3 }))
 
@@ -696,6 +692,22 @@ describe('CohortTable paging', () => {
       await useAnalysisGroups().loadGroups()
       await flushPromises()
       expect(queries()).toHaveLength(0)
+      expect(notice().props('outOfDate')).toBe(true)
+    })
+
+    it('a family that was incomplete already when the list was read: says nothing', async () => {
+      const list = (unfinished_members?: unknown[]) =>
+        vi.fn(async () => [
+          { id: 3, name: 'F3', group_type: 'family', unfinished_members }
+        ]) as never
+      window.api.analysisGroups.list = list()
+      await useAnalysisGroups().loadGroups()
+      window.api.analysisGroups.list = list([{ case_name: 'Dad', role: 'father' }])
+      await filterBy({ inheritanceModes: ['de_novo'] })
+      expect(notice().props('outOfDate')).toBe(false)
+      window.api.analysisGroups.list = list()
+      await useAnalysisGroups().loadGroups()
+      await flushPromises()
       expect(notice().props('outOfDate')).toBe(true)
     })
 

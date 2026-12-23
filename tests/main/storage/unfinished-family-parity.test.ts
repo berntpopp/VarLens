@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { DatabaseService } from '../../../src/main/database'
 import { POSTGRES_MIGRATIONS } from '../../../src/main/storage/postgres/migrations/definitions'
 import { PostgresMigrationRunner } from '../../../src/main/storage/postgres/migrations/PostgresMigrationRunner'
+import { PostgresCaseLifecycleRepository } from '../../../src/main/storage/postgres/PostgresCaseLifecycleRepository'
 import { PostgresAnalysisGroupsRepository } from '../../../src/main/storage/postgres/PostgresAnalysisGroupsRepository'
 import { PostgresCohortRepository } from '../../../src/main/storage/postgres/PostgresCohortRepository'
 import { PostgresCohortSummaryRepository } from '../../../src/main/storage/postgres/PostgresCohortSummaryRepository'
@@ -194,4 +195,10 @@ describe.skipIf(!RUN)('a family with an incomplete member — PostgreSQL', () =>
     }),
     'importing'
   )
+
+  it('names a member that is being deleted as before', async () => {
+    await new PostgresCaseLifecycleRepository(pool, schema).hideCase(2)
+    const [family] = await new PostgresAnalysisGroupsRepository(pool, schema).listGroups()
+    expect(family.unfinished_members).toEqual([{ case_name: 'C2', role: 'father' }])
+  })
 })
