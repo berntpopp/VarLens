@@ -1,10 +1,12 @@
 import { SerializableError, ErrorCode } from '../../shared/types/errors'
 import {
   DatabaseError,
+  DatabaseSwitchedError,
   NotFoundError,
   UniqueConstraintError,
   WrongPasswordError
 } from '../database/errors'
+import { DATABASE_CONFIG } from '../../shared/config'
 import { AppError, InvalidParametersError } from './errors'
 import { importInputError } from './import-input-error'
 import { postgresInputError } from './postgres-input-error'
@@ -85,6 +87,14 @@ export function toSerializableError(error: unknown): SerializableError {
     postgresInputError(error) ??
     (error instanceof Error ? postgresInputError(error.cause) : undefined)
   if (inputError !== undefined) return inputError
+
+  if (error instanceof DatabaseSwitchedError) {
+    return {
+      code: ErrorCode.CONFLICT,
+      message: error.message,
+      userMessage: DATABASE_CONFIG.MESSAGES.SWITCHED
+    }
+  }
 
   if (error instanceof DatabaseError) {
     return {

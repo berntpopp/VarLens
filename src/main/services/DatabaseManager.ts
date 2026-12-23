@@ -9,7 +9,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import Database from 'better-sqlite3-multiple-ciphers'
 import { closeSync, openSync, readSync } from 'node:fs'
 import { DatabaseService } from '../database/DatabaseService'
-import { DatabaseError, WrongPasswordError } from '../database/errors'
+import { DatabaseError, DatabaseSwitchedError, WrongPasswordError } from '../database/errors'
 import { isNotADatabaseError } from '../database/sqlite-error'
 import { InvalidParametersError } from '../ipc/errors'
 import { DATABASE_CONFIG } from '../../shared/config'
@@ -33,6 +33,8 @@ export class DatabaseManager {
   private lifecycleTail: Promise<unknown> = Promise.resolve()
   /** Re-entrancy scope so operations inside `withLifecycleLock` don't deadlock on `serialize`. */
   private readonly lifecycleLockScope = new AsyncLocalStorage<boolean>()
+  /** The session that was open when the current IPC call began. */
+  private readonly callScope = new AsyncLocalStorage<{ session: StorageSession | null }>()
 
   /**
    * Create a DatabaseManager
@@ -255,12 +257,24 @@ export class DatabaseManager {
     }
   }
 
+  /**
+   * Runs an IPC call for the database that is open now. Ids in its arguments
+   * mean nothing in another one, so when that is opened while the call waits (for
+   * a dialog, a count, a download), the call gets no session any more.
+   */
+  runForOpenDatabase<T>(call: () => T): T {
+    return this.callScope.run({ session: this.currentSession }, call)
+  }
+
   /** The open session, or null when no database is open (capability document). */
   getCurrentSessionOrNull(): StorageSession | null {
     return this.currentSession
   }
 
   getCurrentSession(): StorageSession {
+    const call = this.callScope.getStore()
+    if (call !== undefined && call.session !== this.currentSession)
+      throw new DatabaseSwitchedError()
     if (this.currentSession === null) {
       throw new DatabaseError('No database is currently open')
     }

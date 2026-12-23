@@ -93,8 +93,7 @@ export function registerExportHandlers({
 
         mainLogger.debug(`Export handler called with caseId=${validated.data.caseId}`, 'export')
 
-        const session = getDbManager().getCurrentSession()
-        const isPostgres = session.capabilities.backend === 'postgres'
+        const isPostgres = getDbManager().getCurrentSession().capabilities.backend === 'postgres'
 
         // Pre-check count/limit BEFORE showing save dialog to avoid
         // the user picking a file path only to be told the export is too large.
@@ -147,6 +146,8 @@ export function registerExportHandlers({
         }
 
         if (isPostgres) {
+          // Asked for again: refused when another database was opened during the dialog.
+          const session = getDbManager().getCurrentSession()
           const rows = (await session.getReadExecutor().execute({
             type: 'export:variants',
             params: [
@@ -197,8 +198,7 @@ export function registerExportHandlers({
       }
 
       mainLogger.debug('Cohort export handler called', 'export')
-      const session = getDbManager().getCurrentSession()
-      const isPostgres = session.capabilities.backend === 'postgres'
+      const isPostgres = getDbManager().getCurrentSession().capabilities.backend === 'postgres'
       const defaultFileName = `cohort_variants_${new Date().toISOString().slice(0, 10)}.${isPostgres ? 'csv' : 'xlsx'}`
       let outputFilePath = automatedExportPath(defaultFileName)
       const mainWindow = BrowserWindow.getAllWindows()[0]
@@ -243,6 +243,7 @@ export function registerExportHandlers({
       }
 
       if (isPostgres) {
+        const session = getDbManager().getCurrentSession()
         const rows = (await session.getReadExecutor().execute({
           type: 'export:cohort',
           params: [validated.data]

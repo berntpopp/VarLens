@@ -86,6 +86,15 @@ export class WrongPasswordError extends DatabaseError {
   }
 }
 
+/** The database a call was made for was closed, or replaced by another one, before it was done. */
+export class DatabaseSwitchedError extends DatabaseError {
+  constructor() {
+    super('The database this call was made for is not open any more')
+    this.name = 'DatabaseSwitchedError'
+    Object.setPrototypeOf(this, DatabaseSwitchedError.prototype)
+  }
+}
+
 /**
  * Error thrown for general encryption failures
  */
