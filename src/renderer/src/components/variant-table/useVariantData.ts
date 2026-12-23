@@ -14,7 +14,12 @@ import { familyRevisionKey } from '../../composables/useAnalysisGroups'
 import { panelRevisionKey } from '../../composables/usePanelRevision'
 import { recheckPanelsAfterRows } from '../../queries/panels'
 import { onTagsShown } from '../../queries/tag-use'
-import { familiesRead, useChangesElsewhere } from '../../composables/useChangesElsewhere'
+import { followTranscripts, withTranscript } from '../../queries/transcript-use'
+import {
+  familiesRead,
+  readsTranscripts,
+  useChangesElsewhere
+} from '../../composables/useChangesElsewhere'
 import { useCohortSummaryStale } from '../../composables/useSummaryFreshness'
 import { isWebRuntime } from '../../utils/runtime-mode'
 import { stripVueProxies } from '../../utils/stripVueProxies'
@@ -197,20 +202,30 @@ export function useVariantData(options: UseVariantDataOptions) {
     onPageSettled: () => recheckPanelsAfterRows(filters.value.active_panel_ids)
   })
 
-  /** The filters read what changed: rows may come or go (class, star, comment, tag). */
-  function filtersRead({ kind, global }: AnnotationChangeEvent): boolean {
+  /** The filters or the order read what changed: rows may come, go or move. */
+  function listReads({ kind, global }: Pick<AnnotationChangeEvent, 'kind' | 'global'>): boolean {
     const f = filters.value
-    const isTag = kind === 'tag' || kind === 'tag-list'
-    if ((isTag || kind === 'any') && (f.tag_ids?.length ?? 0) > 0) return true
-    if (isTag) return false
-    // Comments count in both scopes; stars and classes only in the "All" scope.
-    if (f.has_comment === true) return true
-    if (global !== undefined && f.annotation_scope !== 'all') return false
-    return f.starred_only === true || (f.acmg_classifications?.length ?? 0) > 0
+    const is = (...kinds: Array<typeof kind>): boolean => kind === 'any' || kinds.includes(kind)
+    // Comments count in both scopes; global stars and classes only in the "All" scope.
+    const isInScope = global === undefined || f.annotation_scope === 'all'
+    return (
+      (is('tag', 'tag-list') && global === undefined && (f.tag_ids?.length ?? 0) > 0) ||
+      (is('comment') && f.has_comment === true) ||
+      (is('star') && isInScope && f.starred_only === true) ||
+      (is('acmg') && isInScope && (f.acmg_classifications?.length ?? 0) > 0) ||
+      (is('transcript') &&
+        readsTranscripts({
+          texts: [f.gene_symbol, f.search_query, f.consequence],
+          terms: [f.consequences, f.funcs],
+          modes: f.inheritance_modes,
+          columns: buildQueryFilters().column_filters,
+          sortBy: sortBy.value
+        }))
+    )
   }
   const { isOutOfDate, markUpToDate, noteChange } = useChangesElsewhere({
     caseId: () => caseId.value,
-    dependsOn: filtersRead,
+    dependsOn: listReads,
     filteredBy: () => ({
       panels: filters.value.active_panel_ids ?? [],
       families: familiesRead(filters.value.analysis_group_id, filters.value.inheritance_modes)
@@ -238,14 +253,16 @@ export function useVariantData(options: UseVariantDataOptions) {
   /** Saved in this tab, in the table or in the details panel: a filter on it loads the list again. */
   function annotationSaved(): void {
     if (!isWebRuntime()) return
-    if (filtersRead({ caseId: caseId.value, variantId: null, kind: 'star' })) {
+    if ((['star', 'comment', 'acmg'] as const).some((kind) => listReads({ kind }))) {
       void refetchCurrentPage()
     }
   }
   const unsubscribe = isWebRuntime()
     ? api?.variants.onAnnotationChanged?.((event) => {
         const isOwn = event.elsewhere !== true && event.caseId === caseId.value
-        if (isOwn && event.kind !== 'tag') annotationSaved()
+        // A switched transcript is reported by the details panel.
+        const isReported = event.kind === 'tag' || event.kind === 'transcript'
+        if (isOwn && !isReported && listReads(event)) void refetchCurrentPage()
       })
     : undefined
   onScopeDispose(() => unsubscribe?.())
@@ -255,6 +272,12 @@ export function useVariantData(options: UseVariantDataOptions) {
     (ofCase, variantId) =>
       ofCase === caseId.value && (loading.value || variants.value.some((v) => v.id === variantId))
   )
+
+  followTranscripts({
+    isShown: (variantId) => variants.value.some((v) => v.id === variantId),
+    show: (variantId, fields) =>
+      (variants.value = markRaw(withTranscript(variants.value, variantId, fields)))
+  })
 
   // Use external columnMeta if provided (from useFilterState), otherwise internal ref
   const columnMeta = externalColumnMeta ?? shallowRef<ColumnFilterMeta[]>([])

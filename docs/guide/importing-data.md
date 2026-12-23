@@ -75,7 +75,7 @@ For importing multiple files at once, click the **+** button in the sidebar and 
 
 A ZIP archive may hold the same files as a folder: `.vcf`, `.json` and `.gz` (which covers `.vcf.gz` and `.json.gz`). Other entries are ignored, and the wizard names them. Each file may be up to 128 MB unpacked, 512 MB in total; import larger files directly.
 
-**JSON files with several samples.** The wizard lists the samples of each such file. All are selected; clear the ones you do not want, and change the case names if needed (the default is the sample name). A file with one sample is named after the file, as before. A file with more than 5,000 samples is not imported; split it first. In the web version, reading very large files for their samples stops after about 20 seconds: the wizard then names the files it did not check, and only the first sample of such a file is imported.
+**JSON files with several samples.** The wizard lists the samples of each such file. All are selected; clear the ones you do not want, and change the case names if needed (the default is the sample name). A file with one sample is named after the file, as before. A file with more than 5,000 samples is not imported; split it first. In the web version, reading very large files for their samples stops after about 20 seconds: the wizard then names the files it did not check, and only the first sample of such a file is imported. To choose its samples, import the file on its own, or split it into one file per sample.
 
 **Overwriting an existing case.** The new file is imported completely before the old case is removed. A file that yields no variants (header only, no genotypes, wrong sample) never replaces a case: the import of that file fails, says why, and the old case stays as it is.
 

@@ -60,6 +60,16 @@ describe('BatchReviewPhase genome builds', () => {
   })
 })
 
+describe('BatchReviewPhase files not checked for samples', () => {
+  it('advises what can help: importing the file alone, or splitting one that is alone', () => {
+    const slow = { ...file('slow.json'), samplesUnchecked: true }
+    expect(mountPhase([slow, file('a.vcf')]).text()).toContain('import such a file on its own')
+    const alone = mountPhase([slow]).text()
+    expect(alone).not.toContain('on its own')
+    expect(alone).toContain('split the file into one file per sample')
+  })
+})
+
 describe('BatchReviewPhase duplicates', () => {
   it('says what an overwrite deletes and what stays', async () => {
     const wrapper = mountPhase([file('a.vcf')])

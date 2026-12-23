@@ -35,6 +35,10 @@ interface BatchSampleChoicesOptions {
 export interface BatchSampleChoices {
   rows: ComputedRef<BatchSampleRow[]>
   hasSamples: ComputedRef<boolean>
+  /** The files without those that are refused. */
+  importable: ComputedRef<DuplicateCheckItem[]>
+  /** Those imported as one case each. */
+  wholeFiles: ComputedRef<DuplicateCheckItem[]>
   /** Cases the import would create or replace. */
   caseCount: ComputedRef<number>
   duplicateCount: ComputedRef<number>
@@ -64,6 +68,7 @@ export function useBatchSampleChoices({
   watch(hasSamples, async (present) => {
     unselected.value = new Set()
     typedNames.value = new Map()
+    existingNames.value = new Set()
     if (!present) return
     try {
       existingNames.value = new Set(await listCaseNames())
@@ -117,6 +122,8 @@ export function useBatchSampleChoices({
   return {
     rows,
     hasSamples,
+    importable,
+    wholeFiles,
     caseCount: computed(() => wholeFiles.value.length + selectedRows.value.length),
     duplicateCount: computed(
       () => [...wholeFiles.value, ...selectedRows.value].filter((item) => item.isDuplicate).length

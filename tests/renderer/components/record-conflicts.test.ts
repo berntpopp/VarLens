@@ -12,6 +12,7 @@ import AnalysisGroupEditor from '@renderer/components/analysis-groups/AnalysisGr
 import { draftFromGroup, type GroupDraft } from '@renderer/components/analysis-groups/group-draft'
 import GeneListEditorDialog from '@renderer/components/case-data-info/GeneListEditorDialog.vue'
 import PanelEditorDialog from '@renderer/components/panels/PanelEditorDialog.vue'
+import { useRecordDraft } from '@renderer/composables/useRecordDraft'
 import { _resetPanelManagerState } from '@renderer/composables/usePanelManager'
 import type { CaseChangeEvent } from '../../../src/shared/types/case-events'
 import { createMockApi, type MockApi } from '../../utils/mock-api'
@@ -204,3 +205,38 @@ describe.each(Object.entries(EDITORS))(
     })
   }
 )
+
+it('an editor that follows a newer record after the click has not shown it at the click', async () => {
+  const answers: Array<(text: string) => void> = []
+  let entered = 'old'
+  let draft!: ReturnType<typeof useRecordDraft<string>>
+  wrapper = show(
+    {
+      setup() {
+        draft = useRecordDraft<string>({
+          what: 'list',
+          kind: 'gene-lists',
+          id: () => 5,
+          read: () => new Promise((resolve) => answers.push(resolve)),
+          textOf: (text) => text,
+          fill: (text) => void (entered = text),
+          entered: () => entered
+        })
+        return () => null
+      }
+    },
+    {}
+  )
+  await draft.open('old')
+  for (const listener of listeners) {
+    listener({ caseId: null, kind: 'gene-lists', id: 5, elsewhere: true })
+  }
+  await settle()
+  const save = expect(draft.requireSeen()).rejects.toThrow('changed meanwhile')
+  expect(answers).toHaveLength(2)
+  answers[0]('new')
+  await settle()
+  expect(entered).toBe('new')
+  answers[1]('new')
+  await save
+})

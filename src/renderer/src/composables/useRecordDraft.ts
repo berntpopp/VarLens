@@ -84,9 +84,12 @@ export function useRecordDraft<T>(options: {
     requireSeen: async (): Promise<void> => {
       const opened = id()
       if (opened === null) return
+      // Before the read: an unchanged editor may follow a newer record meanwhile, and the
+      // caller may already hold what was entered.
+      const known = seen.value
       const record = await read(opened)
       stored.value = record
-      if (isSeen(record)) return
+      if (known.has(textOf(record))) return
       throw new NotSentError(`The stored ${what} changed meanwhile, so yours was not saved.`)
     },
     /** The user has seen this record, or saved it. */

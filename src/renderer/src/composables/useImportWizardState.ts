@@ -46,7 +46,6 @@ export function useImportWizardState() {
 
   const reviewFiles = ref<DuplicateCheckItem[]>([])
   const batchFallbackBuild = ref<string | null>(null)
-  const duplicateCount = ref(0)
   const duplicateStrategy = ref<DuplicateChoice>('skip')
   const stripText = ref('')
   const sampleChoices = useBatchSampleChoices({
@@ -60,7 +59,7 @@ export function useImportWizardState() {
   })
   const fileCount = sampleChoices.caseCount
   const hasEmptyCaseNames = computed(() =>
-    reviewFiles.value.some((f) => f.samples === undefined && f.caseName.trim() === '')
+    sampleChoices.wholeFiles.value.some((f) => f.caseName.trim() === '')
   )
 
   const currentIndex = ref(0)
@@ -102,7 +101,6 @@ export function useImportWizardState() {
     zipUnlocking.value = false
     reviewFiles.value = []
     batchFallbackBuild.value = null
-    duplicateCount.value = 0
     duplicateStrategy.value = 'skip'
     stripText.value = ''
   }
@@ -146,7 +144,6 @@ export function useImportWizardState() {
     sourceSelectionPending,
     reviewFiles,
     batchFallbackBuild,
-    duplicateCount,
     fileCount,
     duplicateStrategy,
     stripText,
