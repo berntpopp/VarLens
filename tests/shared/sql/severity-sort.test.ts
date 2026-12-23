@@ -66,7 +66,9 @@ describe('cohort view order (cohortOrderByClause)', () => {
     expect(clause).toMatch(
       /^ORDER BY NULLIF\(cvs\.clinvar_rank, 0\) DESC NULLS LAST, cvs\.clinvar DESC NULLS LAST, \(CASE /
     )
-    expect(clause).toMatch(/cvs\.pos ASC, cvs\.ref ASC, cvs\.alt ASC$/)
+    expect(clause).toMatch(
+      /cvs\.pos ASC, cvs\.ref ASC, cvs\.alt ASC, cvs\.variant_type ASC, cvs\.genome_build ASC$/
+    )
   })
 
   it('sorts impact by rank without an alias', () => {

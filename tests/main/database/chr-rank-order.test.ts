@@ -12,7 +12,8 @@ import { DatabaseService, type Variant } from '../../../src/main/database'
 import {
   CHR_RANK_CVS_CARRIER_INDEX,
   CHR_RANK_CVS_INDEX,
-  CHR_RANK_VARIANTS_INDEX
+  CHR_RANK_VARIANTS_INDEX,
+  createChrRankIndexes
 } from '../../../src/main/database/chr-rank-indexes'
 import { LATEST_SQLITE_SCHEMA_VERSION, runMigrations } from '../../../src/main/database/migrations'
 import { COHORT_KEYSET_INDEX } from '../../../src/shared/sql/cohort-keyset'
@@ -179,6 +180,34 @@ describe('migration v33 — chr-rank indexes', () => {
       expect(count.n).toBe(2)
     } finally {
       db.close()
+    }
+  })
+
+  it('v62 gives an upgraded database the index a new one has', () => {
+    const indexSql = (db: Database.Database): string =>
+      (
+        db.prepare(`SELECT sql FROM sqlite_master WHERE name = ?`).get(CHR_RANK_CVS_INDEX) as {
+          sql: string
+        }
+      ).sql
+    const fresh = new Database(':memory:')
+    const upgraded = new Database(':memory:')
+    try {
+      for (const db of [fresh, upgraded]) {
+        initializeSchema(db)
+        runMigrations(db)
+      }
+      // The index as v33 left it, up to v61.
+      upgraded.exec(`DROP INDEX ${CHR_RANK_CVS_INDEX}`)
+      createChrRankIndexes(upgraded)
+      expect(indexSql(upgraded)).not.toBe(indexSql(fresh))
+      upgraded.pragma('user_version = 61')
+      runMigrations(upgraded)
+      expect(indexSql(upgraded)).toBe(indexSql(fresh))
+      expect(indexSql(fresh)).toMatch(/pos, ref, alt, variant_type, genome_build\)$/)
+    } finally {
+      fresh.close()
+      upgraded.close()
     }
   })
 
