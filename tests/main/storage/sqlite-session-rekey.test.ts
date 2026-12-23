@@ -1,18 +1,31 @@
 /**
  * Re-key through the real session: a WAL database opened by
  * `createSqliteStorageSession`, the real Piscina `db-worker.ts` and the real
- * `write-worker.ts` (both bundled with esbuild). Issue #439.
+ * `write-worker.ts` (both bundled with esbuild). Issue #439. The copy under the
+ * new key is built by the real `migration-worker.ts` (#747).
  */
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import Database from 'better-sqlite3-multiple-ciphers'
-import { mkdtempSync, rmSync } from 'node:fs'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
+import workerThreads from 'node:worker_threads'
+import { setMigrationWorkerPathForTesting } from '../../../src/main/database/migrate-off-thread'
 import { DatabaseError, WrongPasswordError } from '../../../src/main/database/errors'
 import { trackDatabaseWorker } from '../../../src/main/services/jobs/database-activity'
 import { jobRunner } from '../../../src/main/services/jobs/runner'
 import { createSqliteStorageSession } from '../../../src/main/storage/sqlite/createSqliteStorageSession'
 import type { SqliteStorageSession } from '../../../src/main/storage/sqlite/SqliteStorageSession'
+import type { SqliteWriteExecutor } from '../../../src/main/storage/sqlite/SqliteWriteExecutor'
 import { bundleWorker } from '../../utils/bundle-worker'
 import { DEFAULT_TAGS } from '../../../src/shared/config/default-tags.config'
 
@@ -44,7 +57,10 @@ describe('SqliteStorageSession.rekey', () => {
   beforeAll(async () => {
     dbWorkerPath = await bundleWorker('src/main/workers/db-worker.ts')
     writeWorkerPath = await bundleWorker('src/main/workers/write-worker.ts')
+    setMigrationWorkerPathForTesting(await bundleWorker('src/main/workers/migration-worker.ts'))
   }, 60_000)
+
+  afterAll(() => setMigrationWorkerPathForTesting(undefined))
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'varlens-session-rekey-'))
@@ -164,18 +180,166 @@ describe('SqliteStorageSession.rekey', () => {
     blocker.prepare('SELECT count(*) FROM sqlite_master').get()
 
     try {
-      await expect(current.rekey(NEW_KEY)).rejects.toThrow(DatabaseError)
+      await expect(current.rekey(NEW_KEY)).rejects.toThrow(/old one still works.*another program/)
     } finally {
       blocker.close()
     }
 
+    await expectUnchanged(current)
+  })
+
+  /** The session still reads and writes, and the file opens with the old key only. */
+  async function expectUnchanged(current: SqliteStorageSession): Promise<void> {
     expect(current.getEncryptionKey()).toBe(OLD_KEY)
     expect(journalMode(current)).toBe('wal')
-    expect(await current.listCases()).toHaveLength(1)
-
+    expect((await current.listCases()).map((c) => c.name)).toContain('case-a')
+    const tag = { type: 'tags:create' as const, params: ['after-failure', '#ff0000'] as never }
+    await current.getWriteExecutor().execute(tag)
+    current.getDatabaseService().cases.createCase('case-b', '/path/b.vcf', 1)
     await closeSession()
+    expect(readdirSync(dir).filter((f) => f.includes('rekey.db'))).toEqual(['rekey.db'])
     session = createSqliteStorageSession(dbPath, OLD_KEY, { dbWorkerPath })
+    expect(session.getDatabaseService().cases.getAllCases()).toHaveLength(2)
+  }
+
+  const leftover = (suffix: string): string => join(dir, `rekey.db.varlens-rekey${suffix}`)
+
+  /** ~40 MB, so the worker takes long enough to be observed. */
+  function fill(current: SqliteStorageSession): void {
+    const db = current.getDatabaseService().database
+    db.exec(`CREATE TABLE filler (b BLOB);
+      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000)
+      INSERT INTO filler SELECT randomblob(8000) FROM n`)
+  }
+
+  it('keeps the event loop free and the main connection readable meanwhile', async () => {
+    const current = open()
+    fill(current)
+    let longest = 0
+    let ticks = 0
+    let last = performance.now()
+    const timer = setInterval(() => {
+      longest = Math.max(longest, performance.now() - last)
+      last = performance.now()
+      ticks++
+      expect(current.getDatabaseService().cases.getAllCases()).toHaveLength(1)
+    }, 5)
+
+    const started = performance.now()
+    await current.rekey(NEW_KEY)
+    const took = performance.now() - started
+    clearInterval(timer)
+
+    expect(ticks).toBeGreaterThan(5)
+    expect(longest).toBeLessThan(took / 2)
+    const count = current.getDatabaseService().database.prepare('SELECT count(*) FROM filler')
+    expect(count.pluck().get()).toBe(5000)
+  })
+
+  it.each([0, 20, 60])(
+    'keeps the old key when the worker is killed %i ms into the copy',
+    async (ms) => {
+      const current = open()
+      fill(current)
+      const workers: workerThreads.Worker[] = []
+      const post = vi
+        .spyOn(workerThreads.Worker.prototype, 'postMessage')
+        .mockImplementation(function (this: workerThreads.Worker, message: unknown) {
+          workers.push(this)
+          post.mockRestore()
+          this.postMessage(message)
+        })
+
+      const rekeyed = current.rekey(NEW_KEY)
+      const failed = expect(rekeyed).rejects.toThrow(/old one still works/)
+      await vi.waitFor(() => expect(existsSync(leftover('.tmp'))).toBe(true), { interval: 1 })
+      await new Promise((done) => setTimeout(done, ms))
+      await workers[0].terminate()
+
+      await failed
+      await expectUnchanged(current)
+    }
+  )
+
+  it('discards the copy when a job started while it was built', async () => {
+    const current = open()
+    fill(current)
+    const gate = pending()
+    const rekeyed = current.rekey(NEW_KEY)
+    const failed = expect(rekeyed).rejects.toThrow(/in progress \(case delete\)/)
+    await vi.waitFor(() => expect(existsSync(leftover('.tmp'))).toBe(true), { interval: 1 })
+    const job = jobRunner.enqueue('case_delete', {}, () => gate.promise)
+
+    await failed
+    gate.release()
+    await job.result
+    await expectUnchanged(current)
+  })
+
+  it('puts the old file back when the new one cannot be opened', async () => {
+    const current = open()
+    const service = current.getDatabaseService() as unknown as { reconnect: (key: string) => void }
+    const reconnect = service.reconnect.bind(service)
+    service.reconnect = (key) => {
+      if (key === NEW_KEY) throw new Error('injected')
+      reconnect(key)
+    }
+
+    await expect(current.rekey(NEW_KEY)).rejects.toThrow(/old one still works/)
+
+    await expectUnchanged(current)
+  })
+
+  it('keeps the old key when the copy cannot be written', async () => {
+    const current = open()
+    mkdirSync(join(leftover('.tmp'), 'not-empty'), { recursive: true })
+
+    await expect(current.rekey(NEW_KEY)).rejects.toThrow(/old one still works/)
+
+    rmSync(leftover('.tmp'), { recursive: true })
+    await expectUnchanged(current)
+  })
+
+  it('never names a key in an error, even one SQL cannot hold', async () => {
+    const current = open()
+    const error = await current.rekey('top\0secret').catch((e: Error) => e)
+    expect(String(error)).toContain('cannot contain a NUL character')
+    expect(String(error)).not.toMatch(/top|secret/)
+    await expectUnchanged(current)
+  })
+
+  it('re-keys the file a symlink points at and keeps the link', async () => {
+    mkdirSync(join(dir, 'data'))
+    const real = join(dir, 'data', basename(dbPath))
+    createSqliteStorageSession(real, OLD_KEY, { dbWorkerPath }).getDatabaseService().close()
+    symlinkSync(real, dbPath)
+
+    await open().rekey(NEW_KEY)
+    await closeSession()
+
+    expect(lstatSync(dbPath).isSymbolicLink()).toBe(true)
+    session = createSqliteStorageSession(real, NEW_KEY, { dbWorkerPath })
     expect(session.getDatabaseService().cases.getAllCases()).toHaveLength(1)
+  })
+
+  it('removes what a killed app left behind on the next open', async () => {
+    open()
+    await closeSession()
+    writeFileSync(leftover('.tmp'), 'half')
+    writeFileSync(leftover('-old'), 'old')
+
+    session = createSqliteStorageSession(dbPath, OLD_KEY, { dbWorkerPath })
+
+    expect(readdirSync(dir).filter((f) => f.includes('varlens-rekey'))).toEqual([])
+  })
+
+  it('routes sign-in writes to the writer thread after a re-key too', async () => {
+    const current = open({ writeWorkerPath })
+    await current.rekey(NEW_KEY)
+    const { writeExecutor } = current as unknown as { writeExecutor: SqliteWriteExecutor }
+    const write = vi.spyOn(writeExecutor, 'executeAuthWrite')
+    await current.getDatabaseService().auth.createFirstUser('admin', 'Admin', 'correct horse')
+    expect(write).toHaveBeenCalledOnce()
   })
 
   it('refuses an empty password: re-key never removes encryption', async () => {

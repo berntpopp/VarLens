@@ -7,6 +7,7 @@
  */
 import type { Database as DatabaseType } from 'better-sqlite3-multiple-ciphers'
 import { DATABASE_CONFIG } from '../../shared/config'
+import { quoteSqlLiteral } from './journal-mode'
 
 /**
  * Apply the encryption key (must be the FIRST pragma) and the standard
@@ -15,8 +16,7 @@ import { DATABASE_CONFIG } from '../../shared/config'
  */
 export function applyConnectionPragmas(db: DatabaseType, encryptionKey?: string): void {
   if (encryptionKey !== undefined && encryptionKey !== '') {
-    const safeKey = encryptionKey.split("'").join("''")
-    db.pragma(`key='${safeKey}'`)
+    db.pragma(`key='${quoteSqlLiteral(encryptionKey)}'`)
   }
 
   db.pragma(`page_size = ${DATABASE_CONFIG.PAGE_SIZE}`)

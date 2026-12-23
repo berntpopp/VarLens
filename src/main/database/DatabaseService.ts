@@ -7,10 +7,12 @@
  * for type-safe query building.
  */
 
+import { realpathSync } from 'node:fs'
 import Database from 'better-sqlite3-multiple-ciphers'
 import type { Database as DatabaseType } from 'better-sqlite3-multiple-ciphers'
 import { initializeSchema } from './schema'
 import { AppError } from '../ipc/errors'
+import { ErrorCode } from '../../shared/types/errors'
 import { runMigrations } from './migrations'
 import { DatabaseError, TransactionError } from './errors'
 import { DATABASE_CONFIG } from '../../shared/config'
@@ -36,11 +38,28 @@ import type { AnalysisGroupRepository } from './AnalysisGroupRepository'
 import type { ShortlistService } from './ShortlistService'
 import { assertNotHexLiteralKey } from './sqlcipher-key-guard'
 import { applyConnectionPragmas } from './connection-pragmas'
-import { rekeyConnection } from './journal-mode'
+import { requestDeleteJournalMode } from './journal-mode'
+import { buildRekeyedCopyOffThread } from './migrate-off-thread'
+import { removeRekeyLeftovers, swapInRekeyedCopy } from './rekeyed-copy'
 import { isImportSessionOpen } from './cohort-summary-case-add'
 import { isCohortSummaryStale } from './cohort-summary-case-removal'
 import { sessionIndexesMissing } from '../workers/import-index-sql'
 import { hasInterruptedImports } from '../workers/import-recovery'
+
+/** Written for the user; the causes never hold a key (`quoteSqlLiteral`). */
+function rekeyError(cause: unknown): AppError {
+  const message = cause instanceof Error ? cause.message : String(cause)
+  let reason = message
+  if (/ENOSPC|disk is full/i.test(message)) {
+    reason = 'It needs as much free disk space as the database file.'
+  } else if (/database is locked/i.test(message)) {
+    reason = 'The database is in use by another program.'
+  }
+  return new AppError(
+    ErrorCode.DB_ERROR,
+    `The database password was not changed; the old one still works. ${reason}`
+  )
+}
 
 /**
  * DatabaseService class
@@ -329,38 +348,62 @@ export class DatabaseService {
   }
 
   /**
-   * Change the encryption key of this connection's database file.
+   * Change the encryption key of this database file (`rekeyed-copy.ts`).
    *
-   * Handles the WAL → DELETE → WAL round trip `PRAGMA rekey` needs, which only
-   * works while this is the ONLY open connection. Callers must go through
+   * A worker re-keys a copy while this connection stays open for reads, then
+   * the copy replaces the file and every repository is rebuilt on a new
+   * connection. On failure the file, key and connection are the old ones.
+   *
+   * Needs this to be the ONLY open connection: callers go through
    * `SqliteStorageSession.rekey()`, which stops the read pool and the writer
-   * thread first; calling this directly on a live session fails with
-   * SQLITE_BUSY and changes nothing.
-   *
-   * The key handed to worker connections (`getEncryptionKey()`) is updated
-   * only after the file has actually been re-keyed.
+   * thread first. `beforeSwap` may veto after the long part.
    */
-  rekey(newPassword: string): void {
+  async rekey(newPassword: string, beforeSwap: () => void = () => undefined): Promise<void> {
     assertNotHexLiteralKey(newPassword)
+    const oldKey = this._encryptionKey
+    const dbPath = realpathSync(this.dbPath)
 
-    let walRestored: boolean
     try {
-      walRestored = rekeyConnection(this.db, newPassword).walRestored
-    } catch (error) {
-      throw new DatabaseError(
-        'Failed to change database encryption key',
-        error instanceof Error ? error : undefined
-      )
-    }
+      const mode = requestDeleteJournalMode(this.db)
+      if (mode !== 'delete') throw new Error('database is locked')
+      // A write here would be missing from the copy; fail it instead of losing it.
+      this.db.pragma('query_only = ON')
+      const version = this.db.pragma('data_version', { simple: true })
+      await buildRekeyedCopyOffThread({ dbPath, oldKey, newKey: newPassword })
 
-    this._encryptionKey = newPassword
-    this.encrypted = newPassword !== ''
-    if (!walRestored) {
-      mainLogger.warn(
-        'Database was re-keyed but could not return to WAL mode; it is restored on next open',
-        'database'
-      )
+      beforeSwap()
+      if (this.db.pragma('data_version', { simple: true }) !== version) {
+        throw new Error('The database was changed by another program')
+      }
+      this.db.close()
+      swapInRekeyedCopy(dbPath, () => this.reconnect(newPassword))
+    } catch (error) {
+      removeRekeyLeftovers(dbPath)
+      if (this.db.open) {
+        this.db.pragma('query_only = OFF')
+        this.db.pragma('journal_mode = WAL')
+      } else {
+        this.reconnect(oldKey)
+      }
+      throw rekeyError(error)
     }
+  }
+
+  /** Open the (current) file again and rebuild everything that holds the connection. */
+  private reconnect(encryptionKey: string | undefined): void {
+    const db = new Database(this.dbPath, { fileMustExist: true })
+    try {
+      applyConnectionPragmas(db, encryptionKey)
+      db.prepare('SELECT count(*) FROM sqlite_master').get()
+    } catch (error) {
+      db.close()
+      throw error
+    }
+    this.db = db
+    this._repos = createRepositories(db)
+    this._kysely = this._repos.kysely
+    this._encryptionKey = encryptionKey
+    this.encrypted = encryptionKey !== undefined && encryptionKey !== ''
   }
 
   /**

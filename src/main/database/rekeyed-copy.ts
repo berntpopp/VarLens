@@ -1,0 +1,112 @@
+/**
+ * A password change as "build a copy under the new key, then swap it in".
+ *
+ * `PRAGMA rekey` on the live file takes as long as the database is large and
+ * leaves a half-written file behind if it is cut off. Here it only ever runs on
+ * a disposable copy, so until the final rename the database is untouched and
+ * opens with the old password, whatever fails or is killed.
+ *
+ * Runs in `migration-worker.ts`: no MainLogger / Electron imports.
+ */
+import Database from 'better-sqlite3-multiple-ciphers'
+import { copyFileSync, existsSync, linkSync, realpathSync, renameSync, rmSync } from 'node:fs'
+import { fsyncContainingDirectory, fsyncFile } from './fs-durability'
+import { quoteSqlLiteral } from './journal-mode'
+import { assertNotHexLiteralKey } from './sqlcipher-key-guard'
+
+export interface RekeyedCopyParams {
+  /** The database: open in one idle connection, not in WAL mode. */
+  dbPath: string
+  /** Absent for a plaintext database. */
+  oldKey?: string
+  /** Empty for a plaintext copy. */
+  newKey: string
+}
+
+const copyPath = (dbPath: string): string => `${dbPath}.varlens-rekey.tmp`
+const previousPath = (dbPath: string): string => `${dbPath}.varlens-rekey-old`
+
+/** Remove what a password change that was cut off left behind. Best effort: the next open retries. */
+export function removeRekeyLeftovers(dbPath: string): void {
+  const file = existsSync(dbPath) ? realpathSync(dbPath) : dbPath
+  for (const base of [copyPath(file), previousPath(file)]) {
+    for (const suffix of ['', '-journal', '-wal', '-shm']) {
+      try {
+        rmSync(base + suffix, { force: true })
+      } catch {
+        // Held open by a virus scanner, or the folder is read-only.
+      }
+    }
+  }
+}
+
+function openWithKey(path: string, key: string | undefined): Database.Database {
+  const db = new Database(path, { fileMustExist: true })
+  if (key !== undefined && key !== '') db.pragma(`key='${quoteSqlLiteral(key)}'`)
+  return db
+}
+
+/** Build and check the copy under `newKey`; the path for `swapInRekeyedCopy`. */
+export function buildRekeyedCopy({ dbPath, oldKey, newKey }: RekeyedCopyParams): string {
+  assertNotHexLiteralKey(newKey)
+  const target = copyPath(dbPath)
+  removeRekeyLeftovers(dbPath)
+  // Keeps every other writer out until the copy is complete and checked.
+  const source = openWithKey(dbPath, oldKey)
+  try {
+    source.exec('BEGIN IMMEDIATE')
+    if (existsSync(`${dbPath}-wal`)) throw new Error('The database is in use by another program')
+    copyFileSync(dbPath, target)
+
+    const copy = openWithKey(target, oldKey)
+    try {
+      // No rollback journal: the copy is thrown away on failure.
+      copy.unsafeMode()
+      copy.pragma('journal_mode = OFF')
+      copy.pragma('synchronous = OFF')
+      copy.pragma(`rekey='${quoteSqlLiteral(newKey)}'`)
+    } finally {
+      copy.close()
+    }
+
+    const check = openWithKey(target, newKey)
+    try {
+      const result = check.pragma('quick_check(1)', { simple: true }) as string
+      if (result !== 'ok') throw new Error(`The re-encrypted copy is damaged: ${result}`)
+    } finally {
+      check.close()
+    }
+    fsyncFile(target)
+    return target
+  } catch (error) {
+    removeRekeyLeftovers(dbPath)
+    throw error
+  } finally {
+    source.close()
+  }
+}
+
+/**
+ * Replace the (closed) database with its re-keyed copy. `reopen` must open and
+ * read it; when that throws, the previous file is put back.
+ */
+export function swapInRekeyedCopy(dbPath: string, reopen: () => void): void {
+  const previous = previousPath(dbPath)
+  let canUndo = true
+  try {
+    linkSync(dbPath, previous)
+  } catch {
+    // No hard links here (FAT, some network shares): the checked copy must do.
+    canUndo = false
+  }
+  try {
+    renameSync(copyPath(dbPath), dbPath)
+    fsyncContainingDirectory(dbPath)
+    reopen()
+  } catch (error) {
+    if (canUndo) renameSync(previous, dbPath)
+    throw error
+  } finally {
+    removeRekeyLeftovers(dbPath)
+  }
+}

@@ -343,7 +343,7 @@ export class DatabaseManager {
    * Rejects with DatabaseError if no database is open, work is in progress, or the rekey fails
    */
   async rekey(newPassword: string): Promise<void> {
-    await this.getCurrentSession().rekey(newPassword)
+    await this.withLifecycleLock(async () => this.getCurrentSession().rekey(newPassword))
   }
 
   /**

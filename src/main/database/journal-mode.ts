@@ -1,13 +1,19 @@
 /**
  * Journal-mode and key-literal helpers shared by connection setup, the
- * plaintext → encrypted migration and the live re-key.
+ * plaintext → encrypted migration and the password change.
  *
  * No MainLogger / Electron imports: also loaded inside worker threads.
  */
 import type { Database as DatabaseType } from 'better-sqlite3-multiple-ciphers'
 
-/** Escape a value for use inside a single-quoted SQL literal (`key='…'`). */
+/**
+ * Escape a value for use inside a single-quoted SQL literal (`key='…'`).
+ *
+ * SQL text ends at a NUL, so one would leave the literal open, and SQLite's
+ * error message then quotes the key up to it.
+ */
 export function quoteSqlLiteral(value: string): string {
+  if (value.includes('\0')) throw new Error('A database password cannot contain a NUL character')
   return value.split("'").join("''")
 }
 
@@ -19,50 +25,4 @@ export function quoteSqlLiteral(value: string): string {
  */
 export function requestDeleteJournalMode(db: DatabaseType): string {
   return db.pragma('journal_mode = DELETE', { simple: true }) as string
-}
-
-export interface RekeyOutcome {
-  /** False when the key changed but the connection could not return to WAL. */
-  walRestored: boolean
-}
-
-/**
- * `PRAGMA rekey` on a connection that may be in WAL mode.
- *
- * sqlite3mc refuses to re-key in WAL ("Rekeying is not supported in WAL
- * journal mode"), so a WAL connection is checkpointed, switched to DELETE for
- * the rewrite and switched back afterwards — on success AND on failure. Leaving
- * WAL needs this to be the only open connection; the caller is responsible for
- * closing every other one first.
- *
- * Throws if the key was NOT changed. Never includes the key in an error.
- */
-export function rekeyConnection(db: DatabaseType, newKey: string): RekeyOutcome {
-  const wasWal = (db.pragma('journal_mode', { simple: true }) as string) === 'wal'
-
-  if (wasWal) {
-    db.pragma('wal_checkpoint(TRUNCATE)')
-    const mode = requestDeleteJournalMode(db)
-    if (mode !== 'delete') {
-      throw new Error(`Could not leave WAL mode for the re-key (journal_mode is '${mode}')`)
-    }
-  }
-
-  try {
-    db.pragma(`rekey='${quoteSqlLiteral(newKey)}'`)
-  } catch (error) {
-    if (wasWal) restoreWal(db)
-    throw error
-  }
-
-  return { walRestored: !wasWal || restoreWal(db) }
-}
-
-function restoreWal(db: DatabaseType): boolean {
-  try {
-    return (db.pragma('journal_mode = WAL', { simple: true }) as string) === 'wal'
-  } catch {
-    // The caller decides how to report it; the re-key outcome stands either way.
-    return false
-  }
 }
