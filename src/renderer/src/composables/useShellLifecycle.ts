@@ -94,12 +94,15 @@ export function useShellLifecycle({
     } catch {
       // Pinia may be inactive in isolated unit tests.
     }
-    if (announcedKey === database.databaseKey) {
-      void invalidateServerData('data-changed') // reads during the change may have failed
-      return
-    }
+    const warning = database.openWarning
+    const isSwitched = announcedKey !== database.databaseKey
     announcedKey = database.databaseKey
-    dialogHostRef.value?.showSnackbar(`Switched to ${currentDatabaseName.value}`, 'success')
+    if (!isSwitched) void invalidateServerData('data-changed') // reads meanwhile may have failed
+    if (!isSwitched && warning === null) return
+    const name = currentDatabaseName.value
+    const text = isSwitched ? `Switched to ${name}` : `${name} is open`
+    if (warning === null) dialogHostRef.value?.showSnackbar(text, 'success')
+    else dialogHostRef.value?.showSnackbar(`${text}. ${warning}`, 'error')
   }
   // The startup "reopen last database" option (#575) switches without the picker's event.
   watch(

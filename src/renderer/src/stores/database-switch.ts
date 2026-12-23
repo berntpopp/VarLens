@@ -1,29 +1,33 @@
 /**
  * What happens on the page around the opening of another database. Its ids belong
  * to other cases there, so what was typed for the old one is saved first, and
- * nothing more can be typed or clicked until the new one is shown.
+ * nothing more can be typed or clicked until the new one is shown. The user is
+ * told what is waited for and can always stay (DatabaseSwitchDialog.vue).
  */
-import { nextTick, onScopeDispose } from 'vue'
+import { nextTick, shallowRef } from 'vue'
 import type { DatabaseOpenResult, WindowAPI } from '../../../shared/types/api'
 import { unwrapIpcResult } from '../../../shared/types/errors'
+import { logService } from '../services/LogService'
+import { formatError } from '../utils/ipc-result'
 import { useCapabilityStore } from './capabilityStore'
 
-export const STILL_SAVING =
-  'A change is still being saved, so no other database was opened. Try again in a moment.'
-export const NOT_SAVED =
-  'Something typed here is not saved, so no other database was opened. ' +
-  'Check the marked or open field, then try again.'
+export const NOT_OPENED = 'No other database was opened.'
+export const UNCONFIRMED = 'The last change: it was sent, but nothing confirms that it was saved.'
 
-const unsavedEdits = new Set<() => boolean>()
+export type SwitchStep =
+  /** Something is waited for; `stay` ends that. */
+  | { kind: 'saving' | 'opening'; database: string; stay: () => void }
+  /** These would be lost. */
+  | { kind: 'losing'; database: string; unsaved: string[]; stay: () => void; goOn: () => void }
 
-/**
- * For a field that saves when it is left: true while it holds something that was
- * not saved (refused, failed, not valid). No other database is opened then.
- */
-export function useUnsavedEdit(isUnsaved: () => boolean): void {
-  unsavedEdits.add(isUnsaved)
-  onScopeDispose(() => unsavedEdits.delete(isUnsaved))
-}
+/** Where the switch is that runs now, for the dialog. */
+export const switchStep = shallowRef<SwitchStep | null>(null)
+
+/** Fields that save when they are left, each with what it holds that is not saved (or null). */
+export const unsavedEdits = new Set<() => string | null>()
+
+const listUnsaved = (): string[] =>
+  [...unsavedEdits].map((describe) => describe()).filter((what) => what !== null)
 
 type LeaveQuestion = () => Promise<boolean> | null
 let askToLeave: LeaveQuestion = () => null
@@ -48,14 +52,50 @@ function lockPage(focused: Element | null): () => void {
   }
 }
 
+/** True once everything typed is saved, or the user gives up what is not. */
+async function saveOrGiveUp(api: WindowAPI, database: string): Promise<boolean> {
+  const isAnswered = await new Promise<boolean | null>((resolve, reject) => {
+    switchStep.value = { kind: 'saving', database, stay: () => resolve(null) }
+    api.database.finishWrites().then((answer) => resolve(unwrapIpcResult(answer)), reject)
+  })
+  if (isAnswered === null) return false
+  const unsaved = listUnsaved()
+  if (!isAnswered && unsaved.length === 0) unsaved.push(UNCONFIRMED)
+  if (unsaved.length === 0) return true
+  return new Promise<boolean>((resolve) => {
+    const [stay, goOn] = [() => resolve(false), () => resolve(true)]
+    switchStep.value = { kind: 'losing', database, unsaved, stay, goOn }
+  })
+}
+
+/** Null when the user does not want to wait for it any longer. */
+function openOrStay(
+  open: () => Promise<DatabaseOpenResult>,
+  database: string
+): Promise<DatabaseOpenResult | null> {
+  return new Promise((resolve, reject) => {
+    switchStep.value = { kind: 'opening', database, stay: () => resolve(null) }
+    open().then(resolve, reject)
+  })
+}
+
+export interface DatabaseSwitch {
+  /** What the user knows it by. */
+  database: string
+  open: () => Promise<DatabaseOpenResult>
+  /** Shows the database that was opened, and resolves when nothing of the old one is left. */
+  show: (result: DatabaseOpenResult) => Promise<void>
+  /** Shows what main has open if that is another one than the page shows; true if it was. */
+  showOpenDatabase: () => Promise<boolean>
+}
+
 /**
- * Runs `open`, then `show` with its result if it succeeded. Does not reach `open`
- * while something is unsaved: the result then says so, or nothing if the user stays.
+ * Opens another database, or stays: when the user does not want to lose something or
+ * to wait, or when it fails. In the end the page always shows the one main has open.
  */
 export async function switchDatabase(
   api: WindowAPI,
-  open: () => Promise<DatabaseOpenResult>,
-  show: (result: DatabaseOpenResult) => void
+  { database, open, show, showOpenDatabase }: DatabaseSwitch
 ): Promise<DatabaseOpenResult> {
   useCapabilityStore().requireCapability('localDatabaseFiles')
   const focused = document.activeElement
@@ -64,21 +104,40 @@ export async function switchDatabase(
   if (!(await confirmDatabaseSwitch())) return { success: false }
 
   const unlock = lockPage(focused)
+  let isShown = false
   try {
-    if (!unwrapIpcResult(await api.database.finishWrites())) {
-      return { success: false, error: STILL_SAVING }
+    if (!(await saveOrGiveUp(api, database))) return { success: false, error: NOT_OPENED }
+    const result = await openOrStay(open, database)
+    if (result === null) {
+      // Main opens nothing after this; if it had just done so, that one is shown.
+      unwrapIpcResult(await api.database.cancelSwitch())
+      isShown = true
+      return (await showOpenDatabase()) ? { success: true } : { success: false, error: NOT_OPENED }
     }
-    if ([...unsavedEdits].some((isUnsaved) => isUnsaved())) {
-      return { success: false, error: NOT_SAVED }
-    }
-    const result = await open()
     if (result.success) {
-      show(result)
-      await nextTick() // the old views are unmounted, and what they sent was refused
-      unwrapIpcResult(await api.database.viewsReplaced())
+      await show(result)
+      isShown = true
     }
     return result
   } finally {
+    if (!isShown) {
+      await showOpenDatabase().catch((error: unknown) => {
+        logService.warn(`Could not ask which database is open: ${formatError(error)}`, 'database')
+      })
+    }
+    switchStep.value = null
+    await nextTick() // the dialog had the focus
     unlock()
   }
+}
+
+/** After the views of the old database are gone; `sessionId` is missing on the web only. */
+export async function reportShownDatabase(
+  api: WindowAPI,
+  sessionId: string | undefined
+): Promise<void> {
+  await nextTick()
+  if (sessionId === undefined) return
+  useCapabilityStore().requireCapability('localDatabaseFiles')
+  unwrapIpcResult(await api.database.viewsReplaced(sessionId))
 }

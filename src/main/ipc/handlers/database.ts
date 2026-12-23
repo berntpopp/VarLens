@@ -327,6 +327,11 @@ export function registerDatabaseHandlers({
     }
   )
 
+  /** Stops the openings on their way; what is open now stays open. */
+  ipcMain.handle('database:cancelSwitch', async () => {
+    return wrapHandler(async () => getDbManager().cancelSwitch())
+  })
+
   /**
    * Change the encryption key for the current database
    */

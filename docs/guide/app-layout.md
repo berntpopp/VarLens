@@ -17,8 +17,10 @@ The top bar provides navigation and context at a glance (numbers match the callo
 | 5 | **Settings gear** | Access Database Overview, External Links, Custom Tags, and reset options |
 
 When you open another database, VarLens first saves what you were typing and asks about an unapplied
-ACMG draft. If something cannot be saved, it stays in the current database and says so. The window
-does not accept input until the other database is shown.
+ACMG draft. If something could not be saved, it lists the fields and their cases: choose **Stay
+here** to look at them, or **Open anyway** to give them up. The window does not accept input until the
+other database is shown. If that takes long, for example because a network drive or a PostgreSQL
+server does not answer, choose **Cancel** to go on in the current database.
 
 Click the **VarLens** title text to return to the home screen.
 

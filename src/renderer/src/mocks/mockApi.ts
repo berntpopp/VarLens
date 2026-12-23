@@ -269,12 +269,10 @@ export const mockApi: WindowAPI = {
       success: true,
       info: { path: '/mock/database.db', name: 'Mock Database', encrypted: false }
     }),
-    create: async () => ({
-      success: true,
-      info: { path: '/mock/new-database.db', name: 'New Mock Database', encrypted: false }
-    }),
+    create: async () => ({ success: true, info: { path: '/n.db', name: 'New', encrypted: false } }),
     finishWrites: async () => true,
     viewsReplaced: async () => undefined,
+    cancelSwitch: async () => undefined,
     rekey: async () => ({ success: true }),
     migrateToEncrypted: async () => ({ success: true }),
     deletePlaintextBackup: async () => ({ success: true }),

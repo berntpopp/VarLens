@@ -67,6 +67,7 @@ describe('DatabaseManager', () => {
         expect(manager.getCurrentPath()).toBe(dbPath)
         expect(manager.getCurrent()).toBeDefined()
         expect(manager.getCurrentInfo()).toEqual({
+          sessionId: expect.any(String),
           path: dbPath,
           name: expect.stringContaining('.db'),
           encrypted: false,
@@ -484,6 +485,7 @@ describe('DatabaseManager', () => {
         await manager.open(dbPath)
         const info = manager.getCurrentInfo()
         expect(info).toEqual({
+          sessionId: expect.any(String),
           path: dbPath,
           name: expect.any(String),
           encrypted: false,

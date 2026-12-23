@@ -1,6 +1,6 @@
 import type { ElectronApplication, Page } from '@playwright/test'
 import { join } from 'path'
-import { resolveAppPath } from './electron-app'
+import { resolveAppPath, showOpenDatabase } from './electron-app'
 
 export const PERF_CASE_NAMES = ['perf-case-a', 'perf-case-b', 'perf-case-c'] as const
 export const PERF_FIXTURE_PATH = resolveAppPath('tests/fixtures/import/columnar-format.json.gz')
@@ -70,6 +70,7 @@ export async function createPerfDatabase(
     { path: dbPath, passphrase: E2E_DB_PASSPHRASE }
   )
   assertIpcOk('database:create', result)
+  await showOpenDatabase(window)
 }
 
 export async function importFrozenPerfFixture(

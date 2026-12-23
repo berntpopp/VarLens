@@ -101,6 +101,7 @@ describe('DatabaseManager storage-session compatibility', () => {
     expect(manager.getCurrentSession()).toBe(session)
     expect(manager.getCurrentPath()).toBeNull()
     expect(manager.getCurrentInfo()).toEqual({
+      sessionId: expect.any(String),
       path: 'postgres://127.0.0.1:55432/varlens_dev',
       name: 'PostgreSQL: 127.0.0.1:55432/varlens_dev (public)',
       encrypted: false,

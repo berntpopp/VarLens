@@ -52,7 +52,7 @@
 import { ref, nextTick, watch } from 'vue'
 import { mdiPencil } from '@mdi/js'
 import { useCommentDraft, type SeenComments } from '../composables/useCommentDraft'
-import { useUnsavedEdit } from '../stores/database-switch'
+import { useUnsavedEdit } from '../composables/useUnsavedEdit'
 import CommentConflictNotice from './CommentConflictNotice.vue'
 import { COMMENT_PLACEHOLDERS } from '../config/commentConfig'
 import { EMPTY_VALUE_PLACEHOLDER } from '../config/displayConfig'
@@ -60,6 +60,10 @@ import { EMPTY_VALUE_PLACEHOLDER } from '../config/displayConfig'
 interface Props {
   modelValue: string | null
   placeholder?: string
+  /** Names the text where it is not in view, e.g. in the question about unsaved text. */
+  label?: string
+  /** It belongs to one case. */
+  perCase?: boolean
   loading?: boolean
   /** Display only (e.g. viewer role): no edit affordance. */
   readonly?: boolean
@@ -71,6 +75,8 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   placeholder: COMMENT_PLACEHOLDERS.default,
+  label: 'A text',
+  perCase: false,
   loading: false,
   readonly: false,
   disabled: false,
@@ -91,7 +97,6 @@ const {
   open,
   markSeen
 } = useCommentDraft(() => props.modelValue)
-useUnsavedEdit(() => isEditing.value && !isUntouched.value)
 const inputRef = ref<HTMLTextAreaElement | null>(null)
 const isFocused = ref(false)
 const triggerRef = ref<HTMLElement | null>(null)
@@ -107,6 +112,10 @@ const startEdit = () => {
 
 /** Texts on their way to the database. */
 const saving: Array<string | null> = []
+useUnsavedEdit(
+  () => (isEditing.value && (!isUntouched.value || saving.length > 0) ? props.label : null),
+  () => props.perCase
+)
 const isBeingSaved = (value: string | null): boolean =>
   saving.length > 0 && saving[saving.length - 1] === value
 

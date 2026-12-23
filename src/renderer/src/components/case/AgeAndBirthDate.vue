@@ -57,7 +57,7 @@ import { computed, ref, watch, type Ref } from 'vue'
 import CommentConflictNotice from '../CommentConflictNotice.vue'
 import DecimalField from '../filters/DecimalField.vue'
 import { useCommentDraft, type SeenComments } from '../../composables/useCommentDraft'
-import { useUnsavedEdit } from '../../stores/database-switch'
+import { useUnsavedEdit } from '../../composables/useUnsavedEdit'
 
 const props = defineProps<{
   age: number | null
@@ -68,6 +68,7 @@ const props = defineProps<{
 }>()
 
 function useField<T extends number | string>(
+  label: string,
   stored: () => T | null,
   save: (value: T | null, seen: SeenComments) => Promise<unknown>
 ) {
@@ -78,7 +79,10 @@ function useField<T extends number | string>(
   const isInvalid = ref(false)
   const isSaving = ref(false)
   draft.open()
-  useUnsavedEdit(() => isInvalid.value || draft.isConflict.value)
+  useUnsavedEdit(
+    () => (isInvalid.value || draft.isConflict.value || isSaving.value ? label : null),
+    () => true
+  )
 
   const isInUse = computed(
     () => isFocused.value || isInvalid.value || isSaving.value || draft.isConflict.value
@@ -120,10 +124,12 @@ function useField<T extends number | string>(
 }
 
 const ageField = useField(
+  'Age',
   () => props.age,
   (age, seen) => props.saveAge(age, seen)
 )
 const dobField = useField(
+  'Date of birth',
   () => props.dateOfBirth,
   (date, seen) => props.saveDateOfBirth(date, seen)
 )

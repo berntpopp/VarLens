@@ -104,8 +104,10 @@ export async function mountDetailsPanel(
     },
     attachTo: document.body
   })
-  // The sections are split chunks.
-  await vi.waitFor(() => expect(wrapper.find('.comments-section').exists()).toBe(true))
+  // The sections are split chunks; the first load of one takes over a second on a busy machine.
+  await vi.waitFor(() => expect(wrapper.find('.comments-section').exists()).toBe(true), {
+    timeout: 5000
+  })
   await flushPromises()
   return wrapper
 }

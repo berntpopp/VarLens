@@ -23,6 +23,7 @@
       <InlineEditableText
         :key="editorKey"
         :model-value="globalComment"
+        :label="`Global comment on ${variantName}`"
         :placeholder="placeholder(globalNote, COMMENT_PLACEHOLDERS.global)"
         :disabled="globalNote.state.value !== 'ready'"
         :loading="globalSaving"
@@ -57,6 +58,8 @@
       <InlineEditableText
         :key="editorKey"
         :model-value="perCaseComment"
+        :label="`Case comment on ${variantName}`"
+        per-case
         :placeholder="placeholder(caseNote, COMMENT_PLACEHOLDERS.perCase)"
         :disabled="caseNote.state.value !== 'ready'"
         :loading="perCaseSaving"
@@ -154,6 +157,10 @@ const editorKey = computed(() => {
   const { variant } = props
   if (caseTarget.value !== null) return rowKey(caseTarget.value)
   return `${'genome_build' in variant ? variant.genome_build : ''}:${variantKey(variant)}`
+})
+const variantName = computed(() => {
+  const { chr, pos, ref: reference, alt } = props.variant
+  return `${chr}:${pos} ${reference}>${alt}`
 })
 // A question about one row's comment must not be answered for another's.
 watch(editorKey, () => (deleteDialogOpen.value = false))

@@ -226,6 +226,7 @@ export function createMockApi(): MockApi {
       create: vi.fn().mockResolvedValue({ success: true }),
       finishWrites: vi.fn().mockResolvedValue(true),
       viewsReplaced: vi.fn().mockResolvedValue(undefined),
+      cancelSwitch: vi.fn().mockResolvedValue(undefined),
       rekey: vi.fn().mockResolvedValue({ success: true }),
       migrateToEncrypted: vi.fn().mockResolvedValue({ success: true }),
       deletePlaintextBackup: vi.fn().mockResolvedValue({ success: true }),

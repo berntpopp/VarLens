@@ -4,6 +4,8 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { defineComponent } from 'vue'
 
 import { useDataInfoForm } from '../../../src/renderer/src/composables/useDataInfoForm'
+import { EditedCaseNameKey } from '../../../src/renderer/src/composables/useUnsavedEdit'
+import { unsavedEdits } from '../../../src/renderer/src/stores/database-switch'
 import { useDatabaseStore } from '../../../src/renderer/src/stores/databaseStore'
 import { createQueryPinia, queryPlugins } from '../helpers/with-queries'
 
@@ -28,7 +30,12 @@ describe('useDataInfoForm, database switch', () => {
           return () => null
         }
       }),
-      { global: { plugins: queryPlugins(pinia) } }
+      {
+        global: {
+          plugins: queryPlugins(pinia),
+          provide: { [EditedCaseNameKey as symbol]: () => 'alpha' }
+        }
+      }
     )
     const saveNotes = (text: string): void => {
       form.dataNotes.value = text
@@ -37,6 +44,8 @@ describe('useDataInfoForm, database switch', () => {
     saveNotes('first')
     await flushPromises()
     saveNotes('second') // waits for the first
+    const unsaved = [...unsavedEdits].map((describe) => describe())
+    expect(unsaved).toEqual(['Data info: data notes, case alpha'])
 
     useDatabaseStore().revision += 2
     answer(null)

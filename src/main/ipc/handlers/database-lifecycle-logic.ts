@@ -20,6 +20,7 @@ import type {
   DbKeyStoreWithRecoveryLike,
   PassphraseWrap
 } from '../../database/db-key-store'
+import { DATABASE_CONFIG } from '../../../shared/config'
 import { existsSync } from 'fs'
 import {
   readRecoverySidecar,
@@ -52,6 +53,29 @@ export interface DatabaseLifecycleCallbacks {
 }
 
 /**
+ * Runs what remains to be done once a database is open: notes in the key registry of
+ * this computer, which may be read-only or locked. The database is open whether that
+ * works or not, so a failure is reported as a warning and never as a failed opening:
+ * the page would go on showing the old database. The registry catches up at the next
+ * opening, which finds the entry still pending or asks for the passphrase again.
+ */
+export function afterOpening(...steps: Array<() => void>): { warning?: string } {
+  let hasFailed = false
+  for (const step of steps) {
+    try {
+      step()
+    } catch (error) {
+      hasFailed = true
+      mainLogger.error(
+        `The key registry could not be updated after a database was opened: ${error instanceof Error ? error.message : String(error)}`,
+        'database'
+      )
+    }
+  }
+  return hasFailed ? { warning: DATABASE_CONFIG.MESSAGES.KEYS_NOT_STORED } : {}
+}
+
+/**
  * Attach `keyManaged` to a `DatabaseInfo` snapshot by checking whether its
  * `path` has a key-store registry entry. `null` passes through unchanged. A
  * non-SQLite (PostgreSQL) session's `path` is never registered in the
@@ -63,7 +87,10 @@ function attachKeyManaged(
   keyStore: Pick<DbKeyStoreWithRecoveryLike, 'getKeyIdForPath'>
 ): DatabaseInfo | null {
   if (info === null) return null
-  return { ...info, keyManaged: keyStore.getKeyIdForPath(info.path) !== null }
+  let keyManaged = false
+  // Unreadable registry: `rekey` looks again itself before it touches the key.
+  afterOpening(() => (keyManaged = keyStore.getKeyIdForPath(info.path) !== null))
+  return { ...info, keyManaged }
 }
 
 /**
@@ -241,25 +268,24 @@ export async function openDatabase(
     const pendingSidecarRecovery = verifiedCandidate.pendingSidecarRecovery
     mainLogger.info('Switched database', 'database')
 
-    if (pendingKeyId !== null) {
-      if (needsPassword) {
-        keyStore.activateKey(pendingKeyId)
-      } else {
-        // Plaintext detection plus a successful open proves the pending
-        // migration never swapped. Remove only now, after verification.
-        keyStore.removeKey(pendingKeyId)
-        removeRecoverySidecarBestEffort(vPath)
+    const outcome = afterOpening(
+      () => {
+        if (pendingKeyId === null) return
+        if (needsPassword) {
+          keyStore.activateKey(pendingKeyId)
+        } else {
+          // Plaintext detection plus a successful open proves the pending
+          // migration never swapped. Remove only now, after verification.
+          keyStore.removeKey(pendingKeyId)
+          removeRecoverySidecarBestEffort(vPath)
+        }
+      },
+      () => {
+        if (pendingSidecarRecovery === undefined) return
+        const { dek, passWrap } = pendingSidecarRecovery
+        enrollOrRepointSidecarRecovery(vPath, dek, passWrap, keyStore)
       }
-    }
-
-    if (pendingSidecarRecovery !== undefined) {
-      enrollOrRepointSidecarRecovery(
-        vPath,
-        pendingSidecarRecovery.dek,
-        pendingSidecarRecovery.passWrap,
-        keyStore
-      )
-    }
+    )
 
     // Trigger async cohort summary rebuild if needed (non-blocking)
     try {
@@ -273,7 +299,7 @@ export async function openDatabase(
     }
 
     const info = attachKeyManaged(manager.getCurrentInfo(), keyStore)
-    return { success: true, info: info! }
+    return { success: true, ...outcome, info: info! }
   } catch (error) {
     if (error instanceof WrongPasswordError) {
       if (needsPassword && (vPassword === undefined || vPassword === '')) {
@@ -346,7 +372,6 @@ export async function createDatabase(
     }
     try {
       await manager.createDatabase(params.path, wrapped.dek)
-      keyStore.activateKey?.(wrapped.keyId)
     } catch (error) {
       // The registry entry was written before the DB file exists. If creation
       // fails (disk full, permission error, path collision), roll it back so
@@ -356,8 +381,9 @@ export async function createDatabase(
       removeRecoverySidecarBestEffort(params.path)
       throw error
     }
+    const outcome = afterOpening(() => keyStore.activateKey?.(wrapped.keyId))
     const info = withKeyManaged(manager.getCurrentInfo(), true)
-    return { success: true, info: info! }
+    return { success: true, ...outcome, info: info! }
   }
 
   reconcileMissingPendingProvision(params.path, keyStore)
@@ -366,15 +392,15 @@ export async function createDatabase(
   if (managed.ok) {
     try {
       await manager.createDatabase(params.path, managed.dek)
-      keyStore.activateKey?.(managed.keyId)
     } catch (error) {
       // Same rollback as the passphrase path above: don't leave a stale
       // key-store entry when the DB file was never actually created.
       keyStore.removeKey(managed.keyId)
       throw error
     }
+    const outcome = afterOpening(() => keyStore.activateKey?.(managed.keyId))
     const info = withKeyManaged(manager.getCurrentInfo(), true)
-    return { success: true, info: info! }
+    return { success: true, ...outcome, info: info! }
   }
 
   if (managed.reason === 'safe-storage-unavailable') {
