@@ -35,6 +35,7 @@ VarLens includes gene burden testing to identify genes with statistically signif
 - **FDR-adjusted q-values** (Benjamini-Hochberg) over all genes that have a p-value for the primary test
 - **Volcano plot and Manhattan plot** visualizations of results
 
+The result lists the genes by p-value, and genes with the same p-value by name.
 
 The burden test uses variants on chromosomes 1-22. All selected cases must have the same genome build. Your filters choose the variants; VarLens then reads every stored call of the selected cases at those variants, so a filter cannot hide a carrier.
 
