@@ -66,6 +66,20 @@ describe('useAssociation', () => {
     })
   })
 
+  it('resumeAssociation is silent while nothing was found, and reports what then fails', async () => {
+    const failure = { code: ErrorCode.FORBIDDEN, message: 'no', userMessage: 'Not allowed.' }
+    window.api.cohort.resumeAssociation.mockResolvedValueOnce(failure)
+    const [result, appInstance] = withSetup(() => useAssociation())
+    app = appInstance
+    await expect(result.resumeAssociation(vi.fn())).resolves.toBeNull()
+
+    window.api.cohort.resumeAssociation.mockImplementationOnce(async (onFound) => {
+      onFound({ config: {} as never, progress: { completed: 0, total: 0 } })
+      return failure
+    })
+    await expect(result.resumeAssociation(vi.fn())).rejects.toMatchObject(failure)
+  })
+
   it('cancelAssociation calls api.cohort.cancelAssociation', () => {
     const [result, appInstance] = withSetup(() => useAssociation())
     app = appInstance

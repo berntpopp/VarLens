@@ -149,7 +149,7 @@ export function buildBatchImportOverrides(): Record<string, OverrideHandler> {
           session,
           callbacks: webBatchCallbacks(deps, request.log, userId, validRunId)
         })
-        batchImportRuns.start(validRunId, userId, job.jobId)
+        batchImportRuns.start(validRunId, userId, { jobId: job.jobId })
         const releaseUploads = holdWebUploads(resolution.files.map((file) => file.inputPath))
         const countRun = (statusCode: number, result: unknown): void =>
           recordOperationMetrics({

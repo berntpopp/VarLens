@@ -311,13 +311,13 @@ describe('WebRuns', () => {
 
   test('a run id belongs to its user: another user can neither see nor collide with it', () => {
     const runs = runsAt(() => 0)
-    runs.start('shared-id', 7, 'job-alice')
+    runs.start('shared-id', 7, { jobId: 'job-alice' })
 
     // Not "in use" for anybody else, so a refusal cannot be used to probe ids.
     expect(runs.has('shared-id', 8)).toBe(false)
     expect(runs.has('shared-id', 7)).toBe(true)
 
-    runs.start('shared-id', 8, 'job-bob')
+    runs.start('shared-id', 8, { jobId: 'job-bob' })
     runs.complete('shared-id', 8, result)
     expect(runs.status('shared-id', { userId: 7, isAdmin: false })).toEqual({
       state: 'running',
@@ -332,8 +332,8 @@ describe('WebRuns', () => {
   test('forgets a settled run after its retention time, never a running one', () => {
     let now = 1_000
     const runs = runsAt(() => now)
-    runs.start('running', 7, 'job-a')
-    runs.start('done', 7, 'job-b')
+    runs.start('running', 7, { jobId: 'job-a' })
+    runs.start('done', 7, { jobId: 'job-b' })
     runs.complete('done', 7, result)
 
     now += TTL_MS - 1
@@ -348,7 +348,7 @@ describe('WebRuns', () => {
     let now = 0
     const runs = runsAt(() => now)
     for (let index = 0; index < 250; index++) {
-      runs.start(`run-${index}`, 7, `job-${index}`)
+      runs.start(`run-${index}`, 7, { jobId: `job-${index}` })
       now += 1
       runs.complete(`run-${index}`, 7, result)
     }

@@ -144,7 +144,8 @@ export const cohortManifest = {
   // Accepted with a run id; the client is told by SSE and then reads the result.
   runAssociation: adapter('sse', { authz: 'analyst', capability: 'cohortAssociation' }),
   cancelAssociation: sharedWrite({ capability: 'cohortAssociation' }),
-  onAssociationProgress: adapter('sse', { capability: 'cohortAssociation' })
+  onAssociationProgress: adapter('sse', { capability: 'cohortAssociation' }),
+  resumeAssociation: adapter('sse', { authz: 'analyst', capability: 'cohortAssociation' })
 } satisfies DomainManifest<'cohort'>
 
 export const annotationsManifest = {

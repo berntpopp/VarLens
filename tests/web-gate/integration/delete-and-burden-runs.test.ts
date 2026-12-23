@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 
 import { EVENTS_RESYNC_DOM_EVENT } from '../../../src/shared/ipc/domains/jobs'
 import type { Job } from '../../../src/shared/types/jobs'
-import { startRun } from '../../../src/web/client/web-run'
+import { resumeAssociation, startRun } from '../../../src/web/client/web-run'
 import { startIsolatedWebSchema, type IsolatedWebSchema } from '../helpers/web-driver'
 import { eventually, listen, WebUser, type ListeningServer } from '../helpers/web-user'
 
@@ -101,6 +101,11 @@ function settled(
     return status
   })
 }
+const depsOf = (user: WebUser): Parameters<typeof resumeAssociation>[1] => ({
+  invoke: (domain, method, args) => user.call(domain, method, ...args),
+  subscribe: () => () => undefined,
+  pollMs: 50
+})
 const DELETE_STATUS: [string, string] = ['cases', 'statusOfDelete']
 const BURDEN_STATUS: [string, string] = ['cohort', 'associationStatus']
 
@@ -254,6 +259,49 @@ describe.skipIf(PG_URL === '')('deletions and analyses without a held request', 
       state: 'completed',
       result: { results: [], warnings: ['Analysis cancelled'] }
     })
+    expect(await auditRows(user, 'cohort:runAssociation')).toEqual([
+      { success: false, method: 'cohort:runAssociation', outcome: 'cancelled' }
+    ])
+    // Nothing worth finding again.
+    const onFound = vi.fn()
+    expect(await resumeAssociation(onFound, depsOf(user))).toBeNull()
+    expect(onFound).not.toHaveBeenCalled()
+  }, 60_000)
+
+  test('a new page finds the running analysis with its settings, and the finished one', async () => {
+    const [user, other] = [
+      await WebUser.create(server, 'reloads'),
+      await WebUser.create(server, 'stranger')
+    ]
+    const config = burden([await seedCase('N1')], [await seedCase('N2', ['GENE2'])])
+    const onFound = vi.fn()
+    expect(await resumeAssociation(onFound, depsOf(user))).toBeNull()
+
+    const release = await holdVariants()
+    const runId = nextRunId()
+    let pages: Promise<unknown>[]
+    try {
+      await user.call('cohort', 'runAssociation', config, runId)
+      // Two tabs at once.
+      pages = [1, 2].map(() => resumeAssociation(onFound, depsOf(user)))
+      await eventually(() => expect(onFound).toHaveBeenCalledTimes(2))
+      expect(onFound).toHaveBeenLastCalledWith({ config, progress: { completed: 0, total: 0 } })
+      expect(await other.call('cohort', 'associationStatus')).toEqual({ state: 'unknown' })
+      expect((await user.call<Status>(...BURDEN_STATUS, runId)).state).toBe('running')
+    } finally {
+      await release()
+    }
+    const { result } = await settled(user, BURDEN_STATUS, runId)
+    expect(result?.results).toHaveLength(2)
+    expect(await Promise.all(pages)).toEqual([result, result])
+
+    // Finished: the state and the settings, but not the large result, before it is asked for.
+    expect(await user.call('cohort', 'associationStatus')).toEqual({
+      state: 'completed',
+      runId,
+      details: { config, progress: { completed: 2, total: 2 }, cancelled: false }
+    })
+    expect(await resumeAssociation(onFound, depsOf(user))).toEqual(result)
   }, 60_000)
 
   test('a client that lost the stream asks for the result; after a restart it is told', async () => {
