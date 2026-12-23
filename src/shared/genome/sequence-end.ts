@@ -19,7 +19,7 @@ export function sequenceEnd(pos: number, ref: string, alt: string): number | nul
   return ref.length > 1 && !isSymbolic(ref) && !isSymbolic(alt) ? pos + ref.length - 1 : null
 }
 
-/** {@link sequenceEnd} of a stored row, for SQLite and PostgreSQL (repeated in PG 0045). */
+/** {@link sequenceEnd} of a stored row, for SQLite and PostgreSQL (repeated in PG 0044). */
 export const SEQUENCE_END_SQL = 'pos + length(ref) - 1'
 
 /** Rows that have a {@link sequenceEnd}. */

@@ -1,7 +1,7 @@
 /**
  * Which calls count as one operation in `varlens_operation_events_total`, and
  * whether an answer counts as a success. The dispatcher counts a call when it
- * is answered; an accepted import is counted when it ends (accept-import.ts).
+ * is answered; an accepted run is counted when it ends (accept-run.ts).
  */
 import type { AppMetrics, OperationMetricName } from './metrics'
 
@@ -44,6 +44,8 @@ function resultLooksLikeFailure(result: unknown): boolean {
   const body = result as Record<string, unknown>
   if (typeof body.error === 'string' && body.error.trim() !== '') return true
   if (typeof body.code === 'string' && body.code.trim() !== '') return true
+  // A batch of which nothing was imported.
+  if (typeof body.failed === 'number' && body.failed > 0 && body.succeeded === 0) return true
   if (
     Array.isArray(body.errors) &&
     body.errors.length > 0 &&

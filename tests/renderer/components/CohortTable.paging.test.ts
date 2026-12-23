@@ -20,6 +20,7 @@ import { installCapabilities } from '../helpers/capabilities'
 import { mountPanelNotice } from '../helpers/panel-status'
 import CohortTable from '../../../src/renderer/src/components/CohortTable.vue'
 import { FiltersKey, createFilters } from '../../../src/renderer/src/composables/useFilters'
+import { bumpFamilyRevision } from '../../../src/renderer/src/composables/useAnalysisGroups'
 import { bumpPanelRevision } from '../../../src/renderer/src/composables/usePanelRevision'
 import { useSettingsStore } from '../../../src/renderer/src/stores/settingsStore'
 import { _resetAnnotationsForTesting } from '../../../src/renderer/src/composables/useAnnotations'
@@ -438,6 +439,25 @@ describe('CohortTable paging', () => {
     expect(queries()).toHaveLength(3)
     expect(queries()[2]).toMatchObject({ active_panel_ids: [7], _count_needed: true })
     expect(queries()[2]).not.toHaveProperty('cursor')
+  })
+
+  it('reloads when a family is edited while a segregation filter is on, and only then', async () => {
+    filtersCtx.filters.value.inheritanceModes = ['homozygous']
+    await wrapper.findComponent({ name: 'CohortFilterBar' }).vm.$emit('filter-change')
+    await flushPromises()
+    getVariants.mockClear()
+    bumpFamilyRevision()
+    await flushPromises()
+    expect(queries()).toHaveLength(0)
+
+    filtersCtx.filters.value.inheritanceModes = ['de_novo']
+    await wrapper.findComponent({ name: 'CohortFilterBar' }).vm.$emit('filter-change')
+    await flushPromises()
+    expect(queries()).toHaveLength(1)
+    bumpFamilyRevision()
+    await flushPromises()
+    expect(queries()).toHaveLength(2)
+    expect(queries()[1]).toMatchObject({ inheritance_modes: ['de_novo'], _count_needed: true })
   })
 
   it('reloads together with the panel notice when another user emptied the panel (web)', async () => {

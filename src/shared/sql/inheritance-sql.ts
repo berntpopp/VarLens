@@ -79,6 +79,18 @@ export function candidateCompoundHetSql(
           ))`
 }
 
+/**
+ * The cases and genes with a candidate compound het, for the rows of many cases:
+ * {@link candidateCompoundHetSql} asked of each case alone. `hetRows` are het rows
+ * with a gene. MIN and MAX tell two variants apart without the sort of a DISTINCT.
+ */
+export function candidateCompoundHetGenesSql(hetRows: string): string {
+  const differs = ['pos', 'chr', 'ref', 'alt'].map((c) => `MIN(qv.${c}) <> MAX(qv.${c})`)
+  return `SELECT qv.case_id, qv.gene_symbol FROM ${hetRows} qv
+            GROUP BY qv.case_id, qv.gene_symbol
+            HAVING ${differs.join(' OR ')}`
+}
+
 export interface TrioSqlContext {
   /** The variants, analysis_group_members, cases and case_metadata tables, quoted as the backend needs. */
   variants: string
@@ -144,11 +156,17 @@ function hasParentSql(ctx: TrioSqlContext, role: 'father' | 'mother'): string {
  * explicit reference call (or a row that fails quality thresholds, #626).
  * Matches no row unless the group has a father and a mother: without one of
  * them an inherited variant cannot be told from a de novo one.
+ *
+ * The parents' rows are read once for the whole case. With `perRow` they are
+ * looked up for each row instead: for rows of many cases, whose case and group
+ * are columns of an outer query. It names the join: SQLite keeps the order of a
+ * CROSS JOIN, so it finds the parent first and then its one row.
  */
 export function deNovoSql(
   ctx: TrioSqlContext,
   row: string,
-  thresholds?: DeNovoQualityThresholds
+  thresholds?: DeNovoQualityThresholds,
+  perRow?: 'JOIN' | 'CROSS JOIN'
 ): string {
   const probandQuality: string[] = []
   if (thresholds?.minGq !== undefined) {
@@ -178,31 +196,36 @@ export function deNovoSql(
       ? `(${notReferenceGtSql('f.gt_num')}${parentQualityFail.join('')})`
       : notReferenceGtSql('f.gt_num')
 
+  const notInParent = (role: 'father' | 'mother', agm: string): string => `AND ${row}.id NOT IN (
+              SELECT p.id FROM ${ctx.variants} p
+              INNER JOIN ${ctx.members} ${agm}
+                ON ${agm}.group_id = ${ctx.groupParam} AND ${agm}.role = '${role}'
+              INNER JOIN ${ctx.variants} f
+                ON f.case_id = ${agm}.case_id
+                AND f.chr = p.chr AND f.pos = p.pos AND f.ref = p.ref AND f.alt = p.alt
+                AND ${parentWithholdSql}
+              WHERE p.case_id = ${ctx.caseParam}
+            )`
+  const withheldByParentSql =
+    perRow !== undefined
+      ? `AND NOT EXISTS (
+              SELECT 1 FROM ${ctx.members} agm
+              ${perRow} ${ctx.variants} f
+                ON f.case_id = agm.case_id
+                AND f.chr = ${row}.chr AND f.pos = ${row}.pos
+                AND f.ref = ${row}.ref AND f.alt = ${row}.alt
+                AND ${parentWithholdSql}
+              WHERE agm.group_id = ${ctx.groupParam} AND agm.role IN ('father', 'mother')
+            )`
+      : `${notInParent('father', 'agm_f')}
+            ${notInParent('mother', 'agm_m')}`
+
   // A male chrX call written diploid (1/1) is one copy too.
   return `(
             (${row}.gt_num IN ${HET_OR_HEMI_GT_SQL} OR ${xHemizygousSql(row, ctx.caseMetadata, true)})${probandQualitySql}
             AND ${hasParentSql(ctx, 'father')}
             AND ${hasParentSql(ctx, 'mother')}
-            AND ${row}.id NOT IN (
-              SELECT p.id FROM ${ctx.variants} p
-              INNER JOIN ${ctx.members} agm_f
-                ON agm_f.group_id = ${ctx.groupParam} AND agm_f.role = 'father'
-              INNER JOIN ${ctx.variants} f
-                ON f.case_id = agm_f.case_id
-                AND f.chr = p.chr AND f.pos = p.pos AND f.ref = p.ref AND f.alt = p.alt
-                AND ${parentWithholdSql}
-              WHERE p.case_id = ${ctx.caseParam}
-            )
-            AND ${row}.id NOT IN (
-              SELECT p.id FROM ${ctx.variants} p
-              INNER JOIN ${ctx.members} agm_m
-                ON agm_m.group_id = ${ctx.groupParam} AND agm_m.role = 'mother'
-              INNER JOIN ${ctx.variants} f
-                ON f.case_id = agm_m.case_id
-                AND f.chr = p.chr AND f.pos = p.pos AND f.ref = p.ref AND f.alt = p.alt
-                AND ${parentWithholdSql}
-              WHERE p.case_id = ${ctx.caseParam}
-            )
+            ${withheldByParentSql}
           )`
 }
 
@@ -385,4 +408,41 @@ export function compoundHetPairIdsSql(ctx: TrioSqlContext, qualifyingRows?: stri
       ) t
     ) o
     WHERE o.origin IS NOT NULL AND o.first_origin <> o.last_origin`
+}
+
+/**
+ * {@link compoundHetPairIdsSql} for the rows of many cases. `hetRows` has them
+ * with a gene, once for each family (`group_id`) of their case, and a pair is
+ * looked for within one case and one family. The parents' rows are joined, not
+ * looked up one by one: there may be a million rows.
+ */
+export function compoundHetPairIdsOfFamiliesSql(
+  tables: Pick<TrioSqlContext, 'variants' | 'members'>,
+  hetRows: string,
+  join: 'JOIN' | 'CROSS JOIN'
+): string {
+  const any = (role: 'father' | 'mother', condition: string): string =>
+    `MAX(CASE WHEN agm.role = '${role}' AND ${condition} THEN 1 ELSE 0 END)`
+  const from = (role: 'father' | 'mother', other: 'father' | 'mother'): string =>
+    `WHEN ${any(role, `par.gt_num IN ${ALT_GT_SQL}`)} = 1
+              AND ${any(other, notReferenceGtSql('par.gt_num'))} = 0 THEN '${role}'`
+  return `SELECT o.id FROM (
+      SELECT t.id,
+        MIN(t.origin) OVER (PARTITION BY t.case_id, t.group_id, t.gene_symbol) AS first_origin,
+        MAX(t.origin) OVER (PARTITION BY t.case_id, t.group_id, t.gene_symbol) AS last_origin
+      FROM (
+        SELECT p.id, p.case_id, p.group_id, p.gene_symbol,
+          CASE ${from('father', 'mother')}
+            ${from('mother', 'father')} END AS origin
+        FROM ${hetRows} p
+        ${join} ${tables.members} agm
+          ON agm.group_id = p.group_id AND agm.role IN ('father', 'mother')
+        ${join} ${tables.variants} par
+          ON par.case_id = agm.case_id
+         AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
+        GROUP BY p.id, p.case_id, p.group_id, p.gene_symbol
+      ) t
+      WHERE t.origin IS NOT NULL
+    ) o
+    WHERE o.first_origin <> o.last_origin`
 }

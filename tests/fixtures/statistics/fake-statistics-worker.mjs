@@ -4,7 +4,7 @@ import { parentPort } from 'node:worker_threads'
 import { exit } from 'node:process'
 import { setInterval } from 'node:timers'
 
-parentPort.once('message', (request) => {
+parentPort.on('message', (request) => {
   if (request.genes.some((g) => g.gene_symbol === 'HANG')) {
     setInterval(() => {}, 1000)
     return
@@ -20,9 +20,5 @@ parentPort.once('message', (request) => {
             result: { gene_symbol: gene.gene_symbol }
           }
     )
-    parentPort.postMessage({
-      type: 'progress',
-      progress: { completed: 1, total: request.genes.length }
-    })
   }
 })

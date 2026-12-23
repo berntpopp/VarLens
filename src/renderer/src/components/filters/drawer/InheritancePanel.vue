@@ -1,5 +1,8 @@
 <template>
   <FilterDrawerPanel value="inheritance" :icon="mdiDna" label="Inheritance" :summary="summary">
+    <p v-if="isCohort" class="text-body-small text-medium-emphasis mb-3">
+      {{ COHORT_INHERITANCE_COPY.rule }}
+    </p>
     <v-select
       v-model="filters.analysisGroupId"
       :items="groupOptions"
@@ -7,6 +10,8 @@
       label="Family / Analysis Group"
       density="compact"
       variant="outlined"
+      :placeholder="isCohort ? 'Any family' : undefined"
+      :persistent-placeholder="isCohort"
       clearable
       hide-details
       class="mb-3"
@@ -27,6 +32,9 @@
         :color="filters.inheritanceModes.includes(meta.mode) ? meta.color : undefined"
         :variant="filters.inheritanceModes.includes(meta.mode) ? 'flat' : 'outlined'"
         size="small"
+        role="button"
+        :aria-pressed="filters.inheritanceModes.includes(meta.mode)"
+        :aria-label="meta.label"
         @click="toggleInheritanceMode(meta.mode)"
       >
         {{ meta.abbr }}
@@ -42,18 +50,31 @@
         :color="filters.inheritanceModes.includes(meta.mode) ? meta.color : undefined"
         :variant="filters.inheritanceModes.includes(meta.mode) ? 'flat' : 'outlined'"
         size="small"
+        role="button"
+        :aria-pressed="filters.inheritanceModes.includes(meta.mode)"
+        :aria-label="meta.label"
         @click="toggleInheritanceMode(meta.mode)"
       >
         {{ meta.abbr }}
         <v-tooltip v-bind="HELP_TOOLTIP">
           {{
-            filters.analysisGroupId !== null
+            isCohort || filters.analysisGroupId !== null
               ? meta.help
               : meta.label + ' — assign a family to enable'
           }}
         </v-tooltip>
       </v-chip>
     </div>
+    <v-alert
+      v-if="isCohort && groupsLoaded && groups.length === 0"
+      type="info"
+      variant="tonal"
+      density="compact"
+      class="text-body-small mb-3"
+      data-testid="cohort-no-families"
+    >
+      {{ COHORT_INHERITANCE_COPY.noFamilies }}
+    </v-alert>
     <v-alert
       v-if="missingParents.length > 0"
       type="info"
@@ -104,7 +125,7 @@
       />
     </div>
     <v-switch
-      v-if="filters.inheritanceModes.some((m: string) => m.includes('compound'))"
+      v-if="!isCohort && filters.inheritanceModes.some((m: string) => m.includes('compound'))"
       v-model="filters.considerPhasing"
       label="Consider phased variants"
       density="compact"
@@ -117,7 +138,11 @@
 </template>
 
 <script setup lang="ts">
-/** Genotype and segregation filters. Case view only: the cohort query has none. */
+/**
+ * Genotype and segregation filters of the case and the cohort drawer. The case
+ * view judges a family that must be selected; the cohort view judges every family
+ * unless one is.
+ */
 import { computed, onMounted, ref, watch } from 'vue'
 import { mdiDna } from '@mdi/js'
 import AnalysisGroupsDialog from '../../analysis-groups/AnalysisGroupsDialog.vue'
@@ -133,7 +158,12 @@ import { useAnalysisGroups } from '../../../composables/useAnalysisGroups'
 import { useApiService } from '../../../composables/useApiService'
 import { logService } from '../../../services/LogService'
 import { formatError } from '../../../utils/ipc-result'
+import type { FilterView } from '../../../../../shared/filters/filterDefaults'
+import { COHORT_INHERITANCE_COPY } from '../../../config/uiCopyConfig'
 import { useFilterDrawerBase } from './drawerState'
+
+const { view = 'case' } = defineProps<{ view?: FilterView }>()
+const isCohort = computed(() => view === 'cohort')
 
 const { filters } = useFilterDrawerBase()
 
@@ -141,8 +171,10 @@ const { filters } = useFilterDrawerBase()
 const { groups, loadGroups, groupOptions, loading: groupsLoading } = useAnalysisGroups()
 const { api } = useApiService()
 
-onMounted(() => {
-  loadGroups()
+const groupsLoaded = ref(false)
+onMounted(async () => {
+  await loadGroups()
+  groupsLoaded.value = true
 })
 
 /** Parents the selected family lacks; empty while that is not known. */
@@ -171,7 +203,7 @@ watch(
 
 /** De novo without both parents matches nothing; one already selected can still be removed. */
 const isModeDisabled = (mode: string): boolean =>
-  filters.value.analysisGroupId === null ||
+  (!isCohort.value && filters.value.analysisGroupId === null) ||
   (mode === 'de_novo' &&
     missingParents.value.length > 0 &&
     !filters.value.inheritanceModes.includes(mode))

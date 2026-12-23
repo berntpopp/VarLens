@@ -16,6 +16,7 @@ import {
 import { BUILT_IN_SHORTLIST_PRESETS } from './built-in-shortlist-presets'
 import { EVIDENCE_BETA_PRESET, evidenceBetaFilterJson } from './evidence-ranking-preset'
 import { createChrRankIndexes } from './chr-rank-indexes'
+import { migrateCohortChrOrderIndex } from './cohort-chr-order-index'
 import { migrateUserRoles } from './user-roles-migration'
 import { migrateCohortKeysetIndex } from './cohort-keyset-index'
 import { migrateSeverityRanks } from './severity-rank-migration'
@@ -97,7 +98,7 @@ export const LATEST_SQLITE_SCHEMA_VERSION = 63
  * - 59: case_phenotype_scores / case_phenotype_state, stored phenotype column (#600; mirrors PG 0042)
  * - 60: drop six indexes that are prefixes of others (redundant-index-migration.ts)
  * - 61: missing numbers of JSON imports stored as text become NULL (numeric-text-migration.ts)
- * - 63: end_pos of variants with several reference bases (#744; mirrors PG 0045)
+ * - 63: end_pos of variants with several reference bases (#744; mirrors PG 0044)
  *
  * @param db - better-sqlite3-multiple-ciphers Database instance
  */
@@ -2229,7 +2230,15 @@ export function runMigrations(db: Database.Database): void {
     db.exec('PRAGMA user_version = 61')
   }
 
-  // v63 (#744, mirrors PG 0045): deletions get the end an import stores now.
+  // v62 (#743): the cohort's chromosome order is total, and its index carries it.
+  if (currentVersion < 62) {
+    db.transaction(() => {
+      migrateCohortChrOrderIndex(db)
+      db.exec('PRAGMA user_version = 62')
+    })()
+  }
+
+  // v63 (#744, mirrors PG 0044): deletions get the end an import stores now.
   if (currentVersion < 63) {
     migrateSequenceEnds(db)
     db.exec('PRAGMA user_version = 63')

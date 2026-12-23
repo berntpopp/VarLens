@@ -222,9 +222,9 @@ const MIGRATION_FILES: readonly MigrationFile[] = [
     fileName: '0043_long_allele_indexes.sql'
   },
   {
-    version: '0045',
+    version: '0044',
     name: 'sequence_end',
-    fileName: '0045_sequence_end.sql'
+    fileName: '0044_sequence_end.sql'
   }
 ]
 

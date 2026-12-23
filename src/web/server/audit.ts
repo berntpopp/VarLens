@@ -110,11 +110,11 @@ interface ApiCallAudit {
   username?: string | null
   /** What the call acted on (security/audit-targets.ts). */
   target?: AuditTarget
-  /** How an import ended, when not every file of it was imported. */
+  /** How a run ended, when it was not completed (or not every file of it). */
   outcome?: 'partial' | 'failed' | 'cancelled'
 }
 
-const IMPORT_AUDIT_RETRY_WAITS_MS = [500, 2000]
+const RUN_AUDIT_RETRY_WAITS_MS = [500, 2000]
 const IMPORT_AUDIT_MISSING_MESSAGE =
   'The case was imported, but its audit entry could not be written. Tell your administrator.'
 
@@ -140,17 +140,18 @@ export async function recordApiWriteAudit(deps: DispatcherDeps, call: ApiCallAud
 }
 
 /**
- * The audit row of an import that ended after its request was answered. The
+ * The audit row of an operation, mostly an import, that ended after its request was answered. The
  * import worker has published the case by now, so a row that cannot be written
  * is tried again, and the returned message then tells the user. A replaced case
  * has its own row in any case: it is written in the transaction that swaps the two.
  */
-export async function recordImportAudit(
+export async function recordRunAudit(
   deps: DispatcherDeps,
   log: Pick<FastifyBaseLogger, 'error'>,
-  call: ApiCallAudit
+  call: ApiCallAudit,
+  missingMessage = IMPORT_AUDIT_MISSING_MESSAGE
 ): Promise<string | undefined> {
-  for (const waitMs of [...IMPORT_AUDIT_RETRY_WAITS_MS, undefined]) {
+  for (const waitMs of [...RUN_AUDIT_RETRY_WAITS_MS, undefined]) {
     try {
       await recordApiWriteAudit(deps, call)
       return undefined
@@ -159,7 +160,7 @@ export async function recordImportAudit(
     }
     if (waitMs !== undefined) await setTimeout(waitMs)
   }
-  return IMPORT_AUDIT_MISSING_MESSAGE
+  return missingMessage
 }
 
 /**

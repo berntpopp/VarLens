@@ -1,5 +1,5 @@
 /**
- * Schema v63 / PostgreSQL 0045 (#744): a deletion stored without `end_pos` was
+ * Schema v63 / PostgreSQL 0044 (#744): a deletion stored without `end_pos` was
  * missed by a panel region it reaches into. After the migration every region
  * filter of both backends finds it: case table, compiled export, cohort view.
  *
@@ -149,7 +149,7 @@ async function openSqlite(): Promise<Backend> {
 }
 
 async function openPostgres(): Promise<Backend> {
-  const schema = `varlens_test_0045_${randomBytes(4).toString('hex')}`
+  const schema = `varlens_test_0044_${randomBytes(4).toString('hex')}`
   const pool = new Pool({ connectionString: PG_URL, max: 3 })
   await pool.query(`CREATE SCHEMA "${schema}"`)
   const migrateTo = (last: string): Promise<unknown> =>
@@ -158,7 +158,7 @@ async function openPostgres(): Promise<Backend> {
       schema,
       POSTGRES_MIGRATIONS.filter(({ version }) => version <= last)
     ).migrate()
-  await migrateTo('0044')
+  await migrateTo('0043')
   let caseId = 0
   const summary = new PostgresCohortSummaryRepository()
   const withClient = async (run: (scope: never) => Promise<unknown>): Promise<void> => {
@@ -321,6 +321,6 @@ describe('SQLite v63: end of variants with several reference bases', () => {
   })
 })
 describe.skipIf(!RUN_POSTGRES)(
-  'PostgreSQL 0045: end of variants with several reference bases',
+  'PostgreSQL 0044: end of variants with several reference bases',
   () => contract(openPostgres)
 )

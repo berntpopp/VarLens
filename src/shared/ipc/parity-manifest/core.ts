@@ -21,10 +21,11 @@ const CASE_DELETE_AUDIT = 'the transaction that hides a case writes its api_writ
 export const casesManifest = {
   list: sharedRead(),
   query: sharedRead(),
-  delete: sharedExempt(CASE_DELETE_AUDIT, { authz: 'analyst' }),
+  // delete*: accepted with a run id; the outcome arrives by SSE (web client web-run.ts).
+  delete: adapter('sse', { authz: 'analyst' }),
   // Web: deleting every case is admin-only (startDelete mode 'all' is checked server-side).
-  deleteAll: sharedExempt(CASE_DELETE_AUDIT, { authz: 'admin' }),
-  deleteBatch: sharedExempt(CASE_DELETE_AUDIT, { authz: 'analyst' }),
+  deleteAll: adapter('sse', { authz: 'admin' }),
+  deleteBatch: adapter('sse', { authz: 'analyst' }),
   startDelete: sharedExempt(CASE_DELETE_AUDIT, { authz: 'analyst' }),
   availableBuilds: sharedRead(),
   buildReviews: sharedRead(),
@@ -49,7 +50,7 @@ export const importManifest = {
   selectFiles: adapter('upload', { authz: 'analyst' }),
   selectBedFile: adapter('upload', { authz: 'analyst' }),
   enrollDroppedFiles: adapter('upload', { authz: 'analyst' }),
-  // Accepted with a run id; the result arrives by SSE (web client import-run.ts).
+  // Accepted with a run id; the result arrives by SSE (web client web-run.ts).
   start: adapter('sse', { authz: 'analyst' }),
   startMultiFile: adapter('sse', { authz: 'analyst', capability: 'multiFileImport' }),
   vcfPreview: sharedRead({ authz: 'analyst' }),
@@ -114,7 +115,7 @@ export const batchImportManifest = {
   selectFiles: adapter('upload', { authz: 'analyst' }),
   selectFolder: adapter('upload', { authz: 'analyst' }),
   checkDuplicates: sharedRead({ authz: 'analyst' }),
-  // Accepted with a job id; the result arrives by SSE (web client import-run.ts).
+  // Accepted with a job id; the result arrives by SSE (web client web-run.ts).
   start: adapter('sse', { authz: 'analyst' }),
   // Role >= analyst AND owner-checked, like import.cancel.
   cancel: sharedWrite(),
@@ -140,7 +141,8 @@ export const cohortManifest = {
   ),
   onSummaryRebuilt: adapter('sse'),
   // Postgres association runs per user on the web server (PR-W13).
-  runAssociation: sharedWrite({ capability: 'cohortAssociation' }),
+  // Accepted with a run id; the client is told by SSE and then reads the result.
+  runAssociation: adapter('sse', { authz: 'analyst', capability: 'cohortAssociation' }),
   cancelAssociation: sharedWrite({ capability: 'cohortAssociation' }),
   onAssociationProgress: adapter('sse', { capability: 'cohortAssociation' })
 } satisfies DomainManifest<'cohort'>

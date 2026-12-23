@@ -16,6 +16,7 @@ import { installCapabilities } from '../helpers/capabilities'
 import { mountPanelNotice } from '../helpers/panel-status'
 import VariantTable from '../../../src/renderer/src/components/VariantTable.vue'
 import { AppStateKey, type AppStateReturn } from '../../../src/renderer/src/composables/useAppState'
+import { bumpFamilyRevision } from '../../../src/renderer/src/composables/useAnalysisGroups'
 import { bumpPanelRevision } from '../../../src/renderer/src/composables/usePanelRevision'
 import { useSettingsStore } from '../../../src/renderer/src/stores/settingsStore'
 
@@ -162,6 +163,15 @@ describe('VariantTable refetching', () => {
     await visitTwoPages()
 
     bumpPanelRevision()
+
+    await expectRefetched()
+  })
+
+  it('an edited family queries a segregation filter again', async () => {
+    await mountTable({ inheritance_modes: ['de_novo'], analysis_group_id: 3 })
+    await visitTwoPages()
+
+    bumpFamilyRevision()
 
     await expectRefetched()
   })

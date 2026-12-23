@@ -23,7 +23,7 @@ UPDATE "__schema__"."cohort_variant_summary"
 UPDATE "__schema__"."cohort_summary_state"
    SET is_stale = true,
        stale_reason = CASE WHEN is_stale THEN stale_reason
-                           ELSE 'migration_0045_sequence_end' END,
+                           ELSE 'migration_0044_sequence_end' END,
        stale_at = CASE WHEN is_stale THEN stale_at ELSE now() END,
        last_rebuilt_at = COALESCE(last_rebuilt_at, now())
  WHERE id = 1

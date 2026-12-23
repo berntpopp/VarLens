@@ -1,5 +1,5 @@
 /**
- * SQLite schema v63 (#744, mirrors PG 0045): deletions and other variants with
+ * SQLite schema v63 (#744, mirrors PG 0044): deletions and other variants with
  * several reference bases get the `end_pos` an import stores now, so that a panel
  * region finds one that starts before it. Rules: shared/genome/sequence-end.ts.
  *

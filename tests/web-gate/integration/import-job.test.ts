@@ -5,18 +5,21 @@
  * A held summary write lock keeps an import running for as long as a test
  * needs: the worker has read the file and waits to publish the case.
  */
-import type { AddressInfo } from 'node:net'
-
-import type { FastifyInstance } from 'fastify'
 import { Pool, type PoolClient } from 'pg'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { EVENTS_RESYNC_DOM_EVENT } from '../../../src/shared/ipc/domains/jobs'
 import type { Job } from '../../../src/shared/types/jobs'
-import { PostgresWebAuthService } from '../../../src/web/auth/PostgresWebAuthService'
-import { startImportRun } from '../../../src/web/client/import-run'
+import { startRun } from '../../../src/web/client/web-run'
 import { bundleWorker } from '../../utils/bundle-worker'
 import { startIsolatedWebSchema, type IsolatedWebSchema } from '../helpers/web-driver'
+import {
+  eventually,
+  listen,
+  WebUser,
+  type ListeningServer,
+  type StreamEvent
+} from '../helpers/web-user'
 
 const PG_URL = process.env.VARLENS_PG_URL ?? ''
 const worker = vi.hoisted(() => ({ path: '' }))
@@ -49,24 +52,13 @@ interface Status {
   result?: { caseId: number; variantCount?: number; totalVariants?: number; files?: object[] }
   error?: { code: string; message: string; userMessage: string }
 }
-interface StreamEvent {
-  id: string
-  type: string
-  data: { runId?: string } & Record<string, unknown>
-}
-
 let isolated: IsolatedWebSchema
-let app: FastifyInstance
-let base = ''
 let pool: Pool
+const server = {} as ListeningServer
 let lock: PoolClient | null = null
 
-async function boot(): Promise<void> {
-  const { buildApp } = await import('../../../src/web/server')
-  app = await buildApp()
-  await app.listen({ port: 0, host: '127.0.0.1' })
-  base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`
-}
+const boot = async (): Promise<unknown> =>
+  Object.assign(server, { pool, schema: isolated.schema }, await listen())
 
 /** From here on an import cannot publish its case. */
 async function blockImports(): Promise<void> {
@@ -83,47 +75,7 @@ async function unblockImports(): Promise<void> {
   lock = null
 }
 
-class User {
-  private cookie = ''
-  constructor(readonly name: string) {}
-
-  static async create(name: string, role: 'analyst' | 'admin' = 'analyst'): Promise<User> {
-    const auth = new PostgresWebAuthService({ pool, schema: isolated.schema })
-    const user = new User(name)
-    const [temporary, active] = [`${name}-temporary-2026`, `${name}-active-password-2026`]
-    await auth.createUser(name, name, temporary, 'setup', role)
-    await user.call('auth', 'login', name, temporary)
-    await user.call('auth', 'changePassword', temporary, active)
-    await user.call('cases', 'list')
-    return user
-  }
-
-  private async request(path: string, init: RequestInit): Promise<Response> {
-    const response = await fetch(`${base}/api/${path}`, {
-      ...init,
-      headers: { origin: base, cookie: this.cookie, ...init.headers }
-    })
-    const cookies = response.headers.getSetCookie().map((cookie) => cookie.split(';')[0])
-    if (cookies.length > 0) this.cookie = cookies.join('; ')
-    return response
-  }
-
-  async raw(domain: string, method: string, ...args: unknown[]) {
-    const response = await this.request(`${domain}/${method}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ args })
-    })
-    const text = await response.text()
-    return { status: response.status, body: text === '' ? undefined : JSON.parse(text) }
-  }
-
-  async call<T = unknown>(domain: string, method: string, ...args: unknown[]): Promise<T> {
-    const { status, body } = await this.raw(domain, method, ...args)
-    expect(status, JSON.stringify(body)).toBe(200)
-    return body as T
-  }
-
+class User extends WebUser {
   async upload(content = VCF): Promise<string> {
     const response = await this.request('import/upload', {
       method: 'POST',
@@ -143,45 +95,11 @@ class User {
   }
 
   async settled(runId: string): Promise<Status> {
-    return await vi.waitFor(
-      async () => {
-        const status = await this.status(runId)
-        expect(status.state).not.toBe('running')
-        return status
-      },
-      { timeout: 20_000, interval: 50 }
-    )
-  }
-
-  /** What an EventSource does with one connection. */
-  async stream(lastEventId?: string): Promise<{ events: StreamEvent[]; close: () => void }> {
-    const abort = new AbortController()
-    const response = await this.request('events', {
-      signal: abort.signal,
-      headers: lastEventId === undefined ? {} : { 'last-event-id': lastEventId }
+    return await eventually(async () => {
+      const status = await this.status(runId)
+      expect(status.state).not.toBe('running')
+      return status
     })
-    expect(response.status).toBe(200)
-    const events: StreamEvent[] = []
-    void (async () => {
-      const decoder = new TextDecoder()
-      let buffered = ''
-      for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
-        buffered += decoder.decode(chunk, { stream: true })
-        const blocks = buffered.split('\n\n')
-        buffered = blocks.pop() ?? ''
-        for (const block of blocks) {
-          const field = (name: string): string =>
-            new RegExp(`^${name}: (.*)$`, 'm').exec(block)?.[1] ?? ''
-          if (field('event') === '') continue
-          events.push({
-            id: field('id'),
-            type: field('event'),
-            data: JSON.parse(field('data')) as StreamEvent['data']
-          })
-        }
-      }
-    })().catch(() => undefined)
-    return { events, close: () => abort.abort() }
   }
 }
 
@@ -207,7 +125,7 @@ async function caseNames(): Promise<string[]> {
 }
 
 const waitUntilRunning = (user: User): Promise<Job> =>
-  vi.waitFor(async () => {
+  eventually(async () => {
     const [job] = (await user.call<Job[]>('jobs', 'list')).filter((j) => j.status === 'running')
     expect(job).toBeDefined()
     return job
@@ -227,7 +145,7 @@ describe.skipIf(PG_URL === '')('imports without a held request (web/Postgres)', 
   afterEach(unblockImports)
 
   afterAll(async () => {
-    await app?.close()
+    await server.app?.close()
     await pool?.end()
     await isolated?.close()
     vi.unstubAllEnvs()
@@ -235,7 +153,7 @@ describe.skipIf(PG_URL === '')('imports without a held request (web/Postgres)', 
   })
 
   test('the call is answered while the import runs; the result comes by event and by status', async () => {
-    const alice = await User.create('alice')
+    const alice = await User.create(server, 'alice')
     const { events, close } = await alice.stream()
     const ref = await alice.upload()
     const runId = nextRunId()
@@ -265,7 +183,7 @@ describe.skipIf(PG_URL === '')('imports without a held request (web/Postgres)', 
     expect(await alice.discard(ref)).toBe(204)
     expect(await alice.call('jobs', 'get', job.id)).toMatchObject({ status: 'completed' })
 
-    await vi.waitFor(() => expect(events.map((e) => e.type)).toContain('import:complete'))
+    await eventually(() => expect(events.map((e) => e.type)).toContain('import:complete'))
     const ends = events.filter((event) => event.data?.runId === runId)
     expect(ends).toEqual([
       { id: expect.any(String), type: 'import:complete', data: { ...result, runId } }
@@ -277,7 +195,7 @@ describe.skipIf(PG_URL === '')('imports without a held request (web/Postgres)', 
   }, 60_000)
 
   test('a client that loses the stream gets the result once, by replay or by asking', async () => {
-    const user = await User.create('reconnects')
+    const user = await User.create(server, 'reconnects')
     vi.stubGlobal('window', new EventTarget())
     const listeners = new Map<string, Set<(payload: unknown) => void>>()
     const results: unknown[] = []
@@ -287,8 +205,8 @@ describe.skipIf(PG_URL === '')('imports without a held request (web/Postgres)', 
     const start = async (caseName: string): Promise<Promise<unknown>> => {
       const runId = nextRunId()
       const args = [await user.upload(), caseName, BUILD, runId]
-      return startImportRun(
-        { domain: 'import', method: 'start', args, runId },
+      return startRun(
+        { kind: 'import', method: 'start', args, runId },
         {
           invoke,
           subscribe: (type, callback) => {
@@ -309,14 +227,14 @@ describe.skipIf(PG_URL === '')('imports without a held request (web/Postgres)', 
     // The stream breaks while the import runs, and the browser reconnects after it ended.
     const before = await user.stream()
     const first = start('Reconnect 1')
-    await vi.waitFor(() => expect(before.events.at(-1)?.type).toBe('jobs:changed'))
+    await eventually(() => expect(before.events.at(-1)?.type).toBe('jobs:changed'))
     const lastEventId = before.events.at(-1)!.id
     before.close()
     await unblockImports()
-    await vi.waitFor(async () => expect(await caseNames()).toContain('Reconnect 1'))
+    await eventually(async () => expect(await caseNames()).toContain('Reconnect 1'))
     await waitUntilIdle(user)
     const after = await user.stream(lastEventId)
-    await vi.waitFor(() =>
+    await eventually(() =>
       expect(after.events.map((event) => event.type)).toContain('import:complete')
     )
     // The same events twice, as from a second connection.
@@ -329,10 +247,10 @@ describe.skipIf(PG_URL === '')('imports without a held request (web/Postgres)', 
 
     // Nothing can be replayed (another server process): the client asks instead.
     const second = start('Reconnect 2')
-    await vi.waitFor(async () => expect(await caseNames()).toContain('Reconnect 2'))
+    await eventually(async () => expect(await caseNames()).toContain('Reconnect 2'))
     await waitUntilIdle(user)
     const gap = await user.stream('other-boot.7')
-    await vi.waitFor(() => expect(gap.events[0]?.type).toBe('events:resync'))
+    await eventually(() => expect(gap.events[0]?.type).toBe('events:resync'))
     deliver(gap.events)
     await second
     expect(results).toHaveLength(2)
@@ -342,9 +260,9 @@ describe.skipIf(PG_URL === '')('imports without a held request (web/Postgres)', 
 
   test('another user can neither read nor cancel it, an admin can do both', async () => {
     const [owner, other, admin] = [
-      await User.create('owner'),
-      await User.create('other'),
-      await User.create('chief', 'admin')
+      await User.create(server, 'owner'),
+      await User.create(server, 'other'),
+      await User.create(server, 'chief', 'admin')
     ]
     const others = await other.stream()
     const runId = nextRunId()
@@ -370,7 +288,7 @@ describe.skipIf(PG_URL === '')('imports without a held request (web/Postgres)', 
   }, 60_000)
 
   test('a failure is the outcome of the run, without server paths or file names', async () => {
-    const user = await User.create('fails')
+    const user = await User.create(server, 'fails')
     await unblockImports()
     const { events, close } = await user.stream()
     const runId = nextRunId()
@@ -380,7 +298,7 @@ describe.skipIf(PG_URL === '')('imports without a held request (web/Postgres)', 
     const { state, error } = await user.settled(runId)
     expect(state).toBe('failed')
     expect(error).toMatchObject({ code: expect.any(String), userMessage: expect.any(String) })
-    await vi.waitFor(() =>
+    await eventually(() =>
       expect(events.find(({ type }) => type === 'import:failed')?.data).toEqual({ runId, error })
     )
     const sent = JSON.stringify([error, events])
@@ -393,7 +311,7 @@ describe.skipIf(PG_URL === '')('imports without a held request (web/Postgres)', 
   }, 60_000)
 
   test('the same start call delivered twice is one import', async () => {
-    const user = await User.create('twice')
+    const user = await User.create(server, 'twice')
     const runId = nextRunId()
     const ref = await user.upload()
     const start = (): Promise<unknown> =>
@@ -413,7 +331,7 @@ describe.skipIf(PG_URL === '')('imports without a held request (web/Postgres)', 
   }, 60_000)
 
   test('several files as one case, one of them unusable', async () => {
-    const user = await User.create('multi')
+    const user = await User.create(server, 'multi')
     const files = [await user.upload(), await user.upload('no VCF\n')].map((filePath) => ({
       filePath,
       variantType: 'snv',
@@ -447,7 +365,10 @@ describe.skipIf(PG_URL === '')('imports without a held request (web/Postgres)', 
   }, 60_000)
 
   test('a user who is locked out no longer reads the run; the import is finished and audited', async () => {
-    const [user, admin] = [await User.create('leaves'), await User.create('boss', 'admin')]
+    const [user, admin] = [
+      await User.create(server, 'leaves'),
+      await User.create(server, 'boss', 'admin')
+    ]
     const runId = nextRunId()
     await user.call('import', 'start', await user.upload(), 'Last case', BUILD, runId)
     await waitUntilRunning(user)
@@ -461,11 +382,11 @@ describe.skipIf(PG_URL === '')('imports without a held request (web/Postgres)', 
   }, 60_000)
 
   test('a restart ends the import, audits it, and tells the waiting client', async () => {
-    const user = await User.create('restarts')
+    const user = await User.create(server, 'restarts')
     const runId = nextRunId()
     const args = [await user.upload(), 'Interrupted case', BUILD, runId]
-    const outcome = startImportRun(
-      { domain: 'import', method: 'start', args, runId },
+    const outcome = startRun(
+      { kind: 'import', method: 'start', args, runId },
       {
         invoke: (domain, method, callArgs) => user.call(domain, method, ...callArgs),
         subscribe: () => () => undefined,
@@ -475,7 +396,7 @@ describe.skipIf(PG_URL === '')('imports without a held request (web/Postgres)', 
     await waitUntilRunning(user)
 
     const closing = Date.now()
-    await app.close()
+    await server.app.close()
     expect(Date.now() - closing).toBeLessThan(4000)
     expect(await auditRows(user, 'import:start')).toEqual([
       { success: false, method: 'import:start', outcome: 'cancelled' }
@@ -492,7 +413,7 @@ describe.skipIf(PG_URL === '')('imports without a held request (web/Postgres)', 
 })
 
 async function waitUntilIdle(user: User): Promise<void> {
-  await vi.waitFor(async () => {
+  await eventually(async () => {
     const jobs = await user.call<Job[]>('jobs', 'list')
     expect(jobs.filter((job) => job.status === 'running')).toEqual([])
   })

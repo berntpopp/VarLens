@@ -100,6 +100,8 @@ describe('operation security registry', () => {
       'cases:deleteAll',
       'cases:deleteBatch',
       'cases:startDelete',
+      // Audited when the analysis ends, with its outcome.
+      'cohort:runAssociation',
       // Outbound reference lookups write their own egress audit row (P-C).
       'gnomad:getClinVarVariants',
       'gnomad:getVariants',
@@ -153,6 +155,13 @@ describe('operation security registry', () => {
   ])('%s names its target by id', (key, args, result, expected) => {
     expect(auditTargets(key, args, result)).toEqual(expected)
   })
+
+  test.each(['constructor', 'toString', '__proto__'])(
+    'no inherited method is a target: %s',
+    (key) => {
+      expect(auditTargets(key, [1], { id: 2 })).toEqual([{}])
+    }
+  )
 
   test('viewers can only perform self-service writes', () => {
     const viewerWrites = ENTRIES.filter(

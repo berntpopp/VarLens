@@ -121,6 +121,7 @@ import { traceStart, traceEnd } from '../services/PerfTrace'
 import type { PerfBudgetKey } from '../../../shared/config/perf-budgets'
 import { useDebounce } from '../composables/useDebounce'
 import { useDeferredReload } from '../composables/useDeferredReload'
+import { familyRevision, familyRevisionKey } from '../composables/useAnalysisGroups'
 import { panelRevision, panelRevisionKey } from '../composables/usePanelRevision'
 import { recheckPanelsAfterRows } from '../queries/panels'
 // Sub-components
@@ -141,12 +142,7 @@ import type { AcmgClassification } from '../../../shared/config/domain.config'
 import { getCurrentUnsupportedReason } from '../utils/backend-capabilities'
 import { isWebRuntime } from '../utils/runtime-mode'
 import { stripVueProxies } from '../utils/stripVueProxies'
-import {
-  activeMaxCarriers,
-  activeMaxGnomadAf,
-  activeMaxInternalAf,
-  activeMinCadd
-} from '../utils/filters'
+import { hasAnnotationFilters } from '../utils/filters'
 import { useCapabilityStore } from '../stores/capabilityStore'
 import type { CarrierTarget } from '../composables/useCarrierTarget'
 import { COHORT_CARRIER_LIMIT, type GeneCarriers } from '../config/proteinViewConfig'
@@ -176,7 +172,7 @@ const {
   activate,
   deactivate
 } = useCohortData()
-const { filters, searchTerm, selectedImpactPresets, clearAllFilters, clearFilter } = useFilters()
+const { filters, getIpcParams, clearAllFilters, clearFilter } = useFilters()
 const annotationActions = { ...useAnnotations(), ...useAcmgUndo() }
 const { isGlobalStarred, getGlobalAcmgClassification, getGlobalComment } = annotationActions
 const { prefs, resetToDefaults, toggleColumnVisibility, setColumnOrder } =
@@ -223,29 +219,7 @@ const buildCohortQueryParams = (): Omit<
   CohortQueryParams,
   'limit' | 'offset' | 'sort_by' | 'sort_order'
 > => ({
-  search_term: searchTerm.value || undefined,
-  gene_symbol: filters.value.geneSymbol || undefined,
-  consequences:
-    selectedImpactPresets.value.length + filters.value.consequences.length > 0
-      ? [...new Set([...selectedImpactPresets.value, ...filters.value.consequences])]
-      : undefined,
-  funcs: filters.value.funcs.length > 0 ? filters.value.funcs : undefined,
-  clinvars: filters.value.clinvars.length > 0 ? filters.value.clinvars : undefined,
-  gnomad_af_max: activeMaxGnomadAf(filters.value.maxGnomadAf) ?? undefined,
-  cadd_min: activeMinCadd(filters.value.minCadd) ?? undefined,
-  max_internal_af: activeMaxInternalAf(filters.value.maxInternalAf) ?? undefined,
-  carrier_count_min:
-    filters.value.minCarriers !== null && filters.value.minCarriers > 0
-      ? filters.value.minCarriers
-      : undefined,
-  carrier_count_max: activeMaxCarriers(filters.value.maxCarriers) ?? undefined,
-  starred_only: filters.value.starredOnly || undefined,
-  has_comment: filters.value.hasCommentOnly || undefined,
-  unreviewed_hot: filters.value.unreviewedHotOnly === true ? true : undefined,
-  acmg_classifications:
-    filters.value.acmgClassifications.length > 0
-      ? [...filters.value.acmgClassifications]
-      : undefined,
+  ...getIpcParams(),
   column_filters:
     cohortColumnFilters.value != null ||
     Object.keys(cohortFilterBarRef.value?.dslColumnFilters ?? {}).length > 0 ||
@@ -261,19 +235,14 @@ const buildCohortQueryParams = (): Omit<
             ])
           )
         }
-      : undefined,
-  active_panel_ids:
-    filters.value.activePanelIds.length > 0 ? [...filters.value.activePanelIds] : undefined,
-  panel_padding_bp:
-    filters.value.activePanelIds.length > 0 ? filters.value.panelPaddingBp : undefined
+      : undefined
 })
 
 const hasAnnotationBackedFilters = computed(
   () =>
-    filters.value.starredOnly === true ||
-    filters.value.hasCommentOnly === true ||
+    hasAnnotationFilters(filters.value) ||
     filters.value.unreviewedHotOnly === true ||
-    filters.value.acmgClassifications.length > 0
+    filters.value.tagIds.length > 0
 )
 
 const {
@@ -327,7 +296,8 @@ const {
       buildCohortQueryParams(),
       genomeBuild.value,
       selectedVariantType.value,
-      panelRevisionKey(filters.value.activePanelIds)
+      panelRevisionKey(filters.value.activePanelIds),
+      familyRevisionKey(filters.value.inheritanceModes)
     ])
   ),
   onDataChanged: dropPageCursors,
@@ -339,6 +309,9 @@ const { requestReload } = useDeferredReload(isActive, refetchFromFirstPage)
 
 watch(panelRevision, () => {
   if (filters.value.activePanelIds.length > 0) void requestReload()
+})
+watch(familyRevision, () => {
+  if (familyRevisionKey(filters.value.inheritanceModes) > 0) void requestReload()
 })
 
 // Cases were added while the table is on screen (batch import): refetch the current

@@ -59,7 +59,7 @@ describe('Postgres migration definitions', () => {
       '0041',
       '0042',
       '0043',
-      '0045'
+      '0044'
     ])
     expect(POSTGRES_MIGRATIONS.map((migration) => migration.name)).toEqual([
       'create_cases',

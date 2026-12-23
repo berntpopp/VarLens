@@ -6,7 +6,7 @@ import { join } from 'path'
 import { Pool } from 'pg'
 import type { FastifyInstance } from 'fastify'
 
-import { startImportRun } from '../../../src/web/client/import-run'
+import { startRun } from '../../../src/web/client/web-run'
 import type { buildApp as buildAppType, BuildAppOptions } from '../../../src/web/server'
 
 const BOOTSTRAP_PASSWORD = 'web-gate-bootstrap-password-2026'
@@ -180,24 +180,38 @@ export async function startWebDriver(
 }
 
 /**
- * `window.api.import.start` or `startMultiFile` as the web client does it: the
+ * A call that is accepted with a run id, as the web client does it: the start
  * call is answered at once, the result (or the error envelope) is polled for.
  */
-export function importOnWeb(
+export function runOnWeb(
   driver: Pick<WebDriver, 'api'>,
-  method: 'start' | 'startMultiFile',
+  kind: Parameters<typeof startRun>[0]['kind'],
+  method: string,
   args: unknown[]
 ): Promise<unknown> {
   const runId = randomUUID()
-  const optional = method === 'start' ? 3 : 4
-  const withRunId = [...Array.from({ length: optional }, (_, i) => args[i]), runId]
-  return startImportRun(
-    { domain: 'import', method, args: withRunId, runId },
+  return startRun(
+    { kind, method, args: [...args, runId], runId },
     {
       invoke: async (...[domain, action, callArgs]) =>
         (await driver.api(domain, action, ...callArgs)).json(),
       subscribe: () => () => undefined,
       pollMs: 50
     }
+  )
+}
+
+/** `import.start` / `import.startMultiFile`, whose optional arguments precede the run id. */
+export function importOnWeb(
+  driver: Pick<WebDriver, 'api'>,
+  method: 'start' | 'startMultiFile',
+  args: unknown[]
+): Promise<unknown> {
+  const optional = method === 'start' ? 3 : 4
+  return runOnWeb(
+    driver,
+    'import',
+    method,
+    Array.from({ length: optional }, (_, i) => args[i])
   )
 }

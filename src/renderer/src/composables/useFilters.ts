@@ -16,15 +16,15 @@
 
 import { ref, computed, inject } from 'vue'
 import type { Ref, ComputedRef, InjectionKey } from 'vue'
-import { createFilterState } from '../../../shared/filters/filterDefaults'
+import { createViewFilterState } from '../../../shared/filters/filterDefaults'
 import { resetFilterState } from '../utils/filters/filterReset'
-import { buildFilterIpcParams } from '../utils/filters/filterSerialization'
 import {
   clearFilter as clearFilterUtil,
   buildActiveFiltersList,
+  buildCohortFilterParams,
   type FilterId,
-  type ActiveFilter,
-  type FilterIpcParams
+  type FilterNames,
+  type ActiveFilter
 } from '../utils/filters'
 
 /**
@@ -43,6 +43,7 @@ import {
 
 // Use shared FilterState — single source of truth (DRY-06)
 import type { FilterState } from '../../../shared/types/filters'
+import type { CohortSearchParams } from '../../../shared/types/cohort'
 export type { FilterState }
 
 /**
@@ -64,7 +65,7 @@ export interface UseFiltersReturn {
   clearAllFilters: () => void
   clearFilter: (filterId: string) => void
   reset: () => void
-  getIpcParams: () => FilterIpcParams
+  getIpcParams: () => CohortSearchParams
 }
 
 /**
@@ -78,6 +79,7 @@ export const FiltersKey: InjectionKey<UseFiltersReturn> = Symbol('filters')
  * Call this in a parent component and provide it via FiltersKey.
  * Child components then consume via useFilters().
  *
+ * @param names - Names of the tags and families, for the filter chips
  * @returns Object with filter state refs and management methods
  *
  * @example
@@ -90,9 +92,9 @@ export const FiltersKey: InjectionKey<UseFiltersReturn> = Symbol('filters')
  * provide(FiltersKey, filters)
  * ```
  */
-export function createFilters(): UseFiltersReturn {
+export function createFilters(names: FilterNames = {}): UseFiltersReturn {
   // Core filter state
-  const filters = ref<FilterState>(createFilterState())
+  const filters = ref<FilterState>(createViewFilterState('cohort'))
   const searchTerm = ref('')
 
   // Preset selections
@@ -103,7 +105,7 @@ export function createFilters(): UseFiltersReturn {
    */
   function clearAllFilters(): void {
     searchTerm.value = ''
-    resetFilterState(filters)
+    resetFilterState(filters, 'cohort')
     selectedImpactPresets.value = []
   }
 
@@ -111,7 +113,7 @@ export function createFilters(): UseFiltersReturn {
    * Clear a specific filter by ID
    */
   function clearFilter(filterId: string): void {
-    const partialUpdate = clearFilterUtil(filterId as FilterId)
+    const partialUpdate = clearFilterUtil(filterId as FilterId, 'cohort')
 
     // Handle searchQuery -> searchTerm mapping
     if ('searchQuery' in partialUpdate) {
@@ -130,7 +132,7 @@ export function createFilters(): UseFiltersReturn {
       ...filters.value,
       searchQuery: searchTerm.value
     }
-    return buildActiveFiltersList(stateWithSearch, selectedImpactPresets.value)
+    return buildActiveFiltersList(stateWithSearch, selectedImpactPresets.value, {}, names)
   })
 
   // Computed: has active filters
@@ -139,12 +141,12 @@ export function createFilters(): UseFiltersReturn {
   /**
    * Build IPC-safe filter parameters
    */
-  function getIpcParams(): FilterIpcParams {
+  function getIpcParams(): CohortSearchParams {
     const stateWithSearch = {
       ...filters.value,
       searchQuery: searchTerm.value
     }
-    return buildFilterIpcParams(stateWithSearch)
+    return buildCohortFilterParams(stateWithSearch, selectedImpactPresets.value)
   }
 
   /**
