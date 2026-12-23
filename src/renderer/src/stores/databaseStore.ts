@@ -20,11 +20,13 @@ import type {
   PostgresConnectionTestResult
 } from '../../../shared/types/postgres-profile'
 import { useCapabilityStore } from './capabilityStore'
-import { switchDatabase } from './database-switch'
+import { reportShownDatabase, switchDatabase, type DatabaseSwitch } from './database-switch'
 import { useSettingsStore } from './settingsStore'
 import { logService } from '../services/LogService'
 import { formatError } from '../utils/ipc-result'
 import { forgetViewStates } from '../utils/url-state/view-state-memory'
+
+const fileName = (path: string): string => path.split(/[\\/]/).pop() ?? path
 
 /** Lazy accessor for window.api -- avoids import-time evaluation */
 function getApi(): WindowAPI {
@@ -89,6 +91,10 @@ export const useDatabaseStore = defineStore('database', () => {
     )
   })
   const isStartupSettled = ref<boolean>(false)
+  /** The database is open, but something that belongs to it could not be done. */
+  const openWarning = ref<string | null>(null)
+  /** The `sessionId` of what is shown. */
+  let shownSession: string | null = null
   let startupReopenTried = false
   /** Desktop started (or was left) without a database; revision 0 = info not loaded yet. */
   const noDatabaseOpen = computed(
@@ -114,6 +120,34 @@ export const useDatabaseStore = defineStore('database', () => {
     if (!isSameData) revision.value++
   }
 
+  /** Resolves when only this database is shown (null: none). Writes are meant for it then. */
+  async function showInfo(info: DatabaseInfo | null, isSameData = false): Promise<void> {
+    shownSession = info?.sessionId ?? null
+    if (info) {
+      applyInfo(info, isSameData)
+    } else {
+      currentPath.value = null
+      currentName.value = ''
+      isEncrypted.value = false
+      unencryptedMigratable.value = false
+      keyManaged.value = false
+      revision.value++
+    }
+    await reportShownDatabase(getApi(), info?.sessionId)
+  }
+
+  /**
+   * Asks main which database is open, and shows it if it is another one than the page
+   * shows: after anything that failed on the way to another database.
+   */
+  async function showOpenDatabase(isSameData = false): Promise<boolean> {
+    const info = unwrapIpcResult(await getApi().database.info())
+    if ((info?.sessionId ?? null) === shownSession) return false
+    await showInfo(info, isSameData && info?.path === currentPath.value)
+    await loadAfterSwitch()
+    return true
+  }
+
   async function fetchInfo(): Promise<void> {
     try {
       await loadInfo()
@@ -127,17 +161,7 @@ export const useDatabaseStore = defineStore('database', () => {
   }
 
   async function loadInfo(): Promise<void> {
-    const info = unwrapIpcResult(await getApi().database.info())
-    if (info) {
-      applyInfo(info)
-    } else {
-      currentPath.value = null
-      currentName.value = ''
-      isEncrypted.value = false
-      unencryptedMigratable.value = false
-      keyManaged.value = false
-      revision.value++
-    }
+    await showInfo(unwrapIpcResult(await getApi().database.info()))
     await loadCapabilities()
     await fetchRecent()
   }
@@ -219,25 +243,39 @@ export const useDatabaseStore = defineStore('database', () => {
     await fetchRecent()
   }
 
-  async function openDatabase(path: string, password?: string): Promise<DatabaseOpenResult> {
-    requireCapability('localDatabaseFiles')
+  async function runSwitch(
+    database: string,
+    open: DatabaseSwitch['open'],
+    beforeShow: (info: DatabaseInfo) => void
+  ): Promise<DatabaseOpenResult> {
     isLoading.value = true
+    openWarning.value = null
     try {
-      const api = getApi()
-      const result = await switchDatabase(
-        api,
-        async () => unwrapIpcResult(await api.database.open(path, password)),
-        ({ info }) => {
+      const result = await switchDatabase(getApi(), {
+        database,
+        open,
+        show: async ({ info, warning }) => {
           if (!info) return
-          useSettingsStore().lastDatabasePath = info.path
-          applyInfo(info)
-        }
-      )
+          openWarning.value = warning ?? null
+          beforeShow(info)
+          await showInfo(info)
+        },
+        showOpenDatabase
+      })
       if (result.success) await loadAfterSwitch()
       return result
     } finally {
       isLoading.value = false
     }
+  }
+
+  async function openDatabase(path: string, password?: string): Promise<DatabaseOpenResult> {
+    requireCapability('localDatabaseFiles')
+    return runSwitch(
+      fileName(path),
+      async () => unwrapIpcResult(await getApi().database.open(path, password)),
+      (info) => (useSettingsStore().lastDatabasePath = info.path)
+    )
   }
 
   async function createDatabase(
@@ -246,51 +284,29 @@ export const useDatabaseStore = defineStore('database', () => {
     setupPassphrase?: string
   ): Promise<DatabaseOpenResult> {
     requireCapability('localDatabaseFiles')
-    isLoading.value = true
-    try {
-      const api = getApi()
-      const result = await switchDatabase(
-        api,
-        async () => unwrapIpcResult(await api.database.create(path, password, setupPassphrase)),
-        ({ info }) => {
-          if (!info) return
-          // Of a database that was at this path before.
-          forgetViewStates(info.path)
-          useSettingsStore().forgetDatabase(info.path)
-          useSettingsStore().lastDatabasePath = info.path
-          applyInfo(info)
-        }
-      )
-      if (result.success) await loadAfterSwitch()
-      return result
-    } finally {
-      isLoading.value = false
-    }
+    return runSwitch(
+      fileName(path),
+      async () => unwrapIpcResult(await getApi().database.create(path, password, setupPassphrase)),
+      (info) => {
+        // Of a database that was at this path before.
+        forgetViewStates(info.path)
+        useSettingsStore().forgetDatabase(info.path)
+        useSettingsStore().lastDatabasePath = info.path
+      }
+    )
   }
 
   async function openPostgresProfile(profileId: string): Promise<DatabaseOpenResult> {
     requireCapability('postgresProfiles')
-    isLoading.value = true
-    try {
-      const api = getApi()
-      const result = await switchDatabase(
-        api,
-        async () => unwrapIpcResult(await api.database.postgresProfileOpen(profileId)),
-        ({ info }) => {
-          if (!info) return
-          // ponytail: only local files are reopened at startup; a profile clears the memory.
-          useSettingsStore().lastDatabasePath = null
-          applyInfo(info)
-        }
-      )
-      if (result.success) {
-        await loadAfterSwitch()
-        await fetchPostgresProfiles()
-      }
-      return result
-    } finally {
-      isLoading.value = false
-    }
+    const profile = postgresProfiles.value.find(({ id }) => id === profileId)
+    const result = await runSwitch(
+      profile?.name ?? 'PostgreSQL',
+      async () => unwrapIpcResult(await getApi().database.postgresProfileOpen(profileId)),
+      // ponytail: only local files are reopened at startup; a profile clears the memory.
+      () => (useSettingsStore().lastDatabasePath = null)
+    )
+    if (result.success) await fetchPostgresProfiles()
+    return result
   }
 
   async function selectFile(): Promise<string | null> {
@@ -321,13 +337,20 @@ export const useDatabaseStore = defineStore('database', () => {
   ): Promise<MigrateToEncryptedResult> {
     requireCapability('databaseEncryption')
     isLoading.value = true
+    openWarning.value = null
     try {
       const result = unwrapIpcResult(await getApi().database.migrateToEncrypted(options))
       if (result.success && result.info) {
-        applyInfo(result.info, true)
+        openWarning.value = result.warning ?? null
+        await showInfo(result.info, true)
         await loadAfterSwitch()
+      } else {
+        await showOpenDatabase(true)
       }
       return result
+    } catch (error) {
+      await showOpenDatabase(true)
+      throw error
     } finally {
       isLoading.value = false
     }
@@ -356,6 +379,7 @@ export const useDatabaseStore = defineStore('database', () => {
     databaseKey,
     isReopening,
     isStartupSettled,
+    openWarning,
     currentPath,
     currentName,
     isEncrypted,

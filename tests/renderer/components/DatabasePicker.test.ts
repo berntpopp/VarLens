@@ -122,6 +122,25 @@ describe('DatabasePicker', () => {
     expect(wrapper.emitted('database-switched')).toEqual([[]])
   })
 
+  it('reports no error when the user does not wait for a server', async () => {
+    useDatabaseStore().postgresProfiles = [POSTGRES_PROFILE]
+    mockApi.database.postgresProfilesList.mockResolvedValue([POSTGRES_PROFILE])
+    mockApi.database.postgresProfileOpen.mockReturnValue(new Promise(() => {}))
+
+    mountPicker()
+    await openPickerMenu()
+    clickAction('Connect PostgreSQL workspace Lab PostgreSQL')
+    const cancel = '[data-testid="database-switch-stay"]'
+    await vi.waitFor(() => expect(document.querySelector(cancel)).not.toBeNull(), 3000)
+    expect(document.querySelector('dialog')!.textContent).toContain('Opening Lab PostgreSQL')
+    document.querySelector<HTMLElement>(cancel)!.click()
+    await vi.waitFor(() => expect(useDatabaseStore().isLoading).toBe(false))
+
+    expect(mockApi.database.cancelSwitch).toHaveBeenCalledOnce()
+    expect(wrapper.emitted('error')).toBeUndefined()
+    expect(wrapper.emitted('database-switched')).toBeUndefined()
+  })
+
   it('emits errors when PostgreSQL profile open fails', async () => {
     const store = useDatabaseStore()
     store.postgresProfiles = [POSTGRES_PROFILE]

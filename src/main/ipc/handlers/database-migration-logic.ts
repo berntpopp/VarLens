@@ -30,7 +30,7 @@ import type {
   MigrateToEncryptedOptions,
   MigrateToEncryptedResult
 } from '../../../shared/ipc/domains/database'
-import type { DatabaseLifecycleCallbacks } from './database-lifecycle-logic'
+import { afterOpening, type DatabaseLifecycleCallbacks } from './database-lifecycle-logic'
 import { removeRecoverySidecar } from '../../database/recovery-sidecar'
 import { fsyncContainingDirectory } from '../../database/fs-durability'
 
@@ -129,7 +129,9 @@ export async function migrateCurrentToEncrypted(
   }
 
   const runLocked = <T>(fn: () => Promise<T>): Promise<T> =>
-    typeof manager.withLifecycleLock === 'function' ? manager.withLifecycleLock(fn) : fn()
+    typeof manager.withLifecycleLock === 'function'
+      ? manager.withLifecycleLock(fn, { keepsData: true })
+      : fn()
 
   return runLocked(async () => {
     try {
@@ -167,7 +169,7 @@ export async function migrateCurrentToEncrypted(
       }
 
       await manager.open(currentPath, dek)
-      keyStore.activateKey(keyId)
+      const outcome = afterOpening(() => keyStore.activateKey(keyId))
       try {
         callbacks.triggerStartupRebuild(manager.getCurrent())
       } catch (e) {
@@ -189,6 +191,7 @@ export async function migrateCurrentToEncrypted(
         backupPath: migration.backupPath,
         recoveryPassphraseSet,
         sidecarWritten,
+        ...outcome,
         info: { ...info, keyManaged: true }
       }
     } catch (error) {

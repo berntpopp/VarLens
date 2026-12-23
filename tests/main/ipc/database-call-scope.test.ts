@@ -1,6 +1,6 @@
-/** A call that waits must not go on in the database that was opened meanwhile. */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+/** A call must only ever work in the database it was made for. */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -12,30 +12,54 @@ import { DATABASE_CONFIG } from '../../../src/shared/config'
 
 type Listener = (event: unknown, ...args: unknown[]) => unknown
 
+const { SWITCHED, NO_DATABASE_OPEN } = DATABASE_CONFIG.MESSAGES
+
 describe('bindIpcCallsToDatabase', () => {
   let dir: string
   let manager: DatabaseManager
   let handlers: Map<string, Listener>
   let endWait: () => void
+  const received = vi.fn()
+
+  const file = (name: string): string => join(dir, name)
+  const id = (): string => manager.getSessionId()!
+  /** As the preload sends it: the session that the page shows behind the arguments. */
+  const call = (channel: string, session?: string | null, ...args: unknown[]): Promise<unknown> => {
+    const tag = session === undefined ? [] : [{ varlensDatabaseSession: session }]
+    return Promise.resolve(handlers.get(channel)!({}, ...args, ...tag))
+  }
 
   beforeEach(async () => {
+    received.mockReset()
     dir = mkdtempSync(join(tmpdir(), 'varlens-call-scope-'))
     manager = new DatabaseManager(new RecentDatabasesService(join(dir, 'settings.json')))
-    await manager.open(join(dir, 'a.db'))
+    await manager.open(file('a.db'))
     handlers = new Map()
     const ipcMain = bindIpcCallsToDatabase(
       { handle: (channel: string, listener: Listener) => handlers.set(channel, listener) } as never,
       () => manager
     )
-    const waiting = (): Promise<void> => new Promise((resolve) => (endWait = resolve))
+    const waiting = new Promise<void>((resolve) => (endWait = resolve))
     /** Such as an export: asks for the database again after its save dialog. */
-    const handler = async () =>
+    ipcMain.handle('export:variants', async () =>
       wrapHandler(async () => {
-        await waiting()
+        await waiting
         return manager.getCurrent().getPath()
       })
-    ipcMain.handle('export:variants', handler)
-    ipcMain.handle('database:open', handler)
+    )
+    ipcMain.handle('database:open', async (_event, path: string) => {
+      await waiting
+      await manager.switchDatabase(path)
+      return manager.getCurrent().getPath()
+    })
+    ipcMain.handle('database:create', async (_event, path: string) => manager.createDatabase(path))
+    for (const channel of ['tags:create', 'something:new', 'auth:changePassword', 'cases:list']) {
+      ipcMain.handle(channel, (_event, ...args) => {
+        received(...args)
+        return manager.getCurrent().getPath()
+      })
+    }
+    ipcMain.handle('jobs:cancel', (_event, ...args) => received(...args))
   })
 
   afterEach(async () => {
@@ -43,33 +67,138 @@ describe('bindIpcCallsToDatabase', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  const call = (channel: string): Promise<unknown> => Promise.resolve(handlers.get(channel)!({}))
+  describe('a call that may write', () => {
+    it('runs in the database that the page shows, without the added argument', async () => {
+      expect(await call('tags:create', id(), { name: 'T' }, undefined)).toBe(file('a.db'))
+      expect(received.mock.calls).toEqual([[{ name: 'T' }, undefined]])
+    })
 
-  it('refuses the database when another one was opened during the call', async () => {
-    const answer = call('export:variants')
-    await manager.switchDatabase(join(dir, 'b.db'))
-    endWait()
-    expect(await answer).toMatchObject({ userMessage: DATABASE_CONFIG.MESSAGES.SWITCHED })
+    it.each(['tags:create', 'something:new', 'auth:changePassword'])(
+      '%s does not run for another database than the open one',
+      async (channel) => {
+        const shown = id()
+        await manager.switchDatabase(file('b.db'))
+        expect(await call(channel, shown)).toMatchObject({ userMessage: SWITCHED })
+        expect(received).not.toHaveBeenCalled()
+      }
+    )
+
+    it('does not run when it does not say which one it means', async () => {
+      expect(await call('tags:create')).toMatchObject({ userMessage: SWITCHED })
+      expect(await call('tags:create', null, 7)).toMatchObject({ userMessage: SWITCHED })
+      expect(received).not.toHaveBeenCalled()
+    })
+
+    it('does not run without a database', async () => {
+      const shown = id()
+      await manager.close()
+      expect(await call('tags:create', shown)).toMatchObject({ userMessage: NO_DATABASE_OPEN })
+      expect(received).not.toHaveBeenCalled()
+    })
+
+    it('does not run for an earlier opening of the same file', async () => {
+      const first = id()
+      await manager.switchDatabase(file('b.db'))
+      await manager.switchDatabase(file('a.db'))
+      expect(id()).not.toBe(first)
+      expect(await call('tags:create', first)).toMatchObject({ userMessage: SWITCHED })
+    })
   })
 
-  it.each([
-    ['closed', async () => manager.close()],
-    ['recreated at the same path', async () => manager.open(join(dir, 'a.db'))]
-  ])('refuses it when the database was %s during the call', async (_how, replace) => {
-    const answer = call('export:variants')
-    await replace()
-    endWait()
-    expect(await answer).toMatchObject({ userMessage: DATABASE_CONFIG.MESSAGES.SWITCHED })
+  it('lets reads and calls that need no database through', async () => {
+    expect(await call('cases:list')).toBe(file('a.db'))
+    await manager.close()
+    await call('jobs:cancel', undefined, 'job')
+    expect(received).toHaveBeenLastCalledWith('job')
   })
 
-  it('goes on in the same database, and lets a call that opens one see it', async () => {
-    const same = call('export:variants')
-    endWait()
-    expect(await same).toBe(join(dir, 'a.db'))
+  describe('while the open database is encrypted', () => {
+    /** Closes the database and opens it again, as the encryption does. */
+    async function reopen(during: () => void): Promise<void> {
+      await manager.withLifecycleLock(
+        async () => {
+          await manager.close()
+          during()
+          await new Promise((resolve) => setTimeout(resolve, 20))
+          await manager.open(file('a.db'))
+        },
+        { keepsData: true }
+      )
+    }
 
-    const opening = call('database:open')
-    await manager.switchDatabase(join(dir, 'b.db'))
-    endWait()
-    expect(await opening).toBe(join(dir, 'b.db'))
+    it('waits for it, and still knows the page', async () => {
+      const shown = id()
+      const answers: Array<Promise<unknown>> = []
+      await reopen(() => answers.push(call('cases:list'), call('tags:create', shown)))
+      expect(await Promise.all(answers)).toEqual([file('a.db'), file('a.db')])
+      expect(id()).not.toBe(shown)
+      expect(await call('tags:create', shown)).toBe(file('a.db'))
+      expect(await call('tags:create', id())).toBe(file('a.db'))
+    })
+
+    it('forgets the page when another database is opened after it', async () => {
+      const shown = id()
+      await reopen(() => undefined)
+      await manager.switchDatabase(file('b.db'))
+      expect(await call('tags:create', shown)).toMatchObject({ userMessage: SWITCHED })
+    })
+  })
+
+  describe('a call that waits', () => {
+    it.each([
+      ['another one was opened', async () => manager.switchDatabase(file('b.db'))],
+      ['it was closed', async () => manager.close()],
+      ['it was recreated at the same path', async () => manager.open(file('a.db'))]
+    ])('does not get the database when %s meanwhile', async (_how, replace) => {
+      const answer = call('export:variants', id())
+      await replace()
+      endWait()
+      expect(await answer).toMatchObject({ userMessage: SWITCHED })
+    })
+
+    it('goes on in the same database', async () => {
+      const answer = call('export:variants', id())
+      endWait()
+      expect(await answer).toBe(file('a.db'))
+    })
+  })
+
+  describe('opening another database', () => {
+    it('sees the one it opened', async () => {
+      endWait()
+      expect(await call('database:open', undefined, file('b.db'))).toBe(file('b.db'))
+    })
+
+    it('opens nothing once the user has stopped waiting, however late it goes on', async () => {
+      const shown = id()
+      const opening = call('database:open', undefined, file('b.db'))
+      manager.cancelSwitch()
+      endWait()
+      await expect(opening).rejects.toThrow('cancelled')
+      expect(id()).toBe(shown)
+      expect(await call('tags:create', shown)).toBe(file('a.db'))
+      // Only that one was stopped.
+      expect(await call('database:open', undefined, file('b.db'))).toBe(file('b.db'))
+    })
+
+    it('removes the file of a creation that was stopped, but none that was there', async () => {
+      const steps = manager as unknown as {
+        createSqliteSession: (path: string) => Promise<unknown>
+      }
+      const createSession = steps.createSqliteSession.bind(manager)
+      const existed: boolean[] = []
+      vi.spyOn(steps, 'createSqliteSession').mockImplementation(async (path) => {
+        const session = await createSession(path)
+        existed.push(existsSync(path))
+        manager.cancelSwitch()
+        return session
+      })
+      for (const name of ['new.db', 'a.db']) {
+        await expect(call('database:create', undefined, file(name))).rejects.toThrow(name)
+      }
+      expect(existed).toEqual([true, true])
+      expect(existsSync(file('new.db'))).toBe(false)
+      expect(existsSync(file('a.db'))).toBe(true)
+    })
   })
 })

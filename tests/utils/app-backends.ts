@@ -168,11 +168,12 @@ export async function startDesktop(): Promise<AppBackend> {
   Object.defineProperty(process, 'resourcesPath', { value: dir, configurable: true })
   await bundleWorkers(DESKTOP_WORKERS)
 
-  const { dialog } = await import('electron')
+  const { dialog, ipcRenderer } = await import('electron')
   const { DbPool } = await import('../../src/main/database/DbPool')
   const { DatabaseManager } = await import('../../src/main/services/DatabaseManager')
   const { RecentDatabasesService } = await import('../../src/main/services/RecentDatabasesService')
   const { registerIpcHandlers } = await import('../../src/main/ipc')
+  const { databaseSwitchGate } = await import('../../src/preload/database-switch-gate')
   const { createWindowApi } = await import('../../src/preload/window-api/create-window-api')
 
   const init = DbPool.prototype.init
@@ -184,7 +185,9 @@ export async function startDesktop(): Promise<AppBackend> {
   await manager.open(join(dir, 'workspace.db'))
   electron.manager = manager
   registerIpcHandlers()
+  databaseSwitchGate.install(ipcRenderer)
   const api = createWindowApi()
+  await api.database.viewsReplaced(manager.getSessionId()!)
 
   const pick = async (filePaths: string[]): Promise<string[]> => {
     vi.mocked(dialog.showOpenDialog).mockResolvedValueOnce({ canceled: false, filePaths })

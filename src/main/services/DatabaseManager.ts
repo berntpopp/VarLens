@@ -6,10 +6,16 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { randomUUID } from 'node:crypto'
 import Database from 'better-sqlite3-multiple-ciphers'
-import { closeSync, openSync, readSync } from 'node:fs'
+import { closeSync, existsSync, openSync, readSync, rmSync } from 'node:fs'
 import { DatabaseService } from '../database/DatabaseService'
-import { DatabaseError, DatabaseSwitchedError, WrongPasswordError } from '../database/errors'
+import {
+  DatabaseError,
+  DatabaseSwitchCancelledError,
+  DatabaseSwitchedError,
+  WrongPasswordError
+} from '../database/errors'
 import { isNotADatabaseError } from '../database/sqlite-error'
 import { InvalidParametersError } from '../ipc/errors'
 import { DATABASE_CONFIG } from '../../shared/config'
@@ -28,13 +34,20 @@ import type { StorageSession } from '../storage/session'
  */
 export class DatabaseManager {
   private currentSession: StorageSession | null = null
+  /** The id of the open session, then those of earlier sessions with the same data in them. */
+  private sessionIds: string[] = []
   private recentDatabases: RecentDatabasesService
   /** Tail of the lifecycle queue: open/switch/create/close run one at a time (#561). */
   private lifecycleTail: Promise<unknown> = Promise.resolve()
+  /** Settles when the last `withLifecycleLock` is over. */
+  private lockReleased: Promise<unknown> = Promise.resolve()
   /** Re-entrancy scope so operations inside `withLifecycleLock` don't deadlock on `serialize`. */
   private readonly lifecycleLockScope = new AsyncLocalStorage<boolean>()
   /** The session that was open when the current IPC call began. */
-  private readonly callScope = new AsyncLocalStorage<{ session: StorageSession | null }>()
+  private readonly callScope = new AsyncLocalStorage<{ sessionId: string | null }>()
+  /** Openings on their way that the user may cancel, see `runSwitch`. */
+  private readonly switches = new Set<{ isCancelled: boolean }>()
+  private readonly switchScope = new AsyncLocalStorage<{ isCancelled: boolean }>()
 
   /**
    * Create a DatabaseManager
@@ -66,8 +79,7 @@ export class DatabaseManager {
       await this.closeUnlocked()
 
       const newSession = await this.createSqliteSession(dbPath, key)
-      this.currentSession = newSession
-      this.recentDatabases.addRecent(dbPath)
+      await this.replaceSession(newSession, dbPath)
     } catch (error) {
       if (error instanceof WrongPasswordError) {
         throw error
@@ -134,9 +146,14 @@ export class DatabaseManager {
 
   private async createDatabaseUnlocked(dbPath: string, key?: string): Promise<void> {
     assertNoActiveDatabaseWork('create a database')
+    const isNewFile = !existsSync(dbPath)
     try {
       await this.switchDatabaseUnlocked(dbPath, key)
     } catch (error) {
+      // Its key goes too, so nobody could open what was created meanwhile.
+      if (error instanceof DatabaseSwitchCancelledError && isNewFile) {
+        for (const suffix of ['', '-wal', '-shm']) rmSync(dbPath + suffix, { force: true })
+      }
       throw new DatabaseError(
         `Failed to create database at ${dbPath}`,
         error instanceof Error ? error : undefined
@@ -165,49 +182,64 @@ export class DatabaseManager {
 
   private async switchDatabaseUnlocked(newPath: string, key?: string): Promise<void> {
     assertNoActiveDatabaseWork('switch database')
-    const previousSession = this.currentSession
     let newSession: StorageSession | null = null
-
     try {
+      this.assertNotCancelled()
       newSession = await this.createSqliteSession(newPath, key)
-      this.currentSession = newSession
-      this.recentDatabases.addRecent(newPath)
-
-      if (previousSession !== null) {
-        try {
-          await previousSession.close()
-        } catch (error) {
-          mainLogger.warn(
-            'Failed to close previous session during database switch: ' +
-              (error instanceof Error ? error.message : String(error)),
-            'DatabaseManager'
-          )
-        }
-      }
+      await this.replaceSession(newSession, newPath)
     } catch (error) {
-      this.currentSession = previousSession
-
-      if (error instanceof WrongPasswordError) {
+      if (newSession !== null) await closeBestEffort(newSession, 'new')
+      if (error instanceof WrongPasswordError || error instanceof DatabaseSwitchCancelledError) {
         throw error
       }
-
-      if (newSession !== null && newSession !== previousSession) {
-        try {
-          await newSession.close()
-        } catch (closeError) {
-          mainLogger.warn(
-            'Failed to close newly created session after switch failure: ' +
-              (closeError instanceof Error ? closeError.message : String(closeError)),
-            'DatabaseManager'
-          )
-        }
-      }
-
       throw new DatabaseError(
         `Failed to switch to database at ${newPath}`,
         error instanceof Error ? error : undefined
       )
     }
+  }
+
+  /**
+   * The one place where another database becomes the open one. Until then the old one
+   * stays, and afterwards nothing fails any more: a caller that got an error could
+   * not tell which of the two is open. So an error means that `session` was not taken.
+   */
+  private async replaceSession(session: StorageSession, recentPath: string | null): Promise<void> {
+    this.assertNotCancelled()
+    const previous = this.currentSession
+    this.currentSession = session
+    this.sessionIds = [randomUUID()]
+    if (recentPath !== null) {
+      try {
+        this.recentDatabases.addRecent(recentPath)
+      } catch (error) {
+        mainLogger.warn(`Could not store the recent databases: ${text(error)}`, 'DatabaseManager')
+      }
+    }
+    if (previous !== null) await closeBestEffort(previous, 'previous')
+  }
+
+  /**
+   * Runs an opening that `cancelSwitch` can stop. The work itself may hang (a network
+   * drive, a server that waits for a lock) and is left alone; what it opens in the
+   * end is closed again instead of replacing the open database.
+   */
+  async runSwitch<T>(open: () => Promise<T>): Promise<T> {
+    const running = { isCancelled: false }
+    this.switches.add(running)
+    try {
+      return await this.switchScope.run(running, open)
+    } finally {
+      this.switches.delete(running)
+    }
+  }
+
+  cancelSwitch(): void {
+    for (const running of this.switches) running.isCancelled = true
+  }
+
+  private assertNotCancelled(): void {
+    if (this.switchScope.getStore()?.isCancelled === true) throw new DatabaseSwitchCancelledError()
   }
 
   async switchToSqlite(path: string, key?: string): Promise<void> {
@@ -224,8 +256,7 @@ export class DatabaseManager {
 
     return this.serialize(async () => {
       assertNoActiveDatabaseWork('switch database')
-      await this.closeUnlocked()
-      this.currentSession = session
+      await this.replaceSession(session, null)
     })
   }
 
@@ -244,17 +275,49 @@ export class DatabaseManager {
    * Hold the lifecycle lock continuously across a multi-step transition (such
    * as plaintext->encrypted migration) so no concurrent open/switch/create/close
    * can interleave between close and reopen.
+   *
+   * `keepsData`: what is open afterwards holds the same data under the same ids, so
+   * the calls that were meant for the session before are still right in it.
    */
-  async withLifecycleLock<T>(fn: () => Promise<T>): Promise<T> {
-    return this.serialize(() => this.lifecycleLockScope.run(true, fn))
+  async withLifecycleLock<T>(
+    fn: () => Promise<T>,
+    options: { keepsData?: boolean } = {}
+  ): Promise<T> {
+    const run = this.serialize(async () => {
+      const before = this.sessionIds
+      try {
+        return await this.lifecycleLockScope.run(true, fn)
+      } finally {
+        const isReopened = this.currentSession !== null && this.sessionIds !== before
+        if (options.keepsData === true && isReopened) this.sessionIds.push(...before)
+      }
+    })
+    this.lockReleased = run.catch(() => undefined)
+    return run
   }
 
   private async closeUnlocked(): Promise<void> {
     if (this.currentSession !== null) {
       const session = this.currentSession
       this.currentSession = null
+      this.sessionIds = []
       await session.close()
     }
+  }
+
+  /** Names the open session; never used for another one, see `DatabaseInfo.sessionId`. */
+  getSessionId(): string | null {
+    return this.sessionIds[0] ?? null
+  }
+
+  /** Whether ids of that session mean the same in the open one. */
+  isOpenSession(sessionId: string | null): boolean {
+    return sessionId !== null && this.sessionIds.includes(sessionId)
+  }
+
+  /** While the database is encrypted there is none for a moment: waits for that. */
+  async whenReopened(): Promise<void> {
+    if (this.currentSession === null) await this.lockReleased
   }
 
   /**
@@ -263,7 +326,7 @@ export class DatabaseManager {
    * a dialog, a count, a download), the call gets no session any more.
    */
   runForOpenDatabase<T>(call: () => T): T {
-    return this.callScope.run({ session: this.currentSession }, call)
+    return this.callScope.run({ sessionId: this.getSessionId() }, call)
   }
 
   /** The open session, or null when no database is open (capability document). */
@@ -273,13 +336,17 @@ export class DatabaseManager {
 
   getCurrentSession(): StorageSession {
     const call = this.callScope.getStore()
-    if (call !== undefined && call.session !== this.currentSession)
+    if (call !== undefined && !this.isSameAsAtCall(call.sessionId))
       throw new DatabaseSwitchedError()
     if (this.currentSession === null) {
       throw new DatabaseError('No database is currently open')
     }
 
     return this.currentSession
+  }
+
+  private isSameAsAtCall(sessionId: string | null): boolean {
+    return sessionId === null ? this.currentSession === null : this.isOpenSession(sessionId)
   }
 
   /**
@@ -324,6 +391,7 @@ export class DatabaseManager {
    * @returns Database info object, or null if no database is open
    */
   getCurrentInfo(): {
+    sessionId: string
     path: string
     name: string
     encrypted: boolean
@@ -333,8 +401,10 @@ export class DatabaseManager {
       return null
     }
 
+    const sessionId = this.sessionIds[0]
     if (this.currentSession.workspace.kind === 'postgres') {
       return {
+        sessionId,
         path: this.currentSession.workspace.connectionUrlRedacted,
         name: `PostgreSQL: ${this.currentSession.workspace.connectionLabel}`,
         encrypted: false,
@@ -343,6 +413,7 @@ export class DatabaseManager {
     }
 
     return {
+      sessionId,
       path: this.currentSession.workspace.path,
       name: this.currentSession.workspace.name,
       encrypted: this.currentSession.workspace.encrypted,
@@ -401,6 +472,16 @@ export class DatabaseManager {
       )
     }
     return createSqliteStorageSession(dbPath, key)
+  }
+}
+
+const text = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+
+async function closeBestEffort(session: StorageSession, which: string): Promise<void> {
+  try {
+    await session.close()
+  } catch (error) {
+    mainLogger.warn(`Failed to close the ${which} session: ${text(error)}`, 'DatabaseManager')
   }
 }
 

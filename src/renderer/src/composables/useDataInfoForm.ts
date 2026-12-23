@@ -10,9 +10,9 @@ import type { CaseDataInfo, CaseDataInfoUpdates } from '../../../shared/types/ap
 import { unwrapIpcResult } from '../../../shared/types/errors'
 import { caseDataInfoQuery } from '../queries/case-data-info'
 import { queryApi } from '../queries/gate'
-import { useUnsavedEdit } from '../stores/database-switch'
 import { openDatabaseCheck } from '../stores/databaseStore'
 import { normalizedComment, requireSeenValue, useCommentDraft } from './useCommentDraft'
+import { useUnsavedEdit } from './useUnsavedEdit'
 
 export const DATA_INFO_LABELS = {
   platform: 'platform',
@@ -108,7 +108,13 @@ export function useDataInfoForm(
   }
 
   useUnsavedEdit(
-    () => isReady() && Object.values(drafts).some(({ isUntouched }) => !isUntouched.value)
+    () => {
+      const changed = FIELDS.filter((field) => isReady() && !drafts[field].isUntouched.value)
+      return changed.length === 0
+        ? null
+        : `Data info: ${changed.map((field) => DATA_INFO_LABELS[field]).join(', ')}`
+    },
+    () => true
   )
 
   let lastWrite: Promise<void> = Promise.resolve()

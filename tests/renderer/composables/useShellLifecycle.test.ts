@@ -78,6 +78,21 @@ describe('useShellLifecycle', () => {
     expect(resetForDatabaseSwitch).not.toHaveBeenCalled()
   })
 
+  it('says what could not be done for a database that is open all the same', () => {
+    const { lifecycle, showSnackbar } = mountForSwitch()
+    const database = useDatabaseStore()
+    database.$patch({ currentPath: '/a.db', revision: 1 })
+    database.$patch({ currentPath: '/b.db', revision: 2, openWarning: 'No key was stored.' })
+    lifecycle.handleDatabaseSwitched()
+    expect(showSnackbar).toHaveBeenLastCalledWith(
+      'Switched to last.db. No key was stored.',
+      'error'
+    )
+    // The same after the open database was encrypted.
+    lifecycle.handleDatabaseSwitched()
+    expect(showSnackbar).toHaveBeenLastCalledWith('last.db is open. No key was stored.', 'error')
+  })
+
   it('does not select an imported case after another database was opened', async () => {
     let refreshed!: () => void
     const refreshCases = vi.fn(() => new Promise<void>((resolve) => (refreshed = resolve)))

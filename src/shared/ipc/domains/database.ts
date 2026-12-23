@@ -10,6 +10,12 @@ import type {
 import type { StorageCapabilities } from '../../types/storage-capabilities'
 
 export interface DatabaseInfo {
+  /**
+   * Names this opening of the database (desktop only). Never used twice in one
+   * process, also not for the same file: a call that may write carries the name of
+   * the one the page shows, and main refuses it when that is not the open one.
+   */
+  sessionId?: string
   path: string
   name: string
   encrypted: boolean
@@ -43,6 +49,8 @@ export interface DatabaseOpenResult {
    */
   needsPassphraseSetup?: boolean
   error?: string
+  /** The database is open, but something that belongs to it could not be done. */
+  warning?: string
   info?: DatabaseInfo
 }
 
@@ -83,6 +91,8 @@ export interface MigrateToEncryptedResult {
   recoveryPassphraseSet?: boolean
   /** Whether the optional portable recovery sidecar was durably written. */
   sidecarWritten?: boolean
+  /** The database is encrypted and open, but something else could not be done. */
+  warning?: string
   info?: DatabaseInfo
 }
 
@@ -117,12 +127,16 @@ export interface DatabaseDomainContract {
   ) => Promise<IpcResult<DatabaseOpenResult>>
   /**
    * Before a switch (answered by the preload, not by main): true once every save on
-   * its way is answered, false when that takes too long. A switch that succeeds is
-   * then followed by `viewsReplaced`; until it, writes are refused.
+   * its way is answered, false when that takes too long.
    */
   finishWrites: () => Promise<IpcResult<boolean>>
-  /** The views of the old database are gone: writes are meant for the new one again. */
-  viewsReplaced: () => Promise<IpcResult<void>>
+  /**
+   * The page shows this session (`DatabaseInfo.sessionId`) and nothing of another one
+   * any more. What it writes from here on is meant for it (answered by the preload).
+   */
+  viewsReplaced: (sessionId: string) => Promise<IpcResult<void>>
+  /** The user does not want to wait: an `open` or `create` on its way opens nothing any more. */
+  cancelSwitch: () => Promise<IpcResult<void>>
   rekey: (newPassword: string) => Promise<IpcResult<DatabaseActionResult>>
   /**
    * Migrate the currently-open, plaintext SQLite database to encrypted-at-rest.

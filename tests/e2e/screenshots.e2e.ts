@@ -8,6 +8,7 @@
  * Prereqs: npm run rebuild:electron && npx electron-vite build
  */
 import { test, expect, ElectronApplication, Page } from '@playwright/test'
+import { showOpenDatabase } from './helpers/electron-app'
 import * as path from 'path'
 import * as fs from 'fs'
 import * as zlib from 'zlib'
@@ -317,6 +318,7 @@ test.describe('Documentation Screenshots', () => {
       databaseCreateResult as { success?: boolean; needsPassphraseSetup?: boolean }
     )
     expect(databasePayload.success).toBe(true)
+    await showOpenDatabase(window)
   })
 
   test.afterAll(async () => {

@@ -11,7 +11,8 @@ export function createDatabaseApi(): DatabaseDomainContract {
     create: (path, password, setupPassphrase) =>
       ipcRenderer.invoke('database:create', path, password, setupPassphrase),
     finishWrites: () => databaseSwitchGate.finishWrites(),
-    viewsReplaced: async () => databaseSwitchGate.viewsReplaced(),
+    viewsReplaced: async (sessionId) => databaseSwitchGate.viewsReplaced(sessionId),
+    cancelSwitch: () => ipcRenderer.invoke('database:cancelSwitch'),
     rekey: (newPassword) => ipcRenderer.invoke('database:rekey', newPassword),
     migrateToEncrypted: (options) => ipcRenderer.invoke('database:migrateToEncrypted', options),
     deletePlaintextBackup: (backupPath) =>

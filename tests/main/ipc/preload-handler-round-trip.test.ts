@@ -77,7 +77,7 @@ vi.mock('../../../src/main/database', async (importOriginal) => ({
   getDatabaseService: () => (bridge.manager as { getCurrent: () => unknown }).getCurrent()
 }))
 
-import { dialog } from 'electron'
+import { dialog, ipcRenderer } from 'electron'
 import { registerIpcHandlers } from '../../../src/main/ipc'
 import { createRepositories } from '../../../src/main/database/createRepositories'
 import { DbPool } from '../../../src/main/database/DbPool'
@@ -85,11 +85,14 @@ import { dispatchTask } from '../../../src/main/workers/db-worker-dispatch'
 import { setApiFetch } from '../../../src/main/services/api/http-fetch'
 import { DatabaseManager } from '../../../src/main/services/DatabaseManager'
 import { RecentDatabasesService } from '../../../src/main/services/RecentDatabasesService'
+import { databaseSwitchGate } from '../../../src/preload/database-switch-gate'
 import { createWindowApi } from '../../../src/preload/window-api/create-window-api'
 
 /** Methods the generic test does not call, and why. */
 const NOT_CALLED: Record<string, string> = {
   'database.open': 'replaces the database under test',
+  'database.cancelSwitch': 'has nothing to stop',
+  'database.viewsReplaced': 'names the database for all other calls, see beforeAll',
   'database.create': 'replaces the database under test',
   'database.rekey': 'changes the key of the database under test',
   'database.migrateToEncrypted': 'replaces the database under test',
@@ -135,7 +138,9 @@ beforeAll(async () => {
     return new Response('{}', { status: 404 })
   })
   registerIpcHandlers()
+  databaseSwitchGate.install(ipcRenderer)
   api = createWindowApi()
+  await api.database.viewsReplaced(manager.getSessionId()!)
 
   const db = manager.getCurrent().database
   db.prepare(

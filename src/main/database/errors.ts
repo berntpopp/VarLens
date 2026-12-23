@@ -95,6 +95,15 @@ export class DatabaseSwitchedError extends DatabaseError {
   }
 }
 
+/** The user stopped waiting for the opening of a database: it must not replace the open one. */
+export class DatabaseSwitchCancelledError extends DatabaseError {
+  constructor() {
+    super('Opening the database was cancelled')
+    this.name = 'DatabaseSwitchCancelledError'
+    Object.setPrototypeOf(this, DatabaseSwitchCancelledError.prototype)
+  }
+}
+
 /**
  * Error thrown for general encryption failures
  */

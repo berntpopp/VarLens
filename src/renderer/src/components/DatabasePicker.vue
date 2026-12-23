@@ -232,6 +232,7 @@
 
   <!-- Child dialogs -->
   <PasswordDialog ref="passwordDialogRef" />
+  <DatabaseSwitchDialog />
   <CreateDatabaseDialog ref="createDialogRef" @database-created="handleDatabaseCreated" />
   <ChangePasswordDialog ref="changePasswordDialogRef" @password-changed="handlePasswordChanged" />
   <SetRecoveryPassphraseDialog
@@ -271,12 +272,13 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import type { VMenu } from 'vuetify/components'
-import { confirmDatabaseSwitch } from '../stores/database-switch'
+import { confirmDatabaseSwitch, NOT_OPENED } from '../stores/database-switch'
 import { useDatabaseStore } from '../stores/databaseStore'
 import { useApiService } from '../composables/useApiService'
 import { useCapabilityStore } from '../stores/capabilityStore'
 import PasswordDialog from './PasswordDialog.vue'
 import CreateDatabaseDialog from './CreateDatabaseDialog.vue'
+import DatabaseSwitchDialog from './DatabaseSwitchDialog.vue'
 import ChangePasswordDialog from './ChangePasswordDialog.vue'
 import SetRecoveryPassphraseDialog from './SetRecoveryPassphraseDialog.vue'
 import EncryptDatabaseDialog from './EncryptDatabaseDialog.vue'
@@ -358,7 +360,7 @@ async function handleOpenRecent(path: string): Promise<void> {
     passwordDialogRef.value?.show(handlePasswordSubmit)
   } else if (result.success) {
     emit('database-switched')
-  } else if (result.error !== undefined) {
+  } else if (result.error !== undefined && result.error !== NOT_OPENED) {
     emit('error', result.error)
   }
 }
@@ -477,7 +479,7 @@ async function handleOpenPostgresProfile(profileId: string): Promise<void> {
 
     if (result.success) {
       emit('database-switched')
-    } else if (result.error !== undefined) {
+    } else if (result.error !== undefined && result.error !== NOT_OPENED) {
       emit('error', result.error)
     }
   } catch (e) {

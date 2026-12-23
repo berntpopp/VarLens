@@ -126,13 +126,14 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, provide } from 'vue'
 import CaseMetadataCard from './CaseMetadataCard.vue'
 import CaseCommentsTab from './CaseCommentsTab.vue'
 import CaseMetricsTab from './CaseMetricsTab.vue'
 import CaseDataInfoTab from './CaseDataInfoTab.vue'
 import { useCaseComments } from '../composables/useCaseComments'
 import { useCaseMetrics } from '../composables/useCaseMetrics'
+import { EditedCaseNameKey } from '../composables/useUnsavedEdit'
 import { isWebRuntime } from '../utils/runtime-mode'
 import {
   mdiCalendar,
@@ -154,6 +155,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   'metadata-changed': []
 }>()
+
+provide(EditedCaseNameKey, () => props.caseName)
 
 const open = ref(false)
 type MetadataTab = 'overview' | 'comments' | 'metrics' | 'data'
