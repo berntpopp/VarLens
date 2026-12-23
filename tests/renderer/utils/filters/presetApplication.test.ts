@@ -14,11 +14,16 @@ import type { Ref } from 'vue'
 import type { FilterState } from '../../../../src/shared/types/filters'
 import {
   applyPresetStateToFilters,
-  buildPresetFilterJson,
-  isPresetDiverged
+  isPresetDiverged,
+  presetJsonToSave,
+  readPresetFilterJson
 } from '../../../../src/renderer/src/utils/filters/presetApplication'
-import { createFilterState } from '../../../../src/shared/filters/filterDefaults'
 import {
+  createFilterState,
+  createViewFilterState
+} from '../../../../src/shared/filters/filterDefaults'
+import {
+  buildCohortFilterParams,
   buildFilterIpcParams,
   buildVariantFilterFromState
 } from '../../../../src/renderer/src/utils/filters/filterSerialization'
@@ -135,18 +140,16 @@ describe.each([['case', caseView] as const, ['cohort', cohortView] as const])(
 )
 
 // #504: a preset saves exactly what applying it restores
-describe('buildPresetFilterJson', () => {
+describe('presetJsonToSave', () => {
   it('keeps only the set preset fields and saves the impact chips as consequences', () => {
     const filters = createFilterState({
       minCadd: 20,
       clinvars: ['Pathogenic'],
       activePanelIds: [3],
-      inheritanceModes: ['de_novo'],
-      tagIds: [7],
       searchQuery: 'BRCA1'
     })
 
-    expect(buildPresetFilterJson(filters, ['HIGH'])).toEqual({
+    expect(presetJsonToSave(filters, ['HIGH'], 'case')).toEqual({
       minCadd: 20,
       clinvars: ['Pathogenic'],
       consequences: ['HIGH']
@@ -154,9 +157,10 @@ describe('buildPresetFilterJson', () => {
   })
 
   it('round-trips through applyPresetStateToFilters in the case and the cohort view', () => {
-    const saved = buildPresetFilterJson(
+    const saved = presetJsonToSave(
       createFilterState({ maxGnomadAf: 0.001, starredOnly: true, minCarriers: 2 }),
-      ['HIGH', 'MODERATE']
+      ['HIGH', 'MODERATE'],
+      'case'
     )
 
     const caseFilters = ref(createFilterState())
@@ -177,5 +181,86 @@ describe('buildPresetFilterJson', () => {
     })
     expect(cohortFilters.value).toMatchObject({ maxGnomadAf: 0.001, minCarriers: 2 })
     expect(impact.value).toEqual(['HIGH', 'MODERATE'])
+  })
+})
+
+describe('presets with filters on what a case has', () => {
+  const CASE_STATE = createFilterState({
+    tagIds: [7, 9],
+    hasCommentOnly: true,
+    acmgClassifications: ['Pathogenic'],
+    inheritanceModes: ['de_novo', 'compound_het'],
+    analysisGroupId: 3,
+    considerPhasing: true,
+    deNovoMinGq: 30,
+    deNovoMaxParentAb: 0.05
+  })
+
+  it('filters the cohort like the case it was saved in, for any family', () => {
+    const saved = presetJsonToSave(CASE_STATE, ['HIGH'], 'case')
+    const filters = ref(createViewFilterState('cohort'))
+    const impact = ref<string[]>([])
+    applyPresetStateToFilters({
+      filters,
+      presetState: saved,
+      consequencesTarget: impact,
+      includeCohortFields: true
+    })
+
+    expect(buildCohortFilterParams(filters.value, impact.value)).toEqual({
+      consequences: ['HIGH'],
+      tag_ids: [7, 9],
+      has_comment: true,
+      acmg_classifications: ['Pathogenic'],
+      // The case view's default. The cohort view starts with another one.
+      annotation_scope: 'case',
+      inheritance_modes: ['de_novo', 'compound_het'],
+      de_novo_min_gq: 30,
+      de_novo_max_parent_ab: 0.05
+    })
+  })
+
+  it('keeps the family of a preset saved in the cohort view only', () => {
+    expect(presetJsonToSave(CASE_STATE, [], 'case').analysisGroupId).toBeUndefined()
+    expect(presetJsonToSave(CASE_STATE, [], 'cohort').analysisGroupId).toBe(3)
+    // A genotype mode is judged without a family.
+    const solo = createFilterState({ inheritanceModes: ['homozygous'], analysisGroupId: 3 })
+    expect(presetJsonToSave(solo, [], 'cohort')).toEqual({ inheritanceModes: ['homozygous'] })
+  })
+
+  it('ends with the preset, but leaves the family of the case and the scope alone', () => {
+    const filters = ref(createFilterState({ analysisGroupId: 3, annotationScope: 'all' }))
+    applyPresetStateToFilters({
+      filters,
+      presetState: { tagIds: [7], inheritanceModes: ['de_novo'], deNovoMinGq: 30 }
+    })
+    applyPresetStateToFilters({ filters, presetState: {} })
+    expect(filters.value).toEqual(createFilterState({ analysisGroupId: 3, annotationScope: 'all' }))
+  })
+
+  it.each([
+    ['tagIds', [7]],
+    ['inheritanceModes', ['de_novo']],
+    ['annotationScope', 'all'],
+    ['deNovoMinGq', 20]
+  ])('a change of %s ends the preset', (field, value) => {
+    const saved = presetJsonToSave(CASE_STATE, [], 'case')
+    const filters = createFilterState({ ...CASE_STATE, analysisGroupId: 8 })
+    expect(isPresetDiverged({ filters, presetFilterJson: saved })).toBe(false)
+    const changed = createFilterState({ ...filters, [field]: value })
+    expect(isPresetDiverged({ filters: changed, presetFilterJson: saved })).toBe(true)
+  })
+
+  it('takes neither a default scope nor a family from a full state saved before #504', () => {
+    const old = createFilterState({
+      starredOnly: true,
+      inheritanceModes: ['de_novo'],
+      analysisGroupId: 3
+    })
+    expect(readPresetFilterJson(old)).toEqual({
+      starredOnly: true,
+      inheritanceModes: ['de_novo']
+    })
+    expect(readPresetFilterJson({ ...old, annotationScope: 'all' }).annotationScope).toBe('all')
   })
 })

@@ -98,3 +98,23 @@ export const HPO_DATA_SOURCE_ATTRIBUTION: Readonly<Record<string, string>> = {
   strchive: 'STRchive (MIT)',
   mondo: 'Mondo (CC BY 4.0)'
 }
+
+/** Annotation scope toggle of the filter drawers: what the star, comment and ACMG filters read. */
+export const ANNOTATION_SCOPE_COPY = {
+  case: {
+    own: 'Case',
+    ownHelp: 'Case mode: filter and annotate for this case only',
+    allHelp: 'All mode: filter includes global annotations, actions target global'
+  },
+  cohort: {
+    own: 'Carrier',
+    ownHelp: "Only annotations made in a carrier's own case",
+    allHelp: "Annotations made in a carrier's own case, and global ones"
+  }
+} as const
+
+/** Inheritance panel of the cohort drawer, where a row stands for all its carriers. */
+export const COHORT_INHERITANCE_COPY = {
+  rule: 'Shows a variant when one carrier meets this and all tag and annotation filters. Counts and frequencies stay those of all carriers.',
+  noFamilies: 'No families are defined, so the segregation filters match no variants.'
+} as const

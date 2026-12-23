@@ -3,6 +3,9 @@ import { IMPORTABLE_VARIANT_EXTENSIONS, type IgnoredFiles } from '../utils/impor
 /** Valid range of an allele frequency; imports warn about (but keep) values outside it. */
 export const ALLELE_FREQUENCY_RANGE = { min: 0, max: 1 } as const
 
+/** What the sample list of one JSON file may hold (src/main/import/json-samples.ts). */
+export const JSON_SAMPLE_LIMITS = { count: 5_000, nameBytes: 16 * 1024 } as const
+
 /** Rows of an import that are not in the case (src/main/import/import-outcome.ts). */
 export interface ImportRowOutcome {
   read: number
@@ -58,11 +61,24 @@ export const IMPORT_MESSAGES = {
   otherSamples: (imported: string, others: number): string =>
     `The file holds ${(others + 1).toLocaleString('en-US')} samples; only "${imported}" was ` +
     `imported.`,
+  /** Two samples of one name: their variants cannot be told apart, and are never merged. */
+  repeatedSample: (name: string): string =>
+    `The file names sample "${name}" more than once, so its variants could be those of two ` +
+    `people. Give each sample its own name in the file.`,
+  sampleNotFound: (name: string): string => `The file holds no sample "${name}".`,
+  tooManySamples:
+    `The file holds more than ${JSON_SAMPLE_LIMITS.count.toLocaleString('en-US')} samples, or a ` +
+    `sample name that is too long. Split the file to import them.`,
   /** Several different frequencies, or one value for several ALT alleles: the column stays empty. */
   unclearNumbers: (count: number): string =>
     `${count.toLocaleString('en-US')} gnomAD or CADD value(s) were left empty because the file ` +
     `does not say which value belongs to the allele. An empty frequency does not mean that the ` +
     `variant is absent from gnomAD: see the variant's additional fields for the original text.`,
+  /** A Number=A or Number=R INFO field whose values cannot be told apart by allele. */
+  unevenField: (field: string, count: number, first: string): string =>
+    `INFO field ${field}: ${count.toLocaleString('en-US')} variant${count === 1 ? ' is' : 's are'} ` +
+    `from rows with more or fewer values than alleles, first at ${first}. The file does not say ` +
+    `which value belongs to which allele.`,
   /** Text such as `0,01` or `<0.0001` in a number column. */
   unreadableNumbers: (count: number): string =>
     `${count.toLocaleString('en-US')} value(s) of number columns (gnomAD, CADD, quality, HPO ` +

@@ -9,7 +9,7 @@
  */
 import { findColumn } from '../dsl/column-registry'
 import { MAX_CELL_CHARS, SHORTENED_CELL_MARK } from './xlsx-stream'
-import type { CohortSearchParams } from '../types/cohort'
+import type { CohortCaseFilterParams, CohortSearchParams } from '../types/cohort'
 import type { ColumnFilter, ColumnFiltersParam } from '../types/column-filters'
 import type { VariantFilter } from '../types/database'
 
@@ -53,14 +53,43 @@ const positive = (value: number): number | null => (value > 0 ? value : null)
 const formatPercent = (value: number): string | null =>
   value > 0 ? `${Number((value * 100).toPrecision(6))}%` : null
 
-const hasInheritance = (f: CaseExportFilters): boolean => (f.inheritance_modes?.length ?? 0) > 0
+/** The tag, annotation and inheritance filters: both views have the same ones. */
+type CaseLevelFilters = CohortCaseFilterParams
+
+const hasInheritance = (f: CaseLevelFilters): boolean => (f.inheritance_modes?.length ?? 0) > 0
 
 /** De novo thresholds only apply while the de novo mode is selected. */
-const whenDeNovo = (value: number, f: CaseExportFilters): number | null =>
+const whenDeNovo = (value: number, f: CaseLevelFilters): number | null =>
   f.inheritance_modes?.includes('de_novo') === true ? value : null
 
-const usesAnnotationScope = (f: CaseExportFilters): boolean =>
-  f.starred_only === true || (f.acmg_classifications?.length ?? 0) > 0
+const usesAnnotationScope = (f: CaseLevelFilters): boolean =>
+  f.starred_only === true || f.has_comment === true || (f.acmg_classifications?.length ?? 0) > 0
+
+const caseLevelLabels = (
+  scopes: Record<'case' | 'all', string>
+): FilterLabels<CaseLevelFilters> => ({
+  inheritance_modes: { label: 'Inheritance Modes' },
+  analysis_group_id: {
+    label: 'Analysis Group ID',
+    format: (id, f) => (hasInheritance(f) ? id : null)
+  },
+  consider_phasing: {
+    label: 'Consider Phasing',
+    format: (on, f) => (on && hasInheritance(f) ? 'Yes' : null)
+  },
+  de_novo_min_gq: { label: 'De Novo Min GQ', format: whenDeNovo },
+  de_novo_min_dp: { label: 'De Novo Min DP', format: whenDeNovo },
+  de_novo_min_ab: { label: 'De Novo Min Allele Balance', format: whenDeNovo },
+  de_novo_max_parent_ab: { label: 'De Novo Max Parent Allele Balance', format: whenDeNovo },
+  acmg_classifications: { label: 'ACMG Classifications' },
+  tag_ids: { label: 'Tag IDs' },
+  starred_only: { label: 'Starred Only' },
+  has_comment: { label: 'Has Comment' },
+  annotation_scope: {
+    label: 'Star / Comment / ACMG Scope',
+    format: (scope, f) => (usesAnnotationScope(f) ? scopes[scope] : null)
+  }
+})
 
 const CASE_FILTER_LABELS: FilterLabels<CaseExportFilters> = {
   case_id: NOT_LISTED, // the sheet names the case itself
@@ -78,31 +107,10 @@ const CASE_FILTER_LABELS: FilterLabels<CaseExportFilters> = {
   max_internal_af: { label: 'Max Internal AF', format: positive },
   carrier_count_max: { label: 'Max Carrier Cases' },
   cadd_min: { label: 'Min CADD' },
-  inheritance_modes: { label: 'Inheritance Modes' },
-  analysis_group_id: {
-    label: 'Analysis Group ID',
-    format: (id, f) => (hasInheritance(f) ? id : null)
-  },
-  consider_phasing: {
-    label: 'Consider Phasing',
-    format: (on, f) => (on && hasInheritance(f) ? 'Yes' : null)
-  },
-  de_novo_min_gq: { label: 'De Novo Min GQ', format: whenDeNovo },
-  de_novo_min_dp: { label: 'De Novo Min DP', format: whenDeNovo },
-  de_novo_min_ab: { label: 'De Novo Min Allele Balance', format: whenDeNovo },
-  de_novo_max_parent_ab: { label: 'De Novo Max Parent Allele Balance', format: whenDeNovo },
+  ...caseLevelLabels({ case: 'This case only', all: 'This case or global' }),
   active_panel_ids: { label: PANEL_IDS },
   panel_padding_bp: { label: PANEL_PADDING, format: (bp, f) => (hasPanel(f) ? bp : null) },
   panel_intervals: { label: 'Regions', format: formatRegions },
-  acmg_classifications: { label: 'ACMG Classifications' },
-  tag_ids: { label: 'Tag IDs' },
-  starred_only: { label: 'Starred Only' },
-  annotation_scope: {
-    label: 'Star / ACMG Scope',
-    format: (scope, f) =>
-      usesAnnotationScope(f) ? (scope === 'all' ? 'This case or global' : 'This case only') : null
-  },
-  has_comment: { label: 'Has Comment' },
   search_query: { label: 'Search Query' },
   chr: { label: 'Chromosome' },
   pos: { label: 'Position' },
@@ -127,9 +135,7 @@ const COHORT_FILTER_LABELS: FilterLabels<CohortSearchParams> = {
   active_panel_ids: { label: PANEL_IDS },
   panel_padding_bp: { label: PANEL_PADDING, format: (bp, f) => (hasPanel(f) ? bp : null) },
   panel_intervals: { label: 'Regions', format: formatRegions },
-  acmg_classifications: { label: 'ACMG Classifications' },
-  starred_only: { label: 'Starred Only' },
-  has_comment: { label: 'Has Comment' },
+  ...caseLevelLabels({ case: 'Own annotation of a carrier', all: 'A carrier or global' }),
   unreviewed_hot: { label: 'Unreviewed High-Impact / ClinVar P/LP Only' },
   column_filters: NOT_LISTED, // one row per column, see columnFilterRows
   sort_by: NOT_LISTED,

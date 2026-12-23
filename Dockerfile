@@ -11,7 +11,7 @@
 #
 # Node version matches .nvmrc; Debian (bookworm-slim) is chosen over Alpine
 # because better-sqlite3-multiple-ciphers ships glibc prebuilds. Switching
-# to Alpine would require an in-image rebuild step.
+# to Alpine would require an in-image rebuild step. Dependabot updates the digests.
 #
 # Internal port is fixed at 8080. Operators that need a different external
 # port should remap it in the runtime platform or reverse proxy rather than
@@ -19,7 +19,7 @@
 # are pinned to 8080 here.
 
 # ---- Stage 1: builder -----------------------------------------------------
-FROM node:24.15.0-bookworm-slim AS builder
+FROM node:24.15.0-bookworm-slim@sha256:4e6b70dd6cbfc88c8157ba19aa3d9f9cce6ba4703576d55459e45efcbc9c5f5d AS builder
 
 WORKDIR /app
 
@@ -48,7 +48,7 @@ RUN --mount=type=cache,id=varlens-precompress,target=/app/.cache/precompress,sha
     VARLENS_WEB_BASE=/ npm run build:web
 
 # ---- Stage 2: production dependencies ------------------------------------
-FROM node:24.15.0-bookworm-slim AS production-deps
+FROM node:24.15.0-bookworm-slim@sha256:4e6b70dd6cbfc88c8157ba19aa3d9f9cce6ba4703576d55459e45efcbc9c5f5d AS production-deps
 
 WORKDIR /app
 
@@ -87,7 +87,7 @@ RUN node -e "(async () => { \
   })().catch((e) => { console.error(e); process.exit(1); })"
 
 # ---- Stage 3: runtime -----------------------------------------------------
-FROM node:24.15.0-bookworm-slim AS runtime
+FROM node:24.15.0-bookworm-slim@sha256:4e6b70dd6cbfc88c8157ba19aa3d9f9cce6ba4703576d55459e45efcbc9c5f5d AS runtime
 
 ENV NODE_ENV=production \
     VARLENS_WEB_PORT=8080 \

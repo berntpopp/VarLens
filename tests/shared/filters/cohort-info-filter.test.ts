@@ -6,7 +6,7 @@ import { initializeSchema } from '../../../src/main/database/schema'
 import { runMigrations } from '../../../src/main/database/migrations'
 import { buildSummaryQueryParts } from '../../../src/main/storage/postgres/postgres-cohort-summary-query'
 import { getAutocompleteSuggestions } from '../../../src/renderer/src/dsl/autocomplete'
-import { cohortInfoExistsClauses } from '../../../src/shared/sql/cohort-info-filter-sql'
+import { carrierInfoConditions } from '../../../src/shared/sql/cohort-info-filter-sql'
 import { mergeCohortInfoFields } from '../../../src/shared/utils/case-info-fields'
 
 describe('mergeCohortInfoFields (#639)', () => {
@@ -65,46 +65,39 @@ describe('mergeCohortInfoFields (#639)', () => {
   })
 })
 
-describe('cohortInfoExistsClauses (#639)', () => {
-  it('emits correlated carrier EXISTS clauses for sqlite and postgres', () => {
+describe('carrierInfoConditions (#639)', () => {
+  it('puts each filter on the INFO of the carrier row, for sqlite and postgres', () => {
     const sqliteParams: Array<string | number> = []
-    const sqliteClauses = cohortInfoExistsClauses(
+    const sqlite = carrierInfoConditions(
       {
         'info.DP': { operator: '>', value: 50 },
         'info.TAG': { operator: 'is_null', value: '' }
       },
-      'cvs',
+      'cv',
       'sqlite',
       (v) => {
         sqliteParams.push(v)
         return '?'
       }
     )
-    expect(sqliteClauses).toHaveLength(2)
-    expect(sqliteClauses[0]).toContain(
-      "JOIN cases vc ON vc.id = v.case_id AND vc.import_status = 'ready'"
-    )
-    expect(sqliteClauses[0]).toContain('AND v.info_json IS NOT NULL')
-    expect(sqliteClauses[1]).not.toContain('AND v.info_json IS NOT NULL')
+    expect(sqlite).toHaveLength(2)
+    expect(sqlite[0]).toContain('cv.info_json IS NOT NULL AND')
+    // A carrier without any INFO has no TAG either.
+    expect(sqlite[1]).not.toContain('cv.info_json IS NOT NULL AND')
     expect(sqliteParams).toContain(50)
 
     const pgParams: Array<string | number> = []
-    const pgClauses = cohortInfoExistsClauses(
-      {
-        'info.DP': { operator: '>', value: 50 }
-      },
-      'cvs',
+    const postgres = carrierInfoConditions(
+      { 'info.DP': { operator: '>', value: 50 } },
+      'cv',
       'postgres',
       (v) => {
         pgParams.push(v)
         return `$${pgParams.length}`
-      },
-      '"tenant_a".'
+      }
     )
-    expect(pgClauses).toHaveLength(1)
-    expect(pgClauses[0]).toContain('FROM "tenant_a".variants v')
-    expect(pgClauses[0]).toContain('JOIN "tenant_a".cases vc ON vc.id = v.case_id')
-    expect(pgClauses[0]).toContain('AND v.info_json IS NOT NULL')
+    expect(postgres).toHaveLength(1)
+    expect(postgres[0]).toContain('cv.info_json IS NOT NULL AND')
     expect(pgParams).toEqual(['DP', 50])
   })
 
@@ -119,9 +112,7 @@ describe('cohortInfoExistsClauses (#639)', () => {
       'cohort_schema'
     )
     expect(built.unavailable).toBe(false)
-    expect(built.parts.whereParts.some((w) => w.includes('FROM "cohort_schema".variants v'))).toBe(
-      true
-    )
+    expect(built.parts.whereParts.join(' ')).toContain('FROM "cohort_schema"."variants" cv')
     expect(built.parts.values).toContain('DP')
     expect(built.parts.values).toContain(30)
   })
@@ -198,6 +189,24 @@ describe('SQLite CohortService info.<KEY> and acmg_best filtering (#639, #149)',
       }
     })
     expect(missingTag.data.map((r) => r.pos).sort((a, b) => a - b)).toEqual([100, 200, 300])
+  })
+
+  it('asks one carrier for all INFO filters together', () => {
+    const case1 = insertCase('Case1')
+    const case2 = insertCase('Case2')
+    // At 100 one carrier has both values, at 200 each carrier has one of them.
+    insertVariant(case1, 100, 'BRCA1', JSON.stringify({ DP: 80, MQ: 60 }))
+    insertVariant(case1, 200, 'TP53', JSON.stringify({ DP: 80, MQ: 10 }))
+    insertVariant(case2, 200, 'TP53', JSON.stringify({ DP: 10, MQ: 60 }))
+    summaryService.rebuild()
+
+    const both = cohortService.getCohortVariants({
+      column_filters: {
+        'info.DP': { operator: '>=', value: 50 },
+        'info.MQ': { operator: '>=', value: 50 }
+      }
+    })
+    expect(both.data.map((r) => r.pos)).toEqual([100])
   })
 
   it('filters cohort variants by acmg_best column filter (#149)', () => {

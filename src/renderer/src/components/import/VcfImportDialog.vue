@@ -467,9 +467,7 @@ function discardStagedUploads(): void {
     ...(previewResult.value?.files.map((f) => f.filePath) ?? []),
     filters.value.bedPath
   ].filter((p): p is string => typeof p === 'string' && p.length > 0)
-  if (refs.length > 0) {
-    window.dispatchEvent(new CustomEvent('varlens:web-upload-discard', { detail: { refs } }))
-  }
+  if (refs.length > 0) importStore.discardUploads(refs)
 }
 
 function handleClose(): void {

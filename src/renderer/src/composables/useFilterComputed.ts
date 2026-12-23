@@ -16,8 +16,8 @@ import {
   activeMinCadd,
   clearFilter as clearFilterFields,
   formatAfPercent,
+  isFilterGroupActive as isGroupActive,
   maxCarriersLabel,
-  summarizeInternalFilters,
   type FilterId
 } from '../utils/filters'
 import type { Tag } from '../../../shared/types/database-entities'
@@ -219,40 +219,8 @@ export function useFilterComputed(options: UseFilterComputedOptions): UseFilterC
   // Filter group active check
   // ---------------------------------------------------------------------------
 
-  const isFilterGroupActive = (groupId: string): boolean => {
-    switch (groupId) {
-      case 'search':
-        return filters.value.searchQuery !== ''
-      case 'gene':
-        return filters.value.geneSymbol != null && filters.value.geneSymbol !== ''
-      case 'impact':
-        return selectedImpactPresets.value.length > 0 || filters.value.consequences.length > 0
-      case 'function':
-        return filters.value.funcs.length > 0
-      case 'clinvar':
-        return filters.value.clinvars.length > 0
-      case 'frequency':
-        return activeMaxGnomadAf(filters.value.maxGnomadAf) !== null
-      case 'internal-frequency':
-        return summarizeInternalFilters(filters.value) !== ''
-      case 'cadd':
-        return activeMinCadd(filters.value.minCadd) !== null
-      case 'tags':
-        return filters.value.tagIds.length > 0
-      case 'annotations':
-        return (
-          filters.value.starredOnly ||
-          filters.value.hasCommentOnly ||
-          filters.value.acmgClassifications.length > 0
-        )
-      case 'panels':
-        return filters.value.activePanelIds.length > 0
-      case 'inheritance':
-        return filters.value.inheritanceModes.length > 0
-      default:
-        return false
-    }
-  }
+  const isFilterGroupActive = (groupId: string): boolean =>
+    isGroupActive(groupId, filters.value, selectedImpactPresets.value)
 
   // ---------------------------------------------------------------------------
   // Filter manipulation

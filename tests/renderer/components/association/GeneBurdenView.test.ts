@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { createVuetify } from 'vuetify'
@@ -14,12 +14,19 @@ const mockLoadCasesWithMetadata = vi.fn().mockResolvedValue({
 })
 
 const mockRunAssociation = vi.fn()
+const mockResumeAssociation = vi.fn()
+const mockCancelAssociation = vi.fn()
+const progressListeners = new Set<(progress: { completed: number; total: number }) => void>()
 
 vi.mock('../../../../src/renderer/src/composables/useAssociation', () => ({
   useAssociation: () => ({
     runAssociation: mockRunAssociation,
-    cancelAssociation: vi.fn(),
-    onAssociationProgress: vi.fn(() => () => {}),
+    resumeAssociation: mockResumeAssociation,
+    cancelAssociation: mockCancelAssociation,
+    onAssociationProgress: (listener: (progress: { completed: number; total: number }) => void) => {
+      progressListeners.add(listener)
+      return () => progressListeners.delete(listener)
+    },
     loadCasesWithMetadata: mockLoadCasesWithMetadata,
     loadConsequenceTerms: vi.fn().mockResolvedValue(['intron_variant']),
     unavailableReason: null
@@ -34,6 +41,10 @@ import AssociationResultsTable from '../../../../src/renderer/src/components/ass
 const vuetify = createVuetify({ components, directives })
 
 describe('GeneBurdenView', () => {
+  beforeEach(() => {
+    mockResumeAssociation.mockReset().mockResolvedValue(null)
+    mockCancelAssociation.mockReset()
+  })
   it('mounts, loads cases into the config panel, and exposes refresh', async () => {
     const wrapper = mount(GeneBurdenView, {
       global: { plugins: [vuetify, createPinia()] }
@@ -84,5 +95,99 @@ describe('GeneBurdenView', () => {
     // The gene whose tests failed has no q-value and is not in the denominator.
     expect(wrapper.text().replace(/\s+/g, ' ')).toContain('FDR < 0.05 over 1 gene with a p-value')
     expect(wrapper.text()).toContain(`1 gene ${ASSOCIATION_UNTESTED_SUMMARY_TEXT}`)
+  })
+
+  describe('an analysis that another page started', () => {
+    const CONFIG = {
+      groupA_ids: [1],
+      groupB_ids: [2, 3],
+      primary_test: 'logistic_burden',
+      weight_scheme: 'beta_maf',
+      covariates: ['age'],
+      filters: { gnomad_af_max: 0.01, clinvars: ['Pathogenic'], gene_list: ['BRCA1'] },
+      max_threads: 4
+    }
+    const RESULT = {
+      results: [],
+      warnings: [],
+      elapsed_ms: 1000,
+      primary_test: 'logistic_burden',
+      non_autosomal_variants: 0
+    }
+
+    async function openPage() {
+      let found: (run: unknown) => void = () => undefined
+      let end: (result: unknown) => void = () => undefined
+      mockResumeAssociation.mockImplementation((onFound: typeof found) => {
+        found = onFound
+        return new Promise((resolve) => (end = resolve))
+      })
+      const wrapper = mount(GeneBurdenView, {
+        global: { plugins: [vuetify, createPinia()], stubs: { AssociationResultsTable: true } }
+      })
+      await flushPromises()
+      const text = (): string => wrapper.text().replace(/\s+/g, ' ')
+      return { wrapper, text, found: (run: unknown) => found(run), end: (r: unknown) => end(r) }
+    }
+
+    it('is shown with its progress, Cancel, its settings, and then its result', async () => {
+      const { wrapper, text, found, end } = await openPage()
+      found({ config: CONFIG, progress: { completed: 3, total: 9 } })
+      await flushPromises()
+      expect(text()).toContain('3 / 9 genes')
+      for (const listener of progressListeners) listener({ completed: 7, total: 9 })
+      await flushPromises()
+      expect(text()).toContain('7 / 9 genes')
+
+      const panel = wrapper.findComponent(AssociationConfigPanel)
+      expect(panel.props('running')).toBe(true)
+      expect(panel.vm.groupAIds).toEqual([1])
+      // Cases 2 and 3 were deleted since: said, not silently dropped.
+      expect(panel.vm.groupBIds).toEqual([])
+      expect(wrapper.find('[data-testid="earlier-analysis"]').text()).toContain(
+        'Group A: 1 case · Group B: 2 cases (no longer in the database: #2, #3) · ' +
+          'Primary test: Logistic burden · Weights: Beta(MAF; 1, 25) · Max gnomAD AF: 0.01 · ' +
+          'Covariates: age · ClinVar: Pathogenic · Genes: BRCA1'
+      )
+
+      await wrapper
+        .findAll('button')
+        .find((button) => button.text() === 'Cancel')!
+        .trigger('click')
+      expect(mockCancelAssociation).toHaveBeenCalledTimes(1)
+      end(RESULT)
+      await flushPromises()
+      expect(text()).toContain('Analysis complete')
+      expect(wrapper.find('[data-testid="earlier-analysis"]').exists()).toBe(true)
+      expect(progressListeners.size).toBe(0)
+
+      // The next analysis is this page's own.
+      mockRunAssociation.mockResolvedValue(RESULT)
+      panel.vm.$emit('run', CONFIG as never)
+      await flushPromises()
+      expect(wrapper.find('[data-testid="earlier-analysis"]').exists()).toBe(false)
+    })
+
+    it('is not cancelled by closing the page', async () => {
+      const { wrapper, found } = await openPage()
+      found({ config: CONFIG, progress: { completed: 0, total: 0 } })
+      await flushPromises()
+      wrapper.unmount()
+      expect(mockCancelAssociation).not.toHaveBeenCalled()
+      expect(progressListeners.size).toBe(0)
+    })
+
+    it('does not replace an analysis that was started here meanwhile', async () => {
+      const { wrapper, text, found, end } = await openPage()
+      mockRunAssociation.mockReturnValue(new Promise(() => undefined))
+      wrapper.findComponent(AssociationConfigPanel).vm.$emit('run', CONFIG as never)
+      found({ config: CONFIG, progress: { completed: 3, total: 9 } })
+      end(RESULT)
+      await flushPromises()
+      expect(text()).toContain('0 / 0 genes')
+      expect(text()).not.toContain('Analysis complete')
+      expect(wrapper.find('[data-testid="earlier-analysis"]').exists()).toBe(false)
+      wrapper.unmount()
+    })
   })
 })

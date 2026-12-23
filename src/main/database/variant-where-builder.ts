@@ -40,9 +40,6 @@ export interface BaseFilterInput {
   gene_symbol?: string
   gene_list?: string[]
   max_internal_af?: number
-  starred_only?: boolean
-  has_comment?: boolean
-  acmg_classifications?: string[]
   carrier_count_min?: number
   carrier_count_max?: number
   variant_type?: string
@@ -94,13 +91,10 @@ export function buildBaseWhere(
     params.push(filters.genome_build)
   }
 
-  // Cohort-summary-only fields (the derived cohort frequency, carrier_count,
-  // has_star, has_comment, acmg_best) live on cohort_variant_summary, not on the
-  // base variants table. They must be silently dropped for scopes that
-  // query variants directly (case, cohort-burden) to avoid emitting
-  // SQL that references non-existent columns. Callers needing these
-  // semantics in a non-cohort-listing scope must JOIN to the appropriate
-  // annotation table themselves.
+  // Cohort-summary-only fields (the derived cohort frequency, carrier_count)
+  // live on cohort_variant_summary, not on the base variants table. They must
+  // be silently dropped for scopes that query variants directly (case,
+  // cohort-burden) to avoid emitting SQL that references non-existent columns.
   const isCohortSummaryScope = scope === 'cohort-listing'
 
   // Typed stable fields (NULL-inclusive for numeric thresholds)
@@ -162,16 +156,6 @@ export function buildBaseWhere(
     if (byTerm !== null) conditions.push(byTerm)
   }
   bySeverity('clinvar', filters.clinvars)
-  if (
-    isCohortSummaryScope &&
-    filters.acmg_classifications !== undefined &&
-    filters.acmg_classifications.length > 0
-  ) {
-    const ph = filters.acmg_classifications.map(() => '?').join(', ')
-    conditions.push(`${q('acmg_best')} IN (${ph})`)
-    params.push(...filters.acmg_classifications)
-  }
-
   if (filters.gene_symbol !== undefined && filters.gene_symbol !== '') {
     const op = ctx.dialect === 'postgres' ? 'ILIKE' : 'LIKE'
     conditions.push(`${q('gene_symbol')} ${op} ? ESCAPE '\\'`)
@@ -181,13 +165,6 @@ export function buildBaseWhere(
     const ph = filters.gene_list.map(() => '?').join(', ')
     conditions.push(`${q('gene_symbol')} IN (${ph})`)
     params.push(...filters.gene_list)
-  }
-
-  if (isCohortSummaryScope && filters.starred_only === true) {
-    conditions.push(`${q('has_star')} = 1`)
-  }
-  if (isCohortSummaryScope && filters.has_comment === true) {
-    conditions.push(`${q('has_comment')} = 1`)
   }
 
   // Bare-key column_filters (skip extension dotted keys — per-path helpers handle those)

@@ -225,6 +225,32 @@ export async function startDesktop(): Promise<AppBackend> {
   }
 }
 
+/** The browser's event stream, without a socket: what the server publishes arrives as JSON. */
+async function stubEventSource(): Promise<{ restore: () => void }> {
+  const { WebEventHub } = await import('../../src/web/server/events')
+  const streams = new Set<EventTarget>()
+  vi.stubGlobal(
+    'EventSource',
+    class extends EventTarget {
+      constructor() {
+        super()
+        streams.add(this)
+      }
+      close(): void {
+        streams.delete(this)
+      }
+    }
+  )
+  const { publish } = WebEventHub.prototype
+  const spy = vi.spyOn(WebEventHub.prototype, 'publish')
+  spy.mockImplementation(function (this: InstanceType<typeof WebEventHub>, userId, type, payload) {
+    publish.call(this, userId, type, payload)
+    const data = JSON.stringify(payload)
+    for (const stream of streams) stream.dispatchEvent(new MessageEvent(type, { data }))
+  })
+  return { restore: () => spy.mockRestore() }
+}
+
 export async function startWeb(): Promise<AppBackend> {
   await bundleWorkers({ 'postgres-import-worker.js': 'src/main/workers/postgres-import-worker.ts' })
   const uploads = mkdtempSync(join(tmpdir(), 'varlens-web-uploads-'))
@@ -243,6 +269,7 @@ export async function startWeb(): Promise<AppBackend> {
     })
     return new Response(body, { status: statusCode })
   })
+  const eventStream = await stubEventSource()
   const { createApi } = await import('../../src/web/client/api')
   const api = createApi()
   unwrapIpcResult(await api.system.getCapabilities())
@@ -277,17 +304,10 @@ export async function startWeb(): Promise<AppBackend> {
         await api.import.start(await upload(filePath), caseName, { genomeBuild: 'GRCh38' })
       ) as never,
     batchImport: async (filePaths, strategy) => {
-      const { startBatchImportRun } = await import('../../src/web/client/batch-import-run')
-      const { httpInvoke } = await import('../../src/web/client/transport')
       const refs: string[] = []
       for (const filePath of filePaths) refs.push(await upload(filePath))
-      // Without an event stream the client follows the run by polling.
       return unwrapIpcResult(
-        await startBatchImportRun([refs, strategy, undefined, randomUUID(), 'GRCh38'], {
-          invoke: httpInvoke,
-          subscribe: () => () => undefined,
-          pollMs: 50
-        })
+        await api.batchImport.start(refs, strategy, undefined, randomUUID(), 'GRCh38')
       )
     },
     exportCase: (caseId, filters) =>
@@ -295,6 +315,7 @@ export async function startWeb(): Promise<AppBackend> {
     exportCohort: (params) => download({ kind: 'cohort', params }),
     close: async () => {
       await driver.close()
+      eventStream.restore()
       vi.unstubAllGlobals()
       vi.unstubAllEnvs()
       rmSync(uploads, { recursive: true, force: true })

@@ -29,7 +29,9 @@ export class BatchFileEventReporter {
   private settledBelow = 0
 
   constructor(
-    private readonly files: ReadonlyArray<Pick<FileImportRequest, 'filePath' | 'caseName'>>,
+    private readonly files: ReadonlyArray<
+      Pick<FileImportRequest, 'filePath' | 'caseName' | 'displayName'>
+    >,
     private readonly emit: (event: BatchFileComplete) => void
   ) {
     this.outcomes = files.map(() => undefined)
@@ -93,7 +95,7 @@ export class BatchFileEventReporter {
     this.emit({
       index,
       totalFiles: this.files.length,
-      fileName: basename(file.filePath) || 'unknown',
+      fileName: file.displayName ?? (basename(file.filePath) || 'unknown'),
       caseName: file.caseName,
       ...event
     })

@@ -459,13 +459,13 @@ describe('PostgresCohortRepository', () => {
     // the extension predicates probe its carrier rows (#469).
     expect(dataSql).toContain('FROM "public"."cohort_variant_summary" cvs')
     expect(dataSql).not.toContain('GROUP BY v.chr')
-    expect(dataSql).toContain('JOIN "public"."variant_sv" sv ON sv.variant_id = ext_v.id')
-    expect(dataSql).toContain('JOIN "public"."variant_cnv" cnv ON cnv.variant_id = ext_v.id')
+    expect(dataSql).toContain('FROM "public"."variant_sv" sv WHERE sv.variant_id = cv.id')
+    expect(dataSql).toContain('FROM "public"."variant_cnv" cnv WHERE cnv.variant_id = cv.id')
     expect(dataSql).toContain(
-      'JOIN "public"."variant_str" str_ext ON str_ext.variant_id = ext_v.id'
+      'FROM "public"."variant_str" str_ext WHERE str_ext.variant_id = cv.id'
     )
-    expect(dataSql).toContain('ext_v.chr = cvs.chr')
-    expect(dataSql).toContain('ext_v.variant_type = cvs.variant_type')
+    expect(dataSql).toContain('cv.chr = cvs.chr')
+    expect(dataSql).toContain('cv.variant_type = cvs.variant_type')
     // Extension range filters exclude rows without a value by default.
     expect(dataSql).toContain('AND sv.support > $1')
     expect(dataSql).toContain('AND cnv.copy_number >= $2')
@@ -492,7 +492,7 @@ describe('PostgresCohortRepository', () => {
 
     const dataSql = normalizeSql(callText(query.mock.calls[2]))
     expect(dataSql).toContain("cvs.variant_type = 'cnv'")
-    expect(dataSql.match(/JOIN "public"."variant_cnv" cnv/g)).toHaveLength(1)
+    expect(dataSql.match(/FROM "public"."variant_cnv" cnv/g)).toHaveLength(1)
     expect(dataSql).toContain('cnv.copy_number >= $')
     expect(dataSql).toContain('cnv.copy_number_quality >= $')
   })
@@ -541,9 +541,9 @@ describe('PostgresCohortRepository', () => {
     expect(dataSql).toContain('GROUP BY c.genome_build')
   })
 
-  it('reads C5a-maintained annotation flags from the summary table', async () => {
-    // C4: annotation filters read the stored cvs.has_star / has_comment /
-    // acmg_best columns (kept current by C5a) — no live annotation joins.
+  it('narrows by the stored annotation flags, then asks one carrier for all three', async () => {
+    // The flags of the summary say that some carrier or the global annotation has
+    // a star, a comment, a class. That one carrier has all of them, they cannot say.
     const query = vi
       .fn()
       .mockResolvedValueOnce({ rows: [{ total_cases: '10' }] })
@@ -560,9 +560,9 @@ describe('PostgresCohortRepository', () => {
     const dataSql = normalizeSql(callText(query.mock.calls[2]))
     expect(dataSql).toContain('cvs.has_star = true')
     expect(dataSql).toContain('cvs.has_comment = true')
-    expect(dataSql).toContain('cvs.acmg_best IN ($')
-    expect(dataSql).not.toContain('case_variant_annotations')
-    expect(dataSql).not.toContain('variant_annotations')
+    expect(dataSql).toContain('cvs.acmg_best IS NOT NULL')
+    expect(dataSql).toContain('"public"."case_variant_annotations"')
+    expect(dataSql).toContain('"public"."variant_annotations"')
   })
 
   it("treats variant_type 'snv' as snv plus indel", async () => {

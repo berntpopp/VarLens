@@ -1,7 +1,8 @@
-import { ref, computed } from 'vue'
+import { ref, computed, readonly } from 'vue'
 import { useApiService } from './useApiService'
 import { logService } from '../services/LogService'
 import { isIpcError, unwrapIpcResult } from '../../../shared/types/errors'
+import { isTrioMode } from '../../../shared/types/inheritance'
 
 interface AnalysisGroupOption {
   id: number
@@ -18,6 +19,24 @@ export function resetAnalysisGroupsState(): void {
   loadSeq++
   groups.value = []
   loading.value = false
+}
+
+/**
+ * Counts edits to families. A segregation filter names at most the id of a family,
+ * so new members leave the filter as it was; both tables add this to their query
+ * key, like `usePanelRevision` for the genes of a panel.
+ */
+const revision = ref(0)
+export const familyRevision = readonly(revision)
+
+/** Call after a family was created, edited or deleted. */
+export function bumpFamilyRevision(): void {
+  revision.value++
+}
+
+/** Key part for a query with these inheritance modes; constant when none needs a family. */
+export function familyRevisionKey(modes: readonly string[] | undefined): number {
+  return modes?.some(isTrioMode) === true ? revision.value : 0
 }
 
 export function useAnalysisGroups() {

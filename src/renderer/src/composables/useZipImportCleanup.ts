@@ -101,14 +101,13 @@ export function useZipImportCleanup({
     state.duplicateCount.value = 0
   }
 
-  // Web: the upload client (src/web/client/uploads.ts) deletes these staged
-  // files, which otherwise count against the user's cap for 24 h. Nothing
-  // listens on desktop. From step 3 on an import owns them.
+  // Web: the staged files are deleted; otherwise they count against the user's
+  // cap for 24 h. A no-op on desktop. From step 3 on an import owns them.
   function discardStagedSelection(): void {
     if (state.step.value >= 3) return
     const refs = [state.zipPath.value, ...state.selectedFilePaths.value].filter((r) => r !== '')
     if (refs.length === 0) return
-    window.dispatchEvent(new CustomEvent('varlens:web-upload-discard', { detail: { refs } }))
+    importStore.discardUploads(refs)
   }
 
   function abandonZipImport(context: string): void {
@@ -160,7 +159,7 @@ export function useZipImportCleanup({
     const generation = beginDuplicateRequest()
     try {
       const result = unwrapIpcResult(
-        // Only this first call reads each header for its build; rechecks keep it.
+        // Only this first call reads the files (build, samples); rechecks keep that.
         await checkDuplicatesRequest(filePaths, state.stripText.value || undefined, true)
       )
       if (generation !== duplicateRequestGeneration) return
@@ -185,10 +184,11 @@ export function useZipImportCleanup({
         try {
           const result = unwrapIpcResult(await checkDuplicatesRequest(filePaths, stripText))
           if (generation !== duplicateRequestGeneration) return
-          const builds = new Map(state.reviewFiles.value.map((f) => [f.filePath, f.build]))
+          const known = new Map(state.reviewFiles.value.map((f) => [f.filePath, f]))
           state.reviewFiles.value = result.files.map((f) => ({
             ...f,
-            build: builds.get(f.filePath)
+            build: known.get(f.filePath)?.build,
+            samples: known.get(f.filePath)?.samples
           }))
           state.duplicateCount.value = result.duplicateCount
         } catch (error) {

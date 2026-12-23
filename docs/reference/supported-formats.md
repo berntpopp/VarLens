@@ -79,7 +79,7 @@ Structured format with metadata and sample-level variant objects:
 }
 ```
 
-One import reads one sample: from a file with several samples the first is imported, and the import summary says so. Split the file to import the others.
+A file can hold several samples, and so can a columnar file with several case names at its top level. The import wizard lists them and creates one case for each sample you select, as it does for a multi-sample VCF. Each sample needs a name of its own in the file: two samples of the same name cannot be told apart and are not imported.
 
 ## JSON Simple Format
 

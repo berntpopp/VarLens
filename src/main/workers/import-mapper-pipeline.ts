@@ -11,6 +11,9 @@ import { createObjectFormatMapper } from '../import/transforms/ObjectFormatMappe
 import { resolveColumnIndices } from '../import/config/fieldMapping'
 import { createJsonArrayStream, jsonVariantPaths } from '../import/json-array-stream'
 import { createJsonRecordBudget, JSON_HEADER_LIMITS } from '../import/json-resource-budget'
+import { canHoldSeveralSamples } from '../import/json-samples'
+import { ImportFileError } from '../ipc/errors'
+import { IMPORT_MESSAGES } from '../../shared/config/import.config'
 import { noteOtherSample } from '../import/import-outcome'
 import { openConfiguredFastaReader } from '../import/vcf/FastaIndexedReader'
 import { FieldProfileResolver } from '../../shared/utils/import-field-profile'
@@ -31,9 +34,10 @@ export async function createMapperPipeline(
   onSkip?: (reason: string) => void,
   fields: FieldProfileResolver = new FieldProfileResolver()
 ): Promise<Readable> {
+  const { onOtherPath, ...guard } = guardSample(formatInfo)
   // The budget already counts each record's bytes; the mapper tags its output
   // with that count so batches can be bounded by size without re-measuring.
-  const budget = createJsonRecordBudget({ trackRecordBytes: true })
+  const budget = createJsonRecordBudget({ trackRecordBytes: true, ...guard })
   const paths = jsonVariantPaths(formatInfo)
   const header = paths.header === undefined ? null : await parseHeader(filePath, paths.header)
 
@@ -58,36 +62,46 @@ export async function createMapperPipeline(
   return createJsonArrayStream(filePath, paths.data, {
     budget,
     mapper,
-    onOtherPath: otherSampleCounter(formatInfo)
+    onOtherPath
   })
+}
+
+type JsonPath = ReadonlyArray<string | number | null>
+
+interface SampleGuard {
+  onOtherPath?: (path: JsonPath) => void
+  onSecondArray?: () => Error
+  onMissingArray?: () => Error | null
 }
 
 /**
  * One import reads one sample. An object export can hold several samples, a
- * wrapped columnar one several cases: count the others, so the import can say so.
+ * wrapped columnar one several cases: count the others when the user chose none,
+ * so the import can say so. Refuse a chosen sample that is not there, and a
+ * sample the file names twice, whose two variant lists would become one case.
  */
-function otherSampleCounter({
-  format,
-  caseKey,
-  wrapped
-}: FormatInfo): ((path: ReadonlyArray<string | number | null>) => void) | undefined {
-  const isOther = (key: string | number | null): key is string =>
-    typeof key === 'string' && key !== caseKey
-  if (format === 'object') {
-    return (path) => {
-      if (path.length === 2 && path[0] === 'samples' && isOther(path[1])) {
-        noteOtherSample(caseKey, path[1])
-      }
-    }
+function guardSample(formatInfo: FormatInfo): SampleGuard {
+  if (!canHoldSeveralSamples(formatInfo)) return {}
+  const { format, caseKey, sampleChosen } = formatInfo
+  let found = false
+  /** The sample a path lies in; undefined for one outside of every sample. */
+  const sampleOf = (path: JsonPath): JsonPath[number] | undefined => {
+    if (format === 'object') return path[0] === 'samples' ? path[1] : undefined
+    return path.length === 2 && path[1] === 'data' ? path[0] : undefined
   }
-  if (format === 'columnar' && wrapped !== false) {
-    return (path) => {
-      if (path.length === 2 && path[1] === 'data' && isOther(path[0])) {
-        noteOtherSample(caseKey, path[0])
-      }
-    }
+  return {
+    onOtherPath: (path) => {
+      if (path.length !== 2) return
+      const sample = sampleOf(path)
+      if (sample === caseKey) found = true
+      else if (sampleChosen !== true && typeof sample === 'string') noteOtherSample(caseKey, sample)
+    },
+    onSecondArray: () => new ImportFileError(IMPORT_MESSAGES.repeatedSample(caseKey)),
+    onMissingArray: () =>
+      sampleChosen === true && !found
+        ? new ImportFileError(IMPORT_MESSAGES.sampleNotFound(caseKey))
+        : null
   }
-  return undefined
 }
 
 /**

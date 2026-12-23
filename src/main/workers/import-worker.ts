@@ -158,7 +158,7 @@ export async function runImportSession(
 
       const file = msg.files[fileIndex]
       resetImportDataReport()
-      const fileName = basename(file.filePath)
+      const fileName = file.displayName ?? basename(file.filePath)
       const startTime = Date.now()
       const skipTracker = new ImportSkipTracker()
       const onProgress = (count: number): void => {
@@ -277,7 +277,7 @@ export async function runImportSession(
           }
         }
 
-        const formatInfo = await detectFormat(file.filePath)
+        const formatInfo = await detectFormat(file.filePath, file.vcfSelectedSamples?.[0])
         // Before any case is created: a file without a usable build fails here.
         const genomeBuild = await resolveImportGenomeBuild({
           filePath: file.filePath,
@@ -357,7 +357,8 @@ export async function runImportSession(
           const isPublished = await write(() => {
             stmts.finishBulkInsert(caseId, variantCount)
             try {
-              stmts.insertDataInfo.run(caseId, fileName, formatInfo.format, fields.dictionary())
+              const source = basename(file.filePath)
+              stmts.insertDataInfo.run(caseId, source, formatInfo.format, fields.dictionary())
             } catch (e) {
               console.warn(
                 '[import-worker] Failed to insert data_info provenance:',
@@ -559,7 +560,7 @@ function cancelledResult(file: FileImportRequest): {
 } {
   return {
     filePath: file.filePath,
-    fileName: basename(file.filePath),
+    fileName: file.displayName ?? basename(file.filePath),
     caseName: file.caseName,
     status: 'skipped',
     error: 'Cancelled by user'

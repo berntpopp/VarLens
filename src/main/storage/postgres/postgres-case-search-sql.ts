@@ -19,7 +19,7 @@ const MIN_INDEXED_CASE_VARIANTS = 20_000
 const INDEX_SELECTIVITY = 5
 /** What the text parser reads as one host name, path or entity: `A.B`, `A/B`, `A&B;C`. */
 const GLUED_WORDS = '[/;~<]|[.][^0-9]'
-/** Entry of every row whose text search_document holds in part (0046_bounded_search_document.sql). */
+/** Entry of every row whose text search_document holds in part (0045_bounded_search_document.sql). */
 const TOO_LONG_ENTRY = "'text too long'"
 const COORD_TERM = /^(?:chr)?(\d{1,2}|X|Y|MT?):(\d+)$/i
 

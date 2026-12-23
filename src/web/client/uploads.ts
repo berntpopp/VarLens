@@ -3,16 +3,11 @@
  *
  * Desktop import pickers return local paths; in the browser the picked files
  * are uploaded to `POST /api/import/upload` and the returned opaque refs are
- * used in place of paths. Upload progress is broadcast as a window
- * CustomEvent (`WEB_UPLOAD_EVENT`) that the import wizard listens to.
+ * used in place of paths. Upload progress goes to the renderer's import status
+ * store through `webUploadLink`.
  */
 import { API_BASE } from './transport'
-import {
-  WEB_UPLOAD_CANCEL_EVENT,
-  WEB_UPLOAD_DISCARD_EVENT,
-  WEB_UPLOAD_EVENT,
-  type WebUploadEventDetail
-} from '../../shared/types/web-upload'
+import { webUploadLink } from '../../shared/utils/web-upload-link'
 import { skippedUploadsSummary, UPLOAD_CONFIG } from '../../shared/config/upload.config'
 
 export interface UploadedFileRef {
@@ -42,31 +37,16 @@ function refusalMessage(fileName: string, text: string): { message: string; code
 }
 
 let activeUpload: XMLHttpRequest | null = null
-let uploadCancelListenerRegistered = false
-let uploadCancelListenerTarget: Window | null = null
-
-function dispatchUploadEvent(detail: WebUploadEventDetail): void {
-  if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return
-  window.dispatchEvent(new CustomEvent<WebUploadEventDetail>(WEB_UPLOAD_EVENT, { detail }))
-}
 
 function uploadPercent(loadedBytes: number, totalBytes: number | null): number | null {
   if (totalBytes === null || totalBytes <= 0) return null
   return Math.max(0, Math.min(100, Math.round((loadedBytes / totalBytes) * 100)))
 }
 
-function ensureUploadCancelListener(): void {
-  if (typeof window === 'undefined') return
-  if (uploadCancelListenerRegistered && uploadCancelListenerTarget === window) return
-  window.addEventListener(WEB_UPLOAD_CANCEL_EVENT, () => {
-    activeUpload?.abort()
-  })
-  window.addEventListener(WEB_UPLOAD_DISCARD_EVENT, (event) => {
-    void discardUploads((event as CustomEvent<{ refs: string[] }>).detail.refs)
-  })
-  uploadCancelListenerRegistered = true
-  uploadCancelListenerTarget = window
-}
+webUploadLink.connectClient({
+  cancel: () => activeUpload?.abort(),
+  discard: (refs) => void discardUploads(refs)
+})
 
 // Vite's `base` config materialises here at build time. The browser
 // loads the SPA from BASE_URL (e.g. `/varlens/`), so API calls have to
@@ -80,9 +60,8 @@ async function uploadImportFileWithProgress(
     const totalBytes = Number.isFinite(file.size) ? file.size : null
     const xhr = new XMLHttpRequest()
     activeUpload = xhr
-    ensureUploadCancelListener()
 
-    dispatchUploadEvent({
+    webUploadLink.report({
       status: 'started',
       fileName: file.name,
       fileIndex,
@@ -95,7 +74,7 @@ async function uploadImportFileWithProgress(
     if (xhr.upload !== undefined) {
       xhr.upload.onprogress = (event) => {
         const knownTotal = event.lengthComputable ? event.total : totalBytes
-        dispatchUploadEvent({
+        webUploadLink.report({
           status: 'progress',
           fileName: file.name,
           fileIndex,
@@ -119,7 +98,7 @@ async function uploadImportFileWithProgress(
         const skippable = xhr.status === 400 || code === 'upload-too-large'
         // A skipped file is reported once, in the selection's summary (uploadImportFiles).
         if (!skippable) {
-          dispatchUploadEvent({
+          webUploadLink.report({
             status: 'error',
             fileName: file.name,
             fileIndex,
@@ -134,7 +113,7 @@ async function uploadImportFileWithProgress(
         return
       }
 
-      dispatchUploadEvent({
+      webUploadLink.report({
         status: 'complete',
         fileName: file.name,
         fileIndex,
@@ -147,7 +126,7 @@ async function uploadImportFileWithProgress(
         resolve(JSON.parse(text) as UploadedFileRef)
       } catch (error) {
         const message = `${file.name}: invalid upload response: ${error instanceof Error ? error.message : String(error)}`
-        dispatchUploadEvent({
+        webUploadLink.report({
           status: 'error',
           fileName: file.name,
           fileIndex,
@@ -164,7 +143,7 @@ async function uploadImportFileWithProgress(
     xhr.onerror = () => {
       activeUpload = null
       const message = `${file.name}: upload failed (network error)`
-      dispatchUploadEvent({
+      webUploadLink.report({
         status: 'error',
         fileName: file.name,
         fileIndex,
@@ -179,7 +158,7 @@ async function uploadImportFileWithProgress(
 
     xhr.onabort = () => {
       activeUpload = null
-      dispatchUploadEvent({
+      webUploadLink.report({
         status: 'aborted',
         fileName: file.name,
         fileIndex,
@@ -247,7 +226,7 @@ export async function uploadImportFiles(
   if (skipped.length > 0) {
     const message = skippedUploadsSummary(skipped)
     // Sent even when every file was refused: it ends the upload status for every picker.
-    dispatchUploadEvent({
+    webUploadLink.report({
       status: 'skipped',
       fileName: '',
       fileIndex: files.length - 1,

@@ -15,7 +15,8 @@ import type { VariantFilters } from '../statistics/types'
 import type { VariantFilter } from '../database/types'
 import { convertBigInts } from '../utils/convertBigInts'
 import { toTransportableWorkerError } from '../database/worker-error-codec'
-import { threadId } from 'worker_threads'
+import { threadId, type MessagePort } from 'worker_threads'
+import { sendBatches } from '../statistics/batch-port'
 import {
   explainCaseGene,
   prewarmHpoIndex,
@@ -222,13 +223,16 @@ export function dispatchTask(deps: DispatchDependencies, task: DbTask): unknown 
 
       // ── Association analysis ─────────────────────────────
       case 'association:build': {
-        const builder = new AssociationDataBuilder(db)
-        return builder.build(
+        const batches = new AssociationDataBuilder(db).batches(
           params[0] as number[],
           params[1] as number[],
           params[2] as VariantFilters,
           params[3] as string[]
         )
+        // The other tasks throw inside this `try`; this one goes on after it.
+        return sendBatches(batches, params[4] as MessagePort).catch((error: unknown) => {
+          throw toTransportableWorkerError(error)
+        })
       }
 
       // ── Tags ──────────────────────────────────────────────

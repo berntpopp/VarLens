@@ -64,6 +64,15 @@ const EVERY_COHORT_FILTER: Required<CohortSearchParams> = {
   starred_only: true,
   has_comment: true,
   unreviewed_hot: true,
+  tag_ids: [11, 12],
+  annotation_scope: 'case',
+  inheritance_modes: ['de_novo', 'homozygous'],
+  analysis_group_id: 4,
+  consider_phasing: true,
+  de_novo_min_gq: 20,
+  de_novo_min_dp: 10,
+  de_novo_min_ab: 0.25,
+  de_novo_max_parent_ab: 0.05,
   acmg_classifications: ['Pathogenic'],
   column_filters: { cadd_phred: { operator: '>=', value: 38 } },
   active_panel_ids: [3],
@@ -95,13 +104,13 @@ describe('caseFilterRows', () => {
       ['De Novo Min DP', 10],
       ['De Novo Min Allele Balance', 0.25],
       ['De Novo Max Parent Allele Balance', 0.05],
-      ['Active Panel IDs', '3, 7'],
-      ['Panel Padding (bp)', 5000],
       ['ACMG Classifications', 'Pathogenic'],
       ['Tag IDs', '11'],
       ['Starred Only', 'Yes'],
-      ['Star / ACMG Scope', 'This case or global'],
       ['Has Comment', 'Yes'],
+      ['Star / Comment / ACMG Scope', 'This case or global'],
+      ['Active Panel IDs', '3, 7'],
+      ['Panel Padding (bp)', 5000],
       ['Search Query', 'frameshift'],
       ['Chromosome', '17'],
       ['Position', 41_276_045],
@@ -144,6 +153,13 @@ describe('caseFilterRows', () => {
       }).map((row) => row[1])
     ).toEqual(['>= 38 (or no value)', '> 3', 'between 1 and 9', 'has no value', 'one of 1, 2'])
   })
+
+  it('names the annotation scope for a comment filter too', () => {
+    expect(caseFilterRows({ has_comment: true, annotation_scope: 'case' })).toEqual([
+      ['Has Comment', 'Yes'],
+      ['Star / Comment / ACMG Scope', 'This case only']
+    ])
+  })
 })
 
 describe('cohortFilterRows', () => {
@@ -163,9 +179,18 @@ describe('cohortFilterRows', () => {
       ['Max Carrier Cases', 5],
       ['Active Panel IDs', '3'],
       ['Panel Padding (bp)', 0],
+      ['Inheritance Modes', 'de_novo, homozygous'],
+      ['Analysis Group ID', 4],
+      ['Consider Phasing', 'Yes'],
+      ['De Novo Min GQ', 20],
+      ['De Novo Min DP', 10],
+      ['De Novo Min Allele Balance', 0.25],
+      ['De Novo Max Parent Allele Balance', 0.05],
       ['ACMG Classifications', 'Pathogenic'],
+      ['Tag IDs', '11, 12'],
       ['Starred Only', 'Yes'],
       ['Has Comment', 'Yes'],
+      ['Star / Comment / ACMG Scope', 'Own annotation of a carrier'],
       ['Unreviewed High-Impact / ClinVar P/LP Only', 'Yes'],
       ['Column: CADD', '>= 38 (or no value)']
     ])

@@ -5,13 +5,13 @@ import { JobRunner } from '../../../src/main/services/jobs/JobRunner'
 import { PostgresCaseLifecycleRepository } from '../../../src/main/storage/postgres/PostgresCaseLifecycleRepository'
 import type { Job } from '../../../src/shared/types/jobs'
 import { PostgresCaseDeleteJobs } from '../../../src/web/server/jobs/case-delete-jobs'
-import { startWebDriver } from '../helpers/web-driver'
+import { runOnWeb, startWebDriver } from '../helpers/web-driver'
 
 /**
  * Web case deletion runs the shared `case_delete` job
  * (src/shared/types/case-delete-job.ts) on lock-free Postgres phases
  * (blocking audit W-1): `cases:startDelete` returns a job id at once,
- * `jobs:get` reports progress, `cases:delete` waits for the same job, and the
+ * `jobs:get` reports progress, `cases:delete` runs the same job, and the
  * case vanishes from reads. Runs against the real Postgres stack in-process.
  */
 
@@ -102,7 +102,7 @@ describe.skipIf(!HAS_PG)('case_delete job (web/Postgres)', () => {
     }
   }, 60_000)
 
-  test('cases:delete and cases:deleteBatch wait for the job', async () => {
+  test('cases:delete, deleteBatch and deleteAll report how many cases the job deleted', async () => {
     const driver = await startWebDriver()
     const pool = new Pool({ connectionString: PG_URL, max: 2 })
     try {
@@ -110,11 +110,10 @@ describe.skipIf(!HAS_PG)('case_delete job (web/Postgres)', () => {
       const b = await seedCase(pool, driver.schema, 'b', 100)
       const c = await seedCase(pool, driver.schema, 'c', 100)
 
-      const single = await driver.api('cases', 'delete', a)
-      expect(single.statusCode, single.body).toBe(200)
-      const batch = await driver.api('cases', 'deleteBatch', [b, c])
-      expect(batch.statusCode, batch.body).toBe(200)
-      expect(batch.json()).toBe(2)
+      const remove = (method: string, ...args: unknown[]): Promise<unknown> =>
+        runOnWeb(driver, 'case-delete', method, args)
+      expect(await remove('delete', a)).toEqual({ deleted: 1, cancelled: false })
+      expect(await remove('deleteBatch', [b, c])).toEqual({ deleted: 2, cancelled: false })
 
       const remaining = await pool.query(`SELECT id FROM "${driver.schema}".cases_all`)
       expect(remaining.rows).toHaveLength(0)
@@ -123,7 +122,7 @@ describe.skipIf(!HAS_PG)('case_delete job (web/Postgres)', () => {
         await seedCase(pool, driver.schema, 'd', 10),
         await seedCase(pool, driver.schema, 'e', 10)
       ]
-      expect((await driver.api('cases', 'deleteAll')).json()).toBe(2)
+      expect(await remove('deleteAll')).toEqual({ deleted: 2, cancelled: false })
       expect(await deletionAudit(pool, driver.schema)).toEqual(
         [a, b, c, ...all].map((id) => [id, 'web-gate-admin'])
       )
@@ -162,7 +161,10 @@ describe.skipIf(!HAS_PG)('case_delete job (web/Postgres)', () => {
            FOR EACH ROW WHEN (NEW.project_schema = '${driver.schema}')
            EXECUTE FUNCTION "${driver.schema}".refuse_audit()`
       )
-      expect((await driver.api('cases', 'delete', caseId)).statusCode).toBe(500)
+      expect(await runOnWeb(driver, 'case-delete', 'delete', [caseId])).toMatchObject({
+        code: 'UNKNOWN',
+        message: 'internal server error'
+      })
       expect(await stored()).toEqual(whole)
       expect(await restart().resumePending()).toBeUndefined()
       expect(await stored()).toEqual(whole)

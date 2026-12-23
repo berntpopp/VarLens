@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest'
 import { Pool } from 'pg'
 
-import { startWebDriver, type WebDriver } from '../helpers/web-driver'
+import { runOnWeb, startWebDriver, type WebDriver } from '../helpers/web-driver'
 
 /**
  * Parity P-C against the real Postgres stack (in-process server):
@@ -175,7 +175,7 @@ describe.skipIf(!HAS_PG)('parity P-C reference services (web/Postgres)', () => {
     const b1 = await seedCase('assoc-b1', [['chr3', 200, 'GENEY', '0/1']])
     const b2 = await seedCase('assoc-b2', [['chr3', 300, 'GENEY', '0/1']])
 
-    const res = await driver.api('cohort', 'runAssociation', {
+    const config = {
       groupA_ids: [a1, a2],
       groupB_ids: [b1, b2],
       primary_test: 'fisher',
@@ -183,9 +183,8 @@ describe.skipIf(!HAS_PG)('parity P-C reference services (web/Postgres)', () => {
       covariates: ['sex'],
       filters: { consequences: ['HIGH'] },
       max_threads: 2
-    })
-    expect(res.statusCode, res.body).toBe(200)
-    const body = res.json() as {
+    }
+    const body = (await runOnWeb(driver, 'association', 'runAssociation', [config])) as {
       results: Array<{ gene_symbol: string; groupA_carriers: number; groupB_carriers: number }>
     }
     const byGene = Object.fromEntries(body.results.map((r) => [r.gene_symbol, r]))

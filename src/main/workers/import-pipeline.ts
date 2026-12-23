@@ -11,7 +11,7 @@ import { DATABASE_CONFIG } from '../../shared/config'
 import { deleteCaseSqls } from '../database/case-dependents'
 import { clinvarRankForImport, impactRank } from '../../shared/config/severity.config'
 import {
-  noteLostNumber,
+  noteImportedVariant,
   noteOtherVcfSamples,
   noteRowFiltered,
   noteRowRead
@@ -490,7 +490,7 @@ export async function streamInsertVcf(
         if (passing.length === 0 && mapped.length > 0) noteRowFiltered()
         for (const variant of passing) {
           fillGene(variant)
-          variant._lostNumbers?.forEach(noteLostNumber)
+          noteImportedVariant(variant)
           full = batch.add(variant as unknown as MappedRow, line.length) || full
         }
       } catch (e) {

@@ -168,7 +168,8 @@ export const WINDOW_API_SAMPLE_ARGS: WindowApiSampleArgs = {
       }
     ],
     cancelAssociation: [],
-    onAssociationProgress: [noop]
+    onAssociationProgress: [noop],
+    resumeAssociation: [noop]
   },
   annotations: {
     getGlobal: [...VARIANT, BUILD],

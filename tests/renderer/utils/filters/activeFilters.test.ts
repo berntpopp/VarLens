@@ -95,9 +95,9 @@ describe('buildActiveFiltersList', () => {
       value: 'Unreviewed hot'
     })
     expect(f.getIpcParams().unreviewed_hot).toBe(true)
-    const { applyPresetStateToFilters, buildPresetFilterJson } =
+    const { applyPresetStateToFilters, presetJsonToSave } =
       await import('../../../../src/renderer/src/utils/filters/presetApplication')
-    const presetJson = buildPresetFilterJson(f.filters.value, [])
+    const presetJson = presetJsonToSave(f.filters.value, [], 'cohort')
     expect(presetJson.unreviewedHotOnly).toBe(true)
     f.clearFilter('unreviewedHot')
     expect(f.filters.value.unreviewedHotOnly).toBe(false)
@@ -179,7 +179,7 @@ describe('buildActiveFiltersList', () => {
         makeDefaultFilters({ inheritanceModes: ['homozygous', 'heterozygous', 'de_novo'] })
       )
       const chip = result.find((f) => f.id === 'inheritance')
-      expect(chip!.value).toBe('HOM, HET, DN')
+      expect(chip!.value).toBe('HOM, HET, DN (any family)')
     })
 
     it('does not show inheritance chip when no modes selected', () => {
@@ -212,7 +212,7 @@ describe('buildActiveFiltersList', () => {
         })
       )
       const chip = result.find((f) => f.id === 'inheritance')
-      expect(chip!.value).toBe('DN, AR, CH')
+      expect(chip!.value).toBe('DN, AR, CH (any family)')
     })
   })
 

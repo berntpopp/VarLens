@@ -35,6 +35,9 @@ VarLens includes gene burden testing to identify genes with statistically signif
 - **FDR-adjusted q-values** (Benjamini-Hochberg) over all genes that have a p-value for the primary test
 - **Volcano plot and Manhattan plot** visualizations of results
 
+The result lists the genes by p-value, and genes with the same p-value by name.
+
+In the web version an analysis continues when you reload or close the page. When you open Gene Burden again, VarLens shows the running analysis, or its result for about ten minutes after it ended, together with the settings it used. **Cancel** stops it, in every tab.
 
 The burden test uses variants on chromosomes 1-22. All selected cases must have the same genome build. Your filters choose the variants; VarLens then reads every stored call of the selected cases at those variants, so a filter cannot hide a carrier.
 
@@ -62,4 +65,29 @@ Samples without a stored call are treated as reference. Use data called and filt
 
 ## Filtering
 
-Cohort view supports the same filters as case view, plus carrier count thresholds. The tag, annotation scope and inheritance filters are available in case view only.
+Cohort view supports the same filters as case view, plus carrier count thresholds.
+
+### Filters on what a carrier has
+
+A cohort row is one variant over all cases, but tags, annotations and inheritance belong to a case. For these filters a variant is shown when **at least one carrier meets all of them together**:
+
+- **Tags** — the carrier has one of the selected tags on this variant. Several tags combine with OR, as in case view.
+- **Star, Comment, ACMG** — with the scope **All** (the default here) the annotation can be the carrier's own or a global one. With **Carrier** only the annotation made in the carrier's own case counts.
+- **Inheritance** — the carrier has the variant with one of the selected [inheritance modes](./filtering.md#inheritance). Several modes combine with OR.
+- **`info.<KEY>` and the SV, CNV and STR column filters** — the carrier's own values.
+
+Example: with the tag *Candidate* and **DN**, a variant is shown when it is de novo in a case that has it tagged *Candidate*. A variant tagged in one case and de novo in another is not shown.
+
+A case whose genotype is uncalled (`./.`) is not a carrier, so its tags and annotations do not count here.
+
+The segregation modes (DN, AR, AD, CH, XLR, XLD) need a family:
+
+- They are judged for the proband and the affected siblings of an analysis group. A parent, an unaffected sibling or any other relative never matches.
+- With **Any family** each family is judged on its own. Select a family to look at that one only.
+- A carrier without a family never matches. DN needs both parents, as in case view.
+
+HOM, HET, X_HEMI and CH? read the genotypes of a single case and need no family. For CH and CH? the second variant must be in the same case and pass the other filters too.
+
+**The carrier count, the het and hom counts and the carrier frequency of a row always describe all carriers**, not only those that meet these filters.
+
+On a very large cohort (more than a million different variants) the CH, CH? and DN filters take several seconds per page, and up to half a minute for the total count. Other filters, such as impact or frequency, make them faster. VarLens Web stops a query after 30 seconds unless `VARLENS_PG_STATEMENT_TIMEOUT_MS` sets another limit.

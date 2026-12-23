@@ -11,7 +11,7 @@ The toolbar above the variant table provides instant-access filters:
 | Control | What it does |
 |---------|-------------|
 | **Search bar** | Free-text search (gene, position, HGVS) or [DSL expressions](#dsl-search-bar) |
-| **Case / All** | Scope annotation filters to current case or all cases |
+| **Case / All** | Annotation filters read the annotations of the current case only, or global ones too. In cohort view: [**Carrier / All**](./cohort-analysis.md#filters-on-what-a-carrier-has), in the filter drawer |
 | **Star / Comment** | Show only starred or commented variants |
 | **ACMG chips** | Filter by classification (P, LP, VUS, LB, B) |
 | **Tags** | Filter by assigned tags |
@@ -52,7 +52,7 @@ Numeric filters are **NULL-inclusive** by default: variants without annotation d
 
 ### Inheritance
 
-Genotype modes need no family; segregation modes need an analysis group with a father and a mother. Hover or focus a chip to read what it selects. All of them read the stored genotype calls only:
+Genotype modes need no family; segregation modes need an analysis group with a father and a mother. In cohort view a variant is shown when [at least one carrier](./cohort-analysis.md#filters-on-what-a-carrier-has) has it with a selected mode. Hover or focus a chip to read what it selects. All of them read the stored genotype calls only:
 
 - **HOM / HET** — `1/1`, or one copy (`0/1`), including [assumed het](./cohort-analysis.md#partly-missing-genotypes) calls (`1/.`, `./1`).
 - **X_HEMI** — on chrX, a haploid call (`1`), or `1/1` unless the sex of the case is female (a female `1/1` is homozygous). A case of unknown, other or unset sex keeps `1/1`. Pseudoautosomal regions are not told apart.
@@ -133,7 +133,7 @@ When a variant has several consequence terms (for example `stop_gained&splice_re
 
 ### Custom VCF INFO Fields
 
-INFO fields without a dedicated column are kept with each variant and can be filtered in the single-case view as `info.<KEY>` (the key is case-sensitive, as in the VCF header):
+INFO fields without a dedicated column are kept with each variant and can be filtered as `info.<KEY>` (the key is case-sensitive, as in the VCF header):
 
 ```
 info.DP:>=:20
@@ -146,7 +146,7 @@ info.SOMATIC:is:notnull
 - `is:null` matches variants where the key is absent or holds the VCF missing value `.`; `info.DP:=:"."` matches only the explicit `.`.
 - A flag counts as present (`is:notnull`).
 - List values (`Number` other than 1, e.g. `1,2`) cannot be filtered yet.
-- INFO filters are not available in the cohort view.
+- In the cohort view a variant matches when one carrier meets all INFO filters, see [Filters on what a carrier has](./cohort-analysis.md#filters-on-what-a-carrier-has).
 - Always write the operator explicitly (`info.DP:=:20`, not `info.DP:20`).
 
 ### Combining Filters

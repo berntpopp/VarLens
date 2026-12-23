@@ -130,10 +130,10 @@
 
 <script setup lang="ts">
 import IconButton from '../common/IconButton.vue'
-import { ref, computed, toRef, watch, provide, onMounted, nextTick } from 'vue'
+import { ref, computed, toRef, watch, provide, onMounted } from 'vue'
 import { useFilters } from '../../composables/useFilters'
 import { useFilterEmitScheduler } from '../../composables/useFilterEmitScheduler'
-import { useFilterPresetStore } from '../../composables/useFilterPresetStore'
+import { useFilterPresetActions } from '../../composables/useFilterPresetActions'
 import { useQuery } from '@pinia/colada'
 import { caseIdsQuery } from '../../queries/cases'
 import { queryKeys } from '../../queries/keys'
@@ -159,15 +159,7 @@ import {
   mdiStar,
   mdiStarOutline
 } from '@mdi/js'
-import {
-  ACMG_FILTER_OPTIONS,
-  activeMaxGnomadAf,
-  activeMinCadd,
-  applyPresetStateToFilters,
-  buildPresetFilterJson,
-  isPresetDiverged,
-  summarizeInternalFilters
-} from '../../utils/filters'
+import { ACMG_FILTER_OPTIONS, isFilterGroupActive as isGroupActive } from '../../utils/filters'
 import { logService } from '../../services/LogService'
 import { formatError } from '../../utils/ipc-result'
 import { unwrapIpcResult } from '../../../../shared/types/errors'
@@ -228,100 +220,25 @@ const {
 } = useFilters()
 
 const {
-  presets: allPresets,
+  allPresets,
   visiblePresets,
-  activePresetIds,
-  loadPresets,
-  togglePreset,
   isPresetActive,
+  loadPresets,
   clearActivePresets,
-  getActiveFilterState,
-  savePreset,
-  updatePreset: updatePresetStore,
-  deletePreset: deletePresetStore
-} = useFilterPresetStore('cohort')
-
-const showSavePresetDialog = ref(false)
-const showManagePresetsDialog = ref(false)
-const savingPreset = ref(false)
-const savePresetError = ref<string | null>(null)
-let applyingPresets = false
-
-async function handlePresetToggle(presetId: number): Promise<void> {
-  if (!(await canUseOrWarn('workflow.filterPresets'))) return
-  togglePreset(presetId)
-  applyActivePresets()
-}
-
-/**
- * Reset preset-managed filter fields to defaults, then re-apply
- * all currently active presets. Routes consequences to the impact chips.
- */
-function applyActivePresets(): void {
-  applyingPresets = true
-  applyPresetStateToFilters({
-    filters,
-    presetState: getActiveFilterState(),
-    consequencesTarget: selectedImpactPresets,
-    includeCohortFields: true
-  })
-  void nextTick(() => {
-    applyingPresets = false
-  })
-}
-
-const presetDivergenceKey = computed(() =>
-  JSON.stringify([filters.value, selectedImpactPresets.value])
-)
-watch(presetDivergenceKey, () => {
-  if (applyingPresets || activePresetIds.value.size === 0) return
-  const idsToDeactivate: number[] = []
-  for (const id of activePresetIds.value) {
-    const preset = allPresets.value.find((p) => p.id === id)
-    if (
-      preset !== undefined &&
-      isPresetDiverged({
-        filters: filters.value,
-        presetFilterJson: preset.filterJson,
-        consequencesValue: selectedImpactPresets.value
-      })
-    ) {
-      idsToDeactivate.push(id)
-    }
-  }
-  for (const id of idsToDeactivate) {
-    togglePreset(id)
-  }
+  showSavePresetDialog,
+  showManagePresetsDialog,
+  savingPreset,
+  savePresetError,
+  handlePresetToggle,
+  handleSavePreset,
+  handleToggleVisibility,
+  handleDeletePreset
+} = useFilterPresetActions({
+  view: 'cohort',
+  filters,
+  impactPresets: selectedImpactPresets,
+  canUsePresets: () => canUseOrWarn('workflow.filterPresets')
 })
-
-async function handleSavePreset(data: { name: string; description: string | null }): Promise<void> {
-  if (!(await canUseOrWarn('workflow.filterPresets'))) return
-  savingPreset.value = true
-  savePresetError.value = null
-  try {
-    await savePreset({
-      name: data.name,
-      description: data.description,
-      filterJson: buildPresetFilterJson(filters.value, selectedImpactPresets.value)
-    })
-    showSavePresetDialog.value = false
-  } catch (e) {
-    savePresetError.value = formatError(e, 'The preset could not be saved.')
-    logService.warn('Failed to save cohort filter preset: ' + savePresetError.value, 'filters')
-  } finally {
-    savingPreset.value = false
-  }
-}
-
-async function handleToggleVisibility(id: number, visible: boolean): Promise<void> {
-  if (!(await canUseOrWarn('workflow.filterPresets'))) return
-  await updatePresetStore(id, { isVisible: visible })
-}
-
-async function handleDeletePreset(id: number): Promise<void> {
-  if (!(await canUseOrWarn('workflow.filterPresets'))) return
-  await deletePresetStore(id)
-}
 
 const columnsDrawerOpen = ref(false)
 const filterDrawerOpen = ref(false)
@@ -342,45 +259,12 @@ const activeFilterCount = computed(() => mergedActiveFilters.value.length)
 const geneSymbolSuggestions = ref<string[]>([])
 const loadingGeneSuggestions = ref(false)
 
-const isFilterGroupActive = (groupId: string): boolean => {
-  switch (groupId) {
-    case 'search':
-      return searchTerm.value !== ''
-    case 'gene':
-      return filters.value.geneSymbol !== ''
-    case 'impact':
-      return selectedImpactPresets.value.length > 0 || filters.value.consequences.length > 0
-    case 'function':
-      return filters.value.funcs.length > 0
-    case 'clinvar':
-      return filters.value.clinvars.length > 0
-    case 'internal-frequency':
-      return summarizeInternalFilters(filters.value) !== ''
-    case 'frequency':
-      return activeMaxGnomadAf(filters.value.maxGnomadAf) !== null
-    case 'cadd':
-      return activeMinCadd(filters.value.minCadd) !== null
-    case 'panels':
-      return filters.value.activePanelIds.length > 0
-    case 'starred':
-      return filters.value.starredOnly
-    case 'comments':
-      return filters.value.hasCommentOnly
-    case 'unreviewedHot':
-      return Boolean(filters.value.unreviewedHotOnly)
-    case 'acmg':
-      return filters.value.acmgClassifications.length > 0
-    case 'annotations':
-      return (
-        filters.value.starredOnly ||
-        filters.value.hasCommentOnly ||
-        Boolean(filters.value.unreviewedHotOnly) ||
-        filters.value.acmgClassifications.length > 0
-      )
-    default:
-      return false
-  }
-}
+const isFilterGroupActive = (groupId: string): boolean =>
+  isGroupActive(
+    groupId,
+    { ...filters.value, searchQuery: searchTerm.value },
+    selectedImpactPresets.value
+  )
 
 let geneSearchSeq = 0
 

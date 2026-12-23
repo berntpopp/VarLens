@@ -119,6 +119,11 @@ export function useVcfImportExecution({
           )
           if (finishCancellation(generation)) return
           if (authority.isTerminal(generation)) break
+          // Cancelled from Background tasks, by an admin or at shutdown: no case was made.
+          if (result.caseId === 0) {
+            results.cancelled = true
+            break
+          }
 
           results.succeeded += 1
           results.details.push({
