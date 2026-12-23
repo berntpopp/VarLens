@@ -5,6 +5,7 @@ import type { BatchFileDetail, BatchResult, WindowAPI } from '../../../shared/ty
 import { formatErrorMessage } from '../../../shared/errors/format-error-message'
 import { unwrapIpcResult } from '../../../shared/types/errors'
 import { logService } from '../services/LogService'
+import { isFromOtherDatabase } from '../utils/ipc-result'
 
 interface ImportRunStore {
   isActive: boolean
@@ -18,6 +19,7 @@ interface ImportRunStore {
     details: Array<BatchFileDetail & { caseName: string }>
   }): void
   importError(message: string): void
+  reset(): void
 }
 
 interface VcfImportExecutionState {
@@ -50,6 +52,8 @@ interface UseVcfImportExecutionOptions {
   state: VcfImportExecutionState
   authority: VcfImportRunAuthority
   onImported(totalImported: number): void
+  /** Another database was opened: these were not imported, or the last answer is missing. */
+  onStopped(caseNames: string[]): void
 }
 
 export function useVcfImportExecution({
@@ -57,7 +61,8 @@ export function useVcfImportExecution({
   importStore,
   state,
   authority,
-  onImported
+  onImported,
+  onStopped
 }: UseVcfImportExecutionOptions): { startVcfImport: () => Promise<void> } {
   const describe = (sample: string): BatchFileDetail & { caseName: string } => {
     const caseName = state.caseNames.value.get(sample) ?? sample
@@ -135,6 +140,7 @@ export function useVcfImportExecution({
           })
         } catch (error) {
           if (authority.isTerminal(generation)) return
+          if (isFromOtherDatabase(error)) throw error // the next one would go there
           results.failed += 1
           results.details.push({
             ...detail,
@@ -160,6 +166,11 @@ export function useVcfImportExecution({
       if (results.succeeded > 0 || results.cancelled) onImported(results.succeeded)
     } catch (error) {
       if (authority.isTerminal(generation)) return
+      if (isFromOtherDatabase(error)) {
+        importStore.reset()
+        const rest = state.selectedSamples.value.slice(results.details.length)
+        return onStopped(rest.map((sample) => describe(sample).caseName))
+      }
       const message = formatErrorMessage(error, 'VCF import failed')
       logService.error(`VCF import failed: ${message}`, 'ImportWizard')
       state.cancelError.value = ''

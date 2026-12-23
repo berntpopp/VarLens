@@ -4,6 +4,7 @@ import type { BatchFileStatus } from '../../../shared/types/api'
 import type { ImportDataReport } from '../../../shared/types/import'
 import type { WebUploadReport } from '../../../shared/types/web-upload'
 import { webUploadLink } from '../../../shared/utils/web-upload-link'
+import { isFromOtherDatabase } from '../utils/ipc-result'
 import { importDataNotices, logImportDataWarnings } from '../utils/unranked-clinvar'
 
 export type ImportPhase =
@@ -194,6 +195,7 @@ export const useImportStatusStore = defineStore('importStatus', () => {
   }
 
   function importError(error: string): void {
+    if (isFromOtherDatabase(error)) return // of a dialog that is gone
     phase.value = 'error'
     errorMessage.value = error
   }

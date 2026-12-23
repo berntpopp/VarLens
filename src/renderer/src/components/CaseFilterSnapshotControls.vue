@@ -107,6 +107,7 @@ import { mdiAlertOutline, mdiBookmarkPlusOutline, mdiHistory, mdiRestore } from 
 import { useApiService } from '../composables/useApiService'
 import { logService } from '../services/LogService'
 import { unwrapIpcResult } from '../../../shared/types/errors'
+import { isFromOtherDatabase } from '../utils/ipc-result'
 import { createFilterState } from '../../../shared/filters/filterDefaults'
 import { decodeFilterSnapshot, encodeFilterSnapshot } from '../utils/url-state/view-query'
 import {
@@ -149,6 +150,7 @@ async function buildCurrentStamp(caseId: number): Promise<CaseFilterSnapshotStam
       variantCount = found.variant_count ?? 0
     }
   } catch (e) {
+    if (isFromOtherDatabase(e)) throw e
     logService.warn(`Failed to read case stamp: ${String(e)}`, 'filters')
     return null
   }
@@ -157,7 +159,8 @@ async function buildCurrentStamp(caseId: number): Promise<CaseFilterSnapshotStam
   try {
     const status = unwrapIpcResult(await api.hpoData.status())
     hpoDataKey = status.version ?? (status.installed ? 'installed' : 'none')
-  } catch {
+  } catch (e) {
+    if (isFromOtherDatabase(e)) throw e
     // HPO status optional
   }
   return { genome_build: genomeBuild, hpo_data_key: hpoDataKey, variant_count: variantCount }

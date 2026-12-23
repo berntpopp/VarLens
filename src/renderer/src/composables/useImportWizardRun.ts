@@ -3,7 +3,7 @@
  * batch. A run ends once, with whichever comes first of its result, its
  * completion event and a cancellation; anything later of an old run is ignored.
  */
-import { onMounted, onUnmounted } from 'vue'
+import { hasInjectionContext, inject, onMounted, onUnmounted } from 'vue'
 import type {
   BatchCompleteEvent,
   BatchFileCompleteEvent,
@@ -13,6 +13,7 @@ import type {
   ProgressUpdate,
   WindowAPI
 } from '../../../shared/types/api'
+import { IMPORT_MESSAGES } from '../../../shared/config/import.config'
 import { formatErrorMessage } from '../../../shared/errors/format-error-message'
 import { unwrapIpcResult } from '../../../shared/types/errors'
 import {
@@ -22,9 +23,12 @@ import {
 } from '../components/import/batch-status'
 import { logService } from '../services/LogService'
 import type { useImportStatusStore } from '../stores/importStatusStore'
+import { fileName } from '../utils/file-path'
+import { isFromOtherDatabase } from '../utils/ipc-result'
 import { isWebRuntime } from '../utils/runtime-mode'
 import { stripVueProxies } from '../utils/stripVueProxies'
 import type { ImportWizardState } from './useImportWizardState'
+import { AppStateKey } from './useAppState'
 import { useVcfImportExecution } from './useVcfImportExecution'
 import type { useZipImportCleanup } from './useZipImportCleanup'
 
@@ -49,6 +53,11 @@ export function useImportWizardRun({
 } {
   const { step, cancelError, summary, cancellationPending } = state
   const { currentIndex, totalFiles, currentFileName, overallPercent, variantCount } = state
+
+  const appState = hasInjectionContext() ? inject(AppStateKey, null) : null
+  /** The wizard is gone with its database, so this is all the user hears of the run. */
+  const tellStopped = (names: string[]): void =>
+    appState?.showSnack(IMPORT_MESSAGES.stoppedBySwitch(names), 'error', { timeout: -1 })
 
   let importRunGeneration = 0
   let activeBatchRunGeneration: number | null = null
@@ -140,7 +149,8 @@ export function useImportWizardRun({
       isTerminal: isImportTerminal,
       isCancellationRequested: (generation) => cancellationRequestedGeneration === generation
     },
-    onImported
+    onImported,
+    onStopped: tellStopped
   })
 
   async function startImport(): Promise<void> {
@@ -191,6 +201,11 @@ export function useImportWizardRun({
           return
         }
         forgetActiveRun()
+        if (isFromOtherDatabase(err)) {
+          importStore.reset()
+          tellStopped(filePaths.map(fileName))
+          return cleanupBatchRunExtraction(runId, 'database switch')
+        }
         const message = formatErrorMessage(err, 'Import failed')
         logService.error(`Import failed: ${message}`, 'ImportWizard')
         cancelError.value = ''

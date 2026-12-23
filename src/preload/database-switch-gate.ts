@@ -1,4 +1,5 @@
 import type { IpcRenderer } from 'electron'
+import { DATABASE_CONFIG } from '../shared/config/database.config'
 import {
   isPreAuthChannel,
   mayWriteToDatabase,
@@ -13,6 +14,34 @@ import {
 const NOT_PART_OF_A_SAVE =
   /^(batch-import|cohort|database|export|gene-ref|gnomad|hpo|hpo-data|import|jobs|myvariant|protein|reference-services|shell|spliceai|variants|vep):|^cases:(delete|list|query|startDelete)|^panels:(search|import|generate|autocomplete|validate)/
 
+/**
+ * Answered also after another database was opened: cancels, work for all databases of
+ * this computer, and what cleans up. A ZIP is extracted to files with patient data;
+ * whoever asked for it deletes them when it is no longer wanted.
+ */
+const FOR_ANY_DATABASE = new Set([
+  'batch-import:cancel',
+  'batch-import:cleanupZipTemp',
+  'batch-import:extractZip',
+  'cohort:geneBurdenCancel',
+  'export:cancel',
+  'export:revealInFolder',
+  'gene-ref:update',
+  'hpo-data:update',
+  'import:cancel',
+  'jobs:cancel',
+  'reference-services:setPolicy',
+  'reference-services:status',
+  'shell:openExternal',
+  'vep:cancel'
+])
+
+/** Also everything that opens or names a database, signs in, or is asked of the app itself. */
+const isForAnyDatabase = (channel: string): boolean =>
+  FOR_ANY_DATABASE.has(channel) ||
+  isPreAuthChannel(channel) ||
+  (channel.startsWith('database:') && channel !== 'database:overview')
+
 /** How long a switch waits for saves on their way before the user is asked. */
 const LIMIT_MS = 5000
 const POLL_MS = 20
@@ -24,8 +53,11 @@ export interface DatabaseSwitchGate {
   install: (ipc: Pick<IpcRenderer, 'invoke'>) => void
   /** Resolves true once all saves on their way are answered, false when that takes too long. */
   finishWrites: () => Promise<boolean>
-  /** The page shows this session only; what it writes from here on is meant for it. */
-  viewsReplaced: (sessionId: string) => void
+  /**
+   * The page shows this session only; what it writes from here on is meant for it, and
+   * the views before get no answer any more. `isSameData`: they are still shown.
+   */
+  viewsReplaced: (sessionId: string, isSameData?: boolean) => void
 }
 
 /**
@@ -35,9 +67,15 @@ export interface DatabaseSwitchGate {
  * and the page can differ in which one is open: during a switch, or after one that
  * went wrong. So every call that may write carries the session that the page has said
  * it shows. Main refuses it when another one is open (src/main/ipc/database-call-scope.ts).
+ *
+ * Something begun for one database may wait for an answer and then write, when the page
+ * already shows the next one. So an answer that comes after the views that asked for it
+ * are gone is an error instead: what follows it does not run.
  */
 export function createDatabaseSwitchGate(): DatabaseSwitchGate {
   let shownSession: string | null = null
+  /** Counts the databases shown, to tell which one a call was made for. */
+  let shown = 0
   let saves = 0
 
   async function finishWrites(): Promise<boolean> {
@@ -57,23 +95,25 @@ export function createDatabaseSwitchGate(): DatabaseSwitchGate {
       const tag: SessionTag[] =
         shownSession === null ? [] : [{ varlensDatabaseSession: shownSession }]
       const sent = mayWriteToDatabase(channel) ? [...args, ...tag] : args
-      if (isPreAuthChannel(channel) || NOT_PART_OF_A_SAVE.test(channel)) {
-        return sendNow(channel, ...sent)
+      const isSave = !isPreAuthChannel(channel) && !NOT_PART_OF_A_SAVE.test(channel)
+      const shownAtCall = shown
+      if (isSave) saves++
+      const answer = (async () => sendNow(channel, ...sent))()
+      await Promise.allSettled([answer])
+      if (isSave) saves--
+      if (shown !== shownAtCall && !isForAnyDatabase(channel)) {
+        throw new Error(DATABASE_CONFIG.MESSAGES.OTHER_SHOWN)
       }
-      saves++
-      try {
-        return await sendNow(channel, ...sent)
-      } finally {
-        saves--
-      }
+      return answer
     }
   }
 
   return {
     install,
     finishWrites,
-    viewsReplaced: (sessionId) => {
+    viewsReplaced: (sessionId, isSameData = false) => {
       shownSession = sessionId
+      if (!isSameData) shown++
     }
   }
 }

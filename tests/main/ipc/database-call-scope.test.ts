@@ -59,12 +59,22 @@ describe('bindIpcCallsToDatabase', () => {
         return manager.getCurrent().getPath()
       })
     }
+    for (const channel of ['database:info', 'auth:isAccountsEnabled'])
+      ipcMain.handle(channel, () => manager.getSessionId())
     ipcMain.handle('jobs:cancel', (_event, ...args) => received(...args))
   })
 
   afterEach(async () => {
     await manager.close()
     rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('opens nothing for a page that was loaded again meanwhile', async () => {
+    const tag = { varlensDatabaseSession: id() }
+    const late = handlers.get('database:create')!({ senderFrame: null }, file('b.db'), tag)
+    expect(await late).toMatchObject({ code: 'CONFLICT' })
+    expect(manager.getCurrent().getPath()).toBe(file('a.db'))
+    expect(existsSync(file('b.db'))).toBe(false)
   })
 
   describe('a call that may write', () => {
@@ -135,6 +145,15 @@ describe('bindIpcCallsToDatabase', () => {
       expect(await call('tags:create', shown)).toBe(file('a.db'))
       expect(await call('tags:create', id())).toBe(file('a.db'))
     })
+
+    it.each(['database:info', 'auth:isAccountsEnabled'])(
+      'waits with %s too: a page loaded then must not find that none is open',
+      async (channel) => {
+        let answer: Promise<unknown> | undefined
+        await reopen(() => (answer = call(channel)))
+        expect(await answer).toBe(id())
+      }
+    )
 
     it('forgets the page when another database is opened after it', async () => {
       const shown = id()

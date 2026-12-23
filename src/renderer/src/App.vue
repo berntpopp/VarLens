@@ -77,7 +77,7 @@
     />
 
     <VariantDetailsPanel
-      v-if="detailsPanelMounted"
+      v-if="detailsPanelMounted && !isReopening"
       :key="`details-${databaseKey}`"
       v-model:open="panelOpen"
       :variant="selectedPanelVariant"
@@ -96,6 +96,7 @@
     />
 
     <AppDialogHost
+      v-if="!isReplacingViews"
       :key="`dialogs-${databaseKey}`"
       ref="dialogHostRef"
       @import-complete="handleImportComplete"
@@ -112,7 +113,7 @@
       :actions="shortcutActions"
       :extra-commands="paletteExtraCommands"
     />
-    <ProteinViewHost v-if="proteinViewMounted" :key="`protein-${databaseKey}`" />
+    <ProteinViewHost v-if="proteinViewMounted && !isReopening" :key="`protein-${databaseKey}`" />
 
     <ViewTransitionOverlay v-if="transitionOverlayMounted" :model-value="transitioning" />
   </v-app>
@@ -144,7 +145,7 @@ import {
 } from './composables/useFilterShortcutDispatch'
 import type { ShortcutActions } from './config/keyboardShortcuts'
 import { setDatabaseSwitchQuestion } from './stores/database-switch'
-import { useDatabaseStore } from './stores/databaseStore'
+import { openDatabaseCheck, useDatabaseStore } from './stores/databaseStore'
 import { useSettingsStore } from './stores/settingsStore'
 import { DATABASE_CONFIG } from '../../shared/config'
 import { useCaseMetadata } from './composables/useCaseMetadata'
@@ -252,7 +253,7 @@ const proteinViewMounted = useMountOnFirstOpen(() => appState.proteinViewOpen.va
 // Database store
 const databaseStore = useDatabaseStore()
 // What shows the contents of a database is keyed by it: it starts anew with another one.
-const { databaseKey, isReopening, currentName: databaseName } = storeToRefs(databaseStore)
+const { databaseKey, isReopening, isReplacingViews, currentName } = storeToRefs(databaseStore)
 
 // Case metadata
 const { clearCache: clearMetadataCache } = useCaseMetadata()
@@ -304,6 +305,7 @@ const handleDeleteAllCases = async () => {
   }
   const confirmed = await dialogHostRef.value?.showDeleteAllCases(caseCount.value)
   if (confirmed === true) {
+    const isSameDatabase = openDatabaseCheck()
     // Progress and cancel are shown by the background-jobs panel meanwhile.
     try {
       const deleted = await deleteAllCases()
@@ -313,7 +315,8 @@ const handleDeleteAllCases = async () => {
       )
     } catch (error) {
       dialogHostRef.value?.showSnackbar(formatError(error, 'Deleting all cases failed.'), 'error')
-    } finally {
+    }
+    if (isSameDatabase()) {
       // Every case is gone: there is nothing left to apply a draft to.
       closePanelWithoutAsking()
       resetCaseContext()
@@ -397,7 +400,7 @@ watch(selectedCaseId, (id) => {
 const { handleDatabaseSwitched, handleImportComplete, handleBatchImportComplete } =
   useShellLifecycle({
     api,
-    currentDatabaseName: databaseName,
+    currentDatabaseName: currentName,
     incrementDataGeneration,
     resetForDatabaseSwitch,
     clearMetadataCache,

@@ -8,7 +8,7 @@ import type { AffectedStatusValue, AnalysisGroupRole } from '../../../../shared/
 import { unwrapIpcResult } from '../../../../shared/types/errors'
 import { createOnce } from '../../composables/createOnce'
 import { logService } from '../../services/LogService'
-import { formatError, isNotAnswered } from '../../utils/ipc-result'
+import { formatError, isFromOtherDatabase, isNotAnswered } from '../../utils/ipc-result'
 import { derivePedRoles, type PedIndividual } from '../../../../shared/utils/ped-parser'
 
 export interface MemberDraft {
@@ -189,7 +189,7 @@ export async function saveGroupDraft(
       await syncMembers(api, groupId, [], draft.members)
     } catch (err) {
       // Without this a retry of Save would create a second, duplicate group.
-      await deleteQuietly(api, groupId)
+      if (!isFromOtherDatabase(err)) await deleteQuietly(api, groupId)
       throw err
     }
     return groupId
@@ -202,7 +202,8 @@ export async function saveGroupDraft(
     await syncMembers(api, groupId, original?.members ?? [], draft.members)
   } catch (err) {
     // Without an answer it is not known what to undo, and the step may still be carried out.
-    if (original && !isNotAnswered(err)) await restoreGroup(api, groupId, original)
+    if (original && !isNotAnswered(err) && !isFromOtherDatabase(err))
+      await restoreGroup(api, groupId, original)
     throw err
   }
   return groupId

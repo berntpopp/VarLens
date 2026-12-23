@@ -116,7 +116,7 @@ export const WINDOW_API_SAMPLE_ARGS: WindowApiSampleArgs = {
     rekey: ['new-pw-123'],
     migrateToEncrypted: [{ consent: false }],
     finishWrites: [],
-    viewsReplaced: ['session-1'],
+    viewsReplaced: ['session-1', false],
     cancelSwitch: [],
     deletePlaintextBackup: ['/data/lab.db.bak'],
     setRecoveryPassphrase: ['recovery passphrase'],

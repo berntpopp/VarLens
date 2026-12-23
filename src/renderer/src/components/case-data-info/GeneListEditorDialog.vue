@@ -113,7 +113,7 @@ import { useDialogClose } from '../../composables/useDialogClose'
 import { useDebounce } from '../../composables/useDebounce'
 import { mdiClose } from '@mdi/js'
 import { logService } from '../../services/LogService'
-import { describeFailure, formatError } from '../../utils/ipc-result'
+import { describeFailure, formatError, isFromOtherDatabase } from '../../utils/ipc-result'
 import { unwrapIpcResult } from '../../../../shared/types/errors'
 
 interface GeneListItem {
@@ -193,6 +193,7 @@ async function findUnknownSymbols(genes: string[]): Promise<string[]> {
     const results = unwrapIpcResult(await api.panels.validateSymbols(genes))
     return results.filter((r) => r.status === 'unknown').map((r) => r.input)
   } catch (e) {
+    if (isFromOtherDatabase(e)) throw e // saving must not go on
     logService.warn('Gene symbol validation failed: ' + formatError(e), 'gene-list')
     return []
   }
@@ -208,7 +209,10 @@ async function validateGenes(): Promise<string[]> {
   return unknown
 }
 
-const { debouncedFn: debouncedValidate } = useDebounce(() => void validateGenes(), 400)
+const { debouncedFn: debouncedValidate } = useDebounce(
+  () => void validateGenes().catch(() => undefined),
+  400
+)
 watch(geneListGenesText, () => {
   unknownSymbols.value = []
   validatedFor.value = null

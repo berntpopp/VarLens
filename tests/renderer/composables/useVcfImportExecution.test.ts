@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 
 import { useVcfImportExecution } from '../../../src/renderer/src/composables/useVcfImportExecution'
+import { DATABASE_CONFIG } from '../../../src/shared/config'
 import type { BatchResult, WindowAPI } from '../../../src/shared/types/api'
 
 function runWith(
@@ -13,12 +14,19 @@ function runWith(
   summary: { value: BatchResult }
   importComplete: ReturnType<typeof vi.fn>
   onImported: ReturnType<typeof vi.fn>
+  onStopped: ReturnType<typeof vi.fn>
+  reset: ReturnType<typeof vi.fn>
   run: () => Promise<void>
 } {
   const start = vi.fn()
-  answers.forEach((answer) => start.mockResolvedValueOnce(answer))
+  for (const answer of answers) {
+    if (answer instanceof Error) start.mockRejectedValueOnce(answer)
+    else start.mockResolvedValueOnce(answer)
+  }
   const importComplete = vi.fn()
   const onImported = vi.fn()
+  const onStopped = vi.fn()
+  const reset = vi.fn()
   const summary = ref<BatchResult>({
     succeeded: 0,
     failed: 0,
@@ -33,7 +41,8 @@ function runWith(
       dialogOpen: false,
       startImport: vi.fn(),
       importComplete,
-      importError: vi.fn()
+      importError: vi.fn(),
+      reset
     },
     state: {
       filePath: ref('/data/family.vcf'),
@@ -55,9 +64,10 @@ function runWith(
       isTerminal: () => false,
       isCancellationRequested
     },
-    onImported
+    onImported,
+    onStopped
   })
-  return { start, summary, importComplete, onImported, run: startVcfImport }
+  return { start, summary, importComplete, onImported, onStopped, reset, run: startVcfImport }
 }
 
 const outcomes = (summary: BatchResult): Record<string, string> =>
@@ -105,6 +115,20 @@ describe('useVcfImportExecution', () => {
     expect(importComplete).toHaveBeenCalledWith(expect.objectContaining({ cancelled: true }))
     // The first sample is a case now: the case list has to show it.
     expect(onImported).toHaveBeenCalledWith(1)
+  })
+
+  it('imports nothing into another database, and says what is missing', async () => {
+    const { start, importComplete, onStopped, reset, run } = runWith([
+      { caseId: 7, variantCount: 12 },
+      new Error(DATABASE_CONFIG.MESSAGES.OTHER_SHOWN),
+      { caseId: 8, variantCount: 5 }
+    ])
+    await run()
+
+    expect(start).toHaveBeenCalledTimes(2)
+    expect(onStopped).toHaveBeenCalledExactlyOnceWith(['S2', 'S3'])
+    expect(importComplete).not.toHaveBeenCalled()
+    expect(reset).toHaveBeenCalledOnce()
   })
 
   it('counts a sample without variants as imported', async () => {

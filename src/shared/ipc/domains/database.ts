@@ -132,9 +132,11 @@ export interface DatabaseDomainContract {
   finishWrites: () => Promise<IpcResult<boolean>>
   /**
    * The page shows this session (`DatabaseInfo.sessionId`) and nothing of another one
-   * any more. What it writes from here on is meant for it (answered by the preload).
+   * any more. What it writes from here on is meant for it, and calls made before are
+   * answered with an error (by the preload). `isSameData`: the views stayed, as the
+   * same data is open as before, or it only became known which.
    */
-  viewsReplaced: (sessionId: string) => Promise<IpcResult<void>>
+  viewsReplaced: (sessionId: string, isSameData?: boolean) => Promise<IpcResult<void>>
   /** The user does not want to wait: an `open` or `create` on its way opens nothing any more. */
   cancelSwitch: () => Promise<IpcResult<void>>
   rekey: (newPassword: string) => Promise<IpcResult<DatabaseActionResult>>

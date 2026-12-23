@@ -7,8 +7,8 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
-import { createPinia, setActivePinia } from 'pinia'
-import { ref } from 'vue'
+import { createPinia, setActivePinia, storeToRefs } from 'pinia'
+import { defineComponent, h, onBeforeUnmount, ref } from 'vue'
 
 import InlineEditableText from '../../../src/renderer/src/components/InlineEditableText.vue'
 import { AppStateKey } from '../../../src/renderer/src/composables/useAppState'
@@ -59,16 +59,17 @@ describe('opening another database while something is typed', () => {
       openInMain = B
       return { success: true, info: B }
     }) as never
-    api.database.viewsReplaced = vi.fn(async (id: string) => {
-      calls.push(`${id} is shown${document.body.inert ? ' (locked)' : ''}`)
+    api.database.viewsReplaced = vi.fn(async (id: string, isSameData: boolean) => {
+      const views = isSameData ? ', the views stay' : store.isReplacingViews ? '' : ' TOO LATE'
+      calls.push(`${id} is shown${document.body.inert ? ' (locked)' : ''}${views}`)
     }) as never
     window.api = api as unknown as typeof window.api
+    store = useDatabaseStore()
     save = vi.fn(async (value: string | null) => {
       calls.push(`save ${value}`)
       await wrapper.setProps({ modelValue: value })
       return true
     })
-    store = useDatabaseStore()
     await store.fetchInfo()
     calls = []
     const wrapper = mount(InlineEditableText, {
@@ -188,6 +189,32 @@ describe('opening another database while something is typed', () => {
     })
   })
 
+  it('takes the old views off the page before main and page change, then shows the new', async () => {
+    const seen: string[] = []
+    const Views = defineComponent({
+      setup() {
+        const { databaseKey, isReopening } = storeToRefs(store)
+        const View = defineComponent({
+          props: { name: { type: String, required: true } },
+          setup(props) {
+            seen.push(`${props.name} comes after ${calls.at(-1)}`)
+            onBeforeUnmount(() => seen.push(`${props.name} goes after ${calls.at(-1)}`))
+            return () => null
+          }
+        })
+        return () =>
+          isReopening.value ? null : h(View, { key: databaseKey.value, name: store.currentName })
+      }
+    })
+    mount(Views)
+    seen.length = 0
+    await store.openDatabase('/b.db')
+    expect(seen).toEqual([
+      'a goes after open (locked)',
+      'b comes after session-b is shown (locked)'
+    ])
+  })
+
   it('gives the page back when main does not say either which one is open', async () => {
     window.api.database.open = vi.fn().mockRejectedValue(new Error('broken'))
     window.api.database.info = vi.fn().mockRejectedValue(new Error('broken'))
@@ -245,7 +272,7 @@ describe('opening another database while something is typed', () => {
     await store.migrateToEncrypted({ consent: true } as never)
     expect(store.isEncrypted).toBe(true)
     expect(store.revision).toBe(before)
-    expect(calls).toEqual(['session-a2 is shown'])
+    expect(calls).toEqual(['session-a2 is shown, the views stay'])
   })
 
   it('keeps the views when the encryption failed and the database was opened again', async () => {
@@ -256,6 +283,6 @@ describe('opening another database while something is typed', () => {
     const before = store.revision
     await expect(store.migrateToEncrypted({ consent: true } as never)).rejects.toThrow()
     expect(store.revision).toBe(before)
-    expect(calls).toEqual(['session-a2 is shown'])
+    expect(calls).toEqual(['session-a2 is shown, the views stay'])
   })
 })
