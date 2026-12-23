@@ -19,6 +19,8 @@ All P1 findings are fixed, with regression tests. The P2 and P3 findings are fix
 - The cohort view can filter by tag, annotation scope and inheritance. **All filters on a carrier must now hold in the same carrier**, INFO and SV/CNV/STR filters included, so some cohort counts fall.
 - Text search: words side by side must all occur, quotes make a phrase, `NOT` works with phrases and groups. The desktop search also covers consequence terms and transcripts, as the web search does.
 - Rows appear before their total. A total that takes long or fails no longer hides them.
+- A preset changes only the fields it sets, and filters set by hand stay. Where two active presets limit the same field, the stricter limit counts. In the case view a preset no longer changes the annotation scope.
+- A family with a member whose import has not finished is not judged by the inheritance filters that need this member. It used to give false de novo variants.
 - Region and panel filters find deletions that start before the region and reach into it.
 - Rows at the same position keep one order across pages and exports.
 - A deleted gene panel is dropped from the filters with a message. A panel without genes says that it does not filter.
@@ -36,6 +38,8 @@ All P1 findings are fixed, with regression tests. The P2 and P3 findings are fix
 - Changes of other users appear without reopening the case: classes, stars, comments, tags, transcripts, case data, HPO terms, groups, families, panels, gene lists, presets, and new or deleted cases. A filtered list keeps its rows and says that it may be out of date.
 - Imports, burden analyses and deletions run on the server. The page can be closed and shows the result later.
 - A notice says when live updates are interrupted.
+- A status, sex, group, HPO term or class that somebody else has changed since it was shown is not overwritten unseen.
+- Signing out ends the other tabs of the browser as well. A page serves only the user it was loaded for.
 
 **Import and export**
 
@@ -53,12 +57,13 @@ All P1 findings are fixed, with regression tests. The P2 and P3 findings are fix
 - SQLite migrations v60 (six redundant indexes) and v61 (numbers stored as text) run on first open.
 - Postgres migration 0043 locks the variant tables while it builds indexes (2.3 to 3.9 s for 434,000 rows). Alleles and gene lists of any length can be imported.
 - SQLite migrations v62 (order of the cohort), v63 (end of deletions) and v64 (search index of consequence terms and transcripts) run on first open: 1.3 s for 420,000 variants.
-- Postgres migrations 0044 (end of deletions) and 0045 (gene lists of any length) run at the first start of the server.
+- Postgres migrations 0044 (end of deletions) and 0045 (gene lists of any length) run at the first start of the server: 1.2 s for 434,000 variants.
 - Postgres sorts text bytewise.
 - PgBouncer needs three entries in `ignore_startup_parameters`, see `docs/postgresql-hosted-workspaces.md`.
 
 **Desktop app**
 
+- **Another database is opened:** nothing chosen, typed or saved for one database reaches another. Before, comments, metadata, exports and burden analyses could end up with, or use, the case that has the same number in the other database. Typed text is saved first.
 - The packaged app loads its pages from `app://varlens` instead of `file://`. Display settings are moved on the first start. Settings changed after going back to an older version are not moved again.
 - A password change writes a new copy of the database and swaps it in, so it needs free space of the size of the database.
 - The 3D protein viewer works in packaged and production builds again.
@@ -73,7 +78,8 @@ All P1 findings are fixed, with regression tests. The P2 and P3 findings are fix
 | Counts of a text search are 20 to 220 ms slower on 1 million rows (PostgreSQL) | Price of finding gene lists of any length |
 | A Gene Burden tab that is already open does not notice a run started in another tab | Shown after a reload |
 | A region filter does not use an `end` given in a JSON file | As before; the end is computed from the reference bases |
-| Live updates: at most 8 open streams per account | Limit of the server, older than this work |
+| A change by another user that arrives between the check and the save (milliseconds) is still overwritten | The check would have to move into the save in about ten files across all layers |
+| An export cut off by opening another database shows only a general error | No file is written |
 | Platform identity check `active \|\| allowed` | Open decisions about the login provider, #330 |
 | `LoginView.vue` | Owned by #708 and #709 |
 
