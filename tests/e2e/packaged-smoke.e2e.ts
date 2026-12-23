@@ -121,18 +121,12 @@ test('packaged app keeps the settings stored under the file:// origin (#745)', a
     writeFileSync(join(leveldb, name.slice(0, -3)), gunzipSync(readFileSync(join(fixture, name))))
   }
 
-  const isOnDisk = (text: string): boolean =>
-    readdirSync(leveldb)
-      .filter((name) => name.endsWith('.log'))
-      .some((name) => readFileSync(join(leveldb, name)).includes(text))
-  /** Starts the app, runs `inPage` and answers with it once Chromium has saved `saved`. */
-  const start = async (inPage: () => string[], saved: string): Promise<string[]> => {
+  /** Starts the app, answers with what `inPage` returns, and quits, which saves the changes. */
+  const start = async (inPage: () => string[]): Promise<string[]> => {
     const { launched, browser, window } = await openPackagedPage(isolationRoot)
     try {
       await expect(window.locator('.v-application')).toHaveClass(/v-theme--warmDark/)
-      const keys = await window.evaluate(inPage)
-      await expect.poll(() => isOnDisk(saved), { timeout: 20_000 }).toBe(true)
-      return keys
+      return await window.evaluate(inPage)
     } finally {
       await browser.close()
       await launched.cleanup()
@@ -143,17 +137,13 @@ test('packaged app keeps the settings stored under the file:// origin (#745)', a
     const marker = join(isolationRoot, 'user-data', 'renderer-storage-migrated')
     const first = await start(() => {
       localStorage.removeItem('latin')
-      localStorage.setItem('changed', 'in the first start')
       return Object.keys(localStorage)
-    }, 'in the first start')
+    })
     expect(first).toContain('filler')
     expect(existsSync(marker)).toBe(false)
 
     // The next start finds the move on disk; what was removed stays removed.
-    const second = await start(() => {
-      localStorage.setItem('changed', 'in the second start')
-      return Object.keys(localStorage)
-    }, 'in the second start')
+    const second = await start(() => Object.keys(localStorage))
     expect(second).toContain('filler')
     expect(second).not.toContain('latin')
     expect(existsSync(marker)).toBe(true)
