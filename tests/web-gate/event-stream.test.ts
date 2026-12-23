@@ -122,7 +122,7 @@ describe('GET /api/events', () => {
     // Id only, no data: the browser keeps the id and fires nothing.
     await quiet.waitFor(/\n\nid: \S+\n\n/)
     const id = /\n\nid: (\S+)\n\n/.exec(quiet.text())![1]
-    expect(quiet.text()).not.toContain('event:')
+    expect(quiet.text().replace('event: events:heartbeat', '')).not.toContain('event:')
 
     hub.reopenSession('sid-1')
     await quiet.ended
@@ -140,7 +140,9 @@ describe('GET /api/events', () => {
   test('heartbeats, and closes the stream once the session is no longer valid', async () => {
     const { valid, open } = await harness(50)
     const stream = await open({ 'x-test-user': '1' })
-    await stream.waitFor(/: heartbeat \d+/)
+    // Named, so that the page sees them (a comment it does not); the first one at once.
+    await stream.waitFor(/(event: events:heartbeat\ndata: \d+\n\n[^]*){3}/)
+    expect(stream.text()).not.toMatch(/id: .*\nevent: events:heartbeat/)
     valid.current = false
     await stream.ended
     expect(stream.text()).toContain('event: session:revoked')
@@ -220,7 +222,7 @@ describe('GET /api/events', () => {
 
     const resumed = await open({ 'x-test-user': '1', 'last-event-id': id })
     await resumed.waitFor(/"n":3/)
-    const data = [...resumed.text().matchAll(/^data: (.+)$/gm)].map(([, json]) => JSON.parse(json))
+    const data = [...resumed.text().matchAll(/^data: ({.+)$/gm)].map(([, json]) => JSON.parse(json))
     expect(resumed.text()).not.toContain('events:resync')
     // In order; for each type, one hint stands in for those that are gone.
     expect(data.slice(0, 4)).toEqual([{ n: 2 }, { cell: 'any' }, { row: 'any' }, { row: 2001 }])

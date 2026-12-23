@@ -37,6 +37,26 @@
           </template>
         </v-tooltip>
 
+        <span role="status" class="d-inline-flex">
+          <v-tooltip
+            v-if="areLiveUpdatesInterrupted"
+            text="What others change is not shown until the connection is back; VarLens keeps trying. Many open VarLens tabs can be the reason."
+            max-width="320"
+          >
+            <template #activator="{ props }">
+              <span
+                v-bind="props"
+                tabindex="0"
+                class="d-inline-flex align-center ml-2 text-body-small text-medium-emphasis"
+                data-testid="live-updates-interrupted"
+              >
+                <v-icon :icon="mdiSyncOff" size="x-small" class="mr-1" />
+                Live updates interrupted
+              </span>
+            </template>
+          </v-tooltip>
+        </span>
+
         <!-- Update indicator -->
         <template v-if="updateStatus.state === 'checking'">
           <v-tooltip text="Checking for updates...">
@@ -268,6 +288,7 @@ import { storeToRefs } from 'pinia'
 import { useLogStore } from '../stores/logStore'
 import { useResponsiveLayout } from '../composables/useResponsiveLayout'
 import { useAutoUpdate } from '../composables/useAutoUpdate'
+import { useLiveUpdatesInterrupted } from '../composables/useLiveUpdates'
 import { useApiService } from '../composables/useApiService'
 import { APP_CONFIG } from '../../../shared/config/app.config'
 import { isIpcError, unwrapIpcResult } from '../../../shared/types/errors'
@@ -290,6 +311,7 @@ import {
   mdiRestart,
   mdiShieldAlert,
   mdiShieldCheck,
+  mdiSyncOff,
   mdiWifi,
   mdiWifiOff
 } from '@mdi/js'
@@ -322,6 +344,8 @@ const electronVersion = ref('')
 const runtimeLabel = computed(() =>
   isWebRuntime() ? 'Web edition' : `Electron v${electronVersion.value}`
 )
+
+const areLiveUpdatesInterrupted = useLiveUpdatesInterrupted()
 
 // Network status
 const isOnline = ref(navigator.onLine)

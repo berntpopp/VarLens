@@ -29,6 +29,15 @@ export interface JobsApi {
  */
 export const EVENTS_RESYNC_DOM_EVENT = 'varlens:events-resync'
 
+/**
+ * Window event of the web client: `detail` is true once the event stream is off
+ * and false when it runs again.
+ */
+export const EVENTS_INTERRUPTED_DOM_EVENT = 'varlens:events-interrupted'
+
+/** SSE event without data worth reading: the page sees that its stream is alive. */
+export const EVENTS_HEARTBEAT = 'events:heartbeat'
+
 export const JOBS_CHANNELS = {
   list: 'jobs:list',
   get: 'jobs:get',
