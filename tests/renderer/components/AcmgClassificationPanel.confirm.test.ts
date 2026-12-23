@@ -96,8 +96,52 @@ describe('AcmgClassificationPanel confirm step', () => {
     await wrapper.setProps({ storedClassification: 'Benign' })
 
     expect(wrapper.find('[data-testid="acmg-class-change"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="acmg-conflict"]').exists()).toBe(false)
     await wrapper.find('[data-testid="acmg-apply"]').trigger('click')
     expect(wrapper.emitted('change')?.[0]?.[0]).toMatchObject({ classification: 'Benign' })
+  })
+
+  describe('another user classified the variant while a draft is open', () => {
+    const evidence = (code: string, strength: string): string =>
+      JSON.stringify({ pathogenic: [{ code, strength, confirmed: true }], benign: [], notes: '' })
+    const conflict = (w: ReturnType<typeof mountPanel>) => w.find('[data-testid="acmg-conflict"]')
+
+    async function draftThenChange() {
+      const wrapper = mountPanel()
+      wrapper.findAllComponents(AcmgEvidenceGrid)[0].vm.$emit('code-click', 'PVS1')
+      await wrapper.vm.$nextTick()
+      expect(conflict(wrapper).exists()).toBe(false)
+      await wrapper.setProps({
+        evidenceJson: evidence('PS1', 'strong'),
+        storedClassification: 'Likely pathogenic'
+      })
+      return wrapper
+    }
+
+    it('the draft stays, and what it would replace is named first', async () => {
+      const wrapper = await draftThenChange()
+      expect(conflict(wrapper).text()).toBe(
+        'This variant was changed meanwhile. Stored now: Likely pathogenic, with PS1 (strong).'
+      )
+      const apply = wrapper.find('[data-testid="acmg-apply"]')
+      expect(apply.text()).toBe('Replace with mine')
+      await apply.trigger('click')
+      const change = wrapper.emitted('change')?.[0]?.[0] as { evidenceJson: string }
+      expect(JSON.parse(change.evidenceJson).pathogenic).toMatchObject([{ code: 'PVS1' }])
+    })
+
+    it('or the stored evidence is taken over', async () => {
+      const wrapper = await draftThenChange()
+      await wrapper.find('[data-testid="acmg-discard"]').trigger('click')
+      expect(wrapper.emitted('change')).toBeUndefined()
+      expect(wrapper.find('[data-testid="acmg-apply-bar"]').exists()).toBe(false)
+      expect(wrapper.text()).toContain('PS1')
+
+      // The next draft starts from it: no conflict.
+      wrapper.findAllComponents(AcmgEvidenceGrid)[0].vm.$emit('code-click', 'PM2')
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('[data-testid="acmg-apply"]').text()).toBe('Apply classification')
+    })
   })
 
   it('Discard reverts the draft without writing', async () => {
