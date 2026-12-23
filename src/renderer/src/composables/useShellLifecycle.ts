@@ -86,12 +86,19 @@ export function useShellLifecycle({
     { flush: 'sync' }
   )
 
+  let announcedKey = database.databaseKey
+  /** Also after encrypting the database or changing its password: the views stay then. */
   const handleDatabaseSwitched = (): void => {
     try {
       void useAuthStore().checkAccountsEnabled()
     } catch {
       // Pinia may be inactive in isolated unit tests.
     }
+    if (announcedKey === database.databaseKey) {
+      void invalidateServerData('data-changed') // reads during the change may have failed
+      return
+    }
+    announcedKey = database.databaseKey
     dialogHostRef.value?.showSnackbar(`Switched to ${currentDatabaseName.value}`, 'success')
   }
   // The startup "reopen last database" option (#575) switches without the picker's event.

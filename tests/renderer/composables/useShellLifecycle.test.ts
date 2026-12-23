@@ -45,6 +45,8 @@ describe('useShellLifecycle', () => {
 
   it('announces the last database when it was reopened at startup (#575)', async () => {
     const { showSnackbar } = mountForSwitch()
+    useDatabaseStore().$patch({ currentPath: '/default.db', revision: 1 })
+    useDatabaseStore().$patch({ currentPath: '/last.db', revision: 2 })
     useDatabaseStore().reopenedAtStartup = true
     await nextTick()
     expect(showSnackbar).toHaveBeenCalledExactlyOnceWith('Switched to last.db', 'success')
@@ -65,6 +67,15 @@ describe('useShellLifecycle', () => {
     expect(spies.resetForDatabaseSwitch).toHaveBeenLastCalledWith({ keepView: false })
     expect(spies.clearMetadataCache).toHaveBeenCalledOnce()
     expect(spies.resetImport).toHaveBeenCalledOnce()
+  })
+
+  it('says nothing of a switch when the open database was encrypted: the views stay', () => {
+    const { lifecycle, showSnackbar, resetForDatabaseSwitch } = mountForSwitch()
+    useDatabaseStore().$patch({ currentPath: '/a.db', revision: 1 })
+    resetForDatabaseSwitch.mockClear()
+    lifecycle.handleDatabaseSwitched()
+    expect(showSnackbar).not.toHaveBeenCalled()
+    expect(resetForDatabaseSwitch).not.toHaveBeenCalled()
   })
 
   it('does not select an imported case after another database was opened', async () => {

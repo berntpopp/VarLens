@@ -1,5 +1,6 @@
 import { ipcRenderer } from 'electron'
 import type { DatabaseDomainContract } from '../../shared/ipc/domains/database'
+import { databaseSwitchGate } from '../database-switch-gate'
 
 export function createDatabaseApi(): DatabaseDomainContract {
   return {
@@ -9,6 +10,8 @@ export function createDatabaseApi(): DatabaseDomainContract {
     open: (path, password) => ipcRenderer.invoke('database:open', path, password),
     create: (path, password, setupPassphrase) =>
       ipcRenderer.invoke('database:create', path, password, setupPassphrase),
+    finishWrites: () => databaseSwitchGate.finishWrites(),
+    viewsReplaced: async () => databaseSwitchGate.viewsReplaced(),
     rekey: (newPassword) => ipcRenderer.invoke('database:rekey', newPassword),
     migrateToEncrypted: (options) => ipcRenderer.invoke('database:migrateToEncrypted', options),
     deletePlaintextBackup: (backupPath) =>

@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import { holdWritesDuringDatabaseSwitch } from './database-switch-gate'
+import { databaseSwitchGate } from './database-switch-gate'
 import { createWindowApi } from './window-api/create-window-api'
 
 /**
@@ -13,7 +13,7 @@ import { createWindowApi } from './window-api/create-window-api'
  * - shell:openExternal
  */
 
-holdWritesDuringDatabaseSwitch(ipcRenderer)
+databaseSwitchGate.install(ipcRenderer)
 
 const api = createWindowApi()
 

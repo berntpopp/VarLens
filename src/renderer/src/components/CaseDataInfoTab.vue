@@ -49,6 +49,7 @@
           clearable
           placeholder="e.g. Exome, Genome, Panel"
           @update:model-value="onPlatformChange"
+          @blur="savePlatformNow"
         />
       </v-col>
       <v-col cols="6">
@@ -308,6 +309,13 @@ function onPlatformChange(): void {
     platformDebounce = null
     if (caseId === props.caseId) void save()
   }, 500)
+}
+
+/** Left before the pause: saved at once, or it would be lost with the tab. */
+function savePlatformNow(): void {
+  if (platformDebounce === null) return
+  cancelPlatformDebounce()
+  void save()
 }
 
 function openGeneListEditor(): void {

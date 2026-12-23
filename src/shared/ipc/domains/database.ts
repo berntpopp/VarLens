@@ -115,6 +115,14 @@ export interface DatabaseDomainContract {
     password?: string,
     setupPassphrase?: string
   ) => Promise<IpcResult<DatabaseOpenResult>>
+  /**
+   * Before a switch (answered by the preload, not by main): true once every save on
+   * its way is answered, false when that takes too long. A switch that succeeds is
+   * then followed by `viewsReplaced`; until it, writes are refused.
+   */
+  finishWrites: () => Promise<IpcResult<boolean>>
+  /** The views of the old database are gone: writes are meant for the new one again. */
+  viewsReplaced: () => Promise<IpcResult<void>>
   rekey: (newPassword: string) => Promise<IpcResult<DatabaseActionResult>>
   /**
    * Migrate the currently-open, plaintext SQLite database to encrypted-at-rest.

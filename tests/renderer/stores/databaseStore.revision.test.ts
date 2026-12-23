@@ -16,7 +16,13 @@ describe('databaseStore.revision', () => {
     open.mockResolvedValue({ success: true, info })
     vi.stubGlobal('window', {
       api: {
-        database: { open, info: databaseInfo, recentList: vi.fn().mockResolvedValue([]) },
+        database: {
+          finishWrites: vi.fn().mockResolvedValue(true),
+          viewsReplaced: vi.fn().mockResolvedValue(undefined),
+          open,
+          info: databaseInfo,
+          recentList: vi.fn().mockResolvedValue([])
+        },
         system: { getCapabilities: vi.fn().mockRejectedValue(new Error('unused')) }
       }
     })

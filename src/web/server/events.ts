@@ -7,7 +7,8 @@
  *   the current one. A bounded in-memory ring lets a reconnecting `EventSource`
  *   resume via `Last-Event-ID`; when the gap cannot be filled (server restart,
  *   ring overflow) the stream sends `events:resync` so clients re-poll.
- * - A comment heartbeat every 15 s keeps proxies from idling the stream out.
+ * - A heartbeat event every 15 s keeps proxies from idling the stream out, and
+ *   tells the page that the connection is alive.
  * - On every heartbeat the stream re-validates its session against the live
  *   user row (deactivation, password reset, role change). An invalid session,
  *   a logout of the same browser session (`closeSession`) or an admin action

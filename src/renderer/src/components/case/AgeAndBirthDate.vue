@@ -57,6 +57,7 @@ import { computed, ref, watch, type Ref } from 'vue'
 import CommentConflictNotice from '../CommentConflictNotice.vue'
 import DecimalField from '../filters/DecimalField.vue'
 import { useCommentDraft, type SeenComments } from '../../composables/useCommentDraft'
+import { useUnsavedEdit } from '../../stores/database-switch'
 
 const props = defineProps<{
   age: number | null
@@ -77,6 +78,7 @@ function useField<T extends number | string>(
   const isInvalid = ref(false)
   const isSaving = ref(false)
   draft.open()
+  useUnsavedEdit(() => isInvalid.value || draft.isConflict.value)
 
   const isInUse = computed(
     () => isFocused.value || isInvalid.value || isSaving.value || draft.isConflict.value

@@ -24,6 +24,8 @@ function installApi(open: ReturnType<typeof vi.fn>, runtime: CapabilityRuntime =
       system: { getCapabilities: vi.fn().mockResolvedValue(capabilities) },
       database: {
         info: vi.fn().mockResolvedValue(DEFAULT_INFO),
+        finishWrites: vi.fn().mockResolvedValue(true),
+        viewsReplaced: vi.fn().mockResolvedValue(undefined),
         recentList: vi.fn().mockResolvedValue([]),
         open
       }
@@ -62,6 +64,24 @@ describe('databaseStore: reopen last database at startup (#575)', () => {
 
     await store.fetchInfo()
     expect(open).toHaveBeenCalledOnce()
+  })
+
+  it('shows no database until it is known which one stays open', async () => {
+    expect(useDatabaseStore().isReopening).toBe(false)
+
+    setActivePinia(createPinia())
+    const settings = useSettingsStore()
+    settings.reopenLastDatabase = true
+    settings.lastDatabasePath = LAST_INFO.path
+    const store = useDatabaseStore()
+    expect(store.isReopening).toBe(true)
+    open.mockImplementation(async () => {
+      expect(store.isReopening).toBe(true)
+      return { success: false, needsPassword: true }
+    })
+    await store.fetchInfo()
+    expect(open).toHaveBeenCalledOnce()
+    expect(store.isReopening).toBe(false)
   })
 
   it('never asks for a password: a locked database leaves the default open', async () => {

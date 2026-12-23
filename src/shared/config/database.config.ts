@@ -66,6 +66,7 @@ export const DATABASE_CONFIG = {
     NOT_A_DATABASE: 'This file is not a VarLens database or is damaged.',
     NO_DATABASE_OPEN:
       'No database is open. Create or open one from the database menu in the toolbar.',
+    SWITCHED: 'Another database was opened before this could be done. Nothing was changed.',
     EXPORT_TARGET_IS_DATABASE: 'This file is a VarLens database. Choose a different file name.'
   }
 } as const
