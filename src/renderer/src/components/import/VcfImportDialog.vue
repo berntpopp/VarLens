@@ -265,6 +265,7 @@ import ImportFilterOptions, { type ImportFilterState } from './ImportFilterOptio
 import InvalidNumberFields from '../filters/InvalidNumberFields.vue'
 import ImportProgressView, { type FileStatusEntry } from './ImportProgressView.vue'
 import ImportSummaryView from './ImportSummaryView.vue'
+import { completeMultiFileResult } from './multi-file-result'
 import { CASE_NAME_MESSAGES } from '../../config/importConfig'
 import GenomeBuildField from './GenomeBuildField.vue'
 import {
@@ -635,8 +636,7 @@ async function startImport(): Promise<void> {
       )
     )
 
-    // Reconcile final per-file statuses with server results
-    const serverResult = result as MultiFileImportResult
+    const serverResult = completeMultiFileResult(result, specs)
     for (const fileRes of serverResult.files) {
       markFileStatus(fileRes.filePath, {
         ...(fileRes.error !== undefined

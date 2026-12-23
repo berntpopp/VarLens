@@ -26,6 +26,22 @@ import {
   PostgresVariantReadRepository
 } from '../../../src/main/storage/postgres/PostgresVariantReadRepository'
 
+interface QuerySpec {
+  text: string
+  values: unknown[]
+}
+
+/** Answers a statement with the rows of the first fragment it contains, else with none. */
+function poolAnswering(answers: Array<[string, unknown[]]>) {
+  const query = vi.fn(async (query: string | QuerySpec) => {
+    const text = typeof query === 'string' ? query : query.text
+    return { rows: answers.find(([fragment]) => text.includes(fragment))?.[1] ?? [] }
+  })
+  const specs = (): QuerySpec[] =>
+    query.mock.calls.map(([spec]) => spec).filter((spec) => typeof spec !== 'string')
+  return { query, specs }
+}
+
 describe('PostgresVariantReadRepository', () => {
   it('returns variant type counts with bigint strings normalized', async () => {
     const pool = {
@@ -81,36 +97,35 @@ describe('PostgresVariantReadRepository', () => {
   })
 
   it('searches the full search document instead of narrowing to gene_symbol', async () => {
-    const pool = {
-      query: vi
-        .fn()
-        .mockResolvedValue({ rows: [] })
-        .mockResolvedValueOnce({
-          rows: [
-            {
-              id: '1',
-              case_id: '1',
-              chr: '1',
-              pos: '1000',
-              ref: 'A',
-              alt: 'G',
-              gene_symbol: 'GENE1',
-              consequence: 'stop_gained',
-              internal_af: null
-            }
-          ]
-        })
-    }
+    const pool = poolAnswering([
+      [
+        ' OFFSET $',
+        [
+          {
+            id: '1',
+            case_id: '1',
+            chr: '1',
+            pos: '1000',
+            ref: 'A',
+            alt: 'G',
+            gene_symbol: 'GENE1',
+            consequence: 'stop_gained',
+            internal_af: null
+          }
+        ]
+      ]
+    ])
     const repository = new PostgresVariantReadRepository(pool as never, 'public')
 
     await expect(repository.searchVariants(1, 'stop', 20)).resolves.toMatchObject([
       { id: 1, case_id: 1, consequence: 'stop_gained' }
     ])
 
-    const spec = pool.query.mock.calls[0][0] as { text: string; values: unknown[] }
-    expect(spec.text).toContain('search_document @@')
-    expect(spec.text).not.toContain('gene_symbol ILIKE')
-    expect(spec.values).toEqual([1, "'stop':*", 20, 0])
+    const spec = pool.specs().find(({ text }) => text.includes(' OFFSET $')) as QuerySpec
+    // The columns themselves: the search document also holds the HGVS texts.
+    expect(spec.text).toContain("COALESCE(v.func, '')")
+    expect(spec.text).not.toContain('search_document @@')
+    expect(spec.values).toEqual([1, '(^|[^[:alnum:]])stop', '%stop%', '%\nstop%', 20, 0])
   })
 
   it.each([
@@ -157,28 +172,26 @@ describe('PostgresVariantReadRepository', () => {
   })
 
   it('queries variants with supported filters, sorting, counts, and unfiltered count', async () => {
-    const pool = {
-      query: vi
-        .fn()
-        .mockResolvedValue({ rows: [] }) // the page's tag lookup (#125)
-        .mockResolvedValueOnce({ rows: [{ count: '2' }] })
-        .mockResolvedValueOnce({
-          rows: [
-            {
-              id: '1',
-              case_id: '1',
-              chr: '1',
-              pos: '1000',
-              ref: 'A',
-              alt: 'G',
-              gene_symbol: 'BRCA1',
-              variant_type: 'snv',
-              internal_af: 0.5
-            }
-          ]
-        })
-        .mockResolvedValueOnce({ rows: [{ count: '5' }] })
-    }
+    const pool = poolAnswering([
+      ['COUNT(*)::int AS count,', [{ count: '2', ids: ['1', '2'] }]],
+      ['NULLIF((SELECT variant_count', [{ count: '5' }]],
+      [
+        ' OFFSET $',
+        [
+          {
+            id: '1',
+            case_id: '1',
+            chr: '1',
+            pos: '1000',
+            ref: 'A',
+            alt: 'G',
+            gene_symbol: 'BRCA1',
+            variant_type: 'snv',
+            internal_af: 0.5
+          }
+        ]
+      ]
+    ])
     const repository = new PostgresVariantReadRepository(pool as never, 'public')
 
     await expect(
@@ -220,18 +233,19 @@ describe('PostgresVariantReadRepository', () => {
       unfiltered_count: 5
     })
 
-    const countSql = (pool.query.mock.calls[0][0] as { text: string }).text
-    const dataSql = (pool.query.mock.calls[1][0] as { text: string }).text
-    expect(countSql).toContain('COUNT(*)::int AS count')
+    const data = pool.specs().filter(({ text }) => text.includes(' OFFSET $'))
+    // Fewer rows than a page: by the ids that the count has listed.
+    const { text: dataSql, values } = data[data.length - 1]
+    expect(dataSql).toContain('v.id = ANY($')
+    expect(values[values.length - 1]).toEqual(['1', '2'])
     // Carrier frequency: the cohort summary's carriers over the case build's
     // cases holding a call of the row's class — the cohort view's number.
     expect(dataSql).toContain('FROM "public"."cohort_variant_summary" s')
     expect(dataSql).toContain('(SELECT genome_build FROM "public"."cases" WHERE id = $1)')
     expect(dataSql).not.toContain('variant_frequency')
-    expect(dataSql).toContain('EXISTS')
     expect(dataSql).toContain('"public"."variant_sv"')
     expect(dataSql).toContain('"public"."variant_str"')
-    expect(dataSql).toContain('search_document @@')
+    expect(dataSql).toContain('COLLATE "C") LIKE')
     expect(dataSql).toContain('v.consequence IN')
     expect(dataSql).toContain('v.gene_symbol ILIKE')
     expect(dataSql).toContain("variant_type IN ('snv', 'indel')")

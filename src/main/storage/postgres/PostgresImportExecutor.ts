@@ -64,7 +64,10 @@ export class PostgresImportExecutor implements StorageImportExecutor {
         // Cancellation posts { type: 'cancel' } to the worker via the client's
         // cancel() method (PostgresImportWorkerClient.cancel), NOT terminate().
         ctx.registerCancel(() => this.currentClient?.cancel())
-        return await this._performImport(withImportJobProgress(ctx, p))
+        const result = await this._performImport(withImportJobProgress(ctx, p))
+        // The cancel came too late: the case exists.
+        const late = ctx.signal.aborted && result.caseId !== 0
+        return late ? { ...result, cancelled: true } : result
       }
     )
     return handle.result

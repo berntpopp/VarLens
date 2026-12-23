@@ -90,7 +90,7 @@ export async function runImportSession(
         results: {
           succeeded: 0,
           failed: 0,
-          skipped: msg.files.length,
+          skipped: 0,
           cancelled: true,
           details: msg.files.map(cancelledResult)
         }
@@ -135,7 +135,7 @@ export async function runImportSession(
         filePath: string
         fileName: string
         caseName: string
-        status: 'success' | 'failed' | 'skipped'
+        status: 'success' | 'failed' | 'skipped' | 'cancelled'
         variantCount?: number
         error?: string
         errorCode?: string
@@ -149,10 +149,7 @@ export async function runImportSession(
 
     for (let fileIndex = 0; fileIndex < totalFiles; fileIndex++) {
       if (isCancelled()) {
-        for (let j = fileIndex; j < totalFiles; j++) {
-          results.push(cancelledResult(msg.files[j]))
-          skipped++
-        }
+        results.push(...msg.files.slice(fileIndex).map(cancelledResult))
         break
       }
 
@@ -184,10 +181,7 @@ export async function runImportSession(
           console.warn(`[import-worker] Record skipped in file ${fileIndex + 1}:`, reason)
         }
       }
-      const skipCancelled = (): void => {
-        results.push(cancelledResult(file))
-        skipped++
-      }
+      const skipCancelled = (): void => void results.push(cancelledResult(file))
       /** Tell the main process the file is in: only then does it count as imported. */
       const reportImported = (caseId: number, variantCount: number): void => {
         checkpointBetweenFiles(workerDb)
@@ -555,15 +549,13 @@ function cancelledResult(file: FileImportRequest): {
   filePath: string
   fileName: string
   caseName: string
-  status: 'skipped'
-  error: string
+  status: 'cancelled'
 } {
   return {
     filePath: file.filePath,
     fileName: file.displayName ?? basename(file.filePath),
     caseName: file.caseName,
-    status: 'skipped',
-    error: 'Cancelled by user'
+    status: 'cancelled'
   }
 }
 
