@@ -8,9 +8,9 @@ import {
   untestedGeneReason
 } from '../../shared/config/domain.config'
 import type {
-  AssociationBuildResult,
   AssociationConfig,
   AssociationResults,
+  AssociationRunNotes,
   GeneAssociationResult,
   GeneAssociationResultWithFDR
 } from './types'
@@ -19,11 +19,8 @@ function primaryP(config: AssociationConfig, r: GeneAssociationResult): number |
   return config.primary_test === 'fisher' ? r.fisher.p_value : r.logistic_burden.p_value
 }
 
-/** What a build reports about the run besides its genes. */
-type BuildNotes = Omit<AssociationBuildResult, 'genes'>
-
 /** Run-level warning for listed genes that match no stored symbol. */
-function unmatchedGeneWarnings({ unmatched_genes: genes = [] }: BuildNotes): string[] {
+function unmatchedGeneWarnings({ unmatched_genes: genes = [] }: AssociationRunNotes): string[] {
   if (genes.length === 0) return []
   return [`${genes.length} ${ASSOCIATION_UNMATCHED_GENES_TEXT}: ${genes.join(', ')}`]
 }
@@ -33,7 +30,7 @@ export function emptyAssociationResults(
   config: AssociationConfig,
   warning: string,
   startedAt: number,
-  notes: BuildNotes = { non_autosomal_variants: 0 }
+  notes: AssociationRunNotes = { non_autosomal_variants: 0 }
 ): AssociationResults {
   return {
     results: [],
@@ -73,7 +70,7 @@ export function finalizeAssociationResults(
   rawResults: GeneAssociationResult[],
   config: AssociationConfig,
   startedAt: number,
-  notes: BuildNotes = { non_autosomal_variants: 0 }
+  notes: AssociationRunNotes = { non_autosomal_variants: 0 }
 ): AssociationResults {
   const warnings = [
     ...unmatchedGeneWarnings(notes),

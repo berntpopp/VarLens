@@ -1,17 +1,13 @@
 import type Database from 'better-sqlite3-multiple-ciphers'
-import type {
-  AssociationBuildResult,
-  GeneContingencyData,
-  VariantFilters
-} from '../statistics/types'
+import type { AssociationBatch, AssociationRunNotes, VariantFilters } from '../statistics/types'
 import {
   assertSingleGenomeBuild,
   buildCovariateMap,
-  buildGeneContingencyData,
   type AssociationVariantRow,
   type CaseMetaRow,
   type CaseMetricRow
 } from '../statistics/contingency'
+import { emptyBatch, GeneBatcher } from '../statistics/gene-batches'
 import { geneListKeys, resolveGeneList, type ResolvedGeneList } from '../statistics/gene-list'
 import { autosomeSql, chrRankSql } from '../../shared/sql/chromosome-order'
 import { gtDosageSql } from '../../shared/sql/genotype-dosage'
@@ -33,12 +29,31 @@ export class AssociationDataBuilder {
     this.db = db
   }
 
-  build(
+  /**
+   * The genes of a run, in order of their symbol, all from one state of the database: the read
+   * transaction ends with the last batch, or when the caller stops. While it is open, other
+   * connections read and write as usual, but no checkpoint can empty the WAL file.
+   */
+  *batches(
     groupA_ids: number[],
     groupB_ids: number[],
     filters: VariantFilters,
     covariateNames: string[]
-  ): AssociationBuildResult {
+  ): Generator<AssociationBatch> {
+    this.db.exec('BEGIN')
+    try {
+      yield* this.readBatches(groupA_ids, groupB_ids, filters, covariateNames)
+    } finally {
+      if (this.db.inTransaction) this.db.exec('ROLLBACK')
+    }
+  }
+
+  private *readBatches(
+    groupA_ids: number[],
+    groupB_ids: number[],
+    filters: VariantFilters,
+    covariateNames: string[]
+  ): Generator<AssociationBatch> {
     if (
       new Set(groupA_ids).size !== groupA_ids.length ||
       new Set(groupB_ids).size !== groupB_ids.length
@@ -47,7 +62,10 @@ export class AssociationDataBuilder {
     }
 
     const allIds = [...groupA_ids, ...groupB_ids]
-    if (allIds.length === 0) return { genes: [], non_autosomal_variants: 0 }
+    if (allIds.length === 0) {
+      yield emptyBatch({ non_autosomal_variants: 0 })
+      return
+    }
 
     const placeholders = sqlPlaceholders(allIds.length)
     assertSingleGenomeBuild(
@@ -59,48 +77,27 @@ export class AssociationDataBuilder {
 
     const geneList = this.resolveGenes(allIds, placeholders, filters.gene_list)
     if (geneList?.symbols.length === 0) {
-      return { genes: [], non_autosomal_variants: 0, unmatched_genes: geneList.unmatched }
+      yield emptyBatch({ non_autosomal_variants: 0, unmatched_genes: geneList.unmatched })
+      return
     }
     const site = this.siteFilter({ ...filters, gene_list: geneList?.symbols })
-    const non_autosomal_variants = this.countNonAutosomalVariants(allIds, placeholders, site)
+    const notes: AssociationRunNotes = {
+      non_autosomal_variants: this.countNonAutosomalVariants(allIds, placeholders, site),
+      ...(geneList !== null && { unmatched_genes: geneList.unmatched })
+    }
 
     const covariateMap =
       covariateNames.length > 0
         ? this.loadCovariates(allIds, covariateNames)
         : new Map<number, number[]>()
 
-    const stmt = this.prepareVariantRows(placeholders, site)
-    const iterable: Iterable<AssociationVariantRow> =
-      typeof stmt.iterate === 'function'
-        ? (stmt.iterate(...allIds, ...site.params) as Iterable<AssociationVariantRow>)
-        : (stmt.all(...allIds, ...site.params) as AssociationVariantRow[])
-
-    const genes: GeneContingencyData[] = []
-    let currentGene: string | null = null
-    let currentRows: AssociationVariantRow[] = []
-
-    const flush = () => {
-      if (currentRows.length > 0) {
-        const geneData = buildGeneContingencyData(currentRows, groupA_ids, groupB_ids, covariateMap)
-        for (const g of geneData) genes.push(g)
-        currentRows = []
-      }
+    const batcher = new GeneBatcher(groupA_ids, groupB_ids, covariateMap, notes)
+    const rows = this.prepareVariantRows(placeholders, site).iterate(...allIds, ...site.params)
+    for (const row of rows as Iterable<AssociationVariantRow & { total_genes: number }>) {
+      const batch = batcher.add(row, row.total_genes)
+      if (batch !== null) yield batch
     }
-
-    for (const row of iterable) {
-      if (currentGene !== null && row.gene_symbol !== currentGene) {
-        flush()
-      }
-      currentGene = row.gene_symbol
-      currentRows.push(row)
-    }
-    flush()
-
-    return {
-      genes,
-      non_autosomal_variants,
-      ...(geneList !== null && { unmatched_genes: geneList.unmatched })
-    }
+    yield batcher.last()
   }
 
   /** The stored spellings of the listed genes in the selected cases; null without a gene list. */
@@ -202,7 +199,8 @@ export class AssociationDataBuilder {
              r.gt_num,
              ${gtDosageSql('r.gt_num')} AS dosage,
              r.gnomad_af,
-             r.cadd
+             r.cadd,
+             (SELECT COUNT(DISTINCT gene_symbol) FROM selected) AS total_genes
       FROM selected s
       JOIN variants r ON r.chr = s.chr AND r.pos = s.pos AND r.ref = s.ref AND r.alt = s.alt
       WHERE r.case_id IN (SELECT id FROM picked)

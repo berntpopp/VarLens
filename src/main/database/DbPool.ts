@@ -19,6 +19,7 @@
 
 import { resolve } from 'path'
 import os from 'os'
+import type { MessagePort } from 'worker_threads'
 import type { DbTask, DbTaskType } from '../../shared/types/db-task'
 import { DATABASE_CONFIG } from '../../shared/config'
 import { fromTransportableWorkerError } from './worker-error-codec'
@@ -27,7 +28,7 @@ import { fromTransportableWorkerError } from './worker-error-codec'
 // which cannot resolve Node.js-only modules during test transforms
 
 interface PiscinaInstance {
-  run: (task: DbTask) => Promise<unknown>
+  run: (task: DbTask, options?: { transferList: readonly MessagePort[] }) => Promise<unknown>
   destroy: () => Promise<void>
 }
 
@@ -130,9 +131,10 @@ export class DbPool {
 
   /**
    * Dispatch a read-only task to the pool. While the pool is suspended the
-   * task waits for `resume()` rather than failing.
+   * task waits for `resume()` rather than failing. `ports` are the message
+   * ports in `task.params`; they move to the worker.
    */
-  async run<T>(task: DbTask): Promise<T> {
+  async run<T>(task: DbTask, ports: readonly MessagePort[] = []): Promise<T> {
     while (this.suspension !== null) await this.suspension.released
 
     if (this.initOptions === null) throw new Error('DbPool not initialized — call init() first')
@@ -148,7 +150,7 @@ export class DbPool {
         }))
       : (this.pool ??= new Piscina(options))
 
-    const result = pool.run(task)
+    const result = pool.run(task, { transferList: ports })
     this.inFlight.add(result)
     const forget = (): void => void this.inFlight.delete(result)
     result.then(forget, forget)

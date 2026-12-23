@@ -45,24 +45,43 @@ export type SiteExclusionReason = 'missing_call' | 'conflicting_calls' | 'no_cal
 /** Excluded sites of one gene, per reason. Every key is always present. */
 export type SiteExclusionCounts = Record<SiteExclusionReason, number>
 
-/** Per-gene data passed to worker threads */
-export interface GeneContingencyData {
+export interface GeneCarrierCounts {
   gene_symbol: string
   groupA_carrier_count: number
   groupA_non_carrier_count: number
   groupB_carrier_count: number
   groupB_non_carrier_count: number
   sites_excluded: SiteExclusionCounts
+}
+
+/**
+ * One gene as it is read, queued and passed between threads. It grows with the carried alleles and
+ * not with samples x sites; `expandGene` makes the per-sample data right before the tests.
+ */
+export interface PackedGene extends GeneCarrierCounts {
+  /** ALT allele frequency per used site. */
+  variant_mafs: number[]
+  variant_cadds: (number | null)[]
+  /** (sample index, site index, dosage) of every dosage above 0, one after another. */
+  calls: Uint32Array
+}
+
+/** Per-gene input of the tests */
+export interface GeneContingencyData extends GeneCarrierCounts {
   samples: SampleBurdenData[]
 }
 
-/** Per-sample data for logistic regression */
-export interface SampleBurdenData {
+/** What the genes of a run share about one sample */
+export interface RunSample {
   group: 0 | 1
+  covariate_values: number[]
+}
+
+/** Per-sample data for logistic regression */
+export interface SampleBurdenData extends RunSample {
   dosages: number[]
   variant_mafs: number[]
   variant_cadds: (number | null)[]
-  covariate_values: number[]
 }
 
 /** Fisher's exact test result */
@@ -106,13 +125,29 @@ export interface GeneAssociationResult {
   logistic_burden: LogisticBurdenResult
 }
 
-/** What an AssociationDataBuilder returns for one run. */
-export interface AssociationBuildResult {
-  genes: GeneContingencyData[]
+/** What a run reports besides its genes. */
+export interface AssociationRunNotes {
   /** Qualifying variants left out because they are not on an autosome (1..22). */
   non_autosomal_variants: number
   /** Entries of `filters.gene_list` that no stored gene symbol of the selected cases matches. */
   unmatched_genes?: string[]
+}
+
+/** The same for every gene of a run. */
+export interface AssociationRunInfo {
+  total_genes: number
+  /** The selected samples, group A first. */
+  samples: RunSample[]
+  notes: AssociationRunNotes
+}
+
+/**
+ * Some genes of a run, in gene order. An AssociationDataBuilder yields a run as batches, so no
+ * step holds all genes; a run without a qualifying gene is one batch without genes.
+ */
+export interface AssociationBatch {
+  info: AssociationRunInfo
+  genes: PackedGene[]
 }
 
 /** Final results with FDR correction applied */
@@ -132,17 +167,22 @@ export interface GeneAssociationResultWithFDR extends GeneAssociationResult {
   q_value: number | null
 }
 
-/** Worker thread message types */
-export interface WorkerRequest {
-  type: 'run'
-  genes: GeneContingencyData[]
+/** `workerData` of a statistics worker */
+export interface StatisticsWorkerData {
+  samples: RunSample[]
   weight_scheme: WeightScheme
 }
 
+/** Worker thread message types */
+export interface WorkerRequest {
+  type: 'run'
+  genes: PackedGene[]
+}
+
+/** One per gene of a request, in their order. */
 export interface WorkerResponse {
-  type: 'result' | 'progress' | 'error'
+  type: 'result' | 'error'
   gene_symbol?: string
   result?: GeneAssociationResult
-  progress?: { completed: number; total: number }
   error?: string
 }
