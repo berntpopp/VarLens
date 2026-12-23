@@ -1,4 +1,5 @@
 import {
+  ImportAcceptedResponseSchema,
   ImportInvokeBodySchemas,
   ImportUnknownResponseSchema
 } from '../../../../shared/api/schemas/import'
@@ -66,17 +67,24 @@ export function buildImportOpenApiPaths(): Record<string, OpenApiPathItem> {
     },
     '/api/import/start': dispatcherMethodOperation({
       tag: 'import',
-      summary: 'Import one server-side variant file',
+      summary: 'Start the import of one variant file; its result is read with import/status',
       body: ImportInvokeBodySchemas.start,
-      response: ImportUnknownResponseSchema,
+      response: ImportAcceptedResponseSchema,
       forbiddenDescription
     }),
     '/api/import/startMultiFile': dispatcherMethodOperation({
       tag: 'import',
-      summary: 'Import multiple server-side variant files',
+      summary:
+        'Start the import of several files as one case; its result is read with import/status',
       body: ImportInvokeBodySchemas.startMultiFile,
-      response: ImportUnknownResponseSchema,
+      response: ImportAcceptedResponseSchema,
       forbiddenDescription
+    }),
+    '/api/import/status': dispatcherMethodOperation({
+      tag: 'import',
+      summary: 'Report whether an import run is running, completed or failed, with its result',
+      body: ImportInvokeBodySchemas.status,
+      response: ImportUnknownResponseSchema
     })
   }
 }

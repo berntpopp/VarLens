@@ -26,8 +26,9 @@ import {
 } from './operation-policy'
 
 const POLL = 'High-frequency status poll; ids and counters only, no clinical data.'
-const BATCH_POLL =
-  'Status poll of the caller’s own batch import; the start of the batch is the audited write.'
+const RUN_POLL =
+  'Status poll of the caller’s own import, deletion or analysis, which is itself the audited write.'
+const IMPORT_AUDIT = 'api_write with the case id and the outcome, when the import ends'
 const SELF_SESSION = 'Reads only the caller’s own session identity.'
 const CAPABILITY = 'Backend capability/health probe; no clinical data.'
 const EGRESS_AUDIT = 'api_read reference lookup (egress audit, allowed or blocked)'
@@ -77,6 +78,7 @@ export const DISPATCHER_SECURITY_MAP: Readonly<Record<string, OperationPolicy>> 
   'cases:startDelete': writeAuditedByHandler(CASE_DELETE_AUDIT, 'analyst'),
   'cases:deleteBatch': writeAuditedByHandler(CASE_DELETE_AUDIT, 'analyst'),
   'cases:deleteAll': writeAuditedByHandler(CASE_DELETE_AUDIT, 'admin'),
+  'cases:statusOfDelete': readExempt(RUN_POLL, 'analyst'),
 
   // ── case metadata ───────────────────────────────────────────────────────
   'case-metadata:get': read(),
@@ -131,7 +133,11 @@ export const DISPATCHER_SECURITY_MAP: Readonly<Record<string, OperationPolicy>> 
   'cohort:getColumnMeta': read(),
   'cohort:getCarriers': read(),
   'cohort:getGeneBurden': read(),
-  'cohort:runAssociation': write(),
+  'cohort:runAssociation': writeAuditedByHandler(
+    'api_write with the outcome, when the analysis ends',
+    'analyst'
+  ),
+  'cohort:associationStatus': readExempt(RUN_POLL, 'analyst'),
   'cohort:cancelAssociation': write(),
 
   // ── classification / annotations / tags ─────────────────────────────────
@@ -161,8 +167,9 @@ export const DISPATCHER_SECURITY_MAP: Readonly<Record<string, OperationPolicy>> 
   'export:prepareDownload': read('analyst'),
 
   // ── import ──────────────────────────────────────────────────────────────
-  'import:start': write(),
-  'import:startMultiFile': write(),
+  'import:start': writeAuditedByHandler(IMPORT_AUDIT, 'analyst'),
+  'import:startMultiFile': writeAuditedByHandler(IMPORT_AUDIT, 'analyst'),
+  'import:status': readExempt(RUN_POLL, 'analyst'),
   'import:cancel': write(),
   'import:vcfPreview': read('analyst'),
   'import:jsonPreview': read('analyst'),
@@ -176,7 +183,7 @@ export const DISPATCHER_SECURITY_MAP: Readonly<Record<string, OperationPolicy>> 
   'batch-import:inspectZip': read('analyst'),
   'batch-import:checkDuplicates': read('analyst'),
   // Polled every 15 s for the whole batch; owner-checked in the run registry.
-  'batch-import:status': readExempt(BATCH_POLL, 'analyst'),
+  'batch-import:status': readExempt(RUN_POLL, 'analyst'),
 
   // ── jobs ────────────────────────────────────────────────────────────────
   'jobs:get': readExempt(POLL),

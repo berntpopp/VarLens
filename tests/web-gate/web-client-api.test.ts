@@ -15,6 +15,7 @@ interface TestApi {
     enrollDroppedFiles: (files: readonly File[]) => Promise<string[]>
     cancel: () => Promise<void>
     start: (...args: unknown[]) => Promise<unknown>
+    startMultiFile: (...args: unknown[]) => Promise<unknown>
   }
   export: {
     revealInFolder: (filePath: string) => Promise<{ success: boolean }>
@@ -470,31 +471,33 @@ describe('web client api', () => {
     ])
   })
 
-  test('keeps import RPC methods available beside the progress subscription override', async () => {
-    const fetchMock = mockFetch({
-      ok: true,
-      status: 200,
-      statusText: 'OK',
-      body: JSON.stringify({ caseId: 1 })
-    })
-
-    // import.start is an analyst write: the client holds it back until the
-    // capability document grants the role.
-    setCapabilityDocument(
-      computeCapabilityDocument({ runtime: 'web', role: 'analyst', storage: null })
-    )
-    const api = createApi() as unknown as TestApi
-    await expect(api.import.start('/tmp/input.vcf', 'Case A')).resolves.toEqual({ caseId: 1 })
-    setCapabilityDocument(null)
-
-    expect(fetchMock).toHaveBeenCalledWith(
-      '/api/import/start',
-      expect.objectContaining({
-        method: 'POST',
-        credentials: 'include',
-        body: JSON.stringify({ args: ['/tmp/input.vcf', 'Case A'] })
+  test('import.start and startMultiFile resolve with the result of the run they started', async () => {
+    const result = { caseId: 1, variantCount: 2, skipped: 0, errors: [], elapsed: 3 }
+    const calls: Array<{ url: string; args: unknown[] }> = []
+    vi.stubGlobal('EventSource', MockEventSource)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: { body: string }) => {
+        const { args } = JSON.parse(init.body) as { args: unknown[] }
+        calls.push({ url, args })
+        const runId = args.at(-1)
+        // Over before the start call is answered.
+        MockEventSource.instances.at(-1)?.emit('import:complete', { ...result, runId })
+        return new Response(JSON.stringify({ accepted: true, runId }))
       })
     )
+    const api = createApi() as unknown as TestApi
+
+    await expect(api.import.start('web-upload:a', 'Case A')).resolves.toEqual(result)
+    await expect(api.import.startMultiFile('Case B', [{ filePath: 'x' }])).resolves.toEqual(result)
+    expect(calls).toEqual([
+      { url: '/api/import/start', args: ['web-upload:a', 'Case A', null, expect.any(String)] },
+      {
+        url: '/api/import/startMultiFile',
+        args: ['Case B', [{ filePath: 'x' }], null, null, expect.any(String)]
+      }
+    ])
+    expect(calls[0].args.at(-1)).not.toBe(calls[1].args.at(-1))
   })
 
   test('import.selectFile opens a browser picker and returns a desktop-compatible upload ref', async () => {

@@ -9,15 +9,19 @@
  * (or one gene, if that takes longer), and checks the abort signal per gene.
  */
 import { mainLogger } from '../../services/MainLogger'
+import { expandGene } from '../../statistics/contingency'
 import { finalizeAssociationResults, emptyAssociationResults } from '../../statistics/finalize'
+import { readAhead } from '../../statistics/gene-batches'
 import { computeGeneAssociation, failedGeneAssociation } from '../../statistics/gene-tests'
 import { createTimeSlice, DEFAULT_SLICE_MS } from '../../statistics/time-slice'
 import type {
+  AssociationBatch,
   AssociationConfig,
   AssociationResults,
+  AssociationRunInfo,
   GeneAssociationResult,
-  GeneContingencyData,
-  AssociationBuildResult,
+  PackedGene,
+  RunSample,
   WeightScheme
 } from '../../statistics/types'
 
@@ -52,44 +56,54 @@ export function assertDisjointGroups(
 
 export async function runAssociationInProcess(
   config: AssociationConfig,
-  buildData: (config: AssociationConfig) => Promise<AssociationBuildResult>,
+  readGenes: (config: AssociationConfig) => AsyncIterable<AssociationBatch>,
   options: InProcessAssociationOptions = {}
 ): Promise<AssociationResults> {
   const startedAt = Date.now()
   assertDisjointGroups(config)
 
-  const built = await buildData(config)
-  const { genes, ...notes } = built
-  if (genes.length === 0) {
-    return emptyAssociationResults(config, 'No genes with qualifying variants', startedAt, notes)
-  }
-
+  const cancelled = (): boolean => options.signal?.aborted === true
   const slice = createTimeSlice(options.sliceMs ?? DEFAULT_SLICE_MS)
   const progressIntervalMs = options.progressIntervalMs ?? DEFAULT_PROGRESS_INTERVAL_MS
   let lastProgressAt = performance.now()
   const raw: GeneAssociationResult[] = []
-  for (const gene of genes) {
-    if (options.signal?.aborted === true) break
-    raw.push(testGene(gene, config.weight_scheme))
-    const last = raw.length === genes.length
-    if (!last && !slice.due()) continue
-    if (last || performance.now() - lastProgressAt >= progressIntervalMs) {
-      options.onProgress?.({ completed: raw.length, total: genes.length })
-      lastProgressAt = performance.now()
+  let info: AssociationRunInfo = {
+    total_genes: 0,
+    samples: [],
+    notes: { non_autosomal_variants: 0 }
+  }
+  for await (const batch of readAhead(readGenes(config), cancelled)) {
+    info = batch.info
+    for (const gene of batch.genes) {
+      if (cancelled()) break
+      raw.push(testGene(gene, info.samples, config.weight_scheme))
+      const last = raw.length === info.total_genes
+      if (!last && !slice.due()) continue
+      if (last || performance.now() - lastProgressAt >= progressIntervalMs) {
+        options.onProgress?.({ completed: raw.length, total: info.total_genes })
+        lastProgressAt = performance.now()
+      }
+      await slice.yield()
     }
-    await slice.yield()
+    if (cancelled()) break
   }
 
-  if (options.signal?.aborted === true) {
-    return emptyAssociationResults(config, 'Analysis cancelled', startedAt, notes)
+  const { total_genes, notes } = info
+  if (total_genes === 0) {
+    return emptyAssociationResults(config, 'No genes with qualifying variants', startedAt, notes)
   }
+  if (cancelled()) return emptyAssociationResults(config, 'Analysis cancelled', startedAt, notes)
   return finalizeAssociationResults(raw, config, startedAt, notes)
 }
 
 /** One degenerate gene must not fail the run: it is reported as failed, as in the desktop pool. */
-function testGene(gene: GeneContingencyData, weightScheme: WeightScheme): GeneAssociationResult {
+function testGene(
+  gene: PackedGene,
+  samples: RunSample[],
+  weightScheme: WeightScheme
+): GeneAssociationResult {
   try {
-    return computeGeneAssociation(gene, weightScheme)
+    return computeGeneAssociation(expandGene(gene, samples), weightScheme)
   } catch (error) {
     mainLogger.error(
       `Association tests failed for gene ${gene.gene_symbol}: ${error instanceof Error ? error.message : String(error)}`,

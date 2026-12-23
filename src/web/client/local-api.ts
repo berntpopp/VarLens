@@ -7,8 +7,7 @@
  */
 import type { AnnotationChangeEvent, WindowAPI } from '../../shared/types/api'
 import type { CaseChangeEvent } from '../../shared/types/case-events'
-import { isIpcError } from '../../shared/types/errors'
-import { startBatchImportRun } from './batch-import-run'
+import { isIpcError, type IpcResult } from '../../shared/types/errors'
 import {
   exportCohortDownload,
   exportPanelBedDownload,
@@ -17,6 +16,7 @@ import {
 import { subscribeWebEvent } from './sse'
 import { CLIENT_ID, httpInvoke } from './transport'
 import { pickAndUploadFiles, uploadImportFiles } from './uploads'
+import { newRunId, startBatchImportRun, startRun } from './web-run'
 
 declare const __APP_VERSION__: string
 
@@ -51,7 +51,20 @@ async function pickOne(accept: string): Promise<string | null> {
   return refs[0] ?? null
 }
 
+// Accepted at once with a run id; the result arrives by event (or status poll).
+const RUN_DEPS = { invoke: httpInvoke, subscribe: subscribeWebEvent }
+
 const importApi: Partial<WindowAPI['import']> = {
+  start: (filePath, caseName, vcfOptions) => {
+    const runId = newRunId()
+    const args = [filePath, caseName, vcfOptions, runId]
+    return startRun({ kind: 'import', method: 'start', args, runId }, RUN_DEPS)
+  },
+  startMultiFile: (caseName, files, vcfOptions, filters) => {
+    const runId = newRunId()
+    const args = [caseName, files, vcfOptions, filters, runId]
+    return startRun({ kind: 'import', method: 'startMultiFile', args, runId }, RUN_DEPS)
+  },
   onProgress: (callback) => subscribeWebEvent('import:progress', callback),
   selectFile: () => pickOne(IMPORT_ACCEPT),
   selectFiles: () => pickAndUploadFiles({ multiple: true, accept: IMPORT_ACCEPT }),
@@ -61,14 +74,10 @@ const importApi: Partial<WindowAPI['import']> = {
 }
 
 const batchImportApi: Partial<WindowAPI['batchImport']> = {
-  // Accepted at once with a job id; the result arrives by event (or status poll).
   start: (filePaths, duplicateStrategy, stripText, runId, fallbackGenomeBuild, options) =>
     startBatchImportRun(
       [filePaths, duplicateStrategy, stripText, runId, fallbackGenomeBuild, options],
-      {
-        invoke: httpInvoke,
-        subscribe: subscribeWebEvent
-      }
+      RUN_DEPS
     ),
   onProgress: (callback) => subscribeWebEvent('batch-import:progress', callback),
   onComplete: (callback) => subscribeWebEvent('batch-import:complete', callback),
@@ -86,6 +95,16 @@ const batchImportApi: Partial<WindowAPI['batchImport']> = {
   }
 }
 
+/** The answer of the desktop calls: how many cases were deleted. */
+async function deleteCases(method: string, target: unknown[]): Promise<IpcResult<number>> {
+  const runId = newRunId()
+  const ended = await startRun<{ deleted: number }>(
+    { kind: 'case-delete', method, args: [...target, runId], runId },
+    RUN_DEPS
+  )
+  return isIpcError(ended) ? ended : ended.deleted
+}
+
 // ---------------------------------------------------------------------------
 // Runtime services with a browser equivalent
 // ---------------------------------------------------------------------------
@@ -100,6 +119,14 @@ const subscribeChanges = <T extends { elsewhere?: boolean }>(
   )
 
 export const LOCAL_API: LocalApi = {
+  cases: {
+    delete: async (caseId) => {
+      const deleted = await deleteCases('delete', [caseId])
+      return isIpcError(deleted) ? deleted : undefined
+    },
+    deleteBatch: (caseIds) => deleteCases('deleteBatch', [caseIds]),
+    deleteAll: () => deleteCases('deleteAll', [])
+  },
   variants: {
     onAnnotationChanged: (callback) =>
       subscribeChanges<AnnotationChangeEvent>('variants:annotationChanged', callback)
@@ -110,6 +137,11 @@ export const LOCAL_API: LocalApi = {
   import: importApi,
   batchImport: batchImportApi,
   cohort: {
+    runAssociation: (config) => {
+      const runId = newRunId()
+      const args = [config, runId]
+      return startRun({ kind: 'association', method: 'runAssociation', args, runId }, RUN_DEPS)
+    },
     onSummaryRebuilt: (callback) => subscribeWebEvent('cohort:summaryRebuilt', callback),
     onAssociationProgress: (callback) => subscribeWebEvent('cohort:geneBurdenProgress', callback)
   },
