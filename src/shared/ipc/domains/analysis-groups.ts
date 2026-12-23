@@ -1,8 +1,19 @@
 import type { AnalysisGroup, AnalysisGroupMember } from '../../types/api'
 import type { IpcResult } from '../../types/errors'
 
+/** A member without all of its variants: being imported or deleted, or its import failed. */
+export interface UnfinishedFamilyMember {
+  case_name: string
+  role: string
+}
+
+export interface ListedAnalysisGroup extends AnalysisGroup {
+  /** Those that a segregation filter reads: until they are complete, it judges no such family. */
+  unfinished_members?: UnfinishedFamilyMember[]
+}
+
 export interface AnalysisGroupsDomainContract {
-  list: () => Promise<IpcResult<AnalysisGroup[]>>
+  list: () => Promise<IpcResult<ListedAnalysisGroup[]>>
   get: (id: number) => Promise<IpcResult<AnalysisGroup & { members: AnalysisGroupMember[] }>>
   create: (params: {
     name: string

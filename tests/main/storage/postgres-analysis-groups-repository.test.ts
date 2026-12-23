@@ -9,16 +9,19 @@ function makePool(rows: unknown[] = []) {
 
 describe('PostgresAnalysisGroupsRepository', () => {
   it('lists groups ordered by creation with normalized numeric fields', async () => {
-    const pool = makePool([
-      {
-        id: '11',
-        name: 'FAM001',
-        group_type: 'family',
-        description: 'Family',
-        created_at: '1000',
-        updated_at: '2000'
-      }
-    ])
+    const pool = makePool()
+    pool.query.mockResolvedValueOnce({
+      rows: [
+        {
+          id: '11',
+          name: 'FAM001',
+          group_type: 'family',
+          description: 'Family',
+          created_at: '1000',
+          updated_at: '2000'
+        }
+      ]
+    })
     const repo = new PostgresAnalysisGroupsRepository(pool as never, 'tenant"schema')
 
     await expect(repo.listGroups()).resolves.toEqual([

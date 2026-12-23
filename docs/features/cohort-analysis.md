@@ -87,9 +87,19 @@ The segregation modes (DN, AR, AD, CH, XLR, XLD) need a family:
 - They are judged for the proband and the affected siblings of an analysis group. A parent, an unaffected sibling or any other relative never matches.
 - With **Any family** each family is judged on its own. Select a family to look at that one only.
 - A carrier without a family never matches. DN needs both parents, as in case view.
+- A family with a member that is not completely imported [is not judged](./filtering.md#inheritance) by the modes that read this member. The filter panel lists these families.
 
 HOM, HET, X_HEMI and CH? read the genotypes of a single case and need no family. For CH and CH? the second variant must be in the same case and pass the other filters too.
 
 **The carrier count, the het and hom counts and the carrier frequency of a row always describe all carriers**, not only those that meet these filters.
 
-On a very large cohort (more than a million different variants) the CH, CH? and DN filters take several seconds per page, and up to about ten seconds more for the total count. The rows are shown as soon as they are there; the count follows. If counting fails, the table shows **Count not available** and keeps its rows. VarLens Web stops a query after 30 seconds unless `VARLENS_PG_STATEMENT_TIMEOUT_MS` sets another limit.
+On a large cohort some inheritance filters take seconds. Measured with 8 trios, 1.7 million stored variants and half a million different ones:
+
+| Filter | Desktop: page, then count | VarLens Web: page, then count |
+| --- | --- | --- |
+| DN | 2 s, 2 s | 3 s, counted with the page |
+| CH | 3 s, 3 s | 4 s, counted with the page |
+| CH? | 2.5 s, 2.5 s | 3 s, 5.5 s |
+| DN, AR, CH and XLR together | 5.5 s, 6 s | 6.5 s, 10 s |
+
+With DN, CH, CH? or AD the next page is read only when you open it. The rows are shown as soon as they are there; the count follows. If counting fails, the table shows **Count not available** and keeps its rows. VarLens Web stops a query after 30 seconds unless `VARLENS_PG_STATEMENT_TIMEOUT_MS` sets another limit.

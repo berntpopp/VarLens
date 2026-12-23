@@ -330,7 +330,8 @@ export class CohortService {
 
     // Count only when filters change, not on page/sort change
     const totalCount = params._count_needed !== false ? this.countCohortVariants(params) : 0
-    const { sql, paramsArray, keyset } = this.buildListing(params, cohortPageLookup(params))
+    const lookup = cohortPageLookup(params, 'sqlite')
+    const { sql, paramsArray, keyset } = this.buildListing(params, lookup)
     const stmt = this.getStatement(sql)
     const seeking = keyset?.seeking === true
     const bound: unknown[] = [...paramsArray, limit, seeking ? 0 : offset]

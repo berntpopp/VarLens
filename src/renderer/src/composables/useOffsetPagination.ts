@@ -44,6 +44,11 @@ export interface OffsetPageResult<T> {
   data: T[]
   /** The rows of all pages, when reading this one told it. */
   total?: number
+  /**
+   * Count the rows of all pages for the filters this page was read with, whatever the
+   * filters are by now. Not asked when a short page tells it.
+   */
+  count?: () => Promise<number>
 }
 
 /** `counting`: the rows are on screen, their total is not known yet. */
@@ -56,8 +61,6 @@ export interface UseOffsetPaginationOptions<T> {
     limit: number
     sortBy: NormalizedSortItem[]
   }) => Promise<OffsetPageResult<T>>
-  /** Count the rows of all pages for the current filters; not asked when a short page tells it. */
-  fetchCount: () => Promise<number>
   /** Called when sort state changes (e.g. to update "has sort" indicator) */
   onSortChange?: (hasSort: boolean) => void
   /** Additional gate for background prefetch work while a kept-alive view is hidden. */
@@ -205,11 +208,11 @@ export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
     countState.value = 'known'
   }
 
-  async function requestCount(): Promise<void> {
+  async function requestCount(count: () => Promise<number>): Promise<void> {
     countRequested = true
     const generation = countGeneration
     try {
-      const total = await options.fetchCount()
+      const total = await count()
       if (generation !== countGeneration || cachedTotalCount !== null) return
       if (!Number.isFinite(total) || total < 0) throw new Error(`Invalid total: ${total}`)
       setTotal(total)
@@ -249,9 +252,9 @@ export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
     const seen = countRequested || keepsOldTotal ? totalCount.value : 0
     if (rowCount > 0) totalCount.value = Math.max(seen, offset + rowCount + 1)
     else if (countState.value === 'unavailable') totalCount.value = offset
-    if (!countRequested) {
+    if (!countRequested && result.count !== undefined) {
       if (!keepsOldTotal) countState.value = 'counting'
-      void requestCount()
+      void requestCount(result.count)
     }
   }
 

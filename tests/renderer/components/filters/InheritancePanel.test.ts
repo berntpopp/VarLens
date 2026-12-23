@@ -83,6 +83,43 @@ describe('InheritancePanel: de novo without both parents', () => {
   })
 })
 
+describe('InheritancePanel: a member that is not completely imported', () => {
+  const unfinished = () => wrapper.find('[data-testid="family-unfinished"]')
+  beforeEach(() => {
+    window.api.analysisGroups.list = vi.fn(async () => [
+      { id: 1, name: 'Trio', unfinished_members: [{ case_name: 'Dad', role: 'father' }] },
+      { id: 2, name: 'Duo' },
+      ...Array.from({ length: 6 }, (_, i) => ({
+        id: 10 + i,
+        name: `F${i}`,
+        unfinished_members: [{ case_name: `C${i}`, role: 'mother' }]
+      }))
+    ]) as never
+    FAMILIES[10] = ['proband', 'father', 'mother']
+  })
+
+  it.each(['case', 'cohort'] as const)(
+    '%s view: says why the family is not judged',
+    async (view) => {
+      await mountPanel(1, [], view)
+      expect(unfinished().text()).toContain('match no variants in its family')
+      expect(unfinished().text()).toContain('Trio: Dad (father)')
+      expect(unfinished().text()).not.toContain('F0')
+      wrapper.unmount()
+      await mountPanel(2, [], view)
+      expect(unfinished().exists()).toBe(false)
+    }
+  )
+
+  it('cohort view, any family: names the families that are left out', async () => {
+    await mountPanel(null, [], 'cohort')
+    expect(unfinished().text()).toMatch(/Trio: Dad \(father\).*F3: C3 \(mother\).*and 2 more/s)
+    wrapper.unmount()
+    await mountPanel(null)
+    expect(unfinished().exists()).toBe(false)
+  })
+})
+
 describe('InheritancePanel: the cohort view', () => {
   const noFamilies = () => wrapper.find('[data-testid="cohort-no-families"]')
 

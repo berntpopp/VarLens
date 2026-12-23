@@ -102,7 +102,7 @@ describe('carrier cap chip, summary and clearing', () => {
 
 interface View {
   filters: Ref<FilterState>
-  apply(presetState: Partial<FilterState>): void
+  apply(presetState: Partial<FilterState>, previousState?: Partial<FilterState>): void
   diverged(presetFilterJson: Partial<FilterState>): boolean
 }
 
@@ -110,7 +110,8 @@ function caseView(): View {
   const filters = ref<FilterState>(createFilterState())
   return {
     filters,
-    apply: (presetState) => applyPresetStateToFilters({ filters, presetState }),
+    apply: (presetState, previousState) =>
+      applyPresetStateToFilters({ filters, presetState, previousState }),
     diverged: (presetFilterJson) => isPresetDiverged({ filters: filters.value, presetFilterJson })
   }
 }
@@ -120,10 +121,11 @@ function cohortView(): View {
   const impact = ref<string[]>([])
   return {
     filters,
-    apply: (presetState) =>
+    apply: (presetState, previousState) =>
       applyPresetStateToFilters({
         filters,
         presetState,
+        previousState,
         consequencesTarget: impact,
         includeCohortFields: true
       }),
@@ -153,7 +155,7 @@ describe.each([['case', caseView] as const, ['cohort', cohortView] as const])(
     it('turns the cap off when the preset is toggled off', () => {
       const view = makeView()
       view.apply(RARE_NOT_RECURRENT)
-      view.apply({})
+      view.apply({}, { maxCarriers: 3 })
 
       expect(view.filters.value.maxCarriers).toBeNull()
       expect(buildFilterIpcParams(view.filters.value)).not.toHaveProperty('carrier_count_max')

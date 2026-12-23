@@ -192,6 +192,24 @@ describe('useVariantData hidden-work gating', () => {
     headerColumnFilters = undefined
   })
 
+  it('counts with the case and the filters of the rows, not with those chosen meanwhile', async () => {
+    querySpy.mockClear()
+    const caseId = ref(1)
+    const filters = ref({ cadd_min: 2 })
+    const [, appInstance] = withSetup(() =>
+      useVariantData({ caseId, filters, onCountsUpdate: vi.fn(), onSortUpdate: vi.fn() })
+    )
+    app = appInstance
+    const page = fetchPage({ offset: 0, limit: 10, sortBy: [] }) as Promise<{
+      count: () => Promise<number>
+    }>
+    filters.value.cadd_min = 25
+    caseId.value = 2
+    await (await page).count()
+
+    expect(querySpy.mock.lastCall).toEqual([1, { cadd_min: 2 }, 0, 0])
+  })
+
   it('does not trigger a duplicate reload when switching cases with active column filters', async () => {
     const caseId = ref(1)
     mockColumnFilters.value = { gene_symbol: { operator: '=', value: 'BRCA1' } }

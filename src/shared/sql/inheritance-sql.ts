@@ -1,6 +1,7 @@
 /**
  * SQL of the inheritance predicates that both backends must read the same
- * way. Table names and parameter placeholders come from the caller; the
+ * way. None of them judges a family while a member it reads is not completely
+ * imported ({@link membersReadySql}). Table names and parameter placeholders come from the caller; the
  * genotype classes come from ./genotype-dosage.ts.
  */
 import { chrRankSql, chromosomeRank, type SqlDialect } from './chromosome-order'
@@ -112,6 +113,53 @@ export interface DeNovoQualityThresholds {
   minDp?: string
   minProbandAb?: string
   maxParentAb?: string
+}
+
+const PARENTS = "agm.role IN ('father', 'mother')"
+const othersOfKnownStatus = (row: string): string =>
+  `agm.case_id <> ${row}.case_id AND agm.affected_status IN ('affected', 'unaffected')`
+
+/**
+ * Every member `agm` of the group that a mode reads (`read`) has a case whose import
+ * is complete. While one is imported, or after its import has failed, its rows are
+ * missing or only some of them are there: a variant it carries would pass as absent.
+ */
+export function membersReadySql(
+  ctx: Pick<TrioSqlContext, 'members' | 'cases' | 'groupParam'>,
+  read: string = PARENTS
+): string {
+  return `NOT EXISTS (
+            SELECT 1 FROM ${ctx.members} agm
+            WHERE agm.group_id = ${ctx.groupParam} AND ${read}
+              AND NOT EXISTS (
+                SELECT 1 FROM ${ctx.cases} rc
+                WHERE rc.id = agm.case_id AND rc.import_status = 'ready'
+              )
+          )`
+}
+
+/** The members of all groups that {@link membersReadySql} withholds some mode for. */
+export function unfinishedMembersSql(members: string, allCases: string): string {
+  return `SELECT agm.group_id, agm.role, c.name AS case_name
+    FROM ${members} agm JOIN ${allCases} c ON c.id = agm.case_id
+    WHERE c.import_status <> 'ready'
+      AND (${PARENTS} OR agm.affected_status IN ('affected', 'unaffected'))
+    ORDER BY agm.group_id, agm.role, agm.case_id`
+}
+
+export type UnfinishedMemberRow = { group_id: unknown; role: string; case_name: string }
+
+/** Adds `unfinished_members` to the groups that have any. */
+export function withUnfinishedMembers<T extends { id: number }>(
+  groups: T[],
+  rows: readonly UnfinishedMemberRow[]
+): Array<T & { unfinished_members?: Array<{ role: string; case_name: string }> }> {
+  return groups.map((group) => {
+    const unfinished = rows
+      .filter((row) => Number(row.group_id) === group.id)
+      .map(({ role, case_name }) => ({ role, case_name }))
+    return unfinished.length > 0 ? { ...group, unfinished_members: unfinished } : group
+  })
 }
 
 /** A row of the group's `role` parent at the variant of row `p` whose genotype meets `condition`. */
@@ -230,6 +278,7 @@ export function deNovoSql(
             (${row}.gt_num IN ${HET_OR_HEMI_GT_SQL} OR ${xHemizygousSql(row, ctx.caseMetadata, true)})${probandQualitySql}
             AND ${hasParentSql(ctx, 'father')}
             AND ${hasParentSql(ctx, 'mother')}
+            AND ${membersReadySql(ctx)}
             ${withheldByParentSql}
           )`
 }
@@ -255,6 +304,7 @@ export function autosomalRecessiveSql(ctx: TrioSqlContext, row: string): string 
           ${row}.gt_num IN ${HOM_GT_SQL}
           AND ${row}.case_id = ${ctx.caseParam}
           AND ${autosomalOrParXSql(row, ctx.cases ?? 'cases')}
+          AND ${membersReadySql(ctx)}
           AND NOT EXISTS (
             SELECT 1 FROM ${ctx.members} agm
             WHERE agm.group_id = ${ctx.groupParam} AND agm.role IN ('father', 'mother')
@@ -275,6 +325,7 @@ export function autosomalDominantSql(ctx: TrioSqlContext, row: string): string {
           ${row}.gt_num IN ${HET_GT_SQL}
           AND ${row}.case_id = ${ctx.caseParam}
           AND ${autosomalOrParXSql(row, ctx.cases ?? 'cases')}
+          AND ${membersReadySql(ctx, othersOfKnownStatus(row))}
           AND EXISTS (
             SELECT 1 FROM ${ctx.members} agm
             WHERE agm.group_id = ${ctx.groupParam}
@@ -309,6 +360,7 @@ export function xRecessiveSql(ctx: TrioSqlContext, row: string): string {
           ${nonParXSql(row, ctx.cases)}
           AND ${row}.case_id = ${ctx.caseParam}
           AND (${row}.gt_num IN ${HEMI_GT_SQL} OR ${row}.gt_num IN ${HOM_GT_SQL})
+          AND ${membersReadySql(ctx, "(agm.role = 'mother' OR (agm.role = 'father' AND agm.affected_status = 'unaffected'))")}
           AND NOT EXISTS (
             SELECT 1 FROM ${ctx.members} agm
             WHERE agm.group_id = ${ctx.groupParam} AND agm.role = 'mother'
@@ -335,6 +387,7 @@ export function xDominantSql(ctx: TrioSqlContext, row: string): string {
           ${nonParXSql(row, ctx.cases)}
           AND ${row}.case_id = ${ctx.caseParam}
           AND (${row}.gt_num IN ${HET_GT_SQL} OR ${xHemizygousSql(row, ctx.caseMetadata, true)})
+          AND ${membersReadySql(ctx, othersOfKnownStatus(row))}
           AND EXISTS (
             SELECT 1 FROM ${ctx.members} agm
             WHERE agm.group_id = ${ctx.groupParam}
@@ -410,6 +463,7 @@ export function compoundHetPairIdsSql(ctx: TrioSqlContext, qualifyingRows?: stri
         WHERE p.case_id = ${ctx.caseParam}
           AND p.gt_num IN ${HET_GT_SQL}
           AND p.gene_symbol IS NOT NULL
+          AND ${membersReadySql(ctx)}
       ) t
     ) o
     WHERE o.origin IS NOT NULL AND o.first_origin <> o.last_origin`
@@ -417,7 +471,7 @@ export function compoundHetPairIdsSql(ctx: TrioSqlContext, qualifyingRows?: stri
 
 /**
  * {@link compoundHetPairIdsSql} for the rows of many cases. `hetRows` has them
- * with a gene, once for each family (`group_id`) of their case, and a pair is
+ * with a gene, for families whose parents are ready ({@link membersReadySql}), once for each family (`group_id`) of their case, and a pair is
  * looked for within one case and one family. The parents' rows are joined, not
  * looked up one by one: there may be a million rows. `columns` are those of
  * `hetRows` to return.

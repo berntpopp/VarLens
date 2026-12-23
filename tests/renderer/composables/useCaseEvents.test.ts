@@ -239,6 +239,19 @@ describe('definitions that cases share, changed elsewhere', () => {
     }
   })
 
+  it('reads the families again when a case was imported: a parent may be complete now', async () => {
+    api.analysisGroups.list = vi.fn(async () => [named(1, 'Trio')])
+    host = withQueries(() => {
+      useCaseEvents()
+      void useAnalysisGroups().loadGroups()
+    })
+    await later()
+    api.analysisGroups.list = vi.fn(async () => [named(1, 'Trio')])
+    announce({ caseId: 2, kind: 'stored' })
+    await later()
+    expect(api.analysisGroups.list).toHaveBeenCalledOnce()
+  })
+
   it('does not read a list that this tab never loaded', async () => {
     host = withQueries(() => useCaseEvents())
     for (const kind of ['panels', 'families', 'presets'] as const) announce({ caseId: null, kind })
