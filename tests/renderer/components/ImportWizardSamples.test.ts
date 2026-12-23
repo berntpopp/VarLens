@@ -129,6 +129,31 @@ describe('ImportWizard with a JSON file of several samples', () => {
     expect(importButton().disabled).toBe(true)
   })
 
+  it('names a file with too many samples and imports the others without it', async () => {
+    const problem = 'The file holds more than 5,000 samples.'
+    await openReview([{ ...FAMILY, samples: undefined, samplesProblem: problem }, SINGLE])
+    const review = wrapper.findComponent(BatchReviewPhase)
+    expect(review.text()).toContain(`family.json: ${problem}`)
+    expect(importButton().textContent.trim()).toBe('Import 1 file')
+    review.vm.$emit('update:fallbackBuild', 'GRCh38')
+    await flushPromises()
+    importButton().click()
+    await flushPromises()
+    expect(started()[0]).toEqual(['/data/single.json'])
+  })
+
+  it('has nothing to import when the only file has too many samples', async () => {
+    await openReview([{ ...FAMILY, samples: undefined, samplesProblem: 'Too many.' }])
+    expect(importButton().disabled).toBe(true)
+  })
+
+  it('says which files were not checked for several samples', async () => {
+    await openReview([{ ...SINGLE, samplesUnchecked: true }])
+    const notice = wrapper.findComponent(BatchReviewPhase).text()
+    expect(notice).toContain('single.json: Not checked for several samples')
+    expect(importButton().disabled).toBe(false)
+  })
+
   it('keeps samples and typed names when the text to remove changes', async () => {
     await openReview([FAMILY])
     await type('Mother', 'Case M')

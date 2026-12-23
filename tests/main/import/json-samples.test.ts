@@ -4,9 +4,13 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
-import { expandSampleChoices, inspectBatchFile } from '../../../src/main/import/batch-utils'
+import {
+  expandSampleChoices,
+  inspectBatchFile,
+  inspectBatchFiles
+} from '../../../src/main/import/batch-utils'
 import { detectFormat } from '../../../src/main/import/format-detection'
 import { listJsonSamples } from '../../../src/main/import/json-samples'
 import { createMapperPipeline } from '../../../src/main/workers/import-mapper-pipeline'
@@ -24,7 +28,7 @@ const write = (content: unknown, name = 'file.json'): string => {
   writeFileSync(path, isRaw ? content : JSON.stringify(content))
   return path
 }
-const list = async (path: string): Promise<string[]> =>
+const list = async (path: string): Promise<string[] | null> =>
   await listJsonSamples(path, await detectFormat(path))
 
 const VARIANT = { chr: '1', pos: 100, ref: 'A', alt: 'T' }
@@ -80,6 +84,53 @@ describe('inspectBatchFile', () => {
       build: NONE,
       samples: [{ name: 'A', repeated: true }, { name: 'B' }, { name: '' }]
     })
+  })
+
+  it('says why a file with too many samples is left out, instead of taking the first', async () => {
+    const samples = Object.fromEntries(
+      Array.from({ length: JSON_SAMPLE_LIMITS.count + 1 }, (_, i) => [`S${i}`, {}])
+    )
+    expect(await inspectBatchFile(write({ metadata: {}, samples }))).toEqual({
+      build: NONE,
+      samplesProblem: expect.stringContaining('more than 5,000 samples')
+    })
+  })
+
+  it('stops reading for samples when the time is up, but still reads headers', async () => {
+    const item = (fileName: string) => ({
+      filePath: fileName,
+      fileName,
+      caseName: fileName,
+      isDuplicate: false
+    })
+    const several = { metadata: {}, samples: { A: { variants: [] }, B: { variants: [] } } }
+    const vcf = '##fileformat=VCFv4.2\n##contig=<ID=chr1,length=248956422>\n#CHROM\tPOS\n'
+    const names = ['several.json', 'one.json', 'build.vcf']
+    const paths = [
+      write(several, names[0]),
+      write({ variants: [VARIANT] }, names[1]),
+      write(vcf, names[2])
+    ]
+
+    const inspected = await inspectBatchFiles(names.map(item), paths, 0)
+    expect(inspected).toEqual([
+      { ...item('several.json'), build: NONE, samplesUnchecked: true },
+      { ...item('one.json'), build: NONE },
+      { ...item('build.vcf'), build: expect.objectContaining({ suggested: 'GRCh38' }) }
+    ])
+    // The desktop app has no request to end in time.
+    expect((await inspectBatchFiles([item(names[0])], paths))[0].samples).toHaveLength(2)
+  })
+
+  it('ends in the middle of a file when the time is up', async () => {
+    const variants = Array.from({ length: 20_000 }, () => ({ ...VARIANT, note: 'x'.repeat(50) }))
+    const path = write({ metadata: {}, samples: { A: { variants }, B: { variants } } }, 'big.json')
+    const now = vi.spyOn(Date, 'now')
+    let calls = 0
+    now.mockImplementation(() => ++calls)
+    expect(await listJsonSamples(path, await detectFormat(path), 5)).toBeNull()
+    expect(calls).toBe(5)
+    now.mockRestore()
   })
 
   it('reports no samples for a file with one', async () => {

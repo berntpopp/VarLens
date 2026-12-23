@@ -11,7 +11,7 @@ import type {
   DuplicateCheckItem,
   JsonSample
 } from '../../shared/types/batch-import'
-import { InvalidParametersError } from '../ipc/errors'
+import { ImportFileError, InvalidParametersError } from '../ipc/errors'
 import { detectFormat } from './format-detection'
 import { listJsonSamples } from './json-samples'
 import { parseVcfHeader } from './vcf/vcf-header-parser'
@@ -19,20 +19,28 @@ import { parseVcfHeader } from './vcf/vcf-header-parser'
 export type { DuplicateCheckItem }
 
 type FileInspection = Required<Pick<DuplicateCheckItem, 'build'>> &
-  Pick<DuplicateCheckItem, 'samples'>
+  Pick<DuplicateCheckItem, 'samples' | 'samplesProblem' | 'samplesUnchecked'>
 
 const NO_BUILD: FileInspection = { build: { suggested: null, confidence: 'none' } }
 
 /** The genome build a VCF's header suggests, or the samples of a JSON file with several. */
-export async function inspectBatchFile(readablePath: string): Promise<FileInspection> {
+export async function inspectBatchFile(
+  readablePath: string,
+  deadline?: number
+): Promise<FileInspection> {
   try {
     const formatInfo = await detectFormat(readablePath)
     if (formatInfo.format !== 'vcf') {
-      return { ...NO_BUILD, ...severalSamples(await listJsonSamples(readablePath, formatInfo)) }
+      const names = await listJsonSamples(readablePath, formatInfo, deadline)
+      return names === null
+        ? { ...NO_BUILD, samplesUnchecked: true }
+        : { ...NO_BUILD, ...severalSamples(names) }
     }
     const { suggested, confidence } = (await parseVcfHeader(readablePath)).header.buildDetection
     return { build: { suggested, confidence } }
-  } catch {
+  } catch (error) {
+    // The import would take the first sample and leave the others out.
+    if (error instanceof ImportFileError) return { ...NO_BUILD, samplesProblem: error.message }
     // An unreadable file fails in the import itself, with its own error.
     return NO_BUILD
   }
@@ -48,15 +56,21 @@ function severalSamples(names: readonly string[]): { samples?: JsonSample[] } {
   }
 }
 
-/** Attach each file's build and samples; `readablePaths` is in the order of `files`. */
+/**
+ * Attach each file's build and samples; `readablePaths` is in the order of `files`.
+ * Files are read for their samples for at most `scanMs` in all; builds are in the
+ * header and always read.
+ */
 export async function inspectBatchFiles(
   files: DuplicateCheckItem[],
-  readablePaths: readonly string[]
+  readablePaths: readonly string[],
+  scanMs = Infinity
 ): Promise<DuplicateCheckItem[]> {
+  const deadline = Date.now() + scanMs
   // One file at a time: a folder can hold thousands of files (open handles, memory).
   const inspected: DuplicateCheckItem[] = []
   for (const [index, file] of files.entries()) {
-    inspected.push({ ...file, ...(await inspectBatchFile(readablePaths[index])) })
+    inspected.push({ ...file, ...(await inspectBatchFile(readablePaths[index], deadline)) })
   }
   return inspected
 }

@@ -62,7 +62,8 @@ export function parseVariantCoordArgs(
     pos: args[1],
     ref: args[2],
     alt: args[3],
-    genomeBuild: args[4]
+    // JSON turns an omitted build into null; treat it as absent.
+    genomeBuild: args[4] ?? undefined
   })
   return parsed.success ? parsed.data : null
 }

@@ -330,6 +330,28 @@ describe.skipIf(PG_URL === '')('imports without a held request (web/Postgres)', 
     expect(await auditRows(user, 'import:start')).toHaveLength(1)
   }, 60_000)
 
+  test('a batch whose files all declare their build needs no other, and starts once', async () => {
+    const user = await User.create(server, 'folder')
+    const refs = [await user.upload(), await user.upload(VCF.replaceAll('S1', 'S2'))]
+    const runId = nextRunId()
+    // As the wizard sends it: no build for files without one, but later arguments.
+    const args = [refs, 'overwrite', undefined, runId, undefined, undefined]
+    const accepted = { accepted: true, runId, jobId: expect.any(String) }
+    expect(await user.call('batchImport', 'start', ...args)).toEqual(accepted)
+    expect(await user.call('batchImport', 'start', ...args)).toEqual(accepted)
+    await unblockImports()
+    const { state } = await eventually(async () => {
+      const status = await user.call<Status>('batchImport', 'status', runId)
+      expect(status.state).not.toBe('running')
+      return status
+    })
+    expect(state).toBe('completed')
+    // The files belong to the ended batch and are gone; the call is still answered.
+    expect(await user.call('batchImport', 'start', ...args)).toEqual(accepted)
+    // One row per imported file.
+    expect(await auditRows(user, 'batch-import:start')).toHaveLength(2)
+  }, 60_000)
+
   test('several files as one case, one of them unusable', async () => {
     const user = await User.create(server, 'multi')
     const files = [await user.upload(), await user.upload('no VCF\n')].map((filePath) => ({

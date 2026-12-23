@@ -109,6 +109,7 @@
 import { computed } from 'vue'
 import type { BatchFileDetail, BatchResult } from '../../../../shared/types/api'
 import { CANCELLED_IMPORT_COPY } from '../../config/importConfig'
+import { listNames } from '../import/batch-status'
 import { importDataNotices } from '../../utils/unranked-clinvar'
 import { mdiAlertCircle, mdiCancel, mdiCheckCircle, mdiSkipNext } from '@mdi/js'
 
@@ -116,17 +117,10 @@ const props = defineProps<{
   summary: BatchResult
 }>()
 
-/** The list below the message has every file; the message names this many. */
-const MAX_NAMES = 10
-
 const imported = computed(() => props.summary.details.filter((d) => d.status === 'success'))
 const notImported = computed(() => props.summary.details.filter((d) => d.status === 'cancelled'))
 const nameOf = (detail: BatchFileDetail): string => detail.caseName ?? detail.fileName
-
-function nameList(details: BatchFileDetail[]): string {
-  const names = details.slice(0, MAX_NAMES).map(nameOf).join(', ')
-  return details.length > MAX_NAMES ? `${names} and ${details.length - MAX_NAMES} more` : names
-}
+const nameList = (details: BatchFileDetail[]): string => listNames(details.map(nameOf))
 
 /** One compact warning per data warning of a file (unranked ClinVar values, gnomAD AF range). */
 const dataNotices = computed(() =>

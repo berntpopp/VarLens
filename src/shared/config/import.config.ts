@@ -3,8 +3,15 @@ import { IMPORTABLE_VARIANT_EXTENSIONS, type IgnoredFiles } from '../utils/impor
 /** Valid range of an allele frequency; imports warn about (but keep) values outside it. */
 export const ALLELE_FREQUENCY_RANGE = { min: 0, max: 1 } as const
 
-/** What the sample list of one JSON file may hold (src/main/import/json-samples.ts). */
-export const JSON_SAMPLE_LIMITS = { count: 5_000, nameBytes: 16 * 1024 } as const
+/**
+ * What the sample list of one JSON file may hold (src/main/import/json-samples.ts), and
+ * how long a web request may read files for their lists: well below a proxy's time limit.
+ */
+export const JSON_SAMPLE_LIMITS = {
+  count: 5_000,
+  nameBytes: 16 * 1024,
+  webScanMs: 20_000
+} as const
 
 /** Rows of an import that are not in the case (src/main/import/import-outcome.ts). */
 export interface ImportRowOutcome {
@@ -69,6 +76,11 @@ export const IMPORT_MESSAGES = {
   tooManySamples:
     `The file holds more than ${JSON_SAMPLE_LIMITS.count.toLocaleString('en-US')} samples, or a ` +
     `sample name that is too long. Split the file to import them.`,
+  /** The check for several samples ended before it had read these files. */
+  samplesUnchecked:
+    'Not checked for several samples, because reading the files took too long. If a file holds ' +
+    'several, only the first is imported, and the summary says so. To choose the samples, ' +
+    'import fewer files at a time.',
   /** Several different frequencies, or one value for several ALT alleles: the column stays empty. */
   unclearNumbers: (count: number): string =>
     `${count.toLocaleString('en-US')} gnomAD or CADD value(s) were left empty because the file ` +

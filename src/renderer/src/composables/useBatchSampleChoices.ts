@@ -57,8 +57,9 @@ export function useBatchSampleChoices({
   const typedNames = ref(new Map<string, string>())
   const existingNames = ref(new Set<string>())
 
-  const wholeFiles = computed(() => reviewFiles.value.filter((f) => f.samples === undefined))
-  const hasSamples = computed(() => wholeFiles.value.length < reviewFiles.value.length)
+  const importable = computed(() => reviewFiles.value.filter((f) => f.samplesProblem === undefined))
+  const wholeFiles = computed(() => importable.value.filter((f) => f.samples === undefined))
+  const hasSamples = computed(() => wholeFiles.value.length < importable.value.length)
 
   watch(hasSamples, async (present) => {
     unselected.value = new Set()
@@ -131,7 +132,11 @@ export function useBatchSampleChoices({
       typedNames.value = new Map(typedNames.value).set(key, caseName)
     },
     request: () => {
-      if (!hasSamples.value) return { filePaths: [...selectedFilePaths.value] }
+      if (!hasSamples.value) {
+        const refused = new Set(reviewFiles.value.map((file) => file.filePath))
+        for (const file of importable.value) refused.delete(file.filePath)
+        return { filePaths: selectedFilePaths.value.filter((path) => !refused.has(path)) }
+      }
       const samples = selectedRows.value.map(({ filePath, sample, caseName }) => ({
         filePath,
         sample,

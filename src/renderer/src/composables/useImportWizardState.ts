@@ -30,7 +30,7 @@ export function useImportWizardState() {
   const vcfGenomeBuild = ref<string | null>(null)
   const vcfCaseNames = ref(new Map<string, string>())
   const vcfNamesValid = ref(true)
-  // This import's field profile: starts from the Settings default each time the wizard opens.
+  // This import's field profile: starts from the Settings default with each selection.
   const fieldProfile = ref(settings.importFieldProfile)
 
   const selectedFilePaths = ref<string[]>([])
@@ -82,32 +82,38 @@ export function useImportWizardState() {
     { flush: 'sync' }
   )
 
-  function reset(): void {
-    step.value = 1
-    cancelError.value = ''
+  /** What was chosen for the files of one selection; the next selection starts without it. */
+  function resetSelection(): void {
     selectedFilePaths.value = []
     isVcfImport.value = false
     vcfFilePath.value = ''
     vcfSelectedSamples.value = []
     vcfGenomeBuild.value = null
     vcfCaseNames.value = new Map()
+    vcfNamesValid.value = true
     fieldProfile.value = settings.importFieldProfile
     isZipImport.value = false
     zipPath.value = ''
     zipExtractionId.value = ''
-    sourceSelectionPending.value = false
-    importStore.clearWebUpload()
     zipPasswordNeeded.value = false
     zipPassword.value = ''
     zipError.value = ''
     showZipPassword.value = false
     zipUnlocking.value = false
-    cancellationPending.value = false
     reviewFiles.value = []
     batchFallbackBuild.value = null
     duplicateCount.value = 0
     duplicateStrategy.value = 'skip'
     stripText.value = ''
+  }
+
+  function reset(): void {
+    step.value = 1
+    cancelError.value = ''
+    resetSelection()
+    sourceSelectionPending.value = false
+    importStore.clearWebUpload()
+    cancellationPending.value = false
     currentIndex.value = 0
     totalFiles.value = 0
     currentFileName.value = ''
@@ -154,6 +160,7 @@ export function useImportWizardState() {
     liveProgress,
     cancellationPending,
     summary,
+    resetSelection,
     reset
   }
 }

@@ -28,3 +28,11 @@ export const batchStoreProgress = (progress: BatchProgressEvent) => ({
   skipped: 0,
   variantCount: progress.fileProgress?.count ?? 0
 })
+
+/** A message names this many; the list beside it has every one. */
+const MAX_NAMES = 10
+
+export function listNames(names: readonly string[]): string {
+  const shown = names.slice(0, MAX_NAMES).join(', ')
+  return names.length > MAX_NAMES ? `${shown} and ${names.length - MAX_NAMES} more` : shown
+}

@@ -135,13 +135,24 @@ class SampleNameScanner {
   }
 }
 
-/** Every sample name in file order; a name that the file uses twice is listed twice. */
-export async function listJsonSamples(filePath: string, formatInfo: FormatInfo): Promise<string[]> {
+/**
+ * Every sample name in file order; a name that the file uses twice is listed twice.
+ * Null when the end of the file was not reached before `deadline` (a `Date.now()` value).
+ */
+export async function listJsonSamples(
+  filePath: string,
+  formatInfo: FormatInfo,
+  deadline = Infinity
+): Promise<string[] | null> {
   if (!canHoldSeveralSamples(formatInfo)) return []
+  if (Date.now() >= deadline) return null
   const scanner = new SampleNameScanner(formatInfo.format === 'object' ? 'object' : 'columnar')
   const stream = createDecompressedStream(filePath)
   try {
-    for await (const chunk of stream) scanner.write(chunk as Buffer)
+    for await (const chunk of stream) {
+      if (Date.now() >= deadline) return null
+      scanner.write(chunk as Buffer)
+    }
   } finally {
     stream.destroy()
   }

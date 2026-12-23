@@ -102,10 +102,12 @@ export async function openPostgresImportTarget(): Promise<ImportTarget> {
     workerClientFactory: () =>
       ({
         start: (message: never, on: Record<string, (m: unknown) => void>) => {
+          // Answered once the import has ended: only then is its import lock released.
+          let answer = (): void => undefined
           void runImport(defaultDeps, message, (m) => {
-            if (m.type === 'complete') on.onComplete(m)
-            else if (m.type === 'error') on.onError(m)
-          })
+            if (m.type === 'complete') answer = () => on.onComplete(m)
+            else if (m.type === 'error') answer = () => on.onError(m)
+          }).then(() => answer())
         },
         cancel: () => undefined,
         terminate: async () => undefined

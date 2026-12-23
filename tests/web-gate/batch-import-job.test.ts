@@ -74,6 +74,7 @@ describe('batch-import:start as a job', () => {
     deps: ReturnType<typeof makeDeps>['deps']
     reply: ReturnType<typeof makeDeps>['reply']
     uploadRef: string
+    importSingleFile: ReturnType<typeof makeDeps>['importSingleFile']
   }> {
     const sourcePath = join(tempDir, 'Case J.json')
     await writeFile(sourcePath, '{}')
@@ -98,7 +99,8 @@ describe('batch-import:start as a job', () => {
       gate,
       deps,
       reply,
-      uploadRef: upload.ref
+      uploadRef: upload.ref,
+      importSingleFile
     }
   }
 
@@ -306,15 +308,17 @@ describe('batch-import:start as a job', () => {
     })
   })
 
-  test('refuses a run id that is already tracked', async () => {
-    const { start, status, gate, reply } = await setup()
+  test('the same start call delivered twice is one batch, also when it arrives late', async () => {
+    const { start, status, gate, reply, importSingleFile } = await setup()
     const runId = nextRunId()
-    await start(alice, runId)
+    const accepted = await start(alice, runId)
+    expect(await start(alice, runId)).toEqual(accepted)
     gate.resolve(IMPORTED)
     await settledStatus(status, runId)
 
-    expect(await start(alice, runId)).toMatchObject({ error: 'invalid-run-id' })
-    expect(reply.code).toHaveBeenCalledWith(400)
+    expect(await start(alice, runId)).toEqual(accepted)
+    expect(reply.code).not.toHaveBeenCalled()
+    expect(importSingleFile).toHaveBeenCalledOnce()
   })
 
   test('does not tell a user that somebody else uses a run id', async () => {

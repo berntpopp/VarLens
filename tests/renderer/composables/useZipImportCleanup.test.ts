@@ -76,6 +76,28 @@ describe('useZipImportCleanup request ownership', () => {
     vi.useRealTimers()
   })
 
+  it('keeps the uploads when reading the files gets no answer, and says what is unchecked', async () => {
+    const file = (name: string) => ({
+      filePath: `upload/${name}`,
+      fileName: name,
+      caseName: name,
+      isDuplicate: false
+    })
+    const files = [file('a.json'), file('b.vcf.gz')]
+    const request = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('web rpc batchImport.checkDuplicates: 504'))
+      .mockResolvedValueOnce({ files, duplicateCount: 0 })
+    const { cleanup, cleanupRequest, importStore, state } = createHarness(request)
+    await cleanup.checkDuplicatesAndAdvance(['upload/a.json', 'upload/b.vcf.gz'])
+
+    expect(request).toHaveBeenLastCalledWith(['upload/a.json', 'upload/b.vcf.gz'], undefined)
+    expect(state.step.value).toBe(2)
+    expect(state.reviewFiles.value).toEqual([{ ...files[0], samplesUnchecked: true }, files[1]])
+    expect(importStore.discardUploads).not.toHaveBeenCalled()
+    expect(cleanupRequest).not.toHaveBeenCalled()
+  })
+
   it('ignores an older duplicate response that resolves after a newer response', async () => {
     vi.useFakeTimers()
     const first = deferred<IpcResult<DuplicateCheckResult>>()
