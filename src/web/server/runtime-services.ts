@@ -133,7 +133,13 @@ export function createWebRuntimeServices(options: {
       await resuming
       await caseDelete.close()
       await runner.waitForIdle(JOB_STOP_TIMEOUT_MS)
-      await allRunsEnded(JOB_STOP_TIMEOUT_MS)
+      const unfinished = await allRunsEnded(JOB_STOP_TIMEOUT_MS)
+      if (unfinished.length > 0) {
+        options.logger.error(
+          { event: 'shutdown', runs: unfinished },
+          'runs did not end before the shutdown, their audit rows may be missing'
+        )
+      }
       registry.close()
       await auditBuffer?.close()
     }

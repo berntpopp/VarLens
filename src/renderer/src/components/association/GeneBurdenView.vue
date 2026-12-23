@@ -18,16 +18,21 @@
 
     <!-- The form may be edited since: these are the settings behind the progress and the result. -->
     <v-alert
-      v-if="earlierSettings"
+      v-if="shownSettings && (isEarlier || isFormChanged)"
       type="info"
       variant="tonal"
       density="compact"
       class="mb-3"
-      data-testid="earlier-analysis"
+      data-testid="analysis-settings"
     >
-      This analysis was started before this page was opened, or in another tab. It uses these
-      settings:
-      <div class="text-caption">{{ earlierSettings.join(' · ') }}</div>
+      <template v-if="isEarlier">
+        This analysis was started before this page was opened, or in another tab.
+      </template>
+      <template v-if="isFormChanged">
+        The form above now has other settings than {{ results ? 'this result' : 'this analysis' }}.
+      </template>
+      Settings used:
+      <div class="text-caption">{{ settingsText }}</div>
     </v-alert>
 
     <!-- Progress bar -->
@@ -140,7 +145,8 @@ import { isOneOf, useCaseChanges } from '../../composables/useCaseEvents'
 import { useStoredCasesChanged } from '../../composables/useStoredCasesChanged'
 import { unwrapIpcResult } from '../../../../shared/types/errors'
 import { formatError } from '../../utils/ipc-result'
-import { describeBurdenSettings } from '../../utils/association-settings'
+import { describeBurdenSettings, isSameBurdenSettings } from '../../utils/association-settings'
+import type { BurdenSettings } from '../../../../shared/types/association-api'
 import { isTestedGene, type AssociationResultRow } from '../../utils/association-results'
 import { ASSOCIATION_UNTESTED_SUMMARY_TEXT } from '../../../../shared/config/domain.config'
 
@@ -176,6 +182,7 @@ const {
 } = useAssociation()
 
 const cases = ref<CaseInfo[]>([])
+const areCasesLoaded = ref(false)
 const cohortGroups = ref<CohortGroup[]>([])
 const consequenceTerms = ref<string[]>([])
 const results = shallowRef<AssociationResultsData | null>(null)
@@ -186,8 +193,22 @@ const activeTab = ref('table')
 const progressCompleted = ref(0)
 const progressTotal = ref(0)
 const configPanel = ref<InstanceType<typeof AssociationConfigPanel> | null>(null)
-/** Settings of the shown analysis when this page did not start it. */
-const earlierSettings = ref<string[] | null>(null)
+/** Settings of the shown analysis, and whether another page started it. */
+const shownSettings = shallowRef<BurdenSettings | null>(null)
+const isEarlier = ref(false)
+
+const isFormChanged = computed(() => {
+  const form: BurdenSettings | undefined = configPanel.value?.settings
+  const shown = shownSettings.value
+  if (form === undefined || shown === null) return false
+  if (!isRunning.value && results.value === null) return false
+  return !isSameBurdenSettings(form, shown)
+})
+const settingsText = computed(() => {
+  if (!shownSettings.value) return ''
+  const names = areCasesLoaded.value ? new Map(cases.value.map((c) => [c.id, c.name])) : null
+  return describeBurdenSettings(shownSettings.value, names).join(' · ')
+})
 
 const progressPercent = computed(() =>
   progressTotal.value > 0 ? (progressCompleted.value / progressTotal.value) * 100 : 0
@@ -219,16 +240,18 @@ async function loadCases(): Promise<void> {
     consequenceTerms.value = terms
     cases.value = data.cases
     cohortGroups.value = data.cohortGroups
+    areCasesLoaded.value = true
   } catch (err) {
     error.value = `Failed to load cases: ${formatError(err, 'unknown error')}`
   }
 }
 
-function beginRun(progress = { completed: 0, total: 0 }): number {
+function beginRun(settings: BurdenSettings, progress = { completed: 0, total: 0 }): number {
   stopProgress()
   error.value = null
   results.value = null
-  earlierSettings.value = null
+  shownSettings.value = settings
+  isEarlier.value = false
   isRunning.value = true
   progressCompleted.value = progress.completed
   progressTotal.value = progress.total
@@ -260,8 +283,8 @@ async function showOutcome(outcome: Promise<unknown>, runNumber: () => number): 
   }
 }
 
-async function runAnalysis(config: unknown): Promise<void> {
-  const run = beginRun()
+async function runAnalysis(config: BurdenSettings): Promise<void> {
+  const run = beginRun(config)
   await showOutcome(apiRunAssociation(config), () => run)
 }
 
@@ -273,12 +296,9 @@ async function resumeAnalysis(): Promise<void> {
     // Too late: the user has started one here, or left.
     if (shownRun !== before) return
     const loadError = error.value
-    run = beginRun(progress)
+    run = beginRun(config, progress)
     error.value = loadError
-    earlierSettings.value = describeBurdenSettings(
-      config,
-      loadError === null ? new Set(cases.value.map((c) => c.id)) : null
-    )
+    isEarlier.value = true
     configPanel.value?.restore(config)
   })
   await showOutcome(outcome, () => run)

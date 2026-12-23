@@ -4,6 +4,7 @@ import { buildDispatcher } from '../../src/web/server/dispatcher'
 import type { DispatcherDeps } from '../../src/web/server/dispatcher'
 import { WebAssociationRuns } from '../../src/web/server/association/web-association-runs'
 import { InvalidParametersError } from '../../src/main/ipc/errors'
+import { allRunsEnded } from '../../src/web/server/web-runs'
 import { makeDeps } from './helpers/dispatcher-adapters'
 
 /**
@@ -153,6 +154,26 @@ describe('web cohort association', () => {
     const done = (await outcome(first.result)) as { results: unknown[]; warnings: string[] }
     expect(done.results).toEqual([])
     expect(done.warnings).toEqual(['Analysis cancelled'])
+    expect(auditedOutcomes(audit)).toEqual([
+      { success: false, method: 'cohort:runAssociation', outcome: 'cancelled' }
+    ])
+  })
+
+  test.each([
+    ['the audit store can be written', false],
+    ['the audit store hangs too', true]
+  ])('server shutdown while the database blocks the analysis: %s', async (_name, hangs) => {
+    const batches = vi.fn(async function* () {
+      await new Promise(() => undefined)
+      yield sampleBatch()
+    })
+    const { call, audit, association } = harness(batches)
+    if (hangs) audit.mockReturnValue(new Promise(() => undefined) as never)
+    await call('cohort:runAssociation', [CONFIG], 71)
+    association.cancelAll(10)
+    expect(await allRunsEnded(300)).toEqual(
+      hangs ? [{ operation: 'burden analysis', userId: 71 }] : []
+    )
     expect(auditedOutcomes(audit)).toEqual([
       { success: false, method: 'cohort:runAssociation', outcome: 'cancelled' }
     ])
