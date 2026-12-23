@@ -264,6 +264,12 @@ const {
       return { data: [] }
     }
 
+    // A copy, made before anything is awaited: the count must be that of these rows.
+    const filterParams = stripVueProxies({
+      ...buildCohortQueryParams(),
+      genome_build: genomeBuild.value,
+      variant_type: selectedVariantType.value
+    })
     const reason = await getCohortQueryBlockReason()
     if (reason !== null) {
       logService.warn(reason, 'backend-capabilities')
@@ -278,24 +284,21 @@ const {
       offset,
       sort_by: sortKey,
       sort_order: sortOrder,
-      ...buildCohortQueryParams(),
-      _count_needed: false // the total is a request of its own (fetchCount)
+      ...filterParams,
+      _count_needed: false // the total is a request of its own (`count`)
     }
 
     // Cursor-aware: keyset-pages the default sort instead of OFFSET.
     const result = await queryPage(params)
-    return { data: result.data, total: result.counted ? result.total_count : undefined }
+    return {
+      data: result.data,
+      total: result.counted ? result.total_count : undefined,
+      // A page of no rows: only the count is read.
+      count: async () =>
+        (await queryPage({ ...filterParams, limit: 0, sort_order: 'desc', _count_needed: true }))
+          .total_count
+    }
   },
-  // A page of no rows: only the count is read.
-  fetchCount: async () =>
-    (
-      await queryPage({
-        ...buildCohortQueryParams(),
-        limit: 0,
-        sort_order: 'desc',
-        _count_needed: true
-      })
-    ).total_count,
   onSortChange: (sorted) => {
     hasSort.value = sorted
   },

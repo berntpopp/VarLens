@@ -180,6 +180,22 @@ describe('CohortTable paging', () => {
     expect(shownRows()).toEqual([`v${2 * limit}`])
   })
 
+  // Typed filters are applied after a pause: they may change while rows are on their way.
+  it('counts with the filters of the rows, not with those chosen meanwhile', async () => {
+    let answer!: (page: unknown) => void
+    getVariants.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)))
+    filtersCtx.filters.value.minCadd = 2
+    filtersCtx.filters.value.inheritanceModes = ['heterozygous']
+    await wrapper.findComponent({ name: 'CohortFilterBar' }).vm.$emit('filter-change')
+    await flushPromises()
+    filtersCtx.filters.value.minCadd = 25
+    filtersCtx.filters.value.inheritanceModes.push('homozygous')
+    answer({ data: [row('v0')], total_count: 0 })
+    await flushPromises()
+
+    expect(counts().at(-1)).toMatchObject({ cadd_min: 2, inheritance_modes: ['heterozygous'] })
+  })
+
   // #485: the exported file must contain exactly the rows the table shows.
   it('exports with the same filter params as the table query', async () => {
     const exportCohort = vi.fn(async () => ({ success: true, filePath: '/tmp/cohort.xlsx' }))
