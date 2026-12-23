@@ -47,8 +47,9 @@ import {
 
 const PAGING = new Set(['limit', 'offset', 'cursor', 'sort_by', 'sort_order', '_count_needed'])
 
+type Filters = Omit<Required<FilterState>, 'shortlist'> // of a ranking preset, no filter
 /** Another value for every filter of the panel: a new one without a line here is a type error. */
-const SET_FILTERS: { [K in keyof Required<FilterState>]: FilterState[K] } = {
+const SET_FILTERS: { [K in keyof Filters]: Filters[K] } = {
   geneSymbol: 'GENE1',
   searchQuery: 'GENE1',
   consequences: ['HIGH'],
