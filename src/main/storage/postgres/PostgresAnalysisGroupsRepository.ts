@@ -14,6 +14,7 @@ import {
   type UnfinishedMemberRow
 } from '../../../shared/sql/inheritance-sql'
 import { quoteIdentifier } from './identifiers'
+import { nameBeforeDeletion } from './PostgresCaseLifecycleRepository'
 
 interface AnalysisGroupRow extends QueryResultRow {
   id: unknown
@@ -82,7 +83,10 @@ export class PostgresAnalysisGroupsRepository {
       unfinishedMembersSql(this.membersTable(), `${this.schemaName}."cases_all"`)
     )
 
-    return withUnfinishedMembers(result.rows.map(rowToGroup), unfinished.rows)
+    return withUnfinishedMembers(
+      result.rows.map(rowToGroup),
+      unfinished.rows.map((row) => ({ ...row, case_name: nameBeforeDeletion(row.case_name) }))
+    )
   }
 
   async createGroup(
