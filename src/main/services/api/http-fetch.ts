@@ -109,10 +109,15 @@ function wrapBoundedResponse(
   return response
 }
 
-export const apiFetch: ApiFetch = async (url, init) => {
-  const response = await fetchCheckedRedirects(installed ?? globalThis.fetch, url, init)
-  return wrapBoundedResponse(response, MAX_API_RESPONSE_BYTES, init?.signal)
+/** `apiFetch` with another body cap, for reference data files larger than an API answer. */
+export function apiFetchUpTo(maxBytes: number): ApiFetch {
+  return async (url, init) => {
+    const response = await fetchCheckedRedirects(installed ?? globalThis.fetch, url, init)
+    return wrapBoundedResponse(response, maxBytes, init?.signal)
+  }
 }
+
+export const apiFetch = apiFetchUpTo(MAX_API_RESPONSE_BYTES)
 
 const BODY_READS = ['json', 'text', 'arrayBuffer', 'blob', 'formData', 'bytes'] as const
 
