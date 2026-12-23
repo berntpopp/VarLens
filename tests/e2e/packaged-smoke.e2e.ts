@@ -1,5 +1,5 @@
 import { type Browser, chromium, expect, type Page, test } from '@playwright/test'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { gunzipSync } from 'zlib'
@@ -112,7 +112,7 @@ test('packaged renderer cannot read local files', async () => {
 
 // Against the package: only there do file:// pages lose their localStorage.
 test('packaged app keeps the settings stored under the file:// origin (#745)', async () => {
-  test.setTimeout(60_000)
+  test.setTimeout(120_000)
   const isolationRoot = mkdtempSync(join(tmpdir(), 'varlens-packaged-storage-'))
   const fixture = 'tests/fixtures/file-origin-storage'
   const leveldb = join(isolationRoot, 'user-data', 'Local Storage', 'leveldb')
@@ -121,14 +121,42 @@ test('packaged app keeps the settings stored under the file:// origin (#745)', a
     writeFileSync(join(leveldb, name.slice(0, -3)), gunzipSync(readFileSync(join(fixture, name))))
   }
 
-  try {
+  const isOnDisk = (text: string): boolean =>
+    readdirSync(leveldb)
+      .filter((name) => name.endsWith('.log'))
+      .some((name) => readFileSync(join(leveldb, name)).includes(text))
+  /** Starts the app, runs `inPage` and answers with it once Chromium has saved `saved`. */
+  const start = async (inPage: () => string[], saved: string): Promise<string[]> => {
     const { launched, browser, window } = await openPackagedPage(isolationRoot)
     try {
       await expect(window.locator('.v-application')).toHaveClass(/v-theme--warmDark/)
+      const keys = await window.evaluate(inPage)
+      await expect.poll(() => isOnDisk(saved), { timeout: 20_000 }).toBe(true)
+      return keys
     } finally {
       await browser.close()
       await launched.cleanup()
     }
+  }
+
+  try {
+    const marker = join(isolationRoot, 'user-data', 'renderer-storage-migrated')
+    const first = await start(() => {
+      localStorage.removeItem('latin')
+      localStorage.setItem('changed', 'in the first start')
+      return Object.keys(localStorage)
+    }, 'in the first start')
+    expect(first).toContain('filler')
+    expect(existsSync(marker)).toBe(false)
+
+    // The next start finds the move on disk; what was removed stays removed.
+    const second = await start(() => {
+      localStorage.setItem('changed', 'in the second start')
+      return Object.keys(localStorage)
+    }, 'in the second start')
+    expect(second).toContain('filler')
+    expect(second).not.toContain('latin')
+    expect(existsSync(marker)).toBe(true)
   } finally {
     rmSync(isolationRoot, { recursive: true, force: true })
   }
