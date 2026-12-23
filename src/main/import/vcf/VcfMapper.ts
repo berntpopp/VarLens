@@ -37,6 +37,7 @@ import {
   CSQ_COLUMN_FIELDS
 } from '../../../shared/config/import-fields.config'
 import { FieldProfileResolver } from '../../../shared/utils/import-field-profile'
+import { sequenceEnd } from '../../../shared/genome/sequence-end'
 import {
   isTrimmableVariantType,
   leftAlignAlleles,
@@ -226,7 +227,7 @@ export function mapVcfRecord(
       source_format: 'vcf',
       _transcripts: annotation.transcripts.length > 0 ? annotation.transcripts : undefined,
       variant_type: trimmedVariantType(recordType, ref, alt),
-      end_pos: parseIntOrNull(rec.info.get('END')),
+      end_pos: parseIntOrNull(rec.info.get('END')) ?? sequenceEnd(pos, ref, alt),
       sv_type: rec.info.get('SVTYPE') ?? null,
       sv_length: parseIntOrNull(rec.info.get('SVLEN')),
       caller: callerName
