@@ -44,15 +44,6 @@ const caseVariantObject: TargetOf = ([caseId, variantId, id]) => ({
 })
 const variantArg: TargetOf = ([variantId]) => ({ variant_id: num(variantId) })
 const created: TargetOf = (_args, result) => ({ object_id: field(result, 'id') })
-/**
- * Cancelled, or every file failed: the import resolves with case 0 and stored
- * nothing. No row then, as for an import that is refused or throws.
- */
-const importedCase: TargetOf = (_args, result) => {
-  const caseId = field(result, 'caseId')
-  return caseId === 0 ? [] : { case_id: caseId }
-}
-
 const OWN_ROW = 'The write adds its own audit row that names the variant.'
 const NO_OBJECT = 'Affects no stored object.'
 const CACHE = 'Empties a whole cache of public reference data.'
@@ -104,8 +95,6 @@ export const AUDIT_TARGETS: Readonly<Record<string, TargetOf | string>> = Object
   'tags:removeVariantTag': caseVariantObject,
   'tags:setVariantTags': caseVariant,
 
-  'import:start': importedCase,
-  'import:startMultiFile': importedCase,
   'import:cancel': NO_OBJECT,
   // Accepting the batch stores nothing: it adds one row per imported case itself.
   'batch-import:start': () => [],

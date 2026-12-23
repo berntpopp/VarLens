@@ -6,7 +6,7 @@
  * from the Fastify onClose hook BEFORE the storage session (and its pool)
  * closes: pending audit rows are flushed on SIGTERM/SIGINT once the jobs have
  * stopped. `stopWork()` runs earlier (preClose): Fastify reaches onClose only
- * when every request has ended, and an import holds its request open.
+ * when every request has ended, and an analysis holds its request open.
  */
 import type { Pool } from 'pg'
 
@@ -17,6 +17,7 @@ import { jobRunner } from '../../main/services/jobs/runner'
 import { cancelImport } from '../../main/ipc/handlers/import-logic'
 import { AuditBuffer, resolveAuditBufferSettings } from './audit-buffer'
 import type { WebEventHub } from './events'
+import { importRuns } from './import-runs'
 import { PostgresCaseDeleteJobs } from './jobs/case-delete-jobs'
 import { WebJobRegistry } from './jobs/web-job-registry'
 import { WEB_EVENT_COHORT_SUMMARY_REBUILT } from './web-event-types'
@@ -130,6 +131,7 @@ export function createWebRuntimeServices(options: {
       await resuming
       await caseDelete.close()
       await runner.waitForIdle(JOB_STOP_TIMEOUT_MS)
+      await importRuns.whenEnded(JOB_STOP_TIMEOUT_MS)
       registry.close()
       await auditBuffer?.close()
     }

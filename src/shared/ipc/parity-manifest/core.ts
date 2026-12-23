@@ -49,8 +49,9 @@ export const importManifest = {
   selectFiles: adapter('upload', { authz: 'analyst' }),
   selectBedFile: adapter('upload', { authz: 'analyst' }),
   enrollDroppedFiles: adapter('upload', { authz: 'analyst' }),
-  start: sharedWrite(),
-  startMultiFile: sharedWrite({ capability: 'multiFileImport' }),
+  // Accepted with a run id; the result arrives by SSE (web client import-run.ts).
+  start: adapter('sse', { authz: 'analyst' }),
+  startMultiFile: adapter('sse', { authz: 'analyst', capability: 'multiFileImport' }),
   vcfPreview: sharedRead({ authz: 'analyst' }),
   jsonPreview: sharedRead({ authz: 'analyst' }),
   vcfMultiPreview: sharedRead({
@@ -113,7 +114,7 @@ export const batchImportManifest = {
   selectFiles: adapter('upload', { authz: 'analyst' }),
   selectFolder: adapter('upload', { authz: 'analyst' }),
   checkDuplicates: sharedRead({ authz: 'analyst' }),
-  // Accepted with a job id; the result arrives by SSE (web client batch-import-run.ts).
+  // Accepted with a job id; the result arrives by SSE (web client import-run.ts).
   start: adapter('sse', { authz: 'analyst' }),
   // Role >= analyst AND owner-checked, like import.cancel.
   cancel: sharedWrite(),

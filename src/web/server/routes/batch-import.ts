@@ -1,5 +1,4 @@
 import { basename, isAbsolute } from 'node:path'
-import { setTimeout } from 'node:timers/promises'
 
 import type { FastifyBaseLogger } from 'fastify'
 
@@ -23,10 +22,9 @@ import {
 import type { ZipExtraction } from '../../../shared/types/import'
 import { GenomeBuildIdSchema } from '../../../shared/ipc/domains/import-schemas'
 import { expandSampleChoices, inspectBatchFiles } from '../../../main/import/batch-utils'
-import { batchImportRuns, type BatchImportAccepted } from '../batch-import-runs'
-import { recordApiWriteAudit } from '../audit'
+import { batchImportRuns, type ImportAccepted } from '../import-runs'
+import { recordImportAudit } from '../audit'
 import { logThrownError, toThrownWebError } from '../dispatcher-errors'
-import type { AuditTarget } from '../security/audit-targets'
 import {
   WEB_EVENT_BATCH_IMPORT_COMPLETE,
   WEB_EVENT_BATCH_IMPORT_FAILED,
@@ -34,6 +32,7 @@ import {
   WEB_EVENT_BATCH_IMPORT_PROGRESS,
   WEB_EVENT_COHORT_SUMMARY_REBUILT
 } from '../web-event-types'
+import { runStatusHandler } from './accept-import'
 import { serverPathImportDisabled, serverPathImportDisabledResponse } from './server-path-import'
 import { jobViewerOf } from './jobs'
 import type { DispatcherDeps, OverrideHandler } from './types'
@@ -46,10 +45,6 @@ import {
   UploadTooLargeError,
   type StagedUpload
 } from './upload-staging'
-
-const AUDIT_RETRY_WAITS_MS = [500, 2000]
-const AUDIT_MISSING_MESSAGE =
-  'The case was imported, but its audit entry could not be written. Tell your administrator.'
 
 interface ResolvedBatchFile {
   inputPath: string
@@ -173,7 +168,7 @@ export function buildBatchImportOverrides(): Record<string, OverrideHandler> {
             })
           }
         )
-        const accepted: BatchImportAccepted = {
+        const accepted: ImportAccepted = {
           accepted: true,
           jobId: job.jobId,
           runId: validRunId
@@ -184,20 +179,7 @@ export function buildBatchImportOverrides(): Record<string, OverrideHandler> {
 
     // Web only: where a run stands, for a client that reconnected, reloaded
     // or missed the completion event. Owner-checked inside the registry.
-    'batch-import:status': {
-      handle(args, request, reply) {
-        const parsedRunId = BatchImportRunIdSchema.safeParse(args[0])
-        const user = request.session.user
-        if (!parsedRunId.success || user === undefined) {
-          reply.code(400)
-          return { error: 'invalid-run-id', message: 'runId is invalid' }
-        }
-        return batchImportRuns.status(parsedRunId.data, {
-          userId: user.id,
-          isAdmin: user.role === 'admin'
-        })
-      }
-    },
+    'batch-import:status': runStatusHandler(batchImportRuns),
 
     'batch-import:cancel': {
       async handle(_args, request, _reply, { jobs }) {
@@ -408,29 +390,6 @@ function resolveBatchFiles(values: unknown[], userId: number | undefined): Batch
 }
 
 /**
- * The audit row of one imported case. The import worker has published the case
- * by now, so a row that cannot be written is tried again and then reported to
- * the user as the file's error. A replaced case has its own row in any case:
- * it is written in the transaction that swaps the two.
- */
-async function recordImportedCase(
-  deps: DispatcherDeps,
-  log: Pick<FastifyBaseLogger, 'error'>,
-  target: AuditTarget
-): Promise<string | undefined> {
-  for (const waitMs of [...AUDIT_RETRY_WAITS_MS, undefined]) {
-    try {
-      await recordApiWriteAudit(deps, { key: 'batch-import:start', target })
-      return undefined
-    } catch (err) {
-      log.error({ err, ...target }, 'batch import: audit row could not be written')
-    }
-    if (waitMs !== undefined) await setTimeout(waitMs)
-  }
-  return AUDIT_MISSING_MESSAGE
-}
-
-/**
  * Per-user SSE wiring for the shared session batch (runId lets the client match
  * its run), plus one audit row per imported case.
  */
@@ -448,7 +407,10 @@ function webBatchCallbacks(
     onFileComplete: (event) =>
       events.publish(userId, WEB_EVENT_BATCH_IMPORT_FILE_COMPLETE, { ...event, runId }),
     onImported: ({ caseId, replacedCaseId }) =>
-      recordImportedCase(deps, log, { case_id: caseId, replaced_case_id: replacedCaseId }),
+      recordImportAudit(deps, log, {
+        key: 'batch-import:start',
+        target: { case_id: caseId, replaced_case_id: replacedCaseId }
+      }),
     describeFailure: (error) => {
       const answer = toThrownWebError(error)
       logThrownError(log, error, answer, 'batch import: file')

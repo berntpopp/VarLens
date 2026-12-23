@@ -7,8 +7,8 @@ import {
   dismissDisclaimerIfPresent,
   type LaunchElectronAppResult
 } from '../../e2e/helpers/electron-app'
-import { startWebDriver } from '../helpers/web-driver'
-import { callElectronApi } from './electron-harness'
+import { importOnWeb, startWebDriver } from '../helpers/web-driver'
+import { callElectronApi, unwrapIpcResultForParity } from './electron-harness'
 
 /**
  * Phase 1 gate — Layer 3 parity scenario #1.
@@ -258,11 +258,9 @@ describe.skipIf(!SHOULD_RUN_PARITY || !isElectronBuilt)('parity: cases.list on a
 async function runImportScenarioOnWeb(vcfPath: string): Promise<ImportAndFilterRaw> {
   const driver = await startWebDriver()
   try {
-    const importRes = await driver.api('import', 'start', vcfPath, 'parity-test-case', {
-      genomeBuild: 'GRCh38'
-    })
-    expect(importRes.statusCode).toBe(200)
-    const importResult = importRes.json() as { caseId: number; variantCount: number }
+    const importResult = unwrapIpcResultForParity<{ caseId: number; variantCount: number }>(
+      await importOnWeb(driver, 'start', [vcfPath, 'parity-test-case', { genomeBuild: 'GRCh38' }])
+    )
     const caseId = importResult.caseId
 
     const queryAll = await driver.api('variants', 'query', caseId, {}, 0, 200)

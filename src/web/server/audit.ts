@@ -4,6 +4,10 @@
  * every operation an audit rule, and `secure()` calls these writers.
  * The actor comes from the request context when one is active.
  */
+import { setTimeout } from 'node:timers/promises'
+
+import type { FastifyBaseLogger } from 'fastify'
+
 import type { AuditAppendParams } from '../../main/storage/audit-log-types'
 import type { StorageWriteTask } from '../../main/storage/write-executor'
 import type { AuditActionType, AuditEntityType } from '../../shared/types/database'
@@ -106,7 +110,13 @@ interface ApiCallAudit {
   username?: string | null
   /** What the call acted on (security/audit-targets.ts). */
   target?: AuditTarget
+  /** How an import ended, when not every file of it was imported. */
+  outcome?: 'partial' | 'failed' | 'cancelled'
 }
+
+const IMPORT_AUDIT_RETRY_WAITS_MS = [500, 2000]
+const IMPORT_AUDIT_MISSING_MESSAGE =
+  'The case was imported, but its audit entry could not be written. Tell your administrator.'
 
 function apiCallRow(action: 'api_read' | 'api_write', call: ApiCallAudit): AuditAppendParams {
   return {
@@ -114,7 +124,12 @@ function apiCallRow(action: 'api_read' | 'api_write', call: ApiCallAudit): Audit
     entity_type: 'api_call',
     entity_key: call.key,
     old_value: null,
-    new_value: { success: true, method: call.key, ...call.target },
+    new_value: {
+      success: call.outcome === undefined || call.outcome === 'partial',
+      method: call.key,
+      ...(call.outcome !== undefined ? { outcome: call.outcome } : {}),
+      ...call.target
+    },
     user_name: auditActorName(call.username),
     metadata: { source: 'web-dispatcher' }
   }
@@ -122,6 +137,29 @@ function apiCallRow(action: 'api_read' | 'api_write', call: ApiCallAudit): Audit
 
 export async function recordApiWriteAudit(deps: DispatcherDeps, call: ApiCallAudit): Promise<void> {
   await appendRow(deps, apiCallRow('api_write', call))
+}
+
+/**
+ * The audit row of an import that ended after its request was answered. The
+ * import worker has published the case by now, so a row that cannot be written
+ * is tried again, and the returned message then tells the user. A replaced case
+ * has its own row in any case: it is written in the transaction that swaps the two.
+ */
+export async function recordImportAudit(
+  deps: DispatcherDeps,
+  log: Pick<FastifyBaseLogger, 'error'>,
+  call: ApiCallAudit
+): Promise<string | undefined> {
+  for (const waitMs of [...IMPORT_AUDIT_RETRY_WAITS_MS, undefined]) {
+    try {
+      await recordApiWriteAudit(deps, call)
+      return undefined
+    } catch (err) {
+      log.error({ err, ...call.target }, `${call.key}: audit row could not be written`)
+    }
+    if (waitMs !== undefined) await setTimeout(waitMs)
+  }
+  return IMPORT_AUDIT_MISSING_MESSAGE
 }
 
 /**

@@ -1,13 +1,14 @@
 /**
- * Web client side of the job-based batch start (src/web/client/batch-import-run.ts):
- * `window.api.batchImport.start` still resolves with the batch result although
- * the HTTP call that starts it returns at once.
+ * Web client side of the imports that run without a request
+ * (src/web/client/import-run.ts): `window.api.batchImport.start` and
+ * `import.start` still resolve with the result although the HTTP call that
+ * starts the import returns at once.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { EVENTS_RESYNC_DOM_EVENT } from '../../src/shared/ipc/domains/jobs'
 import { ErrorCode } from '../../src/shared/types/errors'
-import { startBatchImportRun } from '../../src/web/client/batch-import-run'
+import { newRunId, startBatchImportRun, startImportRun } from '../../src/web/client/import-run'
 
 const RESULT = { succeeded: 2, failed: 0, skipped: 0, cancelled: false, details: [] }
 const ARGS: [string[], 'skip', undefined, string] = [['web-upload:a'], 'skip', undefined, 'run-1']
@@ -224,5 +225,95 @@ describe('startBatchImportRun', () => {
       await vi.advanceTimersByTimeAsync(9000)
       await expect(pending).resolves.toEqual(RESULT)
     })
+  })
+})
+
+describe('startImportRun', () => {
+  const IMPORTED = { caseId: 7, variantCount: 2, skipped: 0, errors: [], elapsed: 3 }
+  const CALL = {
+    domain: 'import' as const,
+    method: 'start',
+    args: ['web-upload:a', 'Case A', undefined, 'run-1'],
+    runId: 'run-1'
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.stubGlobal('window', new EventTarget())
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  test('follows an import of one case by the events and the status of its own domain', async () => {
+    const h = harness([{ state: 'completed', result: IMPORTED }])
+    const byEvent = startImportRun(CALL, h)
+    h.accept()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(h.invoke).toHaveBeenCalledWith('import', 'start', CALL.args)
+    h.emit('batch-import:complete', { ...RESULT, runId: 'run-1' })
+    h.emit('import:complete', { ...IMPORTED, runId: 'run-1' })
+    await expect(byEvent).resolves.toEqual(IMPORTED)
+    expect(h.listenerCount()).toBe(0)
+
+    const byStatus = startImportRun(CALL, h)
+    await vi.advanceTimersByTimeAsync(0)
+    window.dispatchEvent(new Event(EVENTS_RESYNC_DOM_EVENT))
+    await expect(byStatus).resolves.toEqual(IMPORTED)
+    expect(h.invoke).toHaveBeenLastCalledWith('import', 'status', ['run-1'])
+  })
+
+  test('the first outcome counts, whatever arrives after it', async () => {
+    const h = harness()
+    const pending = startImportRun(CALL, h)
+    const settled = vi.fn()
+    void pending.then(settled)
+    h.accept()
+    await vi.advanceTimersByTimeAsync(0)
+    h.emit('import:complete', { ...IMPORTED, runId: 'run-1' })
+    h.emit('import:complete', { ...IMPORTED, caseId: 8, runId: 'run-1' })
+    h.emit('import:failed', { runId: 'run-1', error: { code: ErrorCode.UNKNOWN } })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(settled.mock.calls).toEqual([[IMPORTED]])
+  })
+
+  describe('when the answer to the start call is lost', () => {
+    function lostAnswer(status: () => unknown): ReturnType<typeof startImportRun> {
+      const h = harness()
+      h.invoke.mockImplementation(async (_domain: string, method: string) => {
+        if (method === 'start') throw new Error('web rpc import.start: 504 Gateway Timeout')
+        return status()
+      })
+      return startImportRun(CALL, { ...h, pollMs: 1000 })
+    }
+
+    test('the import that was started all the same is followed', async () => {
+      const statuses = [{ state: 'running' }, { state: 'completed', result: IMPORTED }]
+      const pending = lostAnswer(() => statuses.shift())
+      await vi.advanceTimersByTimeAsync(1000)
+      await expect(pending).resolves.toEqual(IMPORTED)
+    })
+
+    test('an import that never started is the error of the call', async () => {
+      const pending = lostAnswer(() => ({ state: 'unknown' }))
+      await expect(pending).rejects.toThrow('504 Gateway Timeout')
+    })
+
+    test('nothing is claimed while the server cannot be asked', async () => {
+      const pending = lostAnswer(() => {
+        throw new Error('network down')
+      })
+      await expect(pending).resolves.toMatchObject({
+        userMessage: expect.stringContaining('could not be read')
+      })
+    })
+  })
+
+  test('run ids are made without crypto.randomUUID, which plain HTTP pages lack', () => {
+    vi.stubGlobal('crypto', {
+      getRandomValues: (bytes: Uint8Array) => bytes.map((_, index) => index)
+    })
+    expect(newRunId()).toBe('000102030405060708090a0b0c0d0e0f')
   })
 })

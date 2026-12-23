@@ -7,12 +7,12 @@
  */
 import type { WindowAPI } from '../../shared/types/api'
 import { isIpcError } from '../../shared/types/errors'
-import { startBatchImportRun } from './batch-import-run'
 import {
   exportCohortDownload,
   exportPanelBedDownload,
   exportVariantsDownload
 } from './export-download'
+import { newRunId, startBatchImportRun, startImportRun } from './import-run'
 import { subscribeWebEvent } from './sse'
 import { httpInvoke } from './transport'
 import { pickAndUploadFiles, uploadImportFiles } from './uploads'
@@ -50,7 +50,20 @@ async function pickOne(accept: string): Promise<string | null> {
   return refs[0] ?? null
 }
 
+// Accepted at once with a run id; the result arrives by event (or status poll).
+const RUN_DEPS = { invoke: httpInvoke, subscribe: subscribeWebEvent }
+
 const importApi: Partial<WindowAPI['import']> = {
+  start: (filePath, caseName, vcfOptions) => {
+    const runId = newRunId()
+    const args = [filePath, caseName, vcfOptions, runId]
+    return startImportRun({ domain: 'import', method: 'start', args, runId }, RUN_DEPS)
+  },
+  startMultiFile: (caseName, files, vcfOptions, filters) => {
+    const runId = newRunId()
+    const args = [caseName, files, vcfOptions, filters, runId]
+    return startImportRun({ domain: 'import', method: 'startMultiFile', args, runId }, RUN_DEPS)
+  },
   onProgress: (callback) => subscribeWebEvent('import:progress', callback),
   selectFile: () => pickOne(IMPORT_ACCEPT),
   selectFiles: () => pickAndUploadFiles({ multiple: true, accept: IMPORT_ACCEPT }),
@@ -60,14 +73,10 @@ const importApi: Partial<WindowAPI['import']> = {
 }
 
 const batchImportApi: Partial<WindowAPI['batchImport']> = {
-  // Accepted at once with a job id; the result arrives by event (or status poll).
   start: (filePaths, duplicateStrategy, stripText, runId, fallbackGenomeBuild, options) =>
     startBatchImportRun(
       [filePaths, duplicateStrategy, stripText, runId, fallbackGenomeBuild, options],
-      {
-        invoke: httpInvoke,
-        subscribe: subscribeWebEvent
-      }
+      RUN_DEPS
     ),
   onProgress: (callback) => subscribeWebEvent('batch-import:progress', callback),
   onComplete: (callback) => subscribeWebEvent('batch-import:complete', callback),

@@ -16,7 +16,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { jobRunner } from '../../src/main/services/jobs/runner'
-import { BatchImportRuns, SETTLED_RUN_TTL_MS } from '../../src/web/server/batch-import-runs'
+import { ImportRuns, SETTLED_RUN_TTL_MS } from '../../src/web/server/import-runs'
 import { buildDispatcher } from '../../src/web/server/dispatcher'
 import { DISPATCHER_SECURITY_MAP } from '../../src/web/server/security/operation-security-map'
 import { stageExistingFileUpload } from '../../src/web/server/routes/upload-staging'
@@ -328,12 +328,12 @@ describe('batch-import:status security policy', () => {
   })
 })
 
-describe('BatchImportRuns', () => {
+describe('ImportRuns', () => {
   const result = { succeeded: 1, failed: 0, skipped: 0, cancelled: false, details: [] }
   const owner = { userId: 7, isAdmin: false }
 
   test('a run id belongs to its user: another user can neither see nor collide with it', () => {
-    const runs = new BatchImportRuns(() => 0)
+    const runs = new ImportRuns(() => 0)
     runs.start('shared-id', 7, 'job-alice')
 
     // Not "in use" for anybody else, so a refusal cannot be used to probe ids.
@@ -354,7 +354,7 @@ describe('BatchImportRuns', () => {
 
   test('forgets a settled run after its retention time, never a running one', () => {
     let now = 1_000
-    const runs = new BatchImportRuns(() => now)
+    const runs = new ImportRuns(() => now)
     runs.start('running', 7, 'job-a')
     runs.start('done', 7, 'job-b')
     runs.complete('done', 7, result)
@@ -369,7 +369,7 @@ describe('BatchImportRuns', () => {
 
   test('bounds the number of settled runs it keeps', () => {
     let now = 0
-    const runs = new BatchImportRuns(() => now)
+    const runs = new ImportRuns(() => now)
     for (let index = 0; index < 250; index++) {
       runs.start(`run-${index}`, 7, `job-${index}`)
       now += 1

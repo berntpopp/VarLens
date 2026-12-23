@@ -58,20 +58,36 @@ const ImportMultiFileSpecOpenApiSchema = z.object({
   annotationFormat: z.string().nullable().optional()
 })
 
+/** Chosen by the client; the server makes one up when it is left out. */
+const ImportRunIdSchema = z.string().min(1).max(128).optional()
+
 export const ImportInvokeBodySchemas = {
   start: z.object({
-    args: z.tuple([z.string().min(1), z.string().min(1), ImportVcfOptionsSchema.optional()])
+    args: z.tuple([
+      z.string().min(1),
+      z.string().min(1),
+      ImportVcfOptionsSchema.nullish(),
+      ImportRunIdSchema
+    ])
   }),
   startMultiFile: z.object({
     args: z.tuple([
       z.string().min(1),
       z.array(ImportMultiFileSpecOpenApiSchema).min(1),
-      ImportVcfOptionsSchema.optional(),
-      ImportFiltersPayloadSchema.optional()
+      ImportVcfOptionsSchema.nullish(),
+      ImportFiltersPayloadSchema.nullish(),
+      ImportRunIdSchema
     ])
+  }),
+  status: z.object({
+    args: z.tuple([z.string().min(1).max(128)])
   })
 } as const
 
+export const ImportAcceptedResponseSchema = z.object({
+  accepted: z.literal(true),
+  runId: z.string()
+})
 export const ImportUnknownResponseSchema = z.unknown()
 
 export type ImportMultiFileSpecInput = z.infer<typeof ImportMultiFileSpecSchema>
