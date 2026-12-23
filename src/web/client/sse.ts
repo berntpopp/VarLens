@@ -12,16 +12,18 @@
  *   another network, a proxy) it does not even notice. The server sends a
  *   heartbeat every 15 s, so silence tells. We then open a new connection
  *   ourselves, with backoff, and ask listeners to re-poll: nothing is replayed to
- *   it. Until something arrives, the user is told that live updates are off.
- * - `session:revoked` (logout, deactivation, password reset) is final. Only a
- *   new subscriber, which there is after the next login, connects again.
+ *   it. The user is told that live updates are off until a stream has held.
+ * - `session:revoked` (logout, expiry, deactivation, password reset) is final: the
+ *   page is loaded again (`sessionEnded`). A session that ended while there was no
+ *   stream shows in a refused one, for which the browser gives no reason: we ask.
  */
 import {
   EVENTS_HEARTBEAT,
   EVENTS_INTERRUPTED_DOM_EVENT,
   EVENTS_RESYNC_DOM_EVENT
 } from '../../shared/ipc/domains/jobs'
-import { API_BASE } from './transport'
+import { sessionEnded } from './session-ended'
+import { API_BASE, httpInvoke } from './transport'
 
 const FIRST_RETRY_MS = 1_000
 const MAX_RETRY_MS = 60_000
@@ -29,6 +31,12 @@ const MAX_RETRY_MS = 60_000
 const SILENCE_MS = 45_000
 /** Back at the tab, one missing heartbeat is enough. */
 const LATE_MS = 20_000
+/** The browser tries again by itself, but the user is told once that took so long. */
+const LOST_MS = 10_000
+/** A stream that held so long runs again; one that ends sooner is a further failure. */
+const STEADY_MS = 3_000
+/** A sign-out closes the streams just before it takes effect; its own tab leaves by itself. */
+const SESSION_ENDED_MS = 1_000
 
 interface Subscription {
   type: string
@@ -39,7 +47,11 @@ const subscriptions = new Set<Subscription>()
 let source: EventSource | null = null
 let retryTimer: ReturnType<typeof setTimeout> | undefined
 let silenceTimer: ReturnType<typeof setTimeout> | undefined
+let lostTimer: ReturnType<typeof setTimeout> | undefined
+let steadyTimer: ReturnType<typeof setTimeout> | undefined
 let failures = 0
+/** As the user was last told. */
+let isInterrupted = false
 /** When the stream last gave a sign of life, or was opened. */
 let heardAt = 0
 /** A connection ended without a replay: what it missed is read once there is another. */
@@ -49,7 +61,9 @@ function requestResync(): void {
   window.dispatchEvent(new CustomEvent(EVENTS_RESYNC_DOM_EVENT))
 }
 
-function tellInterrupted(isInterrupted: boolean): void {
+function tellInterrupted(isOff: boolean): void {
+  if (isInterrupted === isOff) return
+  isInterrupted = isOff
   window.dispatchEvent(new CustomEvent(EVENTS_INTERRUPTED_DOM_EVENT, { detail: isInterrupted }))
 }
 
@@ -62,8 +76,12 @@ function expectHeartbeat(): void {
 /** Every event that comes with a connection is preceded by a heartbeat. */
 function heard(): void {
   expectHeartbeat()
-  failures = 0
-  tellInterrupted(false)
+  clearTimeout(lostTimer)
+  lostTimer = undefined
+  steadyTimer ??= setTimeout(() => {
+    failures = 0
+    tellInterrupted(false)
+  }, STEADY_MS)
   if (!isResyncDue) return
   isResyncDue = false
   requestResync()
@@ -79,9 +97,18 @@ function connect(): void {
   opened.addEventListener('session:revoked', () => {
     disconnect()
     isResyncDue = true
+    setTimeout(sessionEnded, SESSION_ENDED_MS)
   })
   opened.addEventListener('error', () => {
-    if (opened.readyState === EventSource.CLOSED && source === opened) retryLater()
+    if (source !== opened) return
+    clearSteadyTimer()
+    if (opened.readyState !== EventSource.CLOSED) {
+      lostTimer ??= setTimeout(() => tellInterrupted(true), LOST_MS)
+      return
+    }
+    retryLater()
+    // The transport notices an ended session; any other failure is that of the stream.
+    httpInvoke('auth', 'currentUser', []).catch(() => undefined)
   })
   for (const { type, listener } of subscriptions) opened.addEventListener(type, listener)
 }
@@ -96,10 +123,17 @@ function retryLater(): void {
   retryTimer = setTimeout(connect, delay * (0.5 + Math.random() / 2))
 }
 
+function clearSteadyTimer(): void {
+  clearTimeout(steadyTimer)
+  steadyTimer = undefined
+}
+
 function disconnect(): void {
   clearTimeout(retryTimer)
   clearTimeout(silenceTimer)
-  retryTimer = undefined
+  clearTimeout(lostTimer)
+  clearSteadyTimer()
+  retryTimer = lostTimer = undefined
   source?.close()
   source = null
 }

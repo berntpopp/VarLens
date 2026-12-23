@@ -35,6 +35,14 @@ export const EVENTS_RESYNC_DOM_EVENT = 'varlens:events-resync'
  */
 export const EVENTS_INTERRUPTED_DOM_EVENT = 'varlens:events-interrupted'
 
+/**
+ * Cancelable window event of the web client: the session is over (signed out in
+ * another tab, expired, account deactivated). The page is loaded again, which
+ * leads to the sign-in page, unless a listener that has something to show first
+ * prevents the default.
+ */
+export const SESSION_ENDED_DOM_EVENT = 'varlens:session-ended'
+
 /** SSE event without data worth reading: the page sees that its stream is alive. */
 export const EVENTS_HEARTBEAT = 'events:heartbeat'
 

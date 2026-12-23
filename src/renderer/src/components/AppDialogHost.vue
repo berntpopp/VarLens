@@ -12,6 +12,7 @@
   />
   <AppSnackbar ref="snackbarRef" />
   <CaseDeletedDialog />
+  <SessionEndedDialog />
   <LogViewer v-if="logViewerMounted" v-model:open="logViewerOpen" />
   <DisclaimerDialog ref="disclaimerRef" @acknowledged="handleDisclaimerAcknowledged" />
   <FaqDialog v-if="faqMounted" ref="faqDialogRef" />
@@ -46,6 +47,7 @@ import { ref, defineAsyncComponent, onMounted, nextTick, watch } from 'vue'
 import ImportWizard from './import/ImportWizard.vue'
 import AppSnackbar from './AppSnackbar.vue'
 import CaseDeletedDialog from './CaseDeletedDialog.vue'
+import SessionEndedDialog from './SessionEndedDialog.vue'
 import DisclaimerDialog from './DisclaimerDialog.vue'
 
 // Lazy-load rarely-used dialogs to reduce initial render cost
