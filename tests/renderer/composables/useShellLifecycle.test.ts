@@ -7,6 +7,10 @@ import {
   LIVE_REFRESH_INTERVAL_MS,
   useShellLifecycle
 } from '../../../src/renderer/src/composables/useShellLifecycle'
+import {
+  resetBackgroundJobsForTesting,
+  useBackgroundJobs
+} from '../../../src/renderer/src/composables/useBackgroundJobs'
 import { useLiveDataSignal } from '../../../src/renderer/src/composables/useLiveDataSignal'
 import { invalidateServerData } from '../../../src/renderer/src/queries/invalidation'
 
@@ -509,6 +513,42 @@ describe('useShellLifecycle', () => {
       expect(following.refreshCases).not.toHaveBeenCalled()
       following.emitJob(job({ status: 'completed' }))
       expect(following.refreshCases).toHaveBeenCalledTimes(1)
+    })
+
+    describe('whose end event is lost', () => {
+      const single = job({ id: 'job-9', kind: 'import_single', params: {}, status: 'completed' })
+      let listed: JobEvent[] = []
+      beforeEach(() => {
+        resetBackgroundJobsForTesting()
+        const jobs = { list: async () => listed, onChanged: () => vi.fn() }
+        vi.stubGlobal('api', { jobs })
+      })
+      afterEach(() => {
+        resetBackgroundJobsForTesting()
+        vi.unstubAllGlobals()
+      })
+
+      it.each([
+        ['ended', [job({ status: 'completed' })]],
+        ['is no longer known, after a restart', []]
+      ])('is cleared by the poll of the job list: it %s', async (_name, after) => {
+        listed = [job()]
+        const ctx = setup()
+        ctx.emitJob(job())
+        await useBackgroundJobs().refresh()
+        await nextTick()
+        expect(ctx.refreshCases).not.toHaveBeenCalled()
+
+        listed = after
+        await vi.advanceTimersByTimeAsync(3000)
+        expect(ctx.refreshCases).toHaveBeenCalledTimes(1)
+        // The end event after all, and then an import that no batch waits for.
+        ctx.emitJob(job({ status: 'completed' }))
+        expect(ctx.refreshCases).toHaveBeenCalledTimes(1)
+        ctx.emitJob(single)
+        expect(ctx.refreshCases).toHaveBeenCalledTimes(2)
+        expect(useBackgroundJobs().jobs.value.filter((j) => j.status === 'running')).toEqual([])
+      })
     })
 
     it('ignores other kinds of jobs', () => {

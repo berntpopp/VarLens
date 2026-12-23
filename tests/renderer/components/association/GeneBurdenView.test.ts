@@ -40,6 +40,23 @@ import AssociationResultsTable from '../../../../src/renderer/src/components/ass
 
 const vuetify = createVuetify({ components, directives })
 
+const CONFIG = {
+  groupA_ids: [1],
+  groupB_ids: [2, 3],
+  primary_test: 'logistic_burden',
+  weight_scheme: 'beta_maf',
+  covariates: ['age'],
+  filters: { gnomad_af_max: 0.01, clinvars: ['Pathogenic'], gene_list: ['BRCA1'] },
+  max_threads: 4
+}
+const RESULT = {
+  results: [],
+  warnings: [],
+  elapsed_ms: 1000,
+  primary_test: 'logistic_burden',
+  non_autosomal_variants: 0
+}
+
 describe('GeneBurdenView', () => {
   beforeEach(() => {
     mockResumeAssociation.mockReset().mockResolvedValue(null)
@@ -85,7 +102,7 @@ describe('GeneBurdenView', () => {
       global: { plugins: [vuetify, createPinia()], stubs: { AssociationResultsTable: true } }
     })
     await flushPromises()
-    wrapper.findComponent(AssociationConfigPanel).vm.$emit('run', {})
+    wrapper.findComponent(AssociationConfigPanel).vm.$emit('run', CONFIG as never)
     await flushPromises()
 
     // The table gets every gene (it lists the tested ones and exports all with a status).
@@ -97,24 +114,45 @@ describe('GeneBurdenView', () => {
     expect(wrapper.text()).toContain(`1 gene ${ASSOCIATION_UNTESTED_SUMMARY_TEXT}`)
   })
 
-  describe('an analysis that another page started', () => {
-    const CONFIG = {
-      groupA_ids: [1],
-      groupB_ids: [2, 3],
-      primary_test: 'logistic_burden',
-      weight_scheme: 'beta_maf',
-      covariates: ['age'],
-      filters: { gnomad_af_max: 0.01, clinvars: ['Pathogenic'], gene_list: ['BRCA1'] },
-      max_threads: 4
-    }
-    const RESULT = {
-      results: [],
-      warnings: [],
-      elapsed_ms: 1000,
-      primary_test: 'logistic_burden',
-      non_autosomal_variants: 0
-    }
+  it('says when the form no longer shows the settings of the result, and names those', async () => {
+    mockRunAssociation.mockResolvedValue(RESULT)
+    const wrapper = mount(GeneBurdenView, {
+      global: { plugins: [vuetify, createPinia()], stubs: { AssociationResultsTable: true } }
+    })
+    await flushPromises()
+    const notice = () => wrapper.find('[data-testid="analysis-settings"]')
+    const panel = wrapper.findComponent(AssociationConfigPanel)
+    panel.vm.groupAIds = [1, 5]
+    panel.vm.groupBIds = [4]
+    panel.vm.onColumnFiltersUpdate({ 'sv.support': { operator: '>=', value: 5 } })
+    await flushPromises()
+    expect(notice().exists()).toBe(false)
+    panel.vm.handleRun()
+    await flushPromises()
+    expect(notice().exists()).toBe(false)
 
+    panel.vm.groupAIds = [1]
+    await flushPromises()
+    expect(notice().text()).toContain('The form above now has other settings than this result.')
+    expect(notice().text()).toContain('Group A: 2 cases (Case 1; no longer in the database: #5)')
+    expect(notice().text()).toContain('>= 5')
+
+    // Back to the settings of the result, chosen in another order.
+    panel.vm.groupAIds = [5, 1]
+    await flushPromises()
+    expect(notice().exists()).toBe(false)
+    panel.vm.onColumnFiltersUpdate({ 'sv.support': { operator: '>=', value: 6 } })
+    await flushPromises()
+    expect(notice().exists()).toBe(true)
+    panel.vm.onColumnFiltersUpdate({ 'sv.support': { operator: '>=', value: 5 } })
+    await flushPromises()
+    expect(notice().exists()).toBe(false)
+    panel.vm.filters.consequences = ['HIGH']
+    await flushPromises()
+    expect(notice().exists()).toBe(true)
+  })
+
+  describe('an analysis that another page started', () => {
     async function openPage() {
       let found: (run: unknown) => void = () => undefined
       let end: (result: unknown) => void = () => undefined
@@ -144,8 +182,8 @@ describe('GeneBurdenView', () => {
       expect(panel.vm.groupAIds).toEqual([1])
       // Cases 2 and 3 were deleted since: said, not silently dropped.
       expect(panel.vm.groupBIds).toEqual([])
-      expect(wrapper.find('[data-testid="earlier-analysis"]').text()).toContain(
-        'Group A: 1 case · Group B: 2 cases (no longer in the database: #2, #3) · ' +
+      expect(wrapper.find('[data-testid="analysis-settings"]').text()).toContain(
+        'Group A: 1 case (Case 1) · Group B: 2 cases (no longer in the database: #2, #3) · ' +
           'Primary test: Logistic burden · Weights: Beta(MAF; 1, 25) · Max gnomAD AF: 0.01 · ' +
           'Covariates: age · ClinVar: Pathogenic · Genes: BRCA1'
       )
@@ -158,14 +196,16 @@ describe('GeneBurdenView', () => {
       end(RESULT)
       await flushPromises()
       expect(text()).toContain('Analysis complete')
-      expect(wrapper.find('[data-testid="earlier-analysis"]').exists()).toBe(true)
+      // The form cannot hold the deleted cases.
+      expect(text()).toContain('The form above now has other settings than this result.')
+      expect(wrapper.find('[data-testid="analysis-settings"]').exists()).toBe(true)
       expect(progressListeners.size).toBe(0)
 
       // The next analysis is this page's own.
       mockRunAssociation.mockResolvedValue(RESULT)
-      panel.vm.$emit('run', CONFIG as never)
+      panel.vm.handleRun()
       await flushPromises()
-      expect(wrapper.find('[data-testid="earlier-analysis"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="analysis-settings"]').exists()).toBe(false)
     })
 
     it('is not cancelled by closing the page', async () => {
@@ -186,7 +226,7 @@ describe('GeneBurdenView', () => {
       await flushPromises()
       expect(text()).toContain('0 / 0 genes')
       expect(text()).not.toContain('Analysis complete')
-      expect(wrapper.find('[data-testid="earlier-analysis"]').exists()).toBe(false)
+      expect(text()).not.toContain('This analysis was started before')
       wrapper.unmount()
     })
   })

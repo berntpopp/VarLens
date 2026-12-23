@@ -12,6 +12,7 @@
     :export-formats="isWebRuntime()"
     :columns="columns"
     @clear-all="handleClearAll"
+    @focus-lost="searchFieldRef?.focus({ openList: false })"
     @clear-filter="handleClearFilter"
     @open-filter-drawer="filterDrawerOpen = true"
     @open-columns-drawer="columnsDrawerOpen = true"

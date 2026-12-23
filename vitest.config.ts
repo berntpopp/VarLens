@@ -160,7 +160,10 @@ export default defineConfig({
           name: 'web-gate-parity',
           environment: 'node',
           include: ['tests/web-gate/parity/**/*.test.ts'],
-          setupFiles: ['tests/web-gate/parity/node-abi-setup.ts'],
+          setupFiles: [
+            'tests/web-gate/parity/node-abi-setup.ts',
+            'tests/web-gate/parity/no-network-setup.ts'
+          ],
           testTimeout: 120_000,
           hookTimeout: 60_000
         }

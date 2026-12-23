@@ -39,7 +39,7 @@ describe('SlimFilterToolbar loading stability', () => {
     wrapper.unmount()
   })
 
-  it('moves focus to the search input when Clear removes the focused control', async () => {
+  it('reports lost focus when Clear removes the focused control', async () => {
     // Like the real parents, empty the filter list synchronously on clear-all,
     // which unmounts the focused "Clear all" button.
     const wrapper: ReturnType<typeof mountToolbar> = mountToolbar({
@@ -59,7 +59,7 @@ describe('SlimFilterToolbar loading stability', () => {
     await nextTick()
 
     expect(wrapper.emitted('clear-all')).toHaveLength(1)
-    expect(document.activeElement?.classList.contains('search-input')).toBe(true)
+    expect(wrapper.emitted('focus-lost')).toHaveLength(1)
     wrapper.unmount()
   })
 })

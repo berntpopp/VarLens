@@ -26,7 +26,10 @@ export class WorkerPool {
     this.workerPath = workerPath
   }
 
-  /** Test every gene of `batches`, which has at least one batch. Always ends `batches`. */
+  /**
+   * Test every gene of `batches`, which has at least one batch. Always ends `batches`. The results
+   * come in the order in which they were finished; finalizeAssociationResults sorts them.
+   */
   async run(
     batches: AsyncGenerator<AssociationBatch>,
     weightScheme: WeightScheme,
@@ -37,33 +40,26 @@ export class WorkerPool {
       const first = (await batches.next()).value as AssociationBatch
       const total = first.info.total_genes
       const numWorkers = total < 20 ? Math.min(1, total) : Math.min(this.maxThreads, total)
-      const done: { index: number; result: GeneAssociationResult }[] = []
+      const results: GeneAssociationResult[] = []
 
       let waiting: AssociationBatch | undefined = first
-      let taken = 0
-      const take = async (): Promise<{ genes: PackedGene[]; index: number } | undefined> => {
+      const take = async (): Promise<PackedGene[] | undefined> => {
         let batch = waiting
         waiting = undefined
         batch ??= (await batches.next()).value as AssociationBatch | undefined
-        if (batch === undefined) return undefined
-        const index = taken
-        taken += batch.genes.length
-        return { genes: batch.genes, index }
+        return batch?.genes
       }
 
       const workerData = { samples: first.info.samples, weight_scheme: weightScheme }
       await Promise.all(
         Array.from({ length: numWorkers }, () =>
-          this.runWorker(workerData, take, (result, index) => {
-            done.push({ index, result })
-            onProgress?.(done.length, total)
+          this.runWorker(workerData, take, (result) => {
+            results.push(result)
+            onProgress?.(results.length, total)
           })
         )
       )
-      // Genes with equal p-values keep this order in the final table: worker by worker, as if the
-      // genes had been dealt out in turn. Which worker is free first must not decide it.
-      done.sort((a, b) => (a.index % numWorkers) - (b.index % numWorkers) || a.index - b.index)
-      return { info: first.info, results: done.map(({ result }) => result) }
+      return { info: first.info, results }
     } finally {
       // One failed worker ends the run: the others must not go on without a receiver.
       for (const worker of this.live) void worker.terminate()
@@ -74,8 +70,8 @@ export class WorkerPool {
   /** One thread that tests batches until `take` has no more, or the run is aborted. */
   private async runWorker(
     workerData: StatisticsWorkerData,
-    take: () => Promise<{ genes: PackedGene[]; index: number } | undefined>,
-    onResult: (result: GeneAssociationResult, index: number) => void
+    take: () => Promise<PackedGene[] | undefined>,
+    onResult: (result: GeneAssociationResult) => void
   ): Promise<void> {
     if (this.aborted) return
     const worker = new Worker(this.workerPath, { workerData })
@@ -89,9 +85,9 @@ export class WorkerPool {
 
     try {
       for (;;) {
-        const batch = await Promise.race([take(), stopped])
-        if (batch === undefined || this.aborted) return
-        await Promise.race([this.testBatch(worker, batch, onResult), stopped])
+        const genes = await Promise.race([take(), stopped])
+        if (genes === undefined || this.aborted) return
+        await Promise.race([this.testBatch(worker, genes, onResult), stopped])
       }
     } catch (error) {
       if (!this.aborted) throw error
@@ -103,8 +99,8 @@ export class WorkerPool {
 
   private testBatch(
     worker: Worker,
-    { genes, index }: { genes: PackedGene[]; index: number },
-    onResult: (result: GeneAssociationResult, index: number) => void
+    genes: PackedGene[],
+    onResult: (result: GeneAssociationResult) => void
   ): Promise<void> {
     return new Promise((resolveBatch) => {
       // Results come in the order of the genes, one per gene.
@@ -114,7 +110,7 @@ export class WorkerPool {
         if (msg.type === 'error') {
           mainLogger.error(`Worker error for gene ${msg.gene_symbol}: ${msg.error}`, 'statistics')
         }
-        onResult(msg.result ?? failedGeneAssociation(genes[tested]), index + tested)
+        onResult(msg.result ?? failedGeneAssociation(genes[tested]))
         tested++
         if (tested === genes.length) {
           worker.off('message', onMessage)

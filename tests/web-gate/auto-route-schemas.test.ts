@@ -255,6 +255,15 @@ describe('web dispatcher: auto-route argument schemas', () => {
     })
   })
 
+  test.each([
+    ['panels/setGenes', [1, [{ hgncId: 'HGNC:1100', symbol: 'BRCA1' }]]],
+    ['panels/activate', [1, 2, 5000]],
+    ['panels/deactivate', [1, 2]],
+    ['panels/delete', [1]]
+  ])('%s answers success, as its contract says', async (method, args) => {
+    expect((await call(method, args)).response.json()).toEqual({ success: true })
+  })
+
   test('an omitted or null optional argument gets the desktop default', async () => {
     const symbols = await call('variants/geneSymbols', [1, 'BRCA'])
     expect(symbols.execute).toHaveBeenCalledWith({

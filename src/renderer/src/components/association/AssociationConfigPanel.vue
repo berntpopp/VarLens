@@ -249,28 +249,7 @@ const props = defineProps<{
   unavailableReason?: string | null
 }>()
 
-/**
- * Burden-analysis config emitted on Run.
- *
- * `filters` is the shared FilterIpcParams shape (same contract as Paths 1/2)
- * with a panel-specific `gene_list` field merged in — the shared FilterState
- * only has a single `geneSymbol` substring, so the textarea-parsed gene list
- * is attached to the IPC payload inside handleRun() instead of living on the
- * FilterState type.
- */
-const emit = defineEmits<{
-  run: [
-    config: {
-      groupA_ids: number[]
-      groupB_ids: number[]
-      primary_test: string
-      weight_scheme: string
-      covariates: string[]
-      filters: FilterIpcParams & { gene_list?: string[] }
-      max_threads: number
-    }
-  ]
-}>()
+const emit = defineEmits<{ run: [config: BurdenSettings] }>()
 
 // Panel-local FilterState (NOT the case-view instance).
 const filters = ref<FilterState>(createFilterState())
@@ -279,8 +258,8 @@ const numberForm = useNumberForm()
 const collapsed = ref(false)
 const groupAIds = ref<number[]>([])
 const groupBIds = ref<number[]>([])
-const primaryTest = ref('fisher')
-const weightScheme = ref('uniform')
+const primaryTest = ref<BurdenSettings['primary_test']>('fisher')
+const weightScheme = ref<BurdenSettings['weight_scheme']>('uniform')
 const selectedCovariates = ref<string[]>([])
 const geneListText = ref('')
 
@@ -333,27 +312,37 @@ function handleClearTypeFilter(typeKey: string): void {
   filters.value.columnFilters = next
 }
 
-function handleRun(): void {
+/**
+ * The analysis that the form describes now.
+ *
+ * `filters` is the shared FilterIpcParams shape (same contract as Paths 1/2)
+ * with a panel-specific `gene_list` field merged in — the shared FilterState
+ * only has a single `geneSymbol` substring, so the textarea-parsed gene list
+ * is attached here instead of living on the FilterState type.
+ */
+function currentSettings(): BurdenSettings {
   // buildIpcParams serializes FilterState → FilterIpcParams (camelCase →
   // snake_case, drops empty/null values, clones arrays for IPC transport).
   // It covers gnomad_af_max, cadd_min, consequences, column_filters, etc.
-  const ipcFilters: FilterIpcParams & { gene_list?: string[] } = buildIpcParams(filters.value)
-
-  // gene_list is panel-local (see parsedGeneList); merge it into the IPC
-  // payload here because it's not part of the shared FilterState contract.
-  if (parsedGeneList.value.length > 0) {
-    ipcFilters.gene_list = [...parsedGeneList.value]
-  }
-
-  emit('run', {
+  const ipcFilters: FilterIpcParams & { gene_list?: string[] } = buildIpcParams({
+    // Read field by field: buildIpcParams works on the raw object, which `settings` cannot follow.
+    ...filters.value
+  })
+  if (parsedGeneList.value.length > 0) ipcFilters.gene_list = [...parsedGeneList.value]
+  return {
     groupA_ids: [...groupAIds.value],
     groupB_ids: [...groupBIds.value],
     primary_test: primaryTest.value,
     weight_scheme: weightScheme.value,
     covariates: [...selectedCovariates.value],
-    filters: ipcFilters,
+    filters: ipcFilters as BurdenSettings['filters'],
     max_threads: 4
-  })
+  }
+}
+const settings = computed(currentSettings)
+
+function handleRun(): void {
+  emit('run', currentSettings())
 }
 
 /** Shows the settings of an earlier analysis. Cases deleted since then cannot be selected. */
@@ -376,6 +365,7 @@ function restore(config: BurdenSettings): void {
 // user can enter. For user-flow-like tests, type into the actual inputs.
 defineExpose({
   restore,
+  settings,
   groupAIds,
   groupBIds,
   filters,

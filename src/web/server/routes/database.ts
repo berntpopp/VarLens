@@ -1,3 +1,4 @@
+import type { DatabaseInfo } from '../../../shared/ipc/domains/database'
 import type { OverrideHandler } from './types'
 
 export function buildDatabaseOverrides(): Record<string, OverrideHandler> {
@@ -22,8 +23,10 @@ export function buildDatabaseOverrides(): Record<string, OverrideHandler> {
         return {
           path: `web:${session.capabilities.backend}`,
           name: 'VarLens Web',
-          encrypted: false
-        }
+          encrypted: false,
+          unencryptedMigratable: false,
+          keyManaged: false
+        } satisfies DatabaseInfo
       }
     },
 

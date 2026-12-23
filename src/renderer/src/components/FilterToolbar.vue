@@ -14,6 +14,7 @@
     :copying-sign-out="copyingSignOut"
     show-sign-out
     @clear-all="handleClearAll"
+    @focus-lost="searchFieldRef?.focus({ openList: false })"
     @clear-filter="handleClearFilter"
     @open-filter-drawer="filterDrawerOpen = true"
     @open-columns-drawer="columnsDrawerOpen = true"
@@ -541,10 +542,6 @@ const noAnnotationMatch = computed(
     (props.countState ?? 'known') === 'known'
 )
 
-function focusSearch(): void {
-  searchFieldRef.value?.focus()
-}
-
 // Merge badge counts to include column filters + DSL filters
 const mergedHasActiveFilters = computed(
   () =>
@@ -603,7 +600,7 @@ function handleClearTypeFilter(typeKey: string): void {
 defineExpose({
   toggleFilterDrawer,
   toggleColumnsDrawer,
-  focusSearch,
+  focusSearch: () => searchFieldRef.value?.focus(),
   handleClearAll,
   handleClearFilter,
   activeFilters: mergedActiveFiltersList,

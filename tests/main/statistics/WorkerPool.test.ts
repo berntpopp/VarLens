@@ -55,19 +55,6 @@ describe('WorkerPool', { timeout: 10_000 }, () => {
     expect(onProgress).toHaveBeenLastCalledWith(25, 25)
   })
 
-  it('the order of the results depends on the thread count, not on the batches or the timing', async () => {
-    // As if gene i had gone to thread i % 4: ties in the p-value show in this order.
-    const expected = [0, 1, 2, 3].flatMap((lane) =>
-      Array.from({ length: 50 }, (_, i) => i)
-        .filter((i) => i % 4 === lane)
-        .map((i) => `G${i}`)
-    )
-    for (const size of [1, 7, 50]) {
-      const { batches } = batched(many(50), size)
-      expect(symbols(await new WorkerPool(4, FIXTURE).run(batches, 'uniform'))).toEqual(expected)
-    }
-  })
-
   it('returns a row for a gene whose tests failed instead of dropping it', async () => {
     const failing = {
       gene_symbol: 'FAIL',

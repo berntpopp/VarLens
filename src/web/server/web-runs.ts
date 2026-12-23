@@ -148,15 +148,22 @@ export class WebRuns<R> {
     void end.finally(() => this.ending.delete(end))
   }
 
-  /** Server shutdown: the runs still write their audit rows after their job has stopped. */
-  async whenEnded(timeoutMs: number): Promise<void> {
-    if (this.ending.size === 0) return
+  /**
+   * Server shutdown: the runs still write their audit rows after their job has
+   * stopped. Returns the users of the runs that did not end in time.
+   */
+  async whenEnded(timeoutMs: number): Promise<number[]> {
+    if (this.ending.size === 0) return []
     let timer: NodeJS.Timeout | undefined
-    const timeout = new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, timeoutMs)
+    const timeout = new Promise<'timeout'>((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), timeoutMs)
     })
-    await Promise.race([Promise.all(this.ending), timeout])
+    const first = await Promise.race([Promise.all(this.ending), timeout])
     clearTimeout(timer)
+    if (first !== 'timeout') return []
+    return [...this.runs.values()]
+      .filter((run) => run.status.state === 'running')
+      .map((run) => run.userId)
   }
 
   private settle(
@@ -236,8 +243,24 @@ export const associationRuns = new WebRuns<AssociationResults>({
   }
 })
 
-/** Server shutdown: every run that is still ending, see {@link WebRuns.whenEnded}. */
-export async function allRunsEnded(timeoutMs: number): Promise<void> {
-  const kinds = [batchImportRuns, importRuns, caseDeleteRuns, associationRuns]
-  await Promise.all(kinds.map((runs) => runs.whenEnded(timeoutMs)))
+/**
+ * Server shutdown: waits for every run that is still ending, see
+ * {@link WebRuns.whenEnded}. Returns those that did not, without any detail of
+ * a case: their audit rows may be missing.
+ */
+export async function allRunsEnded(
+  timeoutMs: number
+): Promise<Array<{ operation: string; userId: number }>> {
+  const kinds = {
+    'batch import': batchImportRuns,
+    import: importRuns,
+    'case deletion': caseDeleteRuns,
+    'burden analysis': associationRuns
+  }
+  const unfinished = await Promise.all(
+    Object.entries(kinds).map(async ([operation, runs]) =>
+      (await runs.whenEnded(timeoutMs)).map((userId) => ({ operation, userId }))
+    )
+  )
+  return unfinished.flat()
 }

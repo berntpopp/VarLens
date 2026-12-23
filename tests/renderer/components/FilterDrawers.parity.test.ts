@@ -435,4 +435,20 @@ describe.each([
     await settle()
     expect(params().consequences).toEqual(['HIGH', 'MODIFIER'])
   })
+
+  it('"Clear all" in the applied filters returns focus to the search without its suggestions', async () => {
+    await open()
+    await field('Max gnomAD AF').setValue('0.5')
+    await settle()
+    const clear = host.findAll('.applied-filters-bar button').at(-1)!
+    ;(clear.element as HTMLElement).focus()
+    await clear.trigger('click')
+    await settle()
+
+    const search = host.find('.dsl-search-bar-wrapper input')
+    expect(document.activeElement).toBe(search.element)
+    expect(search.attributes('aria-expanded')).toBe('false')
+    await search.trigger('click')
+    expect(search.attributes('aria-expanded')).toBe('true')
+  })
 })

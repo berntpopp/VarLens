@@ -1,5 +1,5 @@
 <template>
-  <div ref="rootRef" class="filter-toolbar-container">
+  <div class="filter-toolbar-container">
     <v-defaults-provider
       :defaults="{ VBtn: { size: 'small' }, VTextField: { density: 'compact' } }"
     >
@@ -368,6 +368,7 @@ const compactActions = computed(() => tier.value === 'narrow')
 
 const emit = defineEmits<{
   'clear-all': []
+  'focus-lost': []
   'clear-filter': [filterId: string]
   'open-filter-drawer': []
   'open-columns-drawer': []
@@ -375,12 +376,10 @@ const emit = defineEmits<{
   'copy-sign-out': [format: 'markdown' | 'tsv']
 }>()
 
-const rootRef = ref<HTMLElement | null>(null)
-
 /**
  * Clear, then keep keyboard focus inside the toolbar: the Clear buttons
  * disable/unmount once nothing is left to clear, which would otherwise drop
- * focus to <body>. Falls back to the first input (the search field).
+ * focus to <body>. The parent then moves it to the search field.
  */
 function clearAll(): void {
   emit('clear-all')
@@ -391,7 +390,7 @@ function clearAll(): void {
       active === document.body ||
       !active.isConnected ||
       active.hasAttribute('disabled')
-    if (lost) rootRef.value?.querySelector<HTMLInputElement>('input')?.focus()
+    if (lost) emit('focus-lost')
   })
 }
 </script>
