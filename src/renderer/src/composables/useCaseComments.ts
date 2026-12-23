@@ -14,6 +14,7 @@ import { caseCommentsQuery } from '../queries/case-comments'
 import { queryApi } from '../queries/gate'
 import { refetchAfterWrite } from '../queries/invalidation'
 import { queryKeys } from '../queries/keys'
+import { requireSeenValue, type SeenComments } from './useCommentDraft'
 import {
   mdiCalendarCheck,
   mdiFamilyTree,
@@ -51,7 +52,7 @@ export const COMMENT_CATEGORY_COLORS: Record<CommentCategory, string> = {
 }
 
 export function useCaseComments(caseId: MaybeRefOrGetter<number>) {
-  const { data, isPending } = useQuery(() => caseCommentsQuery(toValue(caseId)))
+  const { data, isPending, refetch } = useQuery(() => caseCommentsQuery(toValue(caseId)))
   const comments = computed<CaseComment[]>(() => data.value ?? [])
 
   /** Run a write for the current case, then refetch that case's comments. */
@@ -69,10 +70,18 @@ export function useCaseComments(caseId: MaybeRefOrGetter<number>) {
     )
   }
 
-  function updateComment(commentId: number, content: string): Promise<CaseComment> {
-    return write(async () =>
-      unwrapIpcResult(await queryApi().caseComments.update(commentId, content))
-    )
+  /** Refused when a text is stored that is none of `seen`, or the comment is gone. */
+  function updateComment(
+    commentId: number,
+    content: string,
+    seen: SeenComments
+  ): Promise<CaseComment> {
+    return write(async () => {
+      await refetch(true)
+      const stored = comments.value.find((comment) => comment.id === commentId)
+      requireSeenValue('comment', stored?.content ?? null, seen)
+      return unwrapIpcResult(await queryApi().caseComments.update(commentId, content))
+    })
   }
 
   function deleteComment(commentId: number): Promise<void> {

@@ -75,13 +75,20 @@
             <v-btn
               color="primary"
               size="small"
-              :disabled="!hasValidInput"
+              :disabled="!hasValidInput || addedMeanwhile !== undefined"
               :loading="isSaving"
-              @click="handleSave"
+              @click="handleSave(true)"
             >
               Save
             </v-btn>
           </div>
+          <CommentConflictNotice
+            v-if="addedMeanwhile && !isSaving"
+            :what="addedMeanwhile.name"
+            :stored="formatMetricValue(addedMeanwhile)"
+            @replace="handleSave(false)"
+            @keep="resetInput"
+          />
         </template>
       </v-card-text>
     </v-card>
@@ -183,6 +190,7 @@
 
 <script setup lang="ts">
 import { ref, computed } from 'vue'
+import CommentConflictNotice from './CommentConflictNotice.vue'
 import DecimalField from './filters/DecimalField.vue'
 import { useCaseMetrics } from '../composables/useCaseMetrics'
 import type { MetricDefinition, CaseMetricWithDefinition } from '../../../shared/types/api'
@@ -232,6 +240,11 @@ const availableDefinitions = computed(() =>
   definitions.value.filter((d) => !assignedMetricIds.value.has(d.id))
 )
 
+/** The chosen metric, when somebody else gave the case a value of it since. */
+const addedMeanwhile = computed(() =>
+  metrics.value.find((metric) => metric.metric_id === selectedDefinition.value?.id)
+)
+
 // Group metrics by category for display
 const metricsByCategory = computed(() => {
   const grouped: Record<string, CaseMetricWithDefinition[]> = {}
@@ -257,7 +270,7 @@ const hasValidInput = computed(() => {
   }
 })
 
-async function handleSave(): Promise<void> {
+async function handleSave(isNew: boolean): Promise<void> {
   if (!selectedDefinition.value || !hasValidInput.value) return
 
   isSaving.value = true
@@ -269,18 +282,20 @@ async function handleSave(): Promise<void> {
           ? { text_value: textInput.value.trim() }
           : { date_value: dateInput.value }
 
-    await upsertMetric(selectedDefinition.value.id, value)
-
-    // Reset form
-    selectedDefinition.value = null
-    numericInput.value = null
-    textInput.value = ''
-    dateInput.value = ''
+    await upsertMetric(selectedDefinition.value.id, value, isNew)
+    resetInput()
   } catch (error) {
     reportSaveError('save the metric', error)
   } finally {
     isSaving.value = false
   }
+}
+
+function resetInput(): void {
+  selectedDefinition.value = null
+  numericInput.value = null
+  textInput.value = ''
+  dateInput.value = ''
 }
 
 async function handleDelete(metricId: number): Promise<void> {

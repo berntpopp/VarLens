@@ -64,6 +64,15 @@
       </v-col>
     </v-row>
 
+    <CommentConflictNotice
+      v-for="{ field, stored } in conflicts"
+      :key="field"
+      :what="DATA_INFO_LABELS[field]"
+      :stored="nameOf(field, stored)"
+      @replace="replaceConflict(field)"
+      @keep="keepStored(field)"
+    />
+
     <!-- External IDs -->
     <ExternalIdsEditor
       :external-ids="externalIds"
@@ -118,6 +127,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
+import CommentConflictNotice from './CommentConflictNotice.vue'
 import { useQuery } from '@pinia/colada'
 import ExternalIdsEditor from './case-data-info/ExternalIdsEditor.vue'
 import GeneListEditorDialog from './case-data-info/GeneListEditorDialog.vue'
@@ -125,6 +135,13 @@ import PrefilteringSection from './case-data-info/PrefilteringSection.vue'
 import KeptFieldsList from './case-data-info/KeptFieldsList.vue'
 import RegionFileImportDialog from './case-data-info/RegionFileImportDialog.vue'
 import { mdiChip, mdiFileImportOutline, mdiNoteTextOutline } from '@mdi/js'
+import { NotSentError } from '../composables/annotation-messages'
+import { requireSeenValue, type SeenComments } from '../composables/useCommentDraft'
+import {
+  DATA_INFO_LABELS,
+  useDataInfoForm,
+  type DataInfoField
+} from '../composables/useDataInfoForm'
 import { useSaveErrorSnack } from '../composables/useSaveErrorSnack'
 import { unwrapIpcResult } from '../../../shared/types/errors'
 import { isInternalCaseExternalIdType } from '../../../shared/filters/case-filter-snapshot'
@@ -165,16 +182,23 @@ const platformSuggestions = computed(() =>
 const geneLists = computed<GeneListItem[]>(() => loaded.value?.geneLists ?? [])
 const regionFiles = computed<RegionFileItem[]>(() => loaded.value?.regionFiles ?? [])
 
-// The edit form: filled once per case from the first result, then owned by
-// the user. A later refetch updates the lists above but never these fields.
-const formCaseId = ref<number | null>(null)
-const platform = ref<string | null>(null)
-const platformDetails = ref('')
-const afFilter = ref('')
-const qualityFilter = ref('')
-const dataNotes = ref('')
-const selectedGeneListId = ref<number | null>(null)
-const selectedRegionFileId = ref<number | null>(null)
+const {
+  platform,
+  platformDetails,
+  afFilter,
+  qualityFilter,
+  dataNotes,
+  selectedGeneListId,
+  selectedRegionFileId,
+  conflicts,
+  isReady: isFormReady,
+  save: saveForm,
+  keepStored,
+  replaceStored
+} = useDataInfoForm(
+  () => props.caseId,
+  () => loaded.value?.dataInfo
+)
 
 const geneListDialog = ref(false)
 const editGeneListId = ref<number | null>(null)
@@ -204,59 +228,28 @@ function cancelPlatformDebounce(): void {
 }
 
 watch(
-  [() => props.caseId, loaded],
-  ([caseId, result], [previousCaseId]) => {
-    if (caseId !== previousCaseId) {
-      cancelPlatformDebounce()
-      formCaseId.value = null
-      geneListDialog.value = false
-      editGeneListId.value = null
-      regionFileDialog.value = false
-      dialogCaseId.value = null
-    }
-    if (formCaseId.value === caseId) return
-    const info = result?.dataInfo
-    platform.value = info?.platform ?? null
-    platformDetails.value = info?.platform_details ?? ''
-    afFilter.value = info?.af_filter ?? ''
-    qualityFilter.value = info?.quality_filter ?? ''
-    dataNotes.value = info?.data_notes ?? ''
-    selectedGeneListId.value = info?.gene_list_id ?? null
-    selectedRegionFileId.value = info?.region_file_id ?? null
-    if (result !== undefined) formCaseId.value = caseId
-  },
-  { immediate: true }
+  () => props.caseId,
+  () => {
+    cancelPlatformDebounce()
+    geneListDialog.value = false
+    editGeneListId.value = null
+    regionFileDialog.value = false
+    dialogCaseId.value = null
+  }
 )
-
-/** The form holds the current case's data; nothing may be written before. */
-function isFormReady(caseId: number = props.caseId): boolean {
-  return formCaseId.value === caseId && props.caseId === caseId
-}
 
 const reportSaveError = useSaveErrorSnack('case-data-info')
 
-async function save(): Promise<void> {
-  const caseId = props.caseId
-  if (!isFormReady(caseId)) return
-  try {
-    const platformVal =
-      typeof platform.value === 'string' && platform.value.trim() !== ''
-        ? platform.value.trim()
-        : null
-    unwrapIpcResult(
-      await queryApi().caseMetadata.upsertDataInfo(caseId, {
-        platform: platformVal,
-        platform_details: platformDetails.value || null,
-        af_filter: afFilter.value || null,
-        quality_filter: qualityFilter.value || null,
-        data_notes: dataNotes.value || null,
-        gene_list_id: selectedGeneListId.value,
-        region_file_id: selectedRegionFileId.value
-      })
-    )
-  } catch (e) {
-    reportSaveError('save the data info', e)
-  }
+const reportFormError = (e: unknown): void => reportSaveError('save the data info', e)
+const save = (): Promise<void> => saveForm().catch(reportFormError)
+const replaceConflict = (field: DataInfoField): Promise<void> =>
+  replaceStored(field).catch(reportFormError)
+
+/** A stored value in words: gene lists and region files are stored by id. */
+function nameOf(field: DataInfoField, stored: string | null): string | null {
+  const items = { gene_list_id: geneListItems.value, region_file_id: regionFileItems.value }
+  if (field !== 'gene_list_id' && field !== 'region_file_id') return stored
+  return items[field].find((item) => String(item.value) === stored)?.text ?? stored
 }
 
 /** Run an external-id write for the current case, then refetch its data. True when written. */
@@ -272,15 +265,21 @@ async function writeExternalId(
     await refetchAfterWrite(key)
     return true
   } catch (e) {
+    if (e instanceof NotSentError) await refetchAfterWrite(key) // shows what is stored now
     reportSaveError(action, e)
     return false
   }
 }
 
-function addExternalId(idType: string, idValue: string): Promise<boolean> {
-  return writeExternalId('add the external ID', (caseId) =>
-    queryApi().caseMetadata.upsertExternalId(caseId, idType, idValue)
-  )
+/** Replaces an ID of this type only if it is a `seen` one. */
+function addExternalId(idType: string, idValue: string, seen: SeenComments): Promise<boolean> {
+  return writeExternalId('add the external ID', async (caseId) => {
+    const { listExternalIds, upsertExternalId } = queryApi().caseMetadata
+    const ids = unwrapIpcResult(await listExternalIds(caseId))
+    const stored = ids.find((item) => item.id_type === idType)?.id_value ?? null
+    if (stored !== idValue) requireSeenValue('ID of this type', stored, seen)
+    return await upsertExternalId(caseId, idType, idValue)
+  })
 }
 
 function deleteExternalId(idType: string): Promise<boolean> {
