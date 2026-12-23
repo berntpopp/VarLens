@@ -159,12 +159,12 @@ test.beforeAll(async () => {
 })
 
 test.afterAll(async () => {
-  if (app !== undefined) {
-    try {
-      await app.close()
-    } catch (e) {
-      log(`afterAll: app.close() threw ${e instanceof Error ? e.message : String(e)}`)
-    }
+  // Skipped for want of data: nothing was started, and there is nothing to report.
+  if (app === undefined) return
+  try {
+    await app.close()
+  } catch (e) {
+    log(`afterAll: app.close() threw ${e instanceof Error ? e.message : String(e)}`)
   }
   flushReport('COMPLETE')
 })
