@@ -4,7 +4,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { DatabaseService } from '../../../src/main/database'
-import { AssociationDataBuilder } from '../../../src/main/database/AssociationDataBuilder'
+import { AssociationDataBuilder } from '../statistics/support/association-build'
 import { prepareVariantExport } from '../../../src/main/ipc/handlers/export-logic'
 import type { VariantFilter } from '../../../src/shared/types/database'
 import { makeVariant } from '../../utils/make-variant'

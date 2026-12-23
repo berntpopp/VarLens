@@ -11,13 +11,15 @@ import Database from 'better-sqlite3-multiple-ciphers'
 import { Pool } from 'pg'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { AssociationDataBuilder } from '../../../src/main/database/AssociationDataBuilder'
 import { runMigrations } from '../../../src/main/database/migrations'
 import { initializeSchema } from '../../../src/main/database/schema'
 import type { VariantFilters } from '../../../src/main/statistics/types'
 import { POSTGRES_MIGRATIONS } from '../../../src/main/storage/postgres/migrations/definitions'
 import { PostgresMigrationRunner } from '../../../src/main/storage/postgres/migrations/PostgresMigrationRunner'
-import { PostgresAssociationDataBuilder } from '../../../src/main/storage/postgres/PostgresAssociationDataBuilder'
+import {
+  AssociationDataBuilder,
+  PostgresAssociationDataBuilder
+} from '../statistics/support/association-build'
 import {
   BURDEN_ROWS,
   EXPECTED_GENES,

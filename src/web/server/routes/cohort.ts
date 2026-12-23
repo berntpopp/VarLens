@@ -68,7 +68,7 @@ export function buildCohortOverrides(): Record<string, OverrideHandler> {
         }
         try {
           return await runs.run(userId, (ctx) =>
-            runAssociationInProcess(parsed.data, ctx.buildData, {
+            runAssociationInProcess(parsed.data, ctx.readGenes, {
               signal: ctx.signal,
               onProgress: ctx.onProgress
             })

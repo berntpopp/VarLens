@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { resolve } from 'node:path'
 
 import { DatabaseService } from '../../../src/main/database'
-import { AssociationDataBuilder } from '../../../src/main/database/AssociationDataBuilder'
+import { AssociationDataBuilder } from '../statistics/support/association-build'
 import { openCaseSummaryRemoval } from '../../../src/main/database/cohort-summary-case-removal'
 import { prepareStatements, streamInsertVcf } from '../../../src/main/workers/import-pipeline'
 import { deleteCasesIncrementally } from '../../../src/main/workers/delete-operations'
