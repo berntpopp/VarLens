@@ -46,7 +46,7 @@ import type { FilterState } from '../../../shared/types/filters'
 import { familiesRead, useChangesElsewhere } from './useChangesElsewhere'
 
 const gatesOf = (config: ShortlistConfig): Array<Partial<FilterState>> => [
-  config.baseFilters,
+  config.baseFilters ?? {}, // a stored ranking may lack it
   ...Object.values(config.perTypeOverrides ?? {})
 ]
 
