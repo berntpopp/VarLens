@@ -10,10 +10,16 @@ The preset bar appears below the toolbar. Click a preset chip to toggle it on or
 
 - **Active** presets are filled with the primary color
 - **Inactive** presets have an outlined border
-- Multiple presets can be active at once (their filters combine with AND logic)
+- Multiple presets can be active at once (their filters combine with AND logic, see below)
 - Hover over a preset to see its description
 
 A preset changes only the fields it sets. It replaces what you had chosen in such a field, and turning it off clears the field, or leaves it to another active preset that sets it. Every other filter you set by hand stays, whichever presets you turn on or off.
+
+When several active presets set the same field:
+
+- **Limits** — the strictest one counts: the lowest maximum (gnomAD AF, internal AF, number of cases) and the highest minimum (CADD, carriers, de novo quality). gnomAD AF ≤ 0.001% together with gnomAD AF ≤ 1% shows variants with AF ≤ 0.001%.
+- **Lists** (impact, consequence, ClinVar, ACMG, tags, inheritance) are joined: a preset with Impact HIGH and one with Impact MODERATE show variants with either.
+- **Annotation scope and family** — neither value is stricter, so the preset further right in the bar decides.
 
 If you change such a field by hand, every active preset that sets it is turned off. The other filters of these presets stay on as if you had set them.
 
