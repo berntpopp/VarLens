@@ -27,6 +27,7 @@ import type {
 } from '../../../shared/types/api'
 import { formatError } from '../utils/ipc-result'
 import { unwrapIpcResult } from '../../../shared/types/errors'
+import { createOptimisticEntries } from './optimistic-entries'
 import { notifyPhenotypeChanged } from './phenotypeChanges'
 import { asText, createSeenWhileQueued } from './seen-while-queued'
 import { requireSeenValue, type SeenComments } from './useCommentDraft'
@@ -60,22 +61,16 @@ const latestReads = new Map<number, symbol>()
  */
 let _pendingTrigger = false
 /**
- * Write a case's cache entry as a new object: in-place writes keep the entry's identity, so
- * computeds over `getMetadata()` would not re-render. No-op when the case is not cached.
+ * Every write of an entry goes through here, as a new object: in-place writes keep the
+ * entry's identity, so computeds over `getMetadata()` would not re-render.
  */
-function patchCachedEntry(
-  caseId: number,
-  patch: (entry: FullCaseMetadata) => Partial<FullCaseMetadata>
-): void {
-  const entry = metadataCache.value.get(caseId)
-  if (!entry) return
-  metadataCache.value.set(caseId, { ...entry, ...patch(entry) })
-  triggerCacheUpdate()
-}
-
-function setCachedHpoTerms(caseId: number, update: (terms: CaseHpoTerm[]) => CaseHpoTerm[]): void {
-  patchCachedEntry(caseId, (entry) => ({ hpoTerms: update(entry.hpoTerms) }))
-}
+const entries = createOptimisticEntries<FullCaseMetadata>({
+  get: (caseId) => metadataCache.value.get(caseId),
+  set: (caseId, entry) => {
+    metadataCache.value.set(caseId, entry)
+    triggerCacheUpdate()
+  }
+})
 
 function triggerCacheUpdate(): void {
   if (!_pendingTrigger) {
@@ -158,8 +153,7 @@ export function useCaseMetadata() {
     try {
       const result = unwrapIpcResult(await api.caseMetadata.getFullMetadata(caseId))
       if (!isLatest()) return
-      metadataCache.value.set(caseId, result)
-      triggerCacheUpdate()
+      entries.setStored(caseId, result)
     } catch (error) {
       if (!isLatest()) return
       outdatedCases.add(caseId)
@@ -251,25 +245,16 @@ export function useCaseMetadata() {
     const shownNow = (): CaseMetadata[K] | null =>
       metadataCache.value.get(caseId)?.metadata?.[field] ?? null
     const run = async (known: SeenComments): Promise<void> => {
-      let previous = shownNow()
-      const withValue =
-        (v: CaseMetadata[K] | null) =>
-        (entry: FullCaseMetadata): Partial<FullCaseMetadata> => ({
-          metadata: { ...entry.metadata, case_id: caseId, [field]: v } as CaseMetadata
-        })
-      patchCachedEntry(caseId, withValue(value))
-
       try {
         const stored = unwrapIpcResult(await api.caseMetadata.get(caseId))
         if (!isCurrentGeneration(generation)) return
         // Shown when this write is called off, or fails.
-        previous = stored?.[field] ?? null
-        if (previous !== value) {
-          requireSeenValue(FIELD_LABELS[field], asText(previous), known)
-        }
+        entries.patchStored(caseId, () => ({ metadata: stored }))
+        const previous = asText(stored?.[field])
+        if (previous !== asText(value)) requireSeenValue(FIELD_LABELS[field], previous, known)
         const updated = unwrapIpcResult(await api.caseMetadata.upsert(caseId, { [field]: value }))
         if (!isCurrentGeneration(generation)) return
-        patchCachedEntry(caseId, () => ({ metadata: updated }))
+        entries.patchStored(caseId, () => ({ metadata: updated }))
         if (field === 'sex') notifyPhenotypeChanged(caseId, 'sex')
       } catch (error) {
         if (!isCurrentGeneration(generation)) return
@@ -277,17 +262,22 @@ export function useCaseMetadata() {
           `Failed to update ${FIELD_LABELS[field]}: ` + formatError(error),
           'case-metadata'
         )
-        patchCachedEntry(caseId, (entry) => (entry.metadata ? withValue(previous)(entry) : {}))
         throw error
       }
     }
-    await seenWhileQueued.write(
-      `${caseId}:${field}`,
-      asText(shownNow()),
-      asText(value),
-      async (atClick) =>
-        void (await serializeCaseMutation(caseId, generation, () => run(seen ?? atClick)))
-    )
+    const shown = asText(shownNow())
+    const lift = entries.lay(caseId, ({ metadata }) => ({
+      metadata: { ...metadata, case_id: caseId, [field]: value } as CaseMetadata
+    }))
+    await seenWhileQueued
+      .write(
+        `${caseId}:${field}`,
+        shown,
+        asText(value),
+        async (atClick) =>
+          void (await serializeCaseMutation(caseId, generation, () => run(seen ?? atClick)))
+      )
+      .finally(lift)
   }
 
   const updateStatus = (caseId: number, status: AffectedStatus): Promise<void> =>
@@ -308,13 +298,14 @@ export function useCaseMetadata() {
     const shownIds = (metadataCache.value.get(caseId)?.cohorts ?? []).map((c) => c.id)
     const added = cohortIds.filter((id) => !shownIds.includes(id))
     const removed = shownIds.filter((id) => !cohortIds.includes(id))
+    const change = ({ cohorts }: FullCaseMetadata): Partial<FullCaseMetadata> => ({
+      cohorts: [
+        ...cohorts.filter((c) => ![...added, ...removed].includes(c.id)),
+        ...cohortGroupsCache.value.filter((c) => added.includes(c.id))
+      ]
+    })
+    const lift = entries.lay(caseId, change)
     await serializeCaseMutation(caseId, generation, async () => {
-      const previousCohorts = metadataCache.value.get(caseId)?.cohorts ?? []
-      const kept = previousCohorts.filter((c) => ![...added, ...removed].includes(c.id))
-      patchCachedEntry(caseId, () => ({
-        cohorts: [...kept, ...cohortGroupsCache.value.filter((c) => added.includes(c.id))]
-      }))
-
       try {
         for (const id of added) {
           unwrapIpcResult(await api.caseMetadata.assignCohort(caseId, id))
@@ -324,15 +315,14 @@ export function useCaseMetadata() {
           unwrapIpcResult(await api.caseMetadata.removeCohort(caseId, id))
           if (!isCurrentGeneration(generation)) return
         }
+        entries.patchStored(caseId, change)
       } catch (error) {
         if (!isCurrentGeneration(generation)) return
         logService.error('Failed to set cohorts: ' + formatError(error), 'case-metadata')
-        patchCachedEntry(caseId, () => ({ cohorts: previousCohorts }))
-        metadataCache.value.delete(caseId)
-        await loadMetadata(caseId)
+        await readMetadata(caseId) // some of them may be stored
         throw error
       }
-    })
+    }).finally(lift)
   }
 
   // Create new cohort and assign to case
@@ -346,7 +336,7 @@ export function useCaseMetadata() {
       unwrapIpcResult(await api.caseMetadata.assignCohort(caseId, newCohort.id))
       if (!isCurrentGeneration(generation)) return null
 
-      patchCachedEntry(caseId, (entry) => ({ cohorts: [...entry.cohorts, newCohort] }))
+      entries.patchStored(caseId, (entry) => ({ cohorts: [...entry.cohorts, newCohort] }))
 
       return newCohort
     })
@@ -393,37 +383,38 @@ export function useCaseMetadata() {
     const statusIn = (terms: CaseHpoTerm[] | undefined): string | null =>
       hpoStatus(terms?.find((t) => t.hpo_id === hpoId))
     const run = async (seen: SeenComments): Promise<void> => {
-      let previousTerms = metadataCache.value.get(caseId)?.hpoTerms ?? []
-      setCachedHpoTerms(caseId, change.update)
       try {
         const stored = unwrapIpcResult(await api!.caseMetadata.getFullMetadata(caseId))
         if (!isCurrentGeneration(generation)) return
         // Shown when this write is called off, or fails.
-        previousTerms = stored?.hpoTerms ?? previousTerms
+        if (stored) entries.patchStored(caseId, () => ({ hpoTerms: stored.hpoTerms }))
         const status = statusIn(stored?.hpoTerms)
         if (status !== change.status) requireSeenValue('HPO term', status, seen)
         const created = await change.send()
         if (!isCurrentGeneration(generation)) return
         notifyPhenotypeChanged(caseId)
-        if (created !== null) {
-          setCachedHpoTerms(caseId, (terms) => terms.map((t) => (t.hpo_id === hpoId ? created : t)))
-        }
+        entries.patchStored(caseId, ({ hpoTerms }) => ({
+          hpoTerms: change.update(hpoTerms).map((t) => (t.hpo_id === hpoId ? (created ?? t) : t))
+        }))
       } catch (error) {
         if (!isCurrentGeneration(generation)) return
         logService.error(
           `Failed to ${change.action} HPO term: ` + formatError(error),
           'case-metadata'
         )
-        setCachedHpoTerms(caseId, () => previousTerms)
         throw error
       }
     }
-    await seenWhileQueued.write(
-      `${caseId}:${hpoId}`,
-      statusIn(metadataCache.value.get(caseId)?.hpoTerms),
-      change.status,
-      async (seen) => void (await serializeCaseMutation(caseId, generation, () => run(seen)))
-    )
+    const shown = statusIn(metadataCache.value.get(caseId)?.hpoTerms)
+    const lift = entries.lay(caseId, ({ hpoTerms }) => ({ hpoTerms: change.update(hpoTerms) }))
+    await seenWhileQueued
+      .write(
+        `${caseId}:${hpoId}`,
+        shown,
+        change.status,
+        async (seen) => void (await serializeCaseMutation(caseId, generation, () => run(seen)))
+      )
+      .finally(lift)
   }
 
   /** Assign (upsert) an HPO term with its status flags. */
@@ -482,6 +473,7 @@ export function useCaseMetadata() {
     outdatedCases.clear()
     caseMutationQueues.clear()
     seenWhileQueued.clear()
+    entries.clear()
     metadataCache.value.clear()
     triggerRef(metadataCache)
     loadingStates.value.clear()
@@ -494,6 +486,7 @@ export function useCaseMetadata() {
   function invalidateCase(caseId: number): void {
     latestReads.delete(caseId)
     outdatedCases.delete(caseId)
+    entries.forget(caseId)
     metadataCache.value.delete(caseId)
     triggerCacheUpdate()
     loadingStates.value.delete(caseId)
@@ -505,6 +498,7 @@ export function useCaseMetadata() {
   function invalidateAllCases(): void {
     latestReads.clear()
     outdatedCases.clear()
+    entries.clear()
     metadataCache.value.clear()
     triggerRef(metadataCache)
     loadingStates.value.clear()
