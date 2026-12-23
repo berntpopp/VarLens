@@ -12,9 +12,7 @@
 import { onScopeDispose, ref, watch, type Ref } from 'vue'
 import type { AnnotationChangeEvent } from '../../../shared/types/annotation-events'
 import { ANY_CASE_CHANGED, type CaseChangeEvent } from '../../../shared/types/case-events'
-import type { ColumnFiltersParam } from '../../../shared/types/column-filters'
 import { isTrioMode } from '../../../shared/types/inheritance'
-import { PHENOTYPE_SCORE_KEY } from '../../../shared/sql/phenotype-score-sql'
 import { spreadDelay } from '../utils/spreadDelay'
 import { useApiService } from './useApiService'
 import { familyImportChanges, useAnalysisGroups } from './useAnalysisGroups'
@@ -50,6 +48,8 @@ export interface AnnotatedList {
     reloadPage: () => unknown
     /** False while hidden or while something is open on a row. */
     canReload: () => boolean
+    /** For what follows the rows on screen, while those stay as they are. */
+    readOpenRow?: () => unknown
     /** At most one reload in about this time. */
     intervalMs: number
   }
@@ -71,38 +71,6 @@ const isOneOf = (id: number | undefined, ids: readonly number[] | 'any'): boolea
 const changesPages = ({ kind, global }: AnnotationChangeEvent): boolean =>
   kind === 'tag' || kind === 'transcript' || (kind === 'any' && global === undefined)
 
-/** Columns that follow the selected transcript, `phenotype_score` by the gene. */
-const TRANSCRIPT_COLUMNS: ReadonlySet<string> = new Set([
-  'transcript',
-  'gene_symbol',
-  'consequence',
-  'func',
-  'cdna',
-  'aa_change',
-  'hpo_sim_score',
-  'moi',
-  PHENOTYPE_SCORE_KEY
-])
-
-/** Filters and an order that another selected transcript can change the outcome of. */
-export function readsTranscripts(list: {
-  texts: Array<string | undefined>
-  terms: Array<readonly string[] | undefined>
-  modes: readonly string[] | undefined
-  columns: ColumnFiltersParam | undefined
-  sortBy: ReadonlyArray<{ key: string }>
-}): boolean {
-  return (
-    list.texts.some((text) => (text ?? '') !== '') ||
-    list.terms.some((terms) => (terms?.length ?? 0) > 0) ||
-    // Compound heterozygous: two variants of one gene.
-    list.modes?.some((mode) => mode.includes('compound_het')) === true ||
-    [...Object.keys(list.columns ?? {}), ...list.sortBy.map(({ key }) => key)].some((key) =>
-      TRANSCRIPT_COLUMNS.has(key)
-    )
-  )
-}
-
 export function useChangesElsewhere(list: AnnotatedList): ChangesElsewhere {
   const { api } = useApiService()
   const { tags } = list
@@ -114,7 +82,14 @@ export function useChangesElsewhere(list: AnnotatedList): ChangesElsewhere {
   function reloadIfDue(): void {
     if (!isReloadDue || timer !== undefined || tags?.canReload() !== true) return
     isReloadDue = false
-    if (!isOutOfDate.value) void tags.reloadPage()
+    void (isOutOfDate.value ? tags.readOpenRow?.() : tags.reloadPage())
+  }
+
+  function reloadLater(intervalMs: number): void {
+    timer ??= setTimeout(() => {
+      timer = undefined
+      reloadIfDue()
+    }, spreadDelay(intervalMs))
   }
 
   const unsubscribe = onChangedElsewhere(api, (event) => {
@@ -125,10 +100,7 @@ export function useChangesElsewhere(list: AnnotatedList): ChangesElsewhere {
     tags.forgetOtherPages()
     if (event.kind === 'tag' && tags.readsRowsItself && event.variantId !== null) return
     isReloadDue = true
-    timer ??= setTimeout(() => {
-      timer = undefined
-      reloadIfDue()
-    }, spreadDelay(tags.intervalMs))
+    reloadLater(tags.intervalMs)
   })
   const unsubscribeDefinitions = onElsewhere(
     api?.caseMetadata?.onChanged,
@@ -168,7 +140,9 @@ export function useChangesElsewhere(list: AnnotatedList): ChangesElsewhere {
       if (isListAffected) isOutOfDate.value = true
       tags?.forgetOtherPages()
       isReloadDue = true
-      reloadIfDue()
+      // A change of one case comes to the few who have it open, for a list of all cases to everybody.
+      if (list.caseId() !== null || tags === undefined) reloadIfDue()
+      else reloadLater(tags.intervalMs)
     }
   }
 }

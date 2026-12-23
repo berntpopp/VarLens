@@ -344,8 +344,8 @@ const hasAcmgEvidence = (item: CohortVariant): boolean =>
 const cohortDataTableRef = ref<InstanceType<typeof CohortDataTable> | null>(null)
 
 const { isOutOfDate, markUpToDate, annotationSaved } = useCohortAnnotationChanges({
-  filters,
-  columnFilters: () => buildCohortQueryParams().column_filters,
+  request: buildCohortQueryParams,
+  queryPage,
   sortBy,
   rows: variants,
   isActive,
