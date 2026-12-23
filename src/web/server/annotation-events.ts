@@ -102,14 +102,17 @@ export function announcingChange(
     if (reply.statusCode < 400) {
       const clientId = clientIdOf(request)
       const origin = clientId === undefined ? {} : { origin: clientId }
-      for (const change of annotations?.(args as never, result) ?? []) {
-        events.publishHint(
-          WEB_EVENT_VARIANTS_ANNOTATION_CHANGED,
-          { ...change, ...origin },
-          ANY_ANNOTATION_CHANGED
-        )
+      // CodeQL accepts a call by a name of the request only behind this kind of check.
+      if (typeof annotations === 'function') {
+        for (const change of annotations(args as never, result)) {
+          events.publishHint(
+            WEB_EVENT_VARIANTS_ANNOTATION_CHANGED,
+            { ...change, ...origin },
+            ANY_ANNOTATION_CHANGED
+          )
+        }
       }
-      if (cases !== undefined) {
+      if (typeof cases === 'function') {
         const change = cases(args as never, result)
         events.publishHint(WEB_EVENT_CASE_CHANGED, { ...change, ...origin }, ANY_CASE_CHANGED)
       }
