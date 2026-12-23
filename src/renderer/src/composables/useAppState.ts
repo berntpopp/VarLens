@@ -63,6 +63,7 @@ export interface AppStateReturn {
   // Panel
   panelOpen: Ref<boolean>
   selectedPanelVariant: Ref<Variant | CohortVariant | null>
+  updatePanelVariant: (fields: Partial<Variant> & Partial<CohortVariant>) => void
   panelMode: ComputedRef<'case' | 'cohort'>
 
   // Component refs
@@ -189,7 +190,13 @@ export function createAppState(): AppStateReturn {
   // Panel
   const panelOpenRaw = ref(false)
   const panelOpen = guarded(panelOpenRaw)
-  const selectedPanelVariant = guarded(ref<Variant | CohortVariant | null>(null))
+  const panelVariantRaw = ref<Variant | CohortVariant | null>(null)
+  const selectedPanelVariant = guarded(panelVariantRaw)
+  /** The same variant with other values: nothing that is being edited is left. */
+  function updatePanelVariant(fields: Partial<Variant> & Partial<CohortVariant>): void {
+    if (panelVariantRaw.value === null) return
+    panelVariantRaw.value = { ...panelVariantRaw.value, ...fields } as Variant | CohortVariant
+  }
 
   // Component refs (shared so App.vue and views can coordinate)
   const variantTableRef = ref<InstanceType<typeof VariantTable> | null>(null)
@@ -381,6 +388,7 @@ export function createAppState(): AppStateReturn {
     // Panel
     panelOpen,
     selectedPanelVariant,
+    updatePanelVariant,
     panelMode,
 
     // Component refs

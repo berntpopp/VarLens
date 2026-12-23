@@ -341,6 +341,9 @@ const cohortDataTableRef = ref<InstanceType<typeof CohortDataTable> | null>(null
 
 const { isOutOfDate, markUpToDate, annotationSaved } = useCohortAnnotationChanges({
   filters,
+  columnFilters: () => buildCohortQueryParams().column_filters,
+  sortBy,
+  rows: variants,
   isActive,
   isRowInUse: () => cohortDataTableRef.value?.isRowMenuOpen === true,
   forgetOtherPages,

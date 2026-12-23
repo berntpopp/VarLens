@@ -28,6 +28,7 @@ import { randomBytes } from 'node:crypto'
 
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 
+import { EVENTS_HEARTBEAT } from '../../shared/ipc/domains/jobs'
 import { ErrorCode } from '../../shared/types/errors'
 
 export interface WebEvent {
@@ -230,7 +231,8 @@ export interface EventStreamOptions {
 const DEFAULT_HEARTBEAT_MS = 15_000
 /** Ends that are final for the browser: it is sent `session:revoked`. */
 const REVOKED_REASONS: ReadonlySet<string> = new Set(['revoked', 'session-invalid'])
-const DEFAULT_MAX_STREAMS_PER_USER = 8
+/** One per open tab, on all of a user's computers; without a stream, a tab misses changes. */
+const DEFAULT_MAX_STREAMS_PER_USER = 24
 const DEFAULT_MAX_TOTAL_STREAMS = 500
 
 function lastEventIdOf(request: FastifyRequest): string | undefined {
@@ -333,7 +335,13 @@ export function registerEventStream(
       return ok
     }
 
+    // A named event: browsers do not tell the page of a comment. It has no id, so
+    // that it does not move Last-Event-ID.
+    const heartbeat = (): boolean =>
+      safeWrite(formatEvent({ id: '', type: EVENTS_HEARTBEAT, payload: Date.now() }))
+
     safeWrite('retry: 3000\n: connected\n\n')
+    heartbeat()
 
     const lastEventId = lastEventIdOf(request)
     if (lastEventId !== undefined) {
@@ -361,9 +369,8 @@ export function registerEventStream(
 
     let revalidating = false
     const timer = setInterval(() => {
+      heartbeat()
       if (ended || revalidating) return
-      safeWrite(`: heartbeat ${Date.now()}\n\n`)
-      if (ended) return
       revalidating = true
       options
         .revalidate(request, openedAt)

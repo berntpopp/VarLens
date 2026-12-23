@@ -312,6 +312,25 @@ describe('useBulkTriageSelection', () => {
       expect(stored(102)).toBe('Benign')
     })
 
+    it('a class that somebody else gave one of the rows meanwhile is not replaced', async () => {
+      const db = new AnnotationDatabase()
+      for (const id of [101, 102]) db.seedCase(42, id, { acmg_classification: 'Benign' })
+      await useAnnotations().loadAnnotationsBatch(42, items.value)
+      db.seedCase(42, 102, { acmg_classification: 'Pathogenic' })
+      const showSnack = vi.fn()
+      const { bulkInstance } = mountWithBulk({}, { [AppStateKey as symbol]: { showSnack } })
+      bulkInstance.toggleSelect(101)
+      bulkInstance.toggleSelect(102)
+
+      expect(await bulkInstance.applyBulkTriage({ acmg_classification: 'VUS' })).toBe(0)
+      expect(db.writes).toEqual([])
+      expect([stored(101), stored(102)]).toEqual(['Benign', 'Pathogenic'])
+      expect(showSnack.mock.calls[0][0]).toContain('The class of 1 selected variant(s)')
+
+      // Now it is on screen, so the next click means it.
+      expect(await bulkInstance.applyBulkTriage({ acmg_classification: 'VUS' })).toBe(2)
+    })
+
     it('is the stored class when an automatic reason does not cover the new one', async () => {
       const db = new AnnotationDatabase()
       const evidence = evidenceKeepingClass(

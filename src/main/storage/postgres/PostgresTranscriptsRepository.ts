@@ -71,7 +71,7 @@ export class PostgresTranscriptsRepository {
   async switchSelectedTranscript(
     variantId: number,
     transcriptId: string
-  ): Promise<{ success: true }> {
+  ): Promise<{ success: true; caseId?: number }> {
     if (this.pool.connect === undefined) {
       throw new Error('Postgres transcript writes require a transaction-capable pool')
     }
@@ -82,8 +82,13 @@ export class PostgresTranscriptsRepository {
         [variantId]
       )
       const selectedRow = await this.selectTranscript(client, variantId, transcriptId)
-      await this.updateVariantFromSelectedTranscript(client, variantId, selectedRow, summaryLocked)
-      return { success: true }
+      const caseId = await this.updateVariantFromSelectedTranscript(
+        client,
+        variantId,
+        selectedRow,
+        summaryLocked
+      )
+      return { success: true, caseId }
     })
   }
 
@@ -95,7 +100,7 @@ export class PostgresTranscriptsRepository {
   async insertTranscriptAndSwitch(
     variantId: number,
     transcript: TranscriptInsertRow
-  ): Promise<{ success: true }> {
+  ): Promise<{ success: true; caseId?: number }> {
     if (this.pool.connect === undefined) {
       throw new Error('Postgres transcript writes require a transaction-capable pool')
     }
@@ -133,8 +138,13 @@ export class PostgresTranscriptsRepository {
         [variantId]
       )
       const selectedRow = await this.selectTranscript(client, variantId, transcript.transcript_id)
-      await this.updateVariantFromSelectedTranscript(client, variantId, selectedRow, summaryLocked)
-      return { success: true }
+      const caseId = await this.updateVariantFromSelectedTranscript(
+        client,
+        variantId,
+        selectedRow,
+        summaryLocked
+      )
+      return { success: true, caseId }
     })
   }
 
@@ -189,12 +199,13 @@ export class PostgresTranscriptsRepository {
     return selectedRow
   }
 
+  /** Returns the variant's case. */
   private async updateVariantFromSelectedTranscript(
     client: Pick<PoolClient, 'query'>,
     variantId: number,
     transcript: Record<string, unknown>,
     summaryLocked: boolean
-  ): Promise<void> {
+  ): Promise<number | undefined> {
     // The cohort summary keeps one representative annotation per coordinate
     // (its most severe carrier row) and the per-gene aggregates count this
     // row under its gene. Both change with the selected transcript. With the
@@ -210,29 +221,30 @@ export class PostgresTranscriptsRepository {
         lockSummaryForWrite
       ))
 
-    await this.writeSelectedTranscriptToVariant(client, variantId, transcript)
+    const caseId = await this.writeSelectedTranscriptToVariant(client, variantId, transcript)
 
     if (!summaryLocked) {
       await requestSummaryRebuildForVariant({
         ...geneScope,
         reason: `transcript_switch_variant_${variantId}`
       })
-      return
+      return caseId
     }
     if (geneChanges) await addVariantToGeneSummary(geneScope)
     await recomputeSummaryForVariant(geneScope)
+    return caseId
   }
 
   private async writeSelectedTranscriptToVariant(
     client: Pick<PoolClient, 'query'>,
     variantId: number,
     transcript: Record<string, unknown>
-  ): Promise<void> {
+  ): Promise<number | undefined> {
     const semantics = canonicalizeTranscriptSemantics(
       (transcript.consequence as string | null | undefined) ?? null,
       (transcript.func as string | null | undefined) ?? null
     )
-    await client.query(
+    const updated = await client.query(
       `UPDATE ${this.schemaName}.variants
           SET transcript = $2,
               gene_symbol = $3,
@@ -243,7 +255,8 @@ export class PostgresTranscriptsRepository {
               hpo_sim_score = $8,
               moi = $9,
               impact_rank = $10
-        WHERE id = $1`,
+        WHERE id = $1
+        RETURNING case_id`,
       [
         variantId,
         transcript.transcript_id,
@@ -267,6 +280,8 @@ export class PostgresTranscriptsRepository {
       aa_change: transcript.aa_change,
       moi: transcript.moi
     })
+    const caseId = updated.rows?.[0]?.case_id
+    return caseId === undefined ? undefined : toNumber(caseId)
   }
 
   private toTranscriptAnnotation(row: Record<string, unknown>): TranscriptAnnotation {
