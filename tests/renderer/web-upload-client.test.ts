@@ -22,6 +22,9 @@ function stubXhr(replies: Reply[], sent: string[] = []): void {
     setRequestHeader(name: string, value: string): void {
       if (name === 'x-varlens-file-name') sent.push(value)
     }
+    getResponseHeader(): string | null {
+      return null
+    }
     abort(): void {}
     send(): void {
       const reply = replies.shift()!

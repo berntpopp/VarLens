@@ -9,6 +9,8 @@ import {
 } from '../../shared/config/annotation-writes.config'
 import { WEB_CLIENT_ID_HEADER } from '../../shared/types/annotation-events'
 import { ErrorCode, isIpcError } from '../../shared/types/errors'
+import { PAGE_USER_HEADER } from '../../shared/types/page-user'
+import { noteSignedInUser, pageUserHeaders } from './page-user'
 import { sessionEnded } from './session-ended'
 
 // Vite's `base` config materialises here at build time. The browser
@@ -65,10 +67,15 @@ async function post(
   const res = await fetch(`${API_BASE}/${domain}/${method}`, {
     method: 'POST',
     credentials: 'include',
-    headers: { 'content-type': 'application/json', [WEB_CLIENT_ID_HEADER]: CLIENT_ID },
+    headers: {
+      'content-type': 'application/json',
+      [WEB_CLIENT_ID_HEADER]: CLIENT_ID,
+      ...pageUserHeaders()
+    },
     body: JSON.stringify(body),
     signal
   })
+  noteSignedInUser(res.headers.get(PAGE_USER_HEADER))
   // Server returns JSON for both success and application errors
   // (SerializableError). Non-2xx with non-JSON body is a transport
   // failure — surface it.
