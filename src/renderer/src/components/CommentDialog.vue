@@ -123,6 +123,8 @@ const emit = defineEmits<{
       perCaseChanged: boolean
       globalSeen: SeenComments
       perCaseSeen: SeenComments
+      /** The dialog holds other text by now: it must stay open. */
+      isTypedOn: () => boolean
     }
   ]
 }>()
@@ -179,7 +181,10 @@ const handleSave = () => {
     globalChanged,
     perCaseChanged,
     globalSeen: globalDraft.seen.value,
-    perCaseSeen: perCaseDraft.seen.value
+    perCaseSeen: perCaseDraft.seen.value,
+    isTypedOn: () =>
+      globalDraft.value.value !== data.globalComment ||
+      perCaseDraft.value.value !== data.perCaseComment
   }
   if (globalChanged) globalDraft.markSeen(data.globalComment)
   if (perCaseChanged) perCaseDraft.markSeen(data.perCaseComment)

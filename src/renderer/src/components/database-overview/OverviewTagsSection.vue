@@ -46,7 +46,13 @@
 
         <!-- Inline tag edit form -->
         <v-expand-transition>
-          <v-card v-if="editingTag !== null" variant="outlined" class="mt-2 mx-2">
+          <!-- Closed after the save: nothing typed meanwhile would be kept. -->
+          <v-card
+            v-if="editingTag !== null"
+            variant="outlined"
+            class="mt-2 mx-2"
+            :inert="tagSaving"
+          >
             <v-card-text>
               <div class="text-title-small mb-3">Edit "{{ editingTag.name }}"</div>
               <v-text-field
@@ -210,7 +216,7 @@ function cancelTagEdit(): void {
 
 /** Save tag edit */
 async function saveTagEdit(): Promise<void> {
-  if (!isTagFormValid.value || editingTag.value === null) return
+  if (!isTagFormValid.value || editingTag.value === null || tagSaving.value) return
 
   tagSaving.value = true
   try {

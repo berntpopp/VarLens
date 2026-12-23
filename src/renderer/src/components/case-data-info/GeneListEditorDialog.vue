@@ -17,7 +17,8 @@
           @click="$emit('update:modelValue', false)"
         />
       </v-card-title>
-      <v-card-text>
+      <!-- The dialog closes after the save: nothing typed meanwhile would be kept. -->
+      <v-card-text :inert="savingGeneList">
         <v-alert
           v-if="errorMessage !== null"
           type="error"
@@ -247,7 +248,7 @@ async function loadGenes(listId: number): Promise<void> {
 
 async function saveGeneList(): Promise<void> {
   const name = geneListName.value.trim()
-  if (name === '' || !api || genesMissing.value) return
+  if (name === '' || !api || genesMissing.value || savingGeneList.value) return
   savingGeneList.value = true
   errorMessage.value = null
   try {

@@ -27,6 +27,8 @@ import {
   resetAnalysisGroupsState,
   useAnalysisGroups
 } from '../../../src/renderer/src/composables/useAnalysisGroups'
+import { AppStateKey, createAppState } from '../../../src/renderer/src/composables/useAppState'
+import { notifyPhenotypeChanged } from '../../../src/renderer/src/composables/phenotypeChanges'
 import { bumpPanelRevision } from '../../../src/renderer/src/composables/usePanelRevision'
 import { useSettingsStore } from '../../../src/renderer/src/stores/settingsStore'
 import { _resetAnnotationsForTesting } from '../../../src/renderer/src/composables/useAnnotations'
@@ -548,6 +550,7 @@ describe('CohortTable paging', () => {
   })
 
   describe('annotations changed elsewhere (web)', () => {
+    const appState = createAppState()
     const notice = () => wrapper.findComponent(ChangedElsewhereNotice)
     const announce = async (event: Partial<AnnotationChangeEvent>): Promise<void> => {
       const whole = { caseId: 1, variantId: 1, kind: 'star', elsewhere: true, ...event } as const
@@ -568,7 +571,7 @@ describe('CohortTable paging', () => {
       wrapper = mount(CohortTable, {
         global: {
           plugins: [vuetify, pinia],
-          provide: { [FiltersKey as symbol]: filtersCtx },
+          provide: { [FiltersKey as symbol]: filtersCtx, [AppStateKey as symbol]: appState },
           stubs: {
             CohortDataTable: CohortDataTableStub,
             CohortFilterBar: true,
@@ -618,13 +621,64 @@ describe('CohortTable paging', () => {
       ['a class, filtered by class', { acmgClassifications: ['Benign'] }, 'acmg', true],
       ['a transcript, filtered by star', { starredOnly: true }, 'transcript', false],
       ['a transcript, filtered by gene', { geneSymbol: 'TTN' }, 'transcript', true],
-      ['a transcript, filtered by effect', { funcs: ['stop_gained'] }, 'transcript', true]
+      ['a transcript, filtered by effect', { funcs: ['stop_gained'] }, 'transcript', true],
+      ['a deleted tag, of the unreviewed', { unreviewedHotOnly: true }, 'tag-list', true]
     ])('is marked only by what its filters read: %s', async (_name, filters, kind, out) => {
       await filterBy(filters)
       await announce({ kind: kind as AnnotationChangeEvent['kind'] })
       expect(notice().props('outOfDate')).toBe(out)
       // A list that may stay shows the new gene and effect; a marked one keeps its rows.
       expect(queries()).toHaveLength(kind === 'transcript' && !out ? 1 : 0)
+    })
+
+    it('a list found by a search keeps its rows when a transcript changes, and says so', async () => {
+      filtersCtx.searchTerm.value = 'TTN'
+      await filterBy({})
+      await announce({ kind: 'transcript' })
+      expect(queries()).toHaveLength(0)
+      expect(notice().props('outOfDate')).toBe(true)
+    })
+
+    it('a list sorted by phenotype keeps its rows when the terms of a case change', async () => {
+      await sortBy('phenotype_score')
+      getVariants.mockClear()
+      notifyPhenotypeChanged(5, 'hpo', true)
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(queries()).toHaveLength(0)
+      expect(notice().props('outOfDate')).toBe(true)
+    })
+
+    describe('the details panel of a row', () => {
+      const open = { ...row('v7'), transcript: 'NM_1', genome_build: 'GRCh38', variant_type: 'snv' }
+      const switched = { ...open, transcript: 'NM_2', gene_symbol: 'TTN' }
+      const shown = () => appState.selectedPanelVariant.value
+      beforeEach(() => (appState.selectedPanelVariant.value = open as never))
+      afterEach(() => appState.closePanelWithoutAsking())
+
+      it('follows a transcript although the list stays as it is', async () => {
+        await filterBy({ geneSymbol: 'TTN' })
+        getVariants.mockResolvedValue({ data: [row('v8'), switched], total_count: 2 })
+        await announce({ kind: 'transcript' })
+        expect(queries()).toEqual([
+          expect.objectContaining({
+            column_filters: {
+              chr: { operator: '=', value: 'chr1' },
+              pos: { operator: '=', value: 7 }
+            }
+          })
+        ])
+        expect(shown()).toMatchObject({ transcript: 'NM_2', gene_symbol: 'TTN' })
+        expect(shownRows()).toEqual(['v0'])
+      })
+
+      it('follows it when its row is not on the page any more', async () => {
+        getVariants.mockImplementation(async (params: Query) => ({
+          data: params.column_filters === undefined ? [row('v0')] : [switched],
+          total_count: 2
+        }))
+        await announce({ kind: 'transcript' })
+        expect(shown()).toMatchObject({ transcript: 'NM_2' })
+      })
     })
 
     it('a list filtered by a tag keeps its rows when tags change', async () => {

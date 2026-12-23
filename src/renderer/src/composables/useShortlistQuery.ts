@@ -43,6 +43,8 @@ import { formatError } from '../utils/ipc-result'
 import type { ShortlistConfig, ShortlistResult } from '../../../shared/types/shortlist'
 import type { AnnotationChangeEvent } from '../../../shared/types/api'
 import type { FilterState } from '../../../shared/types/filters'
+import { buildVariantFilterFromState } from '../utils/filters/filterSerialization'
+import { readsChange, readsOf, type Read } from './list-reads'
 import { familiesRead, useChangesElsewhere } from './useChangesElsewhere'
 import { followTranscripts, withTranscript } from '../queries/transcript-use'
 
@@ -57,20 +59,12 @@ function rankingReads(
   { kind, global }: AnnotationChangeEvent
 ): boolean {
   if (config === null) return false
-  const is = (...kinds: Array<typeof kind>): boolean => kind === 'any' || kinds.includes(kind)
-  // Every ranking scores the impact.
-  if (is('transcript') && global === undefined) return true
-  if (is('star') && global === undefined && config.rankConfig.pinStarredTop === true) {
-    return true
-  }
+  const ownRow = new Set<Read>(['transcript']) // every ranking scores the impact
+  if (config.rankConfig.pinStarredTop === true) ownRow.add('star')
+  if (global === undefined && readsChange(ownRow, { kind }, false)) return true
   return gatesOf(config).some((gate) => {
-    const isInScope = global === undefined || gate.annotationScope === 'all'
-    return (
-      (is('tag', 'tag-list') && global === undefined && (gate.tagIds?.length ?? 0) > 0) ||
-      (is('comment') && gate.hasCommentOnly === true) ||
-      (is('star') && isInScope && gate.starredOnly === true) ||
-      (is('acmg') && isInScope && (gate.acmgClassifications?.length ?? 0) > 0)
-    )
+    const request = buildVariantFilterFromState(gate as FilterState, [])
+    return readsChange(readsOf(request), { kind, global }, request.annotation_scope === 'all')
   })
 }
 

@@ -58,7 +58,8 @@
 
         <!-- Edit/Add Form -->
         <v-expand-transition>
-          <v-card v-if="editingTag !== null" variant="outlined" class="mt-4">
+          <!-- Closed after the save: nothing typed meanwhile would be kept. -->
+          <v-card v-if="editingTag !== null" variant="outlined" class="mt-4" :inert="isSaving">
             <v-card-text>
               <div class="text-title-small mb-3">
                 {{ isAddMode ? 'Add Tag' : `Edit "${editingTag.name}"` }}
@@ -208,7 +209,7 @@ const cancelEdit = (): void => {
 }
 
 const saveEdit = async (): Promise<void> => {
-  if (!isFormValid.value || editingTag.value === null) return
+  if (!isFormValid.value || editingTag.value === null || isSaving.value) return
 
   isSaving.value = true
   try {

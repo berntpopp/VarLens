@@ -30,6 +30,7 @@ import {
 } from '../../composables/useShortlistRankingEditor'
 import { useAppState } from '../../composables/useAppState'
 import { usePermissions } from '../../composables/usePermissions'
+import { useUnsavedText } from '../../composables/useTypedText'
 import { SHORTLIST_RANKING_EDITOR as COPY } from '../../config/shortlistRankingEditor'
 import { downloadBlob } from '../../utils/download'
 import { NumberFormKey } from '../../composables/useNumberForm'
@@ -56,6 +57,7 @@ const { showSnack } = useAppState()
 const saving = ref(false)
 const openGroups = ref<number[]>([])
 const editorPane = ref<HTMLElement | null>(null)
+useUnsavedText(editorPane, editor.unsavedText)
 // The preview sits beside the editor so the effect of an edit stays in view.
 const showPreview = ref(false)
 // Confirmed in the footer: a snackbar would cover the dialog's own buttons.

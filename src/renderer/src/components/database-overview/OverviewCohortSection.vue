@@ -56,7 +56,13 @@
 
         <!-- Inline edit form -->
         <v-expand-transition>
-          <v-card v-if="editingCohort !== null" variant="outlined" class="mt-2 mx-2">
+          <!-- Closed after the save: nothing typed meanwhile would be kept. -->
+          <v-card
+            v-if="editingCohort !== null"
+            variant="outlined"
+            class="mt-2 mx-2"
+            :inert="cohortSaving"
+          >
             <v-card-text>
               <div class="text-title-small mb-3">Edit "{{ editingCohort.name }}"</div>
               <v-text-field
@@ -262,7 +268,7 @@ function replaceStored(draft: typeof nameDraft, stored: string | null | undefine
 
 /** Save cohort edit */
 async function saveCohortEdit(): Promise<void> {
-  if (!isCohortFormValid.value || editingCohort.value === null) return
+  if (!isCohortFormValid.value || editingCohort.value === null || cohortSaving.value) return
 
   cohortSaving.value = true
   try {

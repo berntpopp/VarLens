@@ -2,7 +2,8 @@
   <div>
     <!-- Add metric form -->
     <v-card variant="outlined" class="mb-3">
-      <v-card-text class="pa-3">
+      <!-- Emptied after the save: nothing typed meanwhile would be kept. -->
+      <v-card-text class="pa-3" :inert="isSaving">
         <v-autocomplete
           v-model="selectedDefinition"
           :items="availableDefinitions"
@@ -95,7 +96,7 @@
 
     <!-- Create custom metric dialog -->
     <v-dialog v-model="showCreateDialog" max-width="400px">
-      <v-card>
+      <v-card :inert="isCreating">
         <v-card-title>Create Custom Metric</v-card-title>
         <v-card-text>
           <v-text-field
@@ -229,6 +230,7 @@ const isSaving = ref(false)
 
 // Create custom metric dialog
 const showCreateDialog = ref(false)
+const isCreating = ref(false)
 const customName = ref('')
 const customValueType = ref<'numeric' | 'text' | 'date'>('numeric')
 const customUnit = ref('')
@@ -271,7 +273,7 @@ const hasValidInput = computed(() => {
 })
 
 async function handleSave(): Promise<void> {
-  if (!selectedDefinition.value || !hasValidInput.value) return
+  if (!selectedDefinition.value || !hasValidInput.value || isSaving.value) return
 
   isSaving.value = true
   try {
@@ -318,6 +320,8 @@ function handleEnterOnSearch(): void {
 }
 
 async function handleCreateDefinition(): Promise<void> {
+  if (isCreating.value) return
+  isCreating.value = true
   try {
     const def = await createDefinition(
       customName.value.trim(),
@@ -333,6 +337,8 @@ async function handleCreateDefinition(): Promise<void> {
     customCategory.value = 'Custom'
   } catch (error) {
     reportSaveError('create the metric', error)
+  } finally {
+    isCreating.value = false
   }
 }
 

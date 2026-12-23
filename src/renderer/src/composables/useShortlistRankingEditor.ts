@@ -118,6 +118,13 @@ export function useShortlistRankingEditor() {
     baseline.value = saved ? JSON.stringify(next) : ''
   }
 
+  /** The unsaved draft in words; null when there is none. */
+  const unsavedText = (): string | null => {
+    const d = draft.value
+    if (d === null || readOnly.value || !dirty.value) return null
+    return COPY.storedRanking(d.name, d.description, d.config.rankConfig.ruleset.groups)
+  }
+
   function uniqueName(base: string): string {
     const taken = new Set(rankings.value.map((p) => p.name))
     let name = base
@@ -358,7 +365,14 @@ export function useShortlistRankingEditor() {
   }
 
   // ─── Persistence ─────────────────────────────────────────────────────────
-  async function save(): Promise<FilterPreset | null> {
+  let saving: Promise<FilterPreset | null> | null = null
+  /** One at a time: a second one would meet the first as a stranger's change. */
+  function save(): Promise<FilterPreset | null> {
+    saving ??= write().finally(() => (saving = null))
+    return saving
+  }
+
+  async function write(): Promise<FilterPreset | null> {
     const d = draft.value
     if (d === null || readOnly.value || problems.value.length > 0) return null
     const name = d.name.trim()
@@ -368,13 +382,18 @@ export function useShortlistRankingEditor() {
       description: description === '' ? null : description,
       filterJson: { shortlist: clone(d.config) }
     }
+    const sent = clone(d)
     await record.requireSeen()
     const saved =
       d.presetId === null
         ? await store.savePreset({ ...fields, kind: 'shortlist', isVisible: true })
         : await store.updatePreset(d.presetId, fields)
+    // Another ranking may be open by now; in this one the user may have typed on.
+    if (draft.value !== d) return saved
     selectedId.value = saved.id
-    setDraft({ ...d, presetId: saved.id, name }, true)
+    d.presetId = saved.id
+    if (d.name === sent.name) d.name = name
+    baseline.value = JSON.stringify({ ...sent, presetId: saved.id, name })
     record.markSeen(saved)
     return saved
   }
@@ -396,6 +415,7 @@ export function useShortlistRankingEditor() {
     ruleset,
     readOnly,
     dirty,
+    unsavedText,
     announcement,
     record,
     numberForm,

@@ -15,18 +15,14 @@ import { panelRevisionKey } from '../../composables/usePanelRevision'
 import { recheckPanelsAfterRows } from '../../queries/panels'
 import { onTagsShown } from '../../queries/tag-use'
 import { followTranscripts, withTranscript } from '../../queries/transcript-use'
-import {
-  familiesRead,
-  readsTranscripts,
-  useChangesElsewhere
-} from '../../composables/useChangesElsewhere'
+import { readsChange, readsOf } from '../../composables/list-reads'
+import { familiesRead, useChangesElsewhere } from '../../composables/useChangesElsewhere'
 import { useCohortSummaryStale } from '../../composables/useSummaryFreshness'
 import { isWebRuntime } from '../../utils/runtime-mode'
 import { stripVueProxies } from '../../utils/stripVueProxies'
 import { traceStart, traceEnd } from '../../services/PerfTrace'
 import type { PerfBudgetKey } from '../../../../shared/config/perf-budgets'
 import { unwrapIpcResult } from '../../../../shared/types/errors'
-import { PHENOTYPE_SCORE_KEY } from '../../../../shared/sql/phenotype-score-sql'
 
 export interface VariantCounts {
   /** Rows the filters keep, as last known; see `state`. */
@@ -204,25 +200,9 @@ export function useVariantData(options: UseVariantDataOptions) {
   })
 
   /** The filters or the order read what changed: rows may come, go or move. */
-  function listReads({ kind, global }: Pick<AnnotationChangeEvent, 'kind' | 'global'>): boolean {
-    const f = filters.value
-    const is = (...kinds: Array<typeof kind>): boolean => kind === 'any' || kinds.includes(kind)
-    // Comments count in both scopes; global stars and classes only in the "All" scope.
-    const isInScope = global === undefined || f.annotation_scope === 'all'
-    return (
-      (is('tag', 'tag-list') && global === undefined && (f.tag_ids?.length ?? 0) > 0) ||
-      (is('comment') && f.has_comment === true) ||
-      (is('star') && isInScope && f.starred_only === true) ||
-      (is('acmg') && isInScope && (f.acmg_classifications?.length ?? 0) > 0) ||
-      (is('transcript') &&
-        readsTranscripts({
-          texts: [f.gene_symbol, f.search_query, f.consequence],
-          terms: [f.consequences, f.funcs],
-          modes: f.inheritance_modes,
-          columns: buildQueryFilters().column_filters,
-          sortBy: sortBy.value
-        }))
-    )
+  const listReads = (event: Pick<AnnotationChangeEvent, 'kind' | 'global'>): boolean => {
+    const request = buildQueryFilters()
+    return readsChange(readsOf(request, sortBy.value), event, request.annotation_scope === 'all')
   }
   const { isOutOfDate, markUpToDate, noteChange } = useChangesElsewhere({
     caseId: () => caseId.value,
@@ -243,12 +223,7 @@ export function useVariantData(options: UseVariantDataOptions) {
   // Phenotype scores are cells of the loaded pages.
   watch(phenotypeChange, (change) => {
     if (change?.elsewhere !== true || (change.caseId ?? caseId.value) !== caseId.value) return
-    const { column_filters: columns, inheritance_modes: modes } = buildQueryFilters()
-    noteChange(
-      sortBy.value.some(({ key }) => key === PHENOTYPE_SCORE_KEY) ||
-        columns?.[PHENOTYPE_SCORE_KEY] !== undefined ||
-        (change.input === 'sex' && (modes?.length ?? 0) > 0)
-    )
+    noteChange(readsOf(buildQueryFilters(), sortBy.value).has(change.input))
   })
 
   /** Saved in this tab, in the table or in the details panel: a filter on it loads the list again. */

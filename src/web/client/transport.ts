@@ -9,6 +9,7 @@ import {
 } from '../../shared/config/annotation-writes.config'
 import { WEB_CLIENT_ID_HEADER } from '../../shared/types/annotation-events'
 import { ErrorCode, isIpcError } from '../../shared/types/errors'
+import { sessionEnded } from './session-ended'
 
 // Vite's `base` config materialises here at build time. The browser
 // loads the SPA from BASE_URL (e.g. `/varlens/`), so API calls have to
@@ -75,10 +76,10 @@ async function post(
   if (!res.ok) {
     try {
       const parsed = JSON.parse(text) as unknown
-      // Session gone (signed out, revoked, Back into a stale page): the reload meets the page
-      // gate's redirect to /login. A user-mistake 401 (wrong current password) carries no such code.
+      // Session gone (signed out, revoked, Back into a stale page). A user-mistake 401 (wrong
+      // current password) carries no such code.
       if (res.status === 401 && isIpcError(parsed) && parsed.code === ErrorCode.UNAUTHENTICATED) {
-        globalThis.location?.reload()
+        sessionEnded()
       }
       if (isIpcError(parsed)) return parsed
     } catch {

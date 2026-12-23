@@ -20,7 +20,8 @@
         />
       </v-card-title>
 
-      <v-card-text>
+      <!-- The dialog closes after the save: nothing typed meanwhile would be kept. -->
+      <v-card-text ref="body" :inert="saving">
         <CommentConflictNotice
           v-if="record.conflict.value !== null"
           what="gene panel"
@@ -260,10 +261,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, type ComponentPublicInstance } from 'vue'
 import GeneAutocomplete from './GeneAutocomplete.vue'
 import CommentConflictNotice from '../CommentConflictNotice.vue'
 import { useRecordDraft } from '../../composables/useRecordDraft'
+import { useUnsavedText } from '../../composables/useTypedText'
 import { useGeneValidation } from '../../composables/useGeneValidation'
 import { usePanelManager, type PanelGene } from '../../composables/usePanelManager'
 import { useApiService } from '../../composables/useApiService'
@@ -334,6 +336,16 @@ interface StoredPanel {
 }
 const symbolsOf = (genes: PanelGene[]): string => genes.map((gene) => gene.symbol).join(', ')
 
+const textOf = ({ name, version, description, genes }: StoredPanel): string =>
+  [
+    name,
+    version !== null && version !== '' && `Version ${version}`,
+    description,
+    `${genes.length} gene(s): ${symbolsOf([...genes].sort((a, b) => a.symbol.localeCompare(b.symbol)))}`
+  ]
+    .filter(Boolean)
+    .join('\n')
+
 const record = useRecordDraft<StoredPanel>({
   what: 'gene panel',
   kind: 'panels',
@@ -344,15 +356,7 @@ const record = useRecordDraft<StoredPanel>({
     const { name, version, description } = panel
     return { name, version, description, genes: await getGenes(panelId) }
   },
-  textOf: ({ name, version, description, genes }) =>
-    [
-      name,
-      version !== null && version !== '' && `Version ${version}`,
-      description,
-      `${genes.length} gene(s): ${symbolsOf([...genes].sort((a, b) => a.symbol.localeCompare(b.symbol)))}`
-    ]
-      .filter(Boolean)
-      .join('\n'),
+  textOf,
   fill: async ({ name, version, description, genes }) => {
     const current = session
     editable.value = false
@@ -370,6 +374,22 @@ const record = useRecordDraft<StoredPanel>({
       validationResults.value
     ])
 })
+
+const body = ref<ComponentPublicInstance | null>(null)
+useUnsavedText(
+  computed(() => (body.value?.$el as HTMLElement | undefined) ?? null),
+  () => {
+    if (!editable.value) return null
+    const text = textOf({
+      name: panelName.value,
+      version: panelVersion.value,
+      description: panelDescription.value,
+      genes: approvedGenes.value
+    })
+    const none = { name: '', version: null, description: null, genes: [] }
+    return text === textOf(record.stored.value ?? none) ? null : text
+  }
+)
 
 function replaceStored(): Promise<void> {
   record.markSeen()

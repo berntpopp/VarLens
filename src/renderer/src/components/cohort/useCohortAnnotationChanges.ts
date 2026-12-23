@@ -4,16 +4,15 @@
  */
 import { inject, watch, type Ref } from 'vue'
 import { AppStateKey } from '../../composables/useAppState'
-import {
-  familiesRead,
-  readsTranscripts,
-  useChangesElsewhere
-} from '../../composables/useChangesElsewhere'
+import { readsChange, readsOf } from '../../composables/list-reads'
+import { phenotypeChange } from '../../composables/phenotypeChanges'
+import { familiesRead, useChangesElsewhere } from '../../composables/useChangesElsewhere'
+import type { CohortQueryParams, UseCohortDataReturn } from '../../composables/useCohortData'
 import type { AnnotationChangeEvent } from '../../../../shared/types/annotation-events'
-import type { ColumnFiltersParam } from '../../../../shared/types/column-filters'
 import type { CohortVariant } from '../../../../shared/types/cohort'
-import type { FilterState } from '../../../../shared/types/filters'
 import { isTrioMode } from '../../../../shared/types/inheritance'
+import { logService } from '../../services/LogService'
+import { formatError } from '../../utils/ipc-result'
 import { isWebRuntime } from '../../utils/runtime-mode'
 
 /**
@@ -21,13 +20,15 @@ import { isWebRuntime } from '../../utils/runtime-mode'
  * tell which: the page is loaded again, for all of them together.
  */
 const TAGS_RELOAD_MS = 10_000
+/** Rows at one position: other alleles, structural variants. */
+const ROWS_AT_POSITION = 100
 
 export function useCohortAnnotationChanges(options: {
-  filters: Ref<FilterState>
-  /** Of the table's headers and of the filter drawer. */
-  columnFilters: () => ColumnFiltersParam | undefined
+  /** The filters as they are sent, wherever they were set. */
+  request: () => Omit<CohortQueryParams, 'limit' | 'offset' | 'sort_by' | 'sort_order'>
   sortBy: Ref<ReadonlyArray<{ key: string }>>
   rows: Ref<CohortVariant[]>
+  queryPage: UseCohortDataReturn['queryPage']
   isActive: Ref<boolean>
   isRowInUse: () => boolean
   forgetOtherPages: () => void
@@ -35,55 +36,81 @@ export function useCohortAnnotationChanges(options: {
   /** Reloads now or once the view is shown. */
   requestReload: () => Promise<void>
 }) {
-  const { filters } = options
-  /** The filters or the order read what changed. */
-  function listReads(kind: AnnotationChangeEvent['kind']): boolean {
-    const f = filters.value
-    const is = (...kinds: Array<typeof kind>): boolean => kind === 'any' || kinds.includes(kind)
-    if (f.unreviewedHotOnly === true) return is('star', 'comment', 'acmg', 'tag', 'transcript')
-    return (
-      (is('tag') && f.tagIds.length > 0) ||
-      (is('comment') && f.hasCommentOnly) ||
-      (is('star') && f.starredOnly) ||
-      (is('acmg') && f.acmgClassifications.length > 0) ||
-      (is('transcript') &&
-        readsTranscripts({
-          texts: [f.geneSymbol, f.searchQuery],
-          terms: [f.consequences, f.funcs],
-          modes: f.inheritanceModes,
-          columns: options.columnFilters(),
-          sortBy: options.sortBy.value
-        }))
-    )
+  const reads = (): ReturnType<typeof readsOf> => readsOf(options.request(), options.sortBy.value)
+  /** The filters or the order read what changed. A row has the annotations of all its carriers. */
+  const listReads = (event: Pick<AnnotationChangeEvent, 'kind' | 'global'>): boolean =>
+    readsChange(reads(), event, true)
+
+  // The details panel follows the row it was opened from.
+  const appState = inject(AppStateKey, null)
+  function openRow(): CohortVariant | null {
+    const open = appState?.selectedPanelVariant.value
+    return open != null && 'variant_key' in open ? open : null
   }
-  const { isOutOfDate, markUpToDate } = useChangesElsewhere({
+  /** False when the open row is not among these. */
+  function followRow(rows: CohortVariant[]): boolean {
+    const open = openRow()
+    const row = rows.find(({ variant_key }) => variant_key === open?.variant_key)
+    if (row !== undefined && row.transcript !== open?.transcript) appState?.updatePanelVariant(row)
+    return open === null || row !== undefined
+  }
+  watch(options.rows, followRow)
+
+  /** The rows on screen are old, or the open one is not among them: it is read by itself. */
+  async function readOpenRow(): Promise<void> {
+    const open = openRow()
+    if (open === null) return
+    try {
+      const { data } = await options.queryPage({
+        column_filters: {
+          chr: { operator: '=', value: open.chr },
+          pos: { operator: '=', value: open.pos }
+        },
+        genome_build: open.genome_build,
+        variant_type: open.variant_type,
+        limit: ROWS_AT_POSITION,
+        sort_order: 'desc',
+        _count_needed: false
+      })
+      followRow(data)
+    } catch (error) {
+      logService.warn('The open variant could not be read again: ' + formatError(error), 'cohort')
+    }
+  }
+
+  const { isOutOfDate, markUpToDate, noteChange } = useChangesElsewhere({
     caseId: () => null,
-    dependsOn: ({ kind }) => listReads(kind),
+    dependsOn: listReads,
     filteredBy: () => {
-      const { activePanelIds, analysisGroupId, inheritanceModes } = filters.value
-      const isAnyFamily = analysisGroupId === null && inheritanceModes.some(isTrioMode)
+      const {
+        active_panel_ids: panels = [],
+        analysis_group_id: family,
+        inheritance_modes: modes = []
+      } = options.request()
+      const isAnyFamily = family === undefined && modes.some(isTrioMode)
       return {
-        panels: activePanelIds,
-        families: isAnyFamily ? 'any' : familiesRead(analysisGroupId, inheritanceModes),
-        sex: inheritanceModes.length > 0
+        panels,
+        families: isAnyFamily ? 'any' : familiesRead(family, modes),
+        sex: reads().has('sex')
       }
     },
     tags: {
       readsRowsItself: false,
       forgetOtherPages: options.forgetOtherPages,
-      reloadPage: options.refetchCurrentPage,
+      reloadPage: async () => {
+        await options.refetchCurrentPage()
+        if (!followRow(options.rows.value)) await readOpenRow()
+      },
+      readOpenRow,
       canReload: () => options.isActive.value && !options.isRowInUse(),
       intervalMs: TAGS_RELOAD_MS
     }
   })
 
-  // The details panel follows the row it was opened from.
-  const appState = inject(AppStateKey, null)
-  watch(options.rows, (rows) => {
-    const open = appState?.selectedPanelVariant.value
-    if (open == null || !('variant_key' in open)) return
-    const row = rows.find(({ variant_key }) => variant_key === open.variant_key)
-    if (row !== undefined && row.transcript !== open.transcript) appState?.updatePanelVariant(row)
+  // Phenotype scores are cells of the loaded pages.
+  watch(phenotypeChange, (change) => {
+    if (!isWebRuntime() || change === null) return
+    noteChange(change.elsewhere && reads().has(change.input))
   })
 
   return {
@@ -92,8 +119,9 @@ export function useCohortAnnotationChanges(options: {
     /** Call after a save in this table. */
     annotationSaved: (): void => {
       if (!isWebRuntime()) return
-      if ((['star', 'comment', 'acmg', 'tag'] as const).some(listReads))
+      if ((['star', 'comment', 'acmg', 'tag'] as const).some((kind) => listReads({ kind }))) {
         void options.requestReload()
+      }
     }
   }
 }
