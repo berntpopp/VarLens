@@ -2,6 +2,7 @@
   <SlimFilterToolbar
     :filtered-count="filteredCount"
     :total-count="totalCount"
+    :count-state="countState"
     :has-active-filters="mergedHasActiveFilters"
     :has-clearable-state="props.hasSort"
     :active-filter-count="mergedActiveFilterCount"
@@ -105,19 +106,7 @@
 
     <template #hints>
       <v-expand-transition>
-        <div
-          v-if="(filters.starredOnly || filters.hasCommentOnly) && filteredCount === 0"
-          class="annotation-hint-bar"
-        >
-          <v-icon size="small" class="mr-1" :icon="mdiInformationOutline" />
-          <span class="text-body-small">
-            {{
-              filters.annotationScope === 'all'
-                ? 'No variants match the annotation filter. This includes global annotations from other cases.'
-                : 'No variants match the annotation filter. Star or comment on variants first, then filter.'
-            }}
-          </span>
-        </div>
+        <NoAnnotationMatchHint v-if="noAnnotationMatch" :scope="filters.annotationScope" />
       </v-expand-transition>
     </template>
 
@@ -152,6 +141,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, provide } from 'vue'
 import { logService } from '../services/LogService'
+import type { CountState } from '../composables/useOffsetPagination'
 import { useFilterState } from '../composables/useFilterState'
 import { useColumnPreferences } from '../composables/useColumnPreferences'
 import { useFilterPresetActions } from '../composables/useFilterPresetActions'
@@ -164,6 +154,7 @@ import ColumnsDrawer from './ColumnsDrawer.vue'
 import FilterDrawer from './FilterDrawer.vue'
 import PresetBar from './PresetBar.vue'
 import PresetSaveDialog from './PresetSaveDialog.vue'
+import NoAnnotationMatchHint from './NoAnnotationMatchHint.vue'
 import PresetManageDialog from './PresetManageDialog.vue'
 import FilterTypeNarrowingChip from './filters/FilterTypeNarrowingChip.vue'
 import type { VariantFilter } from '../../../shared/types/api'
@@ -185,13 +176,7 @@ import {
   getCurrentUnsupportedReason,
   type CapabilityPath
 } from '../utils/backend-capabilities'
-import {
-  mdiCommentText,
-  mdiCommentTextOutline,
-  mdiInformationOutline,
-  mdiStar,
-  mdiStarOutline
-} from '@mdi/js'
+import { mdiCommentText, mdiCommentTextOutline, mdiStar, mdiStarOutline } from '@mdi/js'
 
 interface ColumnDef {
   key: string
@@ -204,6 +189,7 @@ interface Props {
   caseName: string
   filteredCount: number
   totalCount: number
+  countState?: CountState
   hasSort?: boolean
   columns?: ColumnDef[]
   /** Additional active filter chips from column filters (appended to drawer filter chips) */
@@ -548,6 +534,13 @@ const toggleColumnsDrawer = () => {
 // Search field ref and focus method
 const searchFieldRef = ref<InstanceType<typeof DslSearchBar> | null>(null)
 
+const noAnnotationMatch = computed(
+  () =>
+    (filters.value.starredOnly || filters.value.hasCommentOnly) &&
+    props.filteredCount === 0 &&
+    (props.countState ?? 'known') === 'known'
+)
+
 function focusSearch(): void {
   searchFieldRef.value?.focus()
 }
@@ -641,12 +634,4 @@ onMounted(async () => {
 }
 
 /* Annotation hint bar */
-.annotation-hint-bar {
-  display: flex;
-  align-items: center;
-  padding: 6px 16px;
-  background: color-mix(in srgb, rgb(var(--v-theme-warning)) 8%, transparent);
-  border-top: 1px solid rgba(var(--v-border-color), 0.08);
-  color: color-mix(in srgb, rgb(var(--v-theme-on-surface)) 70%, transparent);
-}
 </style>

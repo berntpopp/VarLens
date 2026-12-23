@@ -1,7 +1,7 @@
 import { ref, shallowRef, computed, watch, markRaw, toRaw, type Ref } from 'vue'
 import type { Variant, VariantFilter } from '../../../../shared/types/api'
 import type { ColumnFilterMeta } from '../../../../shared/types/column-filters'
-import { useOffsetPagination } from '../../composables/useOffsetPagination'
+import { useOffsetPagination, type CountState } from '../../composables/useOffsetPagination'
 import { useAnnotations } from '../../composables/useAnnotations'
 import { logService } from '../../services/LogService'
 import { useColumnFilters } from '../../composables/useColumnFilters'
@@ -18,13 +18,20 @@ import { traceStart, traceEnd } from '../../services/PerfTrace'
 import type { PerfBudgetKey } from '../../../../shared/config/perf-budgets'
 import { unwrapIpcResult } from '../../../../shared/types/errors'
 
+export interface VariantCounts {
+  /** Rows the filters keep, as last known; see `state`. */
+  filtered: number
+  total: number
+  state: CountState
+}
+
 interface UseVariantDataOptions {
   caseId: Ref<number>
   filters: Ref<Omit<VariantFilter, 'case_id'>>
   active?: Ref<boolean>
   /** Optional external column metadata (e.g. from useFilterState). Avoids duplicate IPC call. */
   columnMeta?: Ref<ColumnFilterMeta[]>
-  onCountsUpdate: (counts: { filtered: number; total: number }) => void
+  onCountsUpdate: (counts: VariantCounts) => void
   onSortUpdate: (hasSort: boolean) => void
 }
 
@@ -107,6 +114,8 @@ export function useVariantData(options: UseVariantDataOptions) {
     itemsPerPageOptions,
     items: variants,
     totalCount,
+    resultCount,
+    countState,
     loading,
     error: loadError,
     loadCachedPage: loadCachedPage,
@@ -117,10 +126,10 @@ export function useVariantData(options: UseVariantDataOptions) {
     resetState
   } = useOffsetPagination<Variant>({
     urlSortRoute: 'case',
-    fetchPage: async ({ offset, limit, sortBy: sortItems, skipCount }) => {
+    fetchPage: async ({ offset, limit, sortBy: sortItems }) => {
       if (!api) {
         logService.warn('API not available - running outside Electron', 'variants')
-        return { data: [], total_count: 0 }
+        return { data: [] }
       }
 
       const plainFilters = buildQueryFilters()
@@ -135,7 +144,7 @@ export function useVariantData(options: UseVariantDataOptions) {
           offset,
           limit,
           sortItems,
-          skipCount,
+          true, // the total is a request of its own (fetchCount)
           shouldFetchUnfiltered,
           pageCursors.get(`${cursorScope}@${offset}`) ?? ''
         )
@@ -152,10 +161,13 @@ export function useVariantData(options: UseVariantDataOptions) {
         }
       }
 
-      return {
-        data: markRaw(result.data),
-        total_count: result.total_count
-      }
+      return { data: markRaw(result.data) }
+    },
+    fetchCount: async () => {
+      if (!api) return 0
+      // A page of no rows: only the count is read.
+      return unwrapIpcResult(await api.variants.query(caseId.value, buildQueryFilters(), 0, 0))
+        .total_count
     },
     onSortChange: onSortUpdate,
     // Header filters scope the request too (as in the cohort table); the reload
@@ -190,8 +202,8 @@ export function useVariantData(options: UseVariantDataOptions) {
 
   // Update counts when variants load. Watch both totals: a case switch can land
   // on the same filtered total while the unfiltered total changes.
-  watch([totalCount, unfilteredCount], ([filtered, total]) => {
-    onCountsUpdate({ filtered, total })
+  watch([resultCount, unfilteredCount, countState], ([filtered, total, state]) => {
+    onCountsUpdate({ filtered, total, state })
   })
 
   // Work requested while hidden (KeepAlive / Shortlist tab) is replayed on show (P0-3).
@@ -307,6 +319,7 @@ export function useVariantData(options: UseVariantDataOptions) {
     // Table state
     variants,
     totalCount,
+    countState,
     loading,
     /** Last query failure; rows/count from the previous success stay visible (#530). */
     loadError,

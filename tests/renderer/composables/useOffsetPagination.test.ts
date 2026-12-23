@@ -9,8 +9,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { isReactive, ref } from 'vue'
 import { setActivePinia, createPinia } from 'pinia'
 import { withSetup, flushPromises } from '../../utils/test-helpers'
-import { useOffsetPagination } from '@renderer/composables/useOffsetPagination'
-import type { OffsetPageResult } from '@renderer/composables/useOffsetPagination'
+import { useOffsetPagination as useSplitPagination } from '@renderer/composables/useOffsetPagination'
+import type { UseOffsetPaginationOptions } from '@renderer/composables/useOffsetPagination'
 import { useSettingsStore } from '@renderer/stores/settingsStore'
 import { logService } from '@renderer/services/LogService'
 
@@ -23,10 +23,41 @@ async function flushIdle(): Promise<void> {
   await flushPromises()
 }
 
+/** What a mocked `fetchPage` answers here: a page, and the total to count from then on. */
+interface OffsetPageResult<T> {
+  data: T[]
+  total_count: number
+}
+
 function makeFetchPage(items: MockItem[], total: number) {
   return vi
     .fn()
     .mockResolvedValue({ data: items, total_count: total } as OffsetPageResult<MockItem>)
+}
+
+/**
+ * The composable with pages of one row, unless a test says otherwise: the one-row
+ * pages of the mocks are then full, so their total is counted, not inferred.
+ */
+function useOffsetPagination<T>(
+  options: Omit<UseOffsetPaginationOptions<T>, 'fetchPage' | 'fetchCount'> & {
+    fetchPage: (params: never) => Promise<OffsetPageResult<T>>
+  }
+) {
+  let total = 0
+  let requests = 0
+  const result = useSplitPagination<T>({
+    ...options,
+    fetchPage: async (params) => {
+      const request = ++requests
+      const answer = await options.fetchPage(params as never)
+      if (request === requests) total = answer.total_count
+      return { data: answer.data }
+    },
+    fetchCount: () => Promise.resolve(total)
+  })
+  result.itemsPerPage.value = 1
+  return result
 }
 
 describe('useOffsetPagination', () => {
@@ -59,6 +90,7 @@ describe('useOffsetPagination', () => {
     const fetchPage = makeFetchPage(mockItems, 42)
     const [result, appInstance] = withSetup(() => useOffsetPagination({ fetchPage }))
     app = appInstance
+    result.itemsPerPage.value = 2
 
     await result.loadCachedPage()
     await flushPromises()
@@ -123,26 +155,26 @@ describe('useOffsetPagination', () => {
     const [result, appInstance] = withSetup(() => useOffsetPagination({ fetchPage }))
     app = appInstance
 
-    result.itemsPerPage.value = 25
+    result.itemsPerPage.value = 2
     result.page.value = 3
     await result.loadCachedPage()
+    await flushPromises()
     expect(result.totalCount.value).toBe(100)
     fetchPage.mockClear()
 
     total = 140
     const reload = result.refetchCurrentPage()
     // The rows on screen stay until the fresh ones arrive.
-    expect(result.items.value.map((row) => row.id)).toEqual([51, 52])
+    expect(result.items.value.map((row) => row.id)).toEqual([5, 6])
     await reload
+    await flushPromises()
 
     expect(result.page.value).toBe(3)
-    expect(fetchPage).toHaveBeenCalledWith(
-      expect.objectContaining({ offset: 50, limit: 25, skipCount: false })
-    )
+    expect(fetchPage).toHaveBeenCalledWith(expect.objectContaining({ offset: 4, limit: 2 }))
     // Only the current page is re-queried with a count; page 1 is not loaded.
     expect(fetchPage.mock.calls.filter(([params]) => params.offset === 0)).toEqual([])
     expect(result.totalCount.value).toBe(140)
-    expect(result.items.value.map((row) => row.id)).toEqual([51, 52])
+    expect(result.items.value.map((row) => row.id)).toEqual([5, 6])
   })
 
   it('sets error ref when fetchPage rejects', async () => {
@@ -172,9 +204,9 @@ describe('predictive pre-fetch', () => {
   })
 
   it('pre-fetches page N+1 after loading page N when enabled', async () => {
-    // 3 pages of 10 items each (total=30), start on page 1
+    // 3 pages of 1 item each (total=3), start on page 1
     const mockItems: MockItem[] = [{ id: 1, name: 'Alpha', nested: { value: 10 } }]
-    const fetchPage = makeFetchPage(mockItems, 30)
+    const fetchPage = makeFetchPage(mockItems, 3)
 
     const [result, appInstance] = withSetup(() => {
       const settings = useSettingsStore()
@@ -183,24 +215,22 @@ describe('predictive pre-fetch', () => {
     })
     app = appInstance
 
-    result.itemsPerPage.value = 10
+    result.itemsPerPage.value = 1
     result.page.value = 1
 
     await result.loadCachedPage()
     await flushIdle()
 
     // fetchPage should have been called twice:
-    // once for page 1 (offset 0) and once for the pre-fetch of page 2 (offset 10)
+    // once for page 1 (offset 0) and once for the pre-fetch of page 2 (offset 1)
     expect(fetchPage).toHaveBeenCalledTimes(2)
-    expect(fetchPage).toHaveBeenCalledWith(expect.objectContaining({ offset: 0, limit: 10 }))
-    expect(fetchPage).toHaveBeenCalledWith(
-      expect.objectContaining({ offset: 10, limit: 10, skipCount: true })
-    )
+    expect(fetchPage).toHaveBeenCalledWith(expect.objectContaining({ offset: 0, limit: 1 }))
+    expect(fetchPage).toHaveBeenCalledWith(expect.objectContaining({ offset: 1, limit: 1 }))
   })
 
   it('does not pre-fetch when prefetchEnabled is false', async () => {
     const mockItems: MockItem[] = [{ id: 1, name: 'Alpha', nested: { value: 10 } }]
-    const fetchPage = makeFetchPage(mockItems, 30)
+    const fetchPage = makeFetchPage(mockItems, 3)
 
     const [result, appInstance] = withSetup(() => {
       const settings = useSettingsStore()
@@ -209,7 +239,7 @@ describe('predictive pre-fetch', () => {
     })
     app = appInstance
 
-    result.itemsPerPage.value = 10
+    result.itemsPerPage.value = 1
     result.page.value = 1
 
     await result.loadCachedPage()
@@ -221,7 +251,7 @@ describe('predictive pre-fetch', () => {
 
   it('does not pre-fetch when hidden-work gating disables it', async () => {
     const mockItems: MockItem[] = [{ id: 1, name: 'Alpha', nested: { value: 10 } }]
-    const fetchPage = makeFetchPage(mockItems, 30)
+    const fetchPage = makeFetchPage(mockItems, 3)
     const prefetchEnabled = ref(false)
 
     const [result, appInstance] = withSetup(() => {
@@ -231,7 +261,7 @@ describe('predictive pre-fetch', () => {
     })
     app = appInstance
 
-    result.itemsPerPage.value = 10
+    result.itemsPerPage.value = 1
     result.page.value = 1
 
     await result.loadCachedPage()
@@ -247,9 +277,9 @@ describe('predictive pre-fetch', () => {
     // fetchPage returns different data based on offset
     const fetchPage = vi.fn().mockImplementation(({ offset }: { offset: number }) => {
       if (offset === 0) {
-        return Promise.resolve({ data: page1Items, total_count: 20 } as OffsetPageResult<MockItem>)
+        return Promise.resolve({ data: page1Items, total_count: 2 } as OffsetPageResult<MockItem>)
       }
-      return Promise.resolve({ data: page2Items, total_count: 20 } as OffsetPageResult<MockItem>)
+      return Promise.resolve({ data: page2Items, total_count: 2 } as OffsetPageResult<MockItem>)
     })
 
     const [result, appInstance] = withSetup(() => {
@@ -259,7 +289,7 @@ describe('predictive pre-fetch', () => {
     })
     app = appInstance
 
-    result.itemsPerPage.value = 10
+    result.itemsPerPage.value = 1
 
     // Load page 1 — triggers pre-fetch of page 2
     result.page.value = 1
@@ -275,14 +305,14 @@ describe('predictive pre-fetch', () => {
     await flushIdle()
 
     // Still 2 calls — page 2 was served from cache
-    // (page 3 pre-fetch would be a new call, but total = 20 so page 3 offset=20 >= total)
+    // (page 3 pre-fetch would be a new call, but total = 2 so page 3 offset=2 >= total)
     expect(fetchPage).toHaveBeenCalledTimes(2)
     expect(result.items.value[0].id).toBe(2)
   })
 
   it('clears cache on sort change', async () => {
     const mockItems: MockItem[] = [{ id: 1, name: 'Alpha', nested: { value: 10 } }]
-    const fetchPage = makeFetchPage(mockItems, 30)
+    const fetchPage = makeFetchPage(mockItems, 3)
 
     const [result, appInstance] = withSetup(() => {
       const settings = useSettingsStore()
@@ -291,7 +321,7 @@ describe('predictive pre-fetch', () => {
     })
     app = appInstance
 
-    result.itemsPerPage.value = 10
+    result.itemsPerPage.value = 1
     result.page.value = 1
 
     // Load page 1 — triggers pre-fetch of page 2
@@ -324,8 +354,8 @@ describe('predictive pre-fetch', () => {
 
   it('does not pre-fetch when already on the last page', async () => {
     const mockItems: MockItem[] = [{ id: 1, name: 'Alpha', nested: { value: 10 } }]
-    // total=10, itemsPerPage=10: only one page exists
-    const fetchPage = makeFetchPage(mockItems, 10)
+    // total=1, itemsPerPage=1: only one page exists
+    const fetchPage = makeFetchPage(mockItems, 1)
 
     const [result, appInstance] = withSetup(() => {
       const settings = useSettingsStore()
@@ -334,7 +364,7 @@ describe('predictive pre-fetch', () => {
     })
     app = appInstance
 
-    result.itemsPerPage.value = 10
+    result.itemsPerPage.value = 1
     result.page.value = 1
 
     await result.loadCachedPage()
@@ -478,7 +508,7 @@ describe('request ordering and resilience', () => {
       return useOffsetPagination({ fetchPage })
     })
     app = appInstance
-    result.itemsPerPage.value = 10
+    result.itemsPerPage.value = 1
 
     await result.loadCachedPage()
     await flushIdle() // next page is now being prefetched
@@ -495,7 +525,7 @@ describe('request ordering and resilience', () => {
     warn.mockRestore()
   })
 
-  it('never exposes NaN/undefined totals: missing count keeps the last known total', async () => {
+  it('never exposes NaN/undefined totals: without a valid count there is none', async () => {
     const fetchPage = vi
       .fn()
       .mockResolvedValueOnce({ data: [row(1)], total_count: 40 })
@@ -505,10 +535,16 @@ describe('request ordering and resilience', () => {
     app = appInstance
 
     await result.loadCachedPage()
-    await result.reloadForFilterChange()
-    expect(result.totalCount.value).toBe(40)
-    await result.reloadForFilterChange()
-    expect(result.totalCount.value).toBe(40)
+    await flushPromises()
+    expect(result.countState.value).toBe('known')
+    for (const id of [2, 3]) {
+      await result.reloadForFilterChange()
+      await flushPromises()
+      expect(result.items.value.map((r) => r.id)).toEqual([id])
+      expect(result.countState.value).toBe('unavailable')
+      expect(result.resultCount.value).toBe(40) // the last known one
+      expect(result.totalCount.value).toBe(2) // this full page, and maybe a next one
+    }
   })
 
   it('keeps the cached total when the count cache is reset mid-flight', async () => {
@@ -522,10 +558,11 @@ describe('request ordering and resilience', () => {
 
     await result.loadCachedPage()
     result.page.value = 2
-    const p = result.loadCachedPage() // skipCount=true (count cached)
+    const p = result.loadCachedPage()
     result.resetCount() // filter change races in
-    pending.resolve({ data: [row(2)], total_count: 0 })
+    pending.resolve({ data: [row(2)], total_count: 30 })
     await p
+    await flushPromises()
 
     expect(Number.isFinite(result.totalCount.value)).toBe(true)
     expect(result.totalCount.value).toBe(30)
@@ -605,7 +642,7 @@ describe('request ordering and resilience', () => {
         return useOffsetPagination({ fetchPage })
       })
       app = appInstance
-      result.itemsPerPage.value = 10
+      result.itemsPerPage.value = 1
 
       await result.loadCachedPage()
       await flushIdle()
@@ -644,7 +681,7 @@ describe('page cache, adjacent prefetch and filter-change convergence', () => {
       return useOffsetPagination({ fetchPage })
     })
     app = appInstance
-    result.itemsPerPage.value = 10
+    result.itemsPerPage.value = 1
     await flushIdle()
 
     await result.loadCachedPage() // page 1 + idle prefetch of page 2
@@ -660,9 +697,9 @@ describe('page cache, adjacent prefetch and filter-change convergence', () => {
     await flushIdle()
 
     expect(fetchPage.mock.calls.length).toBe(afterForward)
-    expect(result.items.value[0].id).toBe(10)
+    expect(result.items.value[0].id).toBe(1)
     const offsets = fetchPage.mock.calls.map((c) => (c[0] as { offset: number }).offset)
-    expect(offsets).toEqual([0, 10, 20])
+    expect(offsets).toEqual([0, 1, 2])
   })
 
   it('prefetches the previous page too when landing mid-range', async () => {
@@ -674,14 +711,14 @@ describe('page cache, adjacent prefetch and filter-change convergence', () => {
       return useOffsetPagination({ fetchPage })
     })
     app = appInstance
-    result.itemsPerPage.value = 10
+    result.itemsPerPage.value = 1
     await flushIdle()
     result.page.value = 5
     await result.loadCachedPage()
     await flushIdle()
 
     const offsets = fetchPage.mock.calls.map((c) => (c[0] as { offset: number }).offset)
-    expect(offsets.sort((x, y) => x - y)).toEqual([30, 40, 50])
+    expect(offsets.sort((x, y) => x - y)).toEqual([3, 4, 5])
   })
 
   it('reloadIfFiltersChanged issues one request for several sources of the same change', async () => {

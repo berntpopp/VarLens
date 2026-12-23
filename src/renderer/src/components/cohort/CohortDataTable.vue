@@ -15,6 +15,7 @@
       :headers="headers"
       :items="renderRows"
       :items-length="totalCount"
+      :page-text="pageText"
       :loading="firstLoad"
       :items-per-page-options="pageSizeOptions"
       :aria-busy="ariaBusy"
@@ -211,7 +212,7 @@
 <script setup lang="ts">
 import {
   ref,
-  toRef,
+  toRefs,
   watch,
   computed,
   inject,
@@ -236,7 +237,7 @@ import {
   otherZygosityCount
 } from '../../../../shared/utils/genotype'
 import type { AcmgClassification } from '../../../../shared/config/domain.config'
-import type { SortItem } from '../../composables/useOffsetPagination'
+import type { CountState, SortItem } from '../../composables/useOffsetPagination'
 import { useTableScroll } from '../../composables/useTableScroll'
 import { useTableRowProps } from '../../composables/useTableRowProps'
 import { useCohortRenderRows } from './useCohortRenderRows'
@@ -290,7 +291,8 @@ const { canWrite } = usePermissions()
 
 interface Props {
   variants: CohortVariant[]
-  totalCount: number
+  totalCount: number // a lower bound while the total is unknown
+  countState?: CountState
   loading: boolean
   headers: Array<{
     key: string
@@ -355,7 +357,7 @@ const tagQuickMenu = provideTagQuickMenu() // read-only: the carriers' tags (#12
 // @ts-expect-error - These refs ARE used in template bindings
 const { topScrollbarRef, topScrollbarInnerRef, initScrollSync } = useTableScroll()
 const { getRowProps } = useTableRowProps<CohortVariant>({
-  selectedId: toRef(props, 'selectedVariantKey'),
+  selectedId: toRefs(props).selectedVariantKey,
   getItemId: (item: CohortVariant) => item.variant_key
 })
 // Expanded rows (variant keys). Each expanded row loads its own carriers.
@@ -425,10 +427,8 @@ watch(getColumnFiltersParam, (newFilters) => {
 
 // Loading presentation (shared with the case VariantTable): skeleton on first
 // load only, dimmed rows + thin bar on refetch, polite result-count announcement
-const { firstLoad, showStale, ariaBusy, liveMessage } = useTableLoadingState({
-  loading: toRef(props, 'loading'),
-  totalCount: toRef(props, 'totalCount')
-})
+const loadingState = useTableLoadingState(toRefs(props))
+const { firstLoad, showStale, ariaBusy, liveMessage, pageText } = loadingState
 
 // Link resolvers shared with the case table (incl. the merged Links column)
 const { resolvers: linkConfig, linkOuts } = useLinkResolvers()

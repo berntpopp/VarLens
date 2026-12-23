@@ -21,7 +21,8 @@
     -->
     <CohortFilterBar
       ref="cohortFilterBarRef"
-      :total-count="totalCount"
+      :total-count="resultCount"
+      :count-state="countState"
       :columns="orderedColumns.map((h) => ({ key: h.key, title: h.title }))"
       :visible-columns="visibleHeaders.map((h) => h.key)"
       :exporting="exporting"
@@ -47,6 +48,7 @@
       v-model:sort-by="sortBy"
       :variants="variants"
       :total-count="totalCount"
+      :count-state="countState"
       :loading="loading"
       :headers="visibleHeaders"
       :column-meta="columnMeta"
@@ -251,6 +253,8 @@ const {
   sortBy,
   items: variants,
   totalCount,
+  resultCount,
+  countState,
   loading,
   error,
   loadCachedPage,
@@ -260,9 +264,9 @@ const {
   resetSort
 } = useOffsetPagination<CohortVariant>({
   urlSortRoute: 'cohort',
-  fetchPage: async ({ offset, limit, sortBy: sortItems, skipCount }) => {
+  fetchPage: async ({ offset, limit, sortBy: sortItems }) => {
     if (!api || !isActive.value) {
-      return { data: [], total_count: 0 }
+      return { data: [] }
     }
 
     const reason = await getCohortQueryBlockReason()
@@ -280,12 +284,23 @@ const {
       sort_by: sortKey,
       sort_order: sortOrder,
       ...buildCohortQueryParams(),
-      _count_needed: skipCount !== true
+      _count_needed: false // the total is a request of its own (fetchCount)
     }
 
     // Cursor-aware: keyset-pages the default sort instead of OFFSET.
-    return queryPage(params)
+    const result = await queryPage(params)
+    return { data: result.data, total: result.counted ? result.total_count : undefined }
   },
+  // A page of no rows: only the count is read.
+  fetchCount: async () =>
+    (
+      await queryPage({
+        ...buildCohortQueryParams(),
+        limit: 0,
+        sort_order: 'desc',
+        _count_needed: true
+      })
+    ).total_count,
   onSortChange: (sorted) => {
     hasSort.value = sorted
   },

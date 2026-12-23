@@ -88,4 +88,4 @@ HOM, HET, X_HEMI and CH? read the genotypes of a single case and need no family.
 
 **The carrier count, the het and hom counts and the carrier frequency of a row always describe all carriers**, not only those that meet these filters.
 
-On a very large cohort (more than a million different variants) the CH, CH? and DN filters take several seconds per page, and up to half a minute for the total count. Other filters, such as impact or frequency, make them faster. VarLens Web stops a query after 30 seconds unless `VARLENS_PG_STATEMENT_TIMEOUT_MS` sets another limit.
+On a very large cohort (more than a million different variants) the CH, CH? and DN filters take several seconds per page, and up to about ten seconds more for the total count. The rows are shown as soon as they are there; the count follows. If counting fails, the table shows **Count not available** and keeps its rows. VarLens Web stops a query after 30 seconds unless `VARLENS_PG_STATEMENT_TIMEOUT_MS` sets another limit.
