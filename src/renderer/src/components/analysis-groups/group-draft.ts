@@ -6,7 +6,7 @@ import type { AnalysisGroup, AnalysisGroupMember, WindowAPI } from '../../../../
 import type { AffectedStatusValue, AnalysisGroupRole } from '../../../../shared/types/database'
 import { unwrapIpcResult } from '../../../../shared/types/errors'
 import { logService } from '../../services/LogService'
-import { formatError } from '../../utils/ipc-result'
+import { formatError, isNotAnswered } from '../../utils/ipc-result'
 import { derivePedRoles, type PedIndividual } from '../../../../shared/utils/ped-parser'
 
 export interface MemberDraft {
@@ -188,7 +188,8 @@ export async function saveGroupDraft(
     }
     await syncMembers(api, groupId, original?.members ?? [], draft.members)
   } catch (err) {
-    if (original) await restoreGroup(api, groupId, original)
+    // Without an answer it is not known what to undo, and the step may still be carried out.
+    if (original && !isNotAnswered(err)) await restoreGroup(api, groupId, original)
     throw err
   }
   return groupId

@@ -95,7 +95,11 @@
     </v-card>
 
     <!-- Create custom metric dialog -->
-    <v-dialog v-model="showCreateDialog" max-width="400px">
+    <v-dialog
+      :model-value="showCreateDialog"
+      max-width="400px"
+      @update:model-value="mayCloseCreate() && (showCreateDialog = false)"
+    >
       <v-card :inert="isCreating">
         <v-card-title>Create Custom Metric</v-card-title>
         <v-card-text>
@@ -203,6 +207,7 @@ interface AutocompleteItem {
 }
 import { EMPTY_VALUE_PLACEHOLDER } from '../config/displayConfig'
 import { mdiDeleteOutline } from '@mdi/js'
+import { useDialogClose, useOpenForm } from '../composables/useDialogClose'
 import { useSaveErrorSnack } from '../composables/useSaveErrorSnack'
 
 const props = defineProps<{
@@ -235,6 +240,21 @@ const customName = ref('')
 const customValueType = ref<'numeric' | 'text' | 'date'>('numeric')
 const customUnit = ref('')
 const customCategory = ref('Custom')
+/** The name is what was searched for. */
+const searchedName = ref('')
+const mayCloseCreate = useDialogClose({
+  isSaving: () => isCreating.value,
+  isDirty: () =>
+    customName.value !== searchedName.value ||
+    customUnit.value !== '' ||
+    customCategory.value !== 'Custom'
+})
+useOpenForm({
+  isSaving: () => isSaving.value,
+  isDirty: () =>
+    selectedDefinition.value !== null &&
+    (numericInput.value !== null || textInput.value !== '' || dateInput.value !== '')
+})
 
 // Filter out already-assigned metric definitions
 const assignedMetricIds = computed(() => new Set(metrics.value.map((m) => m.metric_id)))
@@ -314,7 +334,7 @@ function handleEnterOnSearch(): void {
   const query = searchQuery.value.toLowerCase()
   const hasMatch = availableDefinitions.value.some((d) => d.name.toLowerCase().includes(query))
   if (!hasMatch) {
-    customName.value = searchQuery.value
+    customName.value = searchedName.value = searchQuery.value
     showCreateDialog.value = true
   }
 }

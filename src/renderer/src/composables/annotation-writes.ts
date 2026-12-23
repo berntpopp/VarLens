@@ -31,6 +31,7 @@ import {
   type AnnotationRowRef
 } from './annotation-cache'
 import { answeredWithin, rereadAnnotations } from './annotation-loads'
+import { isNotAnswered } from '../utils/ipc-result'
 
 /** When to look whether an unanswered write reached the database after all. */
 const REREAD_DELAYS_MS = [0, 5000, 15_000, 60_000]
@@ -158,10 +159,6 @@ export interface AnnotationWrite<T> {
   onLate?: (outcome: LateOutcome) => void
 }
 
-/** The web client gives up at the same time as we do. */
-const isTimeout = (error: unknown): boolean =>
-  error instanceof DOMException && error.name === 'TimeoutError'
-
 /** Sends a write in its turn; rejects when it failed or was not answered. */
 export async function writeAnnotations<T>(api: WindowAPI, write: AnnotationWrite<T>): Promise<T> {
   const { rows, change, send, storedRow, beforeSend } = write
@@ -200,7 +197,8 @@ export async function writeAnnotations<T>(api: WindowAPI, write: AnnotationWrite
       outdateReads(rows)
       void (isIpcError(error) ? showStored(api, rows) : followUp(api, write, request))
     }
-    throw isTimeout(error) ? new WriteNotAnsweredError() : error
+    // The web client gives up at the same time as we do.
+    throw isNotAnswered(error) ? new WriteNotAnsweredError() : error
   } finally {
     takeBack()
     annotationsChanged()

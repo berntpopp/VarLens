@@ -122,7 +122,9 @@
               @keep="cancelEdit"
             />
             <div v-else class="d-flex justify-end ga-2 mt-2">
-              <v-btn size="x-small" variant="text" @click="cancelEdit">Cancel</v-btn>
+              <v-btn size="x-small" variant="text" :disabled="isSaving" @click="cancelEdit"
+                >Cancel</v-btn
+              >
               <v-btn
                 size="x-small"
                 color="primary"
@@ -152,6 +154,7 @@ import {
   COMMENT_CATEGORY_ICONS,
   COMMENT_CATEGORY_COLORS
 } from '../composables/useCaseComments'
+import { useOpenForm } from '../composables/useDialogClose'
 import { useCommentDraft } from '../composables/useCommentDraft'
 import type { CaseComment, CommentCategory } from '../../../shared/types/api'
 import { mdiDeleteOutline, mdiPencilOutline } from '@mdi/js'
@@ -187,6 +190,12 @@ const {
   markSeen
 } = useCommentDraft(() => stored.value?.content ?? null)
 const isSaving = ref(false)
+useOpenForm({
+  isSaving: () => isCreating.value || isSaving.value,
+  isDirty: () =>
+    newContent.value.trim() !== '' ||
+    (edited.value !== null && editContent.value !== edited.value.content)
+})
 
 /** The edited comment stays, with the typed text, when somebody deletes it. */
 const shownComments = computed(() => {

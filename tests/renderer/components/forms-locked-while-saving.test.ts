@@ -1,8 +1,9 @@
 /**
  * These forms close or empty themselves after a save. Until it has ended they
  * take no input, which would be lost without a word, and send no second save.
+ * A save that the server never answers ends as well, and what was typed stays.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { Component } from 'vue'
 import { createVuetify } from 'vuetify'
@@ -19,6 +20,7 @@ import GeneListEditorDialog from '../../../src/renderer/src/components/case-data
 import OverviewCohortSection from '../../../src/renderer/src/components/database-overview/OverviewCohortSection.vue'
 import OverviewTagsSection from '../../../src/renderer/src/components/database-overview/OverviewTagsSection.vue'
 import PanelEditorDialog from '../../../src/renderer/src/components/panels/PanelEditorDialog.vue'
+import { formRequestLimit } from '../../../src/web/client/form-requests'
 import { createMockApi, type MockApi } from '../../utils/mock-api'
 import { createQueryPinia, queryPlugins } from '../helpers/with-queries'
 
@@ -163,6 +165,15 @@ const field = (label: string): HTMLInputElement | HTMLTextAreaElement => {
   if (!input) throw new Error(`no field '${label}'`)
   return input as HTMLInputElement
 }
+/** Every request of the API by its name, e.g. "tags.create". */
+const requestsOf = (api: MockApi): Map<string, Mock> =>
+  new Map(
+    Object.entries(api).flatMap(([domain, methods]) =>
+      Object.entries(methods as Record<string, Mock>)
+        .filter(([, method]) => vi.isMockFunction(method))
+        .map(([name, method]) => [`${domain}.${name}`, method] as const)
+    )
+  )
 const isLocked = (label: string): boolean =>
   field(label).readOnly || field(label).closest('[inert]') !== null
 
@@ -195,6 +206,40 @@ describe('forms while their save is on its way', () => {
     await flushPromises()
     expect(sent).toHaveBeenCalledOnce()
     expect(isLocked(form.label)).toBe(true)
+    wrapper.unmount()
+  })
+
+  it.each(Object.entries(FORMS))('%s: usable again without an answer', async (_name, form) => {
+    let giveUp!: (reason: unknown) => void
+    const answer = new Promise<never>((_resolve, reject) => (giveUp = reject))
+    const sent = form.sent(api) as Mock
+    // The view of the external IDs catches the failure.
+    sent.mockImplementation(() => (sent === addId ? answer.catch(() => false) : answer))
+    const wrapper = mount(form.component, {
+      props: form.props,
+      global: { plugins: [vuetify, ...queryPlugins(createQueryPinia())] },
+      attachTo: document.body
+    })
+    await flushPromises()
+    const vm = wrapper.vm as unknown as Vm
+    await form.fill(vm)
+    await flushPromises()
+    const typed = field(form.label).value
+    for (const spy of requestsOf(api).values()) spy.mockClear()
+
+    void vm[form.save]()
+    await flushPromises()
+    // The web client gives up whatever the form waits for (`form-requests.ts`).
+    for (const [name, spy] of requestsOf(api)) {
+      const [domain, method] = name.split('.')
+      if (spy.mock.calls.length > 0)
+        expect([name, formRequestLimit(domain, method)?.ms]).toEqual([name, expect.any(Number)])
+    }
+    giveUp(new DOMException('The server did not answer in time.', 'TimeoutError'))
+    await flushPromises()
+    expect(isLocked(form.label)).toBe(false)
+    expect(field(form.label).value).toBe(typed)
+    expect(typed).not.toBe('')
     wrapper.unmount()
   })
 

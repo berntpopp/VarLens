@@ -16,7 +16,7 @@
           variant="text"
           size="small"
           :disabled="saving"
-          @click="close"
+          @click="mayClose() && close()"
         />
       </v-card-title>
 
@@ -265,12 +265,13 @@ import { computed, ref, watch, type ComponentPublicInstance } from 'vue'
 import GeneAutocomplete from './GeneAutocomplete.vue'
 import CommentConflictNotice from '../CommentConflictNotice.vue'
 import { useRecordDraft } from '../../composables/useRecordDraft'
+import { useDialogClose } from '../../composables/useDialogClose'
 import { useUnsavedText } from '../../composables/useTypedText'
 import { useGeneValidation } from '../../composables/useGeneValidation'
 import { usePanelManager, type PanelGene } from '../../composables/usePanelManager'
 import { useApiService } from '../../composables/useApiService'
 import { unwrapIpcResult } from '../../../../shared/types/errors'
-import { formatError } from '../../utils/ipc-result'
+import { describeFailure, formatError } from '../../utils/ipc-result'
 import type { ApprovedGene, ValidationResult } from '../../composables/useGeneValidation'
 import { mdiClose, mdiCheckCircle, mdiAlertCircle, mdiCloseCircle } from '@mdi/js'
 import { logService } from '../../services/LogService'
@@ -376,20 +377,25 @@ const record = useRecordDraft<StoredPanel>({
 })
 
 const body = ref<ComponentPublicInstance | null>(null)
+function unsavedText(): string | null {
+  if (!editable.value) return null
+  const text = textOf({
+    name: panelName.value,
+    version: panelVersion.value,
+    description: panelDescription.value,
+    genes: approvedGenes.value
+  })
+  const none = { name: '', version: null, description: null, genes: [] }
+  return text === textOf(record.stored.value ?? none) ? null : text
+}
 useUnsavedText(
   computed(() => (body.value?.$el as HTMLElement | undefined) ?? null),
-  () => {
-    if (!editable.value) return null
-    const text = textOf({
-      name: panelName.value,
-      version: panelVersion.value,
-      description: panelDescription.value,
-      genes: approvedGenes.value
-    })
-    const none = { name: '', version: null, description: null, genes: [] }
-    return text === textOf(record.stored.value ?? none) ? null : text
-  }
+  unsavedText
 )
+const mayClose = useDialogClose({
+  isSaving: () => saving.value,
+  isDirty: () => unsavedText() !== null
+})
 
 function replaceStored(): Promise<void> {
   record.markSeen()
@@ -505,7 +511,7 @@ async function save(): Promise<void> {
       await createWithGenes(metadata, genes)
     }
   } catch (e) {
-    errorMessage.value = `The panel was not saved: ${formatError(e)}`
+    errorMessage.value = describeFailure('The panel was not saved', e)
     if (unfinishedPanelId.value !== null) {
       errorMessage.value += ` A panel "${name}" without genes exists now. It does not restrict results. Save again to complete it, or delete it.`
     }

@@ -14,7 +14,8 @@
           :icon="mdiClose"
           variant="text"
           size="small"
-          @click="$emit('update:modelValue', false)"
+          :disabled="savingGeneList"
+          @click="mayClose() && $emit('update:modelValue', false)"
         />
       </v-card-title>
       <!-- The dialog closes after the save: nothing typed meanwhile would be kept. -->
@@ -75,11 +76,19 @@
         </div>
       </v-card-text>
       <v-card-actions>
-        <v-btn v-if="editingGeneList" color="error" variant="text" @click="deleteCurrentGeneList">
+        <v-btn
+          v-if="editingGeneList"
+          color="error"
+          variant="text"
+          :disabled="savingGeneList"
+          @click="deleteCurrentGeneList"
+        >
           Delete list
         </v-btn>
         <v-spacer />
-        <v-btn variant="text" @click="$emit('update:modelValue', false)">Cancel</v-btn>
+        <v-btn variant="text" :disabled="savingGeneList" @click="$emit('update:modelValue', false)">
+          Cancel
+        </v-btn>
         <v-btn
           color="primary"
           variant="flat"
@@ -99,10 +108,11 @@ import { ref, computed, watch } from 'vue'
 import CommentConflictNotice from '../CommentConflictNotice.vue'
 import { useApiService } from '../../composables/useApiService'
 import { useRecordDraft } from '../../composables/useRecordDraft'
+import { useDialogClose } from '../../composables/useDialogClose'
 import { useDebounce } from '../../composables/useDebounce'
 import { mdiClose } from '@mdi/js'
 import { logService } from '../../services/LogService'
-import { formatError } from '../../utils/ipc-result'
+import { describeFailure, formatError } from '../../utils/ipc-result'
 import { unwrapIpcResult } from '../../../../shared/types/errors'
 
 interface GeneListItem {
@@ -124,17 +134,27 @@ const emit = defineEmits<{
 }>()
 
 const editingGeneList = ref<number | null>(null)
+const storedList = computed(() => props.geneLists.find((list) => list.id === editingGeneList.value))
 const geneListName = ref('')
 const geneListDescription = ref('')
 const geneListGenesText = ref('')
+/** The genes as stored when they were put into the text field. */
+const filledWith = ref('')
 const savingGeneList = ref(false)
+const mayClose = useDialogClose({
+  isSaving: () => savingGeneList.value,
+  isDirty: () =>
+    geneListName.value !== (storedList.value?.name ?? '') ||
+    geneListDescription.value !== '' ||
+    geneListGenesText.value !== filledWith.value
+})
 /** Why the last load, save or delete failed; the dialog stays open with it. */
 const errorMessage = ref<string | null>(null)
 /** The stored genes are not in the text field (yet): saving would erase them. */
 const genesMissing = ref(false)
 
 function showError(what: string, error: unknown): void {
-  errorMessage.value = `${what}: ${formatError(error)}`
+  errorMessage.value = describeFailure(what, error)
   logService.error(errorMessage.value, 'gene-list')
 }
 
@@ -199,6 +219,7 @@ watch(
     if (!visible) return
     errorMessage.value = null
     genesMissing.value = false
+    filledWith.value = ''
     if (props.editGeneListId != null) {
       const gl = props.geneLists.find((g) => g.id === props.editGeneListId)
       if (gl != null) {
@@ -224,7 +245,9 @@ const record = useRecordDraft<string[]>({
   id: () => (props.modelValue ? editingGeneList.value : null),
   read: async (listId) => unwrapIpcResult(await api!.geneLists.getGenes(listId)),
   textOf: (genes) => `${genes.length} gene(s): ${[...genes].sort().join(', ')}`,
-  fill: (genes) => (geneListGenesText.value = genes.join('\n')),
+  fill: (genes) => {
+    filledWith.value = geneListGenesText.value = genes.join('\n')
+  },
   entered: () => geneListGenesText.value
 })
 

@@ -74,6 +74,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useCommentDraft, type SeenComments } from '../../composables/useCommentDraft'
+import { useOpenForm } from '../../composables/useDialogClose'
 import CommentConflictNotice from '../CommentConflictNotice.vue'
 import { mdiDeleteOutline, mdiIdentifier } from '@mdi/js'
 
@@ -112,6 +113,10 @@ watch(trimmedType, () => {
 })
 
 const adding = ref(false)
+useOpenForm({
+  isSaving: () => adding.value,
+  isDirty: () => trimmedType.value !== '' || newIdValue.value.trim() !== ''
+})
 
 async function handleAdd(): Promise<void> {
   const type = trimmedType.value

@@ -145,6 +145,31 @@ describe('AnalysisGroupsDialog', () => {
     wrapper.unmount()
   })
 
+  it('leaves the stored group alone when a step of the save is not answered', async () => {
+    api.analysisGroups.get.mockResolvedValue({
+      id: 5,
+      name: 'Trio A',
+      group_type: 'family',
+      members: []
+    })
+    api.analysisGroups.update.mockRejectedValue(new DOMException('No answer.', 'TimeoutError'))
+    const wrapper = await openDialog()
+    body().querySelector<HTMLElement>('[aria-label="Edit Trio A"]')!.click()
+    await flushPromises()
+    const editor = wrapper.findComponent(AnalysisGroupEditor)
+    ;(editor.vm as unknown as { draft: { name: string } }).draft.name = 'Trio B'
+    await flushPromises()
+    api.analysisGroups.get.mockClear()
+    byTestId('analysis-group-save')!.click()
+    await flushPromises()
+
+    // Read once before the save; an undo would read again and could overtake the save.
+    expect(api.analysisGroups.get).toHaveBeenCalledOnce()
+    expect(editor.text()).toContain('No answer.')
+    expect(editor.text()).not.toContain('Could not save')
+    wrapper.unmount()
+  })
+
   it('deletes a group only after confirmation', async () => {
     const wrapper = await openDialog()
     body().querySelector<HTMLElement>('[aria-label="Delete Trio A"]')!.click()

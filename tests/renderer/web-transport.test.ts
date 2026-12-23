@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
+import { EVENTS_RESYNC_DOM_EVENT } from '../../src/shared/ipc/domains/jobs'
 import { httpInvoke } from '../../src/web/client/transport'
 
 function stubFetch(status: number, body: unknown): void {
@@ -41,7 +42,7 @@ describe('httpInvoke on 401', () => {
   })
 })
 
-describe('httpInvoke of an annotation write', () => {
+describe('httpInvoke of a request with a limit', () => {
   /** A server that never answers; the request ends only when it is given up. */
   function stubSilence(): void {
     vi.useFakeTimers()
@@ -69,6 +70,24 @@ describe('httpInvoke of an annotation write', () => {
     expect(ended).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(1)
     expect(ended).toHaveBeenCalledWith('TimeoutError')
+  })
+
+  test.each([
+    ['panels', 'update', 10_000, 1],
+    ['analysisGroups', 'update', 10_000, 1],
+    ['caseMetrics', 'listForCase', 15_000, 0]
+  ])('gives %s.%s of a locked form up as well', async (domain, method, ms, rereads) => {
+    stubSilence()
+    const reread = vi.fn()
+    window.addEventListener(EVENTS_RESYNC_DOM_EVENT, reread)
+    const ended = vi.fn()
+    httpInvoke(domain, method, [1]).catch((e: DOMException) => ended(e.name))
+    await vi.advanceTimersByTimeAsync(ms - 1)
+    expect(ended).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(ended).toHaveBeenCalledWith('TimeoutError')
+    expect(reread).toHaveBeenCalledTimes(rereads)
+    window.removeEventListener(EVENTS_RESYNC_DOM_EVENT, reread)
   })
 
   test('waits for any other call', async () => {
