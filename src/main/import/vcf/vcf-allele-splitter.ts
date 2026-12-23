@@ -49,6 +49,46 @@ export function isVariantAllele(alt: string): boolean {
   return alt !== '.' && alt !== '*' && alt !== '<*>' && alt.toUpperCase() !== '<NON_REF>'
 }
 
+/**
+ * Where the value of ALT `altIdx` is in a list with one value per ALT; -1 when the
+ * list does not fit. Not every tool counts `*` or a gVCF's `<NON_REF>`: they have no
+ * frequency.
+ */
+export function perAltIndex(count: number, altIdx: number, alts: readonly string[]): number {
+  if (count === alts.length) return altIdx
+  const own = alts.filter(isVariantAllele).length
+  return count === own ? alts.slice(0, altIdx + 1).filter(isVariantAllele).length - 1 : -1
+}
+
+const alleleFieldsOf = new WeakMap<ReadonlyMap<string, InfoFieldDef>, InfoFieldDef[]>()
+
+/**
+ * The INFO fields of a row that declare one value per ALT (`Number=A`) or per
+ * allele (`Number=R`) and hold another number of values: name → the text of the
+ * file. Which value belongs to which ALT is then unknown.
+ */
+export function unevenInfoFields(
+  record: VcfRawRecord,
+  infoDefs: ReadonlyMap<string, InfoFieldDef>
+): ReadonlyMap<string, string> | undefined {
+  let fields = alleleFieldsOf.get(infoDefs)
+  if (fields === undefined) {
+    fields = [...infoDefs.values()].filter(({ number }) => number === 'A' || number === 'R')
+    alleleFieldsOf.set(infoDefs, fields)
+  }
+  let uneven: Map<string, string> | undefined
+  for (const { id, number } of fields) {
+    const text = record.info.get(id)
+    // Nothing but missing values: nothing is lost.
+    if (text === undefined || !/[^.,]/.test(text)) continue
+    const values = text.split(',').length
+    const fits =
+      number === 'R' ? values === record.alt.length + 1 : perAltIndex(values, 0, record.alt) >= 0
+    if (!fits) (uneven ??= new Map()).set(id, text)
+  }
+  return uneven
+}
+
 function normalizeVectorToken(value: string | undefined): string {
   return value === undefined || value === '' ? '.' : value
 }
@@ -79,7 +119,7 @@ export function splitMultiAllelic(
       alt: [record.alt[altIdx]],
       qual: record.qual,
       filter: record.filter,
-      info: splitInfoFields(record.info, infoDefs, altIdx),
+      info: splitInfoFields(record.info, infoDefs, altIdx, record.alt),
       format: record.format,
       samples: splitSampleFields(record, formatDefs, altIdx)
     }
@@ -122,7 +162,7 @@ export function splitAlleleForSample(
     filter: record.filter,
     info: singleAllelic
       ? splitSingleAlleleInfoFast(record.info, infoDefs)
-      : splitInfoFields(record.info, infoDefs, altIdx),
+      : splitInfoFields(record.info, infoDefs, altIdx, record.alt),
     format: record.format,
     samples
   }
@@ -140,12 +180,12 @@ function splitSingleAlleleInfoFast(
     const number = infoDefs.get(key)?.number
     if (number === 'A') {
       if (value === '' || value.includes(',')) {
-        return splitInfoFields(info, infoDefs, 0)
+        return splitInfoFields(info, infoDefs, 0, [''])
       }
     } else if (number === 'R') {
       const comma = value.indexOf(',')
       if (comma <= 0 || comma === value.length - 1 || value.indexOf(',', comma + 1) !== -1) {
-        return splitInfoFields(info, infoDefs, 0)
+        return splitInfoFields(info, infoDefs, 0, [''])
       }
     }
   }
@@ -158,7 +198,8 @@ function splitSingleAlleleInfoFast(
 function splitInfoFields(
   info: Map<string, string>,
   infoDefs: Map<string, InfoFieldDef>,
-  altIdx: number
+  altIdx: number,
+  alts: readonly string[]
 ): Map<string, string> {
   const result = new Map<string, string>()
 
@@ -175,7 +216,8 @@ function splitInfoFields(
       case 'A': {
         // Per-ALT allele — select value at altIdx
         const parts = splitAlleleValues(value)
-        result.set(key, normalizeVectorToken(parts[altIdx]))
+        const index = perAltIndex(parts.length, altIdx, alts)
+        result.set(key, normalizeVectorToken(parts[index >= 0 ? index : altIdx]))
         break
       }
 

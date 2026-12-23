@@ -180,6 +180,41 @@ function contract(open: () => Promise<ImportTarget>): void {
     expect(row.info).toMatchObject({ gnomAD_AF: '0.00001', gnomADe_AF: '0.1&0.2' })
   })
 
+  it('names each field whose values do not fit the alleles, once', async () => {
+    const content = vcf(
+      [info('gnomAD_AF', 'A'), info('MLEAF', 'A'), info('RFREQ', 'R')],
+      'chr1 100 . A T,G 50 PASS gnomAD_AF=0.1,0.2;MLEAF=0.5,0.5;RFREQ=0.7,0.2,0.1 GT 1/2',
+      'chr1 200 . A T,G 50 PASS gnomAD_AF=0.1;MLEAF=0.5,0.6 GT 1/2', // too few
+      'chr1 300 . A T 50 PASS gnomAD_AF=0.3,0.4;RFREQ=0.7 GT 0/1', // too many, too few
+      'chr1 400 . A T,* 50 PASS gnomAD_AF=0.4 GT 0/1', // `*` has no frequency of its own
+      'chr1 500 . A T,G 50 PASS gnomAD_AF=. GT 1/2', // nothing is lost
+      'chr1 600 . A T,G 50 PASS gnomAD_AF=0.1,0.2,0.3 GT 0/0' // not carried, not stored
+    )
+    const [detail] = await target.batch({ 'P1.vcf': content })
+    const uneven = (detail.warnings ?? []).filter((text) => text.startsWith('INFO field'))
+    expect(uneven).toEqual([
+      expect.stringMatching(/^INFO field gnomAD_AF: 3 variants are .* first at (chr)?1:200\./),
+      expect.stringMatching(/^INFO field RFREQ: 1 variant is .* first at (chr)?1:300\./)
+    ])
+    const rows = await target.query(
+      'SELECT pos, alt, gnomad_af, info_json FROM variants ORDER BY pos, alt'
+    )
+    expect(rows.map((row) => [Number(row.pos), row.alt, row.gnomad_af])).toEqual([
+      [100, 'G', 0.2],
+      [100, 'T', 0.1],
+      [200, 'G', null],
+      [200, 'T', null], // never the only value there is, which may be the other ALT's
+      [300, 'T', null],
+      [400, 'T', 0.4],
+      [500, 'G', null],
+      [500, 'T', null]
+    ])
+    const json = (row: Record<string, unknown>): Record<string, unknown> =>
+      typeof row.info_json === 'string' ? JSON.parse(row.info_json) : (row.info_json as never)
+    expect(json(rows[2])).toMatchObject({ gnomAD_AF: '0.1', MLEAF: '0.6' })
+    expect(json(rows[4])).toMatchObject({ gnomAD_AF: '0.3,0.4', RFREQ: '0.7' })
+  })
+
   const HEADER = ['Chr', 'Pos', 'Ref', 'Alt', 'GnomadAF', 'CADDPhredScore', 'Qual'].map((id) => ({
     id
   }))

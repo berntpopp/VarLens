@@ -74,6 +74,11 @@ export const IMPORT_MESSAGES = {
     `${count.toLocaleString('en-US')} gnomAD or CADD value(s) were left empty because the file ` +
     `does not say which value belongs to the allele. An empty frequency does not mean that the ` +
     `variant is absent from gnomAD: see the variant's additional fields for the original text.`,
+  /** A Number=A or Number=R INFO field whose values cannot be told apart by allele. */
+  unevenField: (field: string, count: number, first: string): string =>
+    `INFO field ${field}: ${count.toLocaleString('en-US')} variant${count === 1 ? ' is' : 's are'} ` +
+    `from rows with more or fewer values than alleles, first at ${first}. The file does not say ` +
+    `which value belongs to which allele.`,
   /** Text such as `0,01` or `<0.0001` in a number column. */
   unreadableNumbers: (count: number): string =>
     `${count.toLocaleString('en-US')} value(s) of number columns (gnomAD, CADD, quality, HPO ` +

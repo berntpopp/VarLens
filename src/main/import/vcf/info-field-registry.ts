@@ -13,7 +13,7 @@ import {
   type NumberKind,
   type SourceNumber
 } from '../numeric-value'
-import { isVariantAllele } from './vcf-allele-splitter'
+import { perAltIndex } from './vcf-allele-splitter'
 
 /** Fields that are handled by the annotation parser and should not go to info_json */
 const ANNOTATION_INFO_IDS = new Set(['CSQ', 'ANN'])
@@ -43,6 +43,9 @@ export const DEFAULT_INFO_FIELD_MAPPINGS: InfoFieldMapping[] = [
   }
 ]
 
+/** The Number of a declared list whose length does not fit the row's alleles. */
+const UNEVEN = 'uneven'
+
 /**
  * Column name to AnnotationResult field mapping for priority checking.
  * If the annotation parser already populated a column, the registry skips it.
@@ -68,6 +71,7 @@ const COLUMN_TO_ANNOTATION_FIELD: Record<string, keyof AnnotationResult> = {
  * @param altIdx - 0-based index of this record's ALT in the source line
  * @param alts - ALT alleles of the source line
  * @param infoDefs - INFO definitions of the header; a field without one counts as undeclared
+ * @param uneven - Text of the fields whose number of values does not fit the source line
  * @returns Mapped values and unmapped info_json
  */
 interface InfoLookupEntry {
@@ -103,7 +107,8 @@ export function applyInfoFieldRegistry(
   annotation: AnnotationResult,
   altIdx = 0,
   alts: readonly string[] = [''],
-  infoDefs?: ReadonlyMap<string, InfoFieldDef>
+  infoDefs?: ReadonlyMap<string, InfoFieldDef>,
+  uneven?: ReadonlyMap<string, string>
 ): InfoFieldResult {
   /** The best source of each column so far; the lowest rank wins. */
   const chosen = new Map<
@@ -115,10 +120,13 @@ export function applyInfoFieldRegistry(
   const infoIdToMapping = getRegistryLookup(registry)
 
   // Process each INFO field
-  for (const [key, value] of info) {
+  for (const [key, splitValue] of info) {
     // Skip annotation fields (CSQ/ANN are handled separately)
     if (ANNOTATION_INFO_IDS.has(key)) continue
 
+    // A value picked by position could be another allele's: keep the text of the file.
+    const unevenText = uneven?.get(key)
+    const value = unevenText ?? splitValue
     const entry = infoIdToMapping.get(key)
     if (entry === undefined) {
       // Unmapped — goes to info_json
@@ -131,11 +139,15 @@ export function applyInfoFieldRegistry(
     // The annotation parser already provided this column's value: it takes priority.
     if (annotationField && annotation[annotationField] !== null) continue
     if (mapping.type === 'string') {
-      if (value !== '.' && value !== '') choose(chosen, mapping.column, { value, rank: priority })
+      if (unevenText !== undefined) unmapped[key] = value
+      else if (value !== '.' && value !== '') {
+        choose(chosen, mapping.column, { value, rank: priority })
+      }
       continue
     }
 
-    const read = readInfoNumber(value, mapping, infoDefs?.get(key)?.number, altIdx, alts)
+    const number = unevenText !== undefined ? UNEVEN : infoDefs?.get(key)?.number
+    const read = readInfoNumber(value, mapping, number, altIdx, alts)
     if (read.lost !== undefined) unmapped[key] = value
     if (read.value === null && read.lost === undefined) continue
     if (mapping.column === 'gnomad_af' && annotation.gnomadAfLost === 'unclear') {
@@ -173,14 +185,12 @@ function valueOfAlt(
   altIdx: number,
   alts: readonly string[]
 ): string | undefined {
+  if (number === UNEVEN) return undefined
   if (number === 'A') return value
   if (number === 'R') return value.split(',', 2)[1] ?? ''
   if (number === '1' && !value.includes(',')) return value
   const parts = value.split(',', alts.length + 1)
-  if (parts.length === alts.length) return parts[altIdx]
-  // Not every tool counts `*` or a gVCF's `<NON_REF>`: they have no frequency.
-  const own = alts.slice(0, altIdx + 1).filter(isVariantAllele).length - 1
-  return parts.length === alts.filter(isVariantAllele).length ? parts[own] : undefined
+  return parts[perAltIndex(parts.length, altIdx, alts)]
 }
 
 /**
