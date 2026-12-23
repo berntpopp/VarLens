@@ -67,12 +67,12 @@ export const caseRow = (caseId: number, variantId: number, at: VariantCoords): C
 export const globalRow = (build: string | null, at: VariantCoords): GlobalRowRef | null =>
   build === null ? null : { kind: 'global', build, ...coordsOf(at) }
 
-const caseKey = (caseId: number, variantId: number): string => `case:${caseId}:${variantId}`
+const casePrefix = (caseId: number): string => `case:${caseId}:`
+const caseKey = (caseId: number, variantId: number): string => `${casePrefix(caseId)}${variantId}`
+const globalKey = (build: string, at: VariantCoords): string => `global:${build}:${variantKey(at)}`
 
 export const rowKey = (row: AnnotationRowRef): string =>
-  row.kind === 'case'
-    ? caseKey(row.caseId, row.variantId)
-    : `global:${row.build}:${variantKey(row)}`
+  row.kind === 'case' ? caseKey(row.caseId, row.variantId) : globalKey(row.build, row)
 
 function read(key: string): AnnotationRow | null | undefined {
   void changes.value
@@ -131,8 +131,15 @@ export const annotationTimestamps = (
 let clock = 0
 /** Clock time of the newest value of a row: its read's start, or its write's answer. */
 const valueTime = new Map<string, number>()
-/** Clock time of the last change by another session, by case (null: of any row). */
-const elsewhereTime = new Map<number | null, number>()
+/**
+ * Clock time of the last change by another session: of a row (by its key), of
+ * a case (by the start of its rows' keys).
+ */
+const elsewhereTime = new LruMap<string, number>(MAX_CACHED_ROWS, (_, time) => {
+  // What is forgotten about one row holds for all of them.
+  everyRowTime = Math.max(everyRowTime, time)
+})
+let everyRowTime = 0
 
 export const nextClockTime = (): number => ++clock
 
@@ -144,8 +151,9 @@ export const isCurrentRead = (row: AnnotationRowRef, startedAt: number): boolean
   startedAt >=
   Math.max(
     valueTime.get(rowKey(row)) ?? 0,
-    elsewhereTime.get(null) ?? 0,
-    (row.kind === 'case' ? elsewhereTime.get(row.caseId) : undefined) ?? 0
+    everyRowTime,
+    elsewhereTime.get(rowKey(row)) ?? 0,
+    (row.kind === 'case' ? elsewhereTime.get(casePrefix(row.caseId)) : undefined) ?? 0
   )
 
 /** Stores a value read since `startedAt`, unless a newer one is known. */
@@ -167,13 +175,32 @@ export function outdateReads(rows: AnnotationRowRef[]): void {
   for (const row of rows) valueTime.set(rowKey(row), now)
 }
 
-/** Another session changed rows of this case (null: of any); reads under way may have missed it. */
-export function outdateCase(caseId: number | null): void {
-  elsewhereTime.set(caseId, nextClockTime())
-  const prefix = caseId === null ? '' : `case:${caseId}:`
+/** What another session changed: one row, the rows of one case, or (null) any row. */
+export type ChangedRows =
+  { caseId: number; variantId: number | null } | { build: string; at: VariantCoords } | null
+
+/**
+ * Another session changed these rows, and reads under way may have missed it.
+ * Views load what they show again after `announceOutdated`.
+ */
+export function outdateRows(changed: ChangedRows): void {
+  const time = nextClockTime()
+  if (changed !== null && ('build' in changed || changed.variantId !== null)) {
+    const key =
+      'build' in changed
+        ? globalKey(changed.build, changed.at)
+        : caseKey(changed.caseId, changed.variantId!)
+    elsewhereTime.set(key, time)
+    if (confirmed.has(key)) outdated.add(key)
+    return
+  }
+  const prefix = changed === null ? '' : casePrefix(changed.caseId)
+  if (changed === null) everyRowTime = time
+  else elsewhereTime.set(prefix, time)
   for (const key of confirmed.keys()) if (key.startsWith(prefix)) outdated.add(key)
-  outdatedCount.value++
 }
+
+export const announceOutdated = (): void => void outdatedCount.value++
 
 /** Stores what a write left in the database. A row never loaded needs the `whole` row. */
 export function storeWritten(row: AnnotationRowRef, patch: AnnotationRow, whole: boolean): void {
@@ -246,5 +273,6 @@ export function resetAnnotationCache(): void {
   unanswered.clear()
   valueTime.clear()
   elsewhereTime.clear()
+  everyRowTime = 0
   clearAnnotationCache()
 }

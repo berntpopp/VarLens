@@ -14,6 +14,7 @@ import type {
   MetricValue
 } from '../../../shared/types/api'
 import { unwrapIpcResult } from '../../../shared/types/errors'
+import { NotSentError } from './annotation-messages'
 import { caseMetricsQuery, metricDefinitionsQuery } from '../queries/case-metrics'
 import { queryApi } from '../queries/gate'
 import { refetchAfterWrite } from '../queries/invalidation'
@@ -21,13 +22,20 @@ import { queryKeys } from '../queries/keys'
 
 export function useCaseMetrics(caseId: MaybeRefOrGetter<number>) {
   const { data: definitionData } = useQuery(metricDefinitionsQuery)
-  const { data, isPending } = useQuery(() => caseMetricsQuery(toValue(caseId)))
+  const { data, isPending, refetch } = useQuery(() => caseMetricsQuery(toValue(caseId)))
   const definitions = computed<MetricDefinition[]>(() => definitionData.value ?? [])
   const metrics = computed<CaseMetricWithDefinition[]>(() => data.value ?? [])
 
-  async function upsertMetric(metricId: number, value: MetricValue): Promise<void> {
+  /** With `isNew`, refused when the case already has a value of this metric. */
+  async function upsertMetric(metricId: number, value: MetricValue, isNew = false): Promise<void> {
     const id = toValue(caseId)
     const key = queryKeys.caseMetrics(id)
+    if (isNew) {
+      await refetch(true)
+      if (metrics.value.some((metric) => metric.metric_id === metricId)) {
+        throw new NotSentError('This metric was added meanwhile, so yours was not saved.')
+      }
+    }
     unwrapIpcResult(await queryApi().caseMetrics.upsert(id, metricId, value))
     await refetchAfterWrite(key)
   }

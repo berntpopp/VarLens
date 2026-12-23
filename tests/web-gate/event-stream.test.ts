@@ -204,4 +204,35 @@ describe('GET /api/events', () => {
     u1.res.destroy()
     u2.res.destroy()
   })
+
+  test('a burst of hints neither pushes out job events nor asks for a resync', async () => {
+    const { hub, open } = await harness()
+    const first = await open({ 'x-test-user': '1' })
+    hub.publish(1, 'jobs:changed', { n: 1 })
+    await first.waitFor(/"n":1/)
+    const id = /id: (\S+)\nevent: jobs:changed/.exec(first.text())![1]
+    first.res.destroy()
+
+    hub.publish(1, 'jobs:changed', { n: 2 })
+    hub.publishHint('other', { cell: 1 }, { cell: 'any' })
+    for (let row = 1; row <= 3000; row++) hub.publishHint('changed', { row }, { row: 'any' })
+    hub.publish(1, 'jobs:changed', { n: 3 })
+
+    const resumed = await open({ 'x-test-user': '1', 'last-event-id': id })
+    await resumed.waitFor(/"n":3/)
+    const data = [...resumed.text().matchAll(/^data: (.+)$/gm)].map(([, json]) => JSON.parse(json))
+    expect(resumed.text()).not.toContain('events:resync')
+    // In order; for each type, one hint stands in for those that are gone.
+    expect(data.slice(0, 4)).toEqual([{ n: 2 }, { cell: 'any' }, { row: 'any' }, { row: 2001 }])
+    expect(data).toHaveLength(1004)
+    resumed.res.destroy()
+
+    // Nothing is made up for a stream that missed none of the lost hints.
+    const last = /id: (\S+)\nevent: jobs:changed\ndata: \{"n":3/.exec(resumed.text())![1]
+    const upToDate = await open({ 'x-test-user': '2', 'last-event-id': last })
+    hub.publishHint('changed', { row: 'next' }, { row: 'any' })
+    await upToDate.waitFor(/"row":"next"/)
+    expect(upToDate.text()).not.toContain('"row":"any"')
+    upToDate.res.destroy()
+  })
 })

@@ -15,7 +15,12 @@ import { useApiService } from './useApiService'
 import { storedChange } from './useAnnotations'
 import { unwrapIpcResult } from '../../../shared/types/errors'
 import type { BatchPerCaseAnnotationUpdates } from '../../../shared/types/api'
-import { caseRow, databaseSession, type VariantCoords } from './annotation-cache'
+import {
+  caseRow,
+  databaseSession,
+  readCaseAnnotation,
+  type VariantCoords
+} from './annotation-cache'
 import { errorText } from './annotation-loads'
 import { lateMessage } from './annotation-messages'
 import { writeAnnotations } from './annotation-writes'
@@ -199,6 +204,21 @@ export function useBulkTriageSelection<T>(options: UseBulkTriageSelectionOptions
     coordsById.clear()
   }
 
+  /**
+   * How many selected rows show a class, which a bulk pick replaces. A row of a
+   * page that was not loaded with its annotations is not counted.
+   */
+  function countClassified(): { count: number; isComplete: boolean } {
+    const cid = toValue(caseId)
+    const rows = selectedIds.value.map((id) =>
+      cid === undefined || cid === null ? undefined : readCaseAnnotation(cid, id)
+    )
+    return {
+      count: rows.filter((row) => row?.acmg_classification).length,
+      isComplete: !rows.includes(undefined)
+    }
+  }
+
   /** Applies the updates to every selected row; returns how many the database changed. */
   async function applyBulkTriage(updates: BatchPerCaseAnnotationUpdates): Promise<number> {
     const cid = toValue(caseId)
@@ -259,6 +279,7 @@ export function useBulkTriageSelection<T>(options: UseBulkTriageSelectionOptions
     toggleSelectAll,
     handleRowCheckboxClick,
     clearSelection,
+    countClassified,
     applyBulkTriage
   }
 }

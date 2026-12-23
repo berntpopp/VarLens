@@ -214,7 +214,8 @@ export const WINDOW_API_SAMPLE_ARGS: WindowApiSampleArgs = {
     distinctHpoTerms: [],
     distinctPlatforms: [],
     distinctExternalIdTypes: [],
-    getFullMetadata: [CASE_ID]
+    getFullMetadata: [CASE_ID],
+    onChanged: [noop]
   },
   caseComments: {
     list: [CASE_ID],

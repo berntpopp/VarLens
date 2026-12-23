@@ -119,12 +119,25 @@
 </template>
 
 <script setup lang="ts">
-import { ref, shallowRef, computed, onMounted, onBeforeUnmount } from 'vue'
+import {
+  ref,
+  shallowRef,
+  computed,
+  inject,
+  onActivated,
+  onBeforeUnmount,
+  onDeactivated,
+  onMounted,
+  watch,
+  type Ref
+} from 'vue'
 import AssociationConfigPanel from './AssociationConfigPanel.vue'
 import AssociationResultsTable from './AssociationResultsTable.vue'
 import VolcanoPlot from './VolcanoPlot.vue'
 import ManhattanPlot from './ManhattanPlot.vue'
 import { useAssociation } from '../../composables/useAssociation'
+import { isOneOf, useCaseChanges } from '../../composables/useCaseEvents'
+import { useStoredCasesChanged } from '../../composables/useStoredCasesChanged'
 import { unwrapIpcResult } from '../../../../shared/types/errors'
 import { formatError } from '../../utils/ipc-result'
 import { describeBurdenSettings } from '../../utils/association-settings'
@@ -280,6 +293,26 @@ onMounted(async () => {
   await loadCases()
   await resumeAnalysis()
 })
+
+// The cases to choose from, with their groups, status and sex, follow what others
+// change, while they are on screen. The cases already chosen stay chosen.
+const isVariantsTab = inject<Ref<boolean>>('cohortVariantsTabActive', ref(false))
+const isActivated = ref(true)
+onActivated(() => (isActivated.value = true))
+onDeactivated(() => (isActivated.value = false))
+const isShown = computed(() => isActivated.value && !isVariantsTab.value)
+const areCasesOutdated = ref(false)
+watch([isShown, areCasesOutdated], () => {
+  if (!isShown.value || !areCasesOutdated.value) return
+  areCasesOutdated.value = false
+  void loadCases()
+})
+useCaseChanges((changes) => {
+  if (changes.some((change) => isOneOf(change, 'metadata', 'sex', 'cohorts', 'cohort-list'))) {
+    areCasesOutdated.value = true
+  }
+})
+useStoredCasesChanged(() => (areCasesOutdated.value = true))
 
 // Leaving does not cancel: the analysis can be found again, and may be shown in another tab.
 onBeforeUnmount(() => {

@@ -73,7 +73,11 @@
       "
       @clear-filter="cohortFilterBarRef?.handleClearFilter($event)"
       @clear-filters="cohortFilterBarRef?.handleClearAll()"
-    />
+    >
+      <template #footer-notice>
+        <ChangedElsewhereNotice :out-of-date="isOutOfDate" @refresh="refetchCurrentPage" />
+      </template>
+    </CohortDataTable>
 
     <!-- Annotation Dialogs (Comment, ACMG Evidence) -->
     <AnnotationDialogs
@@ -81,7 +85,7 @@
       :case-id="null"
       annotation-scope="all"
       :annotation-actions="annotationActions"
-      @changed="handleAnnotationChanged"
+      @changed="annotationSaved"
     />
 
     <!-- Export Snackbar -->
@@ -104,7 +108,6 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted, onActivated, onDeactivated } from 'vue'
-// Composables
 import { useOffsetPagination } from '../composables/useOffsetPagination'
 import { useCohortData } from '../composables/useCohortData'
 import { useFilters } from '../composables/useFilters'
@@ -129,10 +132,10 @@ import CohortFilterBar from './cohort/CohortFilterBar.vue'
 import CohortDataTable from './cohort/CohortDataTable.vue'
 import CohortRebuildNotice from './cohort/CohortRebuildNotice.vue'
 import AnnotationDialogs from './AnnotationDialogs.vue'
+import ChangedElsewhereNotice from './table-state/ChangedElsewhereNotice.vue'
 import QueryErrorAlert from './table-state/QueryErrorAlert.vue'
-// Column composable
+import { useCohortAnnotationChanges } from './cohort/useCohortAnnotationChanges'
 import { useCohortColumns } from './cohort/useCohortColumns'
-// Types
 import type { CohortVariant } from '../../../shared/types/cohort'
 import type { CohortQueryParams } from '../composables/useCohortData'
 import type { ColumnFiltersParam } from '../../../shared/types/column-filters'
@@ -140,9 +143,7 @@ import { canonicalCohortFilterKey } from '../../../shared/filters/cohort-column-
 import { isIpcError, unwrapIpcResult } from '../../../shared/types/errors'
 import type { AcmgClassification } from '../../../shared/config/domain.config'
 import { getCurrentUnsupportedReason } from '../utils/backend-capabilities'
-import { isWebRuntime } from '../utils/runtime-mode'
 import { stripVueProxies } from '../utils/stripVueProxies'
-import { hasAnnotationFilters } from '../utils/filters'
 import { useCapabilityStore } from '../stores/capabilityStore'
 import type { CarrierTarget } from '../composables/useCarrierTarget'
 import { COHORT_CARRIER_LIMIT, type GeneCarriers } from '../config/proteinViewConfig'
@@ -238,13 +239,6 @@ const buildCohortQueryParams = (): Omit<
       : undefined
 })
 
-const hasAnnotationBackedFilters = computed(
-  () =>
-    hasAnnotationFilters(filters.value) ||
-    filters.value.unreviewedHotOnly === true ||
-    filters.value.tagIds.length > 0
-)
-
 const {
   page,
   itemsPerPage,
@@ -254,6 +248,7 @@ const {
   loading,
   error,
   loadCachedPage,
+  forgetOtherPages,
   refetchCurrentPage,
   refetchFromFirstPage,
   reloadIfFiltersChanged,
@@ -301,6 +296,7 @@ const {
     ])
   ),
   onDataChanged: dropPageCursors,
+  onListReplaced: () => markUpToDate(),
   onPageSettled: () => recheckPanelsAfterRows(filters.value.activePanelIds)
 })
 
@@ -327,6 +323,15 @@ const annotationDialogsRef = ref<InstanceType<typeof AnnotationDialogs> | null>(
 const hasAcmgEvidence = (item: CohortVariant): boolean =>
   annotationDialogsRef.value?.hasAcmgEvidence(item) === true
 const cohortDataTableRef = ref<InstanceType<typeof CohortDataTable> | null>(null)
+
+const { isOutOfDate, markUpToDate, annotationSaved } = useCohortAnnotationChanges({
+  filters,
+  isActive,
+  isRowInUse: () => cohortDataTableRef.value?.isRowMenuOpen === true,
+  forgetOtherPages,
+  refetchCurrentPage,
+  requestReload
+})
 
 // Export state
 const exporting = ref(false)
@@ -454,11 +459,6 @@ const handleClearColumnFilters = (): void => {
 const handleRetry = async () => {
   error.value = null
   await refetchFromFirstPage()
-}
-
-const handleAnnotationChanged = (): void => {
-  if (!isWebRuntime() || !hasAnnotationBackedFilters.value) return
-  void requestReload()
 }
 
 // Delegate annotation events to AnnotationDialogs

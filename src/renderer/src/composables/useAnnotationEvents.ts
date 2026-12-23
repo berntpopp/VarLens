@@ -1,28 +1,88 @@
 /**
- * Web mode: annotations saved in another tab or browser of this user are
- * announced by the server (`variants:annotationChanged`). The rows of that case
- * are read again when a view shows them. Writes of other users and to global
- * annotations are not announced; `useAcmgUndo` reads the row before it writes.
+ * Web mode: annotations and tags changed in another tab, in another browser or
+ * by another user are announced by the server (`AnnotationChangeEvent`). What
+ * this tab knows of them is out of date from then on, and what it shows is read
+ * again. Lists are a matter of their own: `useChangesElsewhere`.
+ *
+ * Events can come in bursts, and to every open browser at once. Rows are
+ * marked at once, but read again a moment later: many in one request, and not
+ * by all browsers in the same instant.
  */
 import { onMounted, onUnmounted } from 'vue'
 import { EVENTS_RESYNC_DOM_EVENT } from '../../../shared/ipc/domains/jobs'
+import {
+  ANY_ANNOTATION_CHANGED,
+  type AnnotationChangeEvent
+} from '../../../shared/types/annotation-events'
+import { invalidateTags, readChangedTags } from '../queries/tags'
 import { isWebRuntime } from '../utils/runtime-mode'
-import { outdateCase } from './annotation-cache'
+import { spreadDelay } from '../utils/spreadDelay'
+import { announceOutdated, outdateRows, type ChangedRows } from './annotation-cache'
 import { useApiService } from './useApiService'
+
+const GATHER_MS = 400
+
+const rowsOf = ({ caseId, variantId, global }: AnnotationChangeEvent): ChangedRows => {
+  if (global !== undefined) return { build: global.genomeBuild, at: global }
+  return caseId === null ? null : { caseId, variantId }
+}
+
+/** Subscribes to the changes made elsewhere; events that were missed count as one of anything. */
+export function onElsewhere<T extends { elsewhere?: boolean }>(
+  subscribe: ((callback: (event: T) => void) => () => void) | undefined,
+  anything: T,
+  listener: (event: T) => void
+): () => void {
+  if (!isWebRuntime()) return () => {}
+  const unsubscribe = subscribe?.((event) => {
+    if (event.elsewhere === true) listener(event)
+  })
+  const missed = (): void => listener(anything)
+  window.addEventListener(EVENTS_RESYNC_DOM_EVENT, missed)
+  return () => {
+    unsubscribe?.()
+    window.removeEventListener(EVENTS_RESYNC_DOM_EVENT, missed)
+  }
+}
+
+export const onChangedElsewhere = (
+  api: ReturnType<typeof useApiService>['api'],
+  listener: (event: AnnotationChangeEvent) => void
+): (() => void) => onElsewhere(api?.variants.onAnnotationChanged, ANY_ANNOTATION_CHANGED, listener)
 
 export function useAnnotationEvents(): void {
   const { api } = useApiService()
-  if (!isWebRuntime()) return
   let unsubscribe: (() => void) | undefined
-  /** Events were missed while the connection was down. */
-  const outdateAll = (): void => outdateCase(null)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let areRowsOutdated = false
+  let isTagListOutdated = false
+  /** Variants whose tags changed, by case and variant id. */
+  const taggedRows = new Map<string, Pick<AnnotationChangeEvent, 'caseId' | 'variantId'>>()
 
-  onMounted(() => {
-    unsubscribe = api?.variants.onAnnotationChanged(({ caseId }) => outdateCase(caseId))
-    window.addEventListener(EVENTS_RESYNC_DOM_EVENT, outdateAll)
-  })
+  function readAgain(): void {
+    timer = undefined
+    if (areRowsOutdated) announceOutdated()
+    if (isTagListOutdated) void invalidateTags(true)
+    for (const { caseId, variantId } of taggedRows.values()) readChangedTags(caseId, variantId)
+    areRowsOutdated = isTagListOutdated = false
+    taggedRows.clear()
+  }
+
+  function note(event: AnnotationChangeEvent): void {
+    const { kind, caseId, variantId, global } = event
+    const isAny = kind === 'any' && global === undefined
+    if (kind !== 'tag' && kind !== 'tag-list') {
+      outdateRows(rowsOf(event))
+      areRowsOutdated = true
+    }
+    if (kind === 'tag-list' || (isAny && caseId === null)) isTagListOutdated = true
+    if (kind === 'tag' || isAny) taggedRows.set(`${caseId}:${variantId}`, { caseId, variantId })
+    timer ??= setTimeout(readAgain, spreadDelay(GATHER_MS))
+  }
+
+  onMounted(() => (unsubscribe = onChangedElsewhere(api, note)))
   onUnmounted(() => {
     unsubscribe?.()
-    window.removeEventListener(EVENTS_RESYNC_DOM_EVENT, outdateAll)
+    clearTimeout(timer)
   })
 }

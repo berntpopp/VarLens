@@ -2,6 +2,8 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { createApi } from '../../src/web/client/api'
 import { webUploadLink } from '../../src/shared/utils/web-upload-link'
+import { setCapabilityDocument } from '../../src/web/client/call-policy'
+import { computeCapabilityDocument } from '../../src/shared/ipc/capability-document'
 
 interface TestApi {
   cases: {
@@ -437,10 +439,37 @@ describe('web client api', () => {
     expect(onAnnotationChanged).toHaveBeenCalledWith({
       caseId: 1,
       variantId: 2,
-      kind: 'star'
+      kind: 'star',
+      elsewhere: true
     })
     expect(onSummaryRebuilt).toHaveBeenCalledWith({ is_stale: false })
     expect(MockEventSource.instances[0].close).toHaveBeenCalledOnce()
+  })
+
+  test('tells changes made in this tab from those announced for others', async () => {
+    vi.stubGlobal('EventSource', MockEventSource)
+    const fetchMock = mockFetch({ ok: true, status: 200, statusText: 'OK', body: 'null' })
+    setCapabilityDocument(
+      computeCapabilityDocument({ runtime: 'web', role: 'analyst', storage: null })
+    )
+    await createApi().tags.assignVariantTag(1, 2, 3)
+    setCapabilityDocument(null)
+    const { headers } = (fetchMock.mock.calls as unknown as Array<[string, RequestInit]>)[0][1]
+    const origin = (headers as Record<string, string>)['x-varlens-client']
+    expect(origin).toMatch(/^[\w-]{16,64}$/)
+
+    const changed = vi.fn()
+    const unsubscribe = createApi().variants.onAnnotationChanged(changed)
+    const event = { caseId: 1, variantId: 2, kind: 'tag' }
+    MockEventSource.instances[0].emit('variants:annotationChanged', { ...event, origin })
+    MockEventSource.instances[0].emit('variants:annotationChanged', { ...event, origin: 'other' })
+    MockEventSource.instances[0].emit('variants:annotationChanged', event)
+    unsubscribe()
+    expect(changed.mock.calls.map(([e]) => e)).toEqual([
+      { ...event, elsewhere: false },
+      { ...event, elsewhere: true },
+      { ...event, elsewhere: true }
+    ])
   })
 
   test('import.start and startMultiFile resolve with the result of the run they started', async () => {

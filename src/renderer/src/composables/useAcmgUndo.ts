@@ -4,8 +4,10 @@
  * Each setter reads what is stored, writes, then shows "Classified as …" with
  * an Undo that restores exactly that class (and evidence, when the change
  * carried evidence). Nothing is written when it cannot be read ("not loaded" is
- * not "not classified"), or when it was changed since it was shown (or, for
- * Undo, since the change being undone): the user then sees the stored class.
+ * not "not classified"), or when another class is stored than the row showed
+ * (changed meanwhile, or not loaded yet) or, for Undo, than the change being
+ * undone left: the user then sees the stored class. Stars have no such check:
+ * the user sets them on or off, and that is what is stored either way.
  *
  * The row is fixed at the click, so the write and its Undo reach that row
  * whatever case, build or tab is open once they are sent. They only stop at
@@ -48,6 +50,8 @@ const NOT_LOADED =
 /** Another user got there first, or a later change of one's own. */
 const changedMeanwhile = (stored: AcmgClassification | null, whatNow: string): string =>
   `This variant was changed meanwhile: it is now stored ${stored === null ? 'without an ACMG class' : `as ${stored}`}. ${whatNow}`
+const notShownYet = (stored: AcmgClassification | null, whatNow: string): string =>
+  `This variant already has ${stored === null ? 'ACMG evidence' : `the class ${stored}`}, which was not shown yet. ${whatNow}`
 const CHOOSE_AGAIN = 'Your choice was not saved; choose again to replace it.'
 const NOT_UNDONE = 'Nothing was undone.'
 
@@ -74,7 +78,7 @@ export function useAcmgUndo(options: UseAnnotationsOptions = {}) {
    * Resolves to the class and evidence that were stored before, or null when
    * nothing was saved. Refuses to replace a state other than `undone`, or
    * without it, other than what the row shows now: with and without the
-   * changes that are still unanswered.
+   * changes that are still unanswered. A row that is not loaded shows no class.
    */
   async function write(
     row: AnnotationRowRef | null,
@@ -85,18 +89,25 @@ export function useAcmgUndo(options: UseAnnotationsOptions = {}) {
     const withEvidence = evidenceJson !== undefined
     const shown = row === null ? [] : [readAnnotation(row), confirmedAnnotation(row)]
     const wasShown = shown.every((s) => s !== undefined)
-    const seen = undone === undefined ? shown.map((s) => stateOf(s ?? null)) : [undone]
+    const nothing: AcmgState = { classification: null, ...(withEvidence && { evidenceJson: null }) }
+    const seen =
+      undone === undefined ? shown.map((s) => (s === undefined ? nothing : stateOf(s))) : [undone]
     let previous: AcmgState = { classification: null }
     const beforeSend = async (): Promise<void> => {
       if (row === null || api === undefined) return
       const stored = stateOf(await readStoredAgain(api, row, NOT_LOADED))
-      if ((undone !== undefined || wasShown) && !seen.some((s) => isStoredAs(stored, s))) {
-        const whatNow = undone === undefined ? CHOOSE_AGAIN : NOT_UNDONE
-        throw new NotSentError(changedMeanwhile(stored.classification, whatNow))
+      const isSeen = seen.some((s) => isStoredAs(stored, s))
+      if (undone !== undefined && !isSeen) {
+        throw new NotSentError(changedMeanwhile(stored.classification, NOT_UNDONE))
       }
       // A class without evidence would contradict it.
       if (!withEvidence && hasDecidingAcmgEvidence(stored.evidenceJson)) {
         throw new NotSentError(ACMG_EVIDENCE_LOCK_HINT)
+      }
+      // Storing what is stored already replaces nothing.
+      if (!isSeen && !isStoredAs(stored, state)) {
+        const tell = wasShown ? changedMeanwhile : notShownYet
+        throw new NotSentError(tell(stored.classification, CHOOSE_AGAIN))
       }
       previous = {
         classification: stored.classification,

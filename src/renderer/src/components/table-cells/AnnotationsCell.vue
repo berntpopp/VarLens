@@ -198,8 +198,13 @@ const acmgButtonRef = ref<HTMLButtonElement | null>(null)
 function openAcmgMenu(): void {
   if (!acmgButtonRef.value) return
   menu.toggle(acmgButtonRef.value, {
-    current: displayAcmg.value ?? null,
-    locked: props.acmgLocked,
+    // Read while the menu is open too: another user may change the class meanwhile.
+    get current() {
+      return displayAcmg.value ?? null
+    },
+    get locked() {
+      return props.acmgLocked
+    },
     select: (classification) => emit('acmg-select', classification),
     openEvidence: () => emit('acmg-evidence-click'),
     variant: props.variant,

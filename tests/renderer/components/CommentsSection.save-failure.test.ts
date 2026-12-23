@@ -12,12 +12,9 @@ vi.mock('../../../src/renderer/src/composables/usePermissions', () => ({
 
 import CommentsSection from '../../../src/renderer/src/components/CommentsSection.vue'
 import InlineEditableText from '../../../src/renderer/src/components/InlineEditableText.vue'
-import {
-  outdateCase,
-  resetAnnotationCache
-} from '../../../src/renderer/src/composables/annotation-cache'
+import { resetAnnotationCache } from '../../../src/renderer/src/composables/annotation-cache'
 import { AnnotationBuildKey } from '../../../src/renderer/src/composables/useAnnotations'
-import { AnnotationDatabase } from '../helpers/annotation-database'
+import { AnnotationDatabase, outdateCase } from '../helpers/annotation-database'
 
 const vuetify = createVuetify({ components, directives })
 const variant = { chr: '1', pos: 100, ref: 'A', alt: 'T' }

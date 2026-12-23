@@ -26,6 +26,13 @@
     </tbody>
   </v-table>
   <div v-else class="text-body-2 text-medium-emphasis mb-2">No external IDs added yet</div>
+  <CommentConflictNotice
+    v-if="isConflict"
+    what="ID of this type"
+    :stored="stored"
+    @replace="replaceStored"
+    @keep="clearInput"
+  />
   <v-row dense class="mb-4">
     <v-col cols="5">
       <v-combobox
@@ -53,7 +60,7 @@
       <v-btn
         color="primary"
         size="small"
-        :disabled="!newIdType || !newIdValue"
+        :disabled="!newIdType || !newIdValue || isConflict"
         :loading="adding"
         @click="handleAdd"
       >
@@ -64,7 +71,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useCommentDraft, type SeenComments } from '../../composables/useCommentDraft'
+import CommentConflictNotice from '../CommentConflictNotice.vue'
 import { mdiDeleteOutline, mdiIdentifier } from '@mdi/js'
 
 interface ExternalId {
@@ -75,8 +84,11 @@ interface ExternalId {
 const props = defineProps<{
   externalIds: ExternalId[]
   idTypeSuggestions: string[]
-  /** Stores the ID; false when that failed, so the input is kept. */
-  add: (idType: string, idValue: string) => Promise<boolean>
+  /**
+   * Stores the ID in place of a `seen` one (null: none of this type); false
+   * when that failed, so the input is kept.
+   */
+  add: (idType: string, idValue: string, seen: SeenComments) => Promise<boolean>
 }>()
 
 defineEmits<{
@@ -84,20 +96,40 @@ defineEmits<{
 }>()
 
 const newIdType = ref('')
-const newIdValue = ref('')
+const trimmedType = computed(() =>
+  typeof newIdType.value === 'string' ? newIdType.value.trim() : ''
+)
+const stored = computed(
+  () => props.externalIds.find((item) => item.id_type === trimmedType.value)?.id_value ?? null
+)
+const { text: newIdValue, seen, isConflict, open, markSeen } = useCommentDraft(() => stored.value)
+// The user sees which ID of this type is stored when choosing the type.
+watch(trimmedType, () => {
+  const typed = newIdValue.value
+  open()
+  newIdValue.value = typed
+})
 
 const adding = ref(false)
 
 async function handleAdd(): Promise<void> {
-  const type = typeof newIdType.value === 'string' ? newIdType.value.trim() : ''
+  const type = trimmedType.value
   const value = newIdValue.value.trim()
   if (type === '' || value === '' || adding.value) return
 
   adding.value = true
-  const added = await props.add(type, value)
+  const added = await props.add(type, value, seen.value)
   adding.value = false
-  if (!added) return
+  if (added) clearInput()
+}
+
+function clearInput(): void {
   newIdType.value = ''
   newIdValue.value = ''
+}
+
+function replaceStored(): void {
+  markSeen(stored.value)
+  void handleAdd()
 }
 </script>

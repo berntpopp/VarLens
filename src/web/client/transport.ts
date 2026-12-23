@@ -7,12 +7,18 @@ import {
   ANNOTATION_NOT_ANSWERED,
   annotationWriteTimeoutMs
 } from '../../shared/config/annotation-writes.config'
+import { WEB_CLIENT_ID_HEADER } from '../../shared/types/annotation-events'
 import { ErrorCode, isIpcError } from '../../shared/types/errors'
 
 // Vite's `base` config materialises here at build time. The browser
 // loads the SPA from BASE_URL (e.g. `/varlens/`), so API calls have to
 // share that prefix or reverse-proxy path routing won't match.
 export const API_BASE = `${import.meta.env.BASE_URL.replace(/\/$/, '')}/api`
+
+/** This tab, for telling its own changes from those announced by others. */
+export const CLIENT_ID = Array.from(crypto.getRandomValues(new Uint8Array(9)), (byte) =>
+  byte.toString(16).padStart(2, '0')
+).join('')
 
 interface InvokeBody {
   args: unknown[]
@@ -58,7 +64,7 @@ async function post(
   const res = await fetch(`${API_BASE}/${domain}/${method}`, {
     method: 'POST',
     credentials: 'include',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', [WEB_CLIENT_ID_HEADER]: CLIENT_ID },
     body: JSON.stringify(body),
     signal
   })

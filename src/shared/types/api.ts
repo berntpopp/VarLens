@@ -1,3 +1,4 @@
+import type { AnnotationChangeEvent } from './annotation-events'
 import type { IpcResult } from './errors'
 
 // Auto-update types
@@ -223,11 +224,10 @@ export interface VariantsAPI {
    */
   shortlist: (params: ValidatedGetShortlistParams) => Promise<ShortlistResult>
   /**
-   * Subscribe to `variants:annotationChanged` broadcasts. Returns an
-   * unsubscribe function. Emitted only on per-case annotation upserts in
-   * Phase 1 (global upserts do NOT fire this event). Consumers (e.g. Wave 4
-   * `useShortlistQuery`) use this to refetch dependent views when the
-   * same-case star / ACMG state changes.
+   * Subscribe to `variants:annotationChanged`. Returns an unsubscribe
+   * function. The desktop app emits it for its own per-case upserts; the web
+   * server announces every change of annotations and tags to every signed-in
+   * user, and `elsewhere` tells those of other tabs, browsers and users apart.
    */
   onAnnotationChanged: (callback: (ev: AnnotationChangeEvent) => void) => () => void
 }
@@ -818,16 +818,4 @@ export interface PresetsAPI {
 
 export type AuthAPI = AuthDomainContract
 
-/**
- * Broadcast payload for the `variants:annotationChanged` event.
- *
- * Emitted by the main process whenever an annotation mutation (star,
- * comment, ACMG classification, evidence update) is persisted so that
- * the renderer can refetch dependent views (e.g. the Shortlist tab,
- * which needs to re-score when star or ACMG state changes).
- */
-export interface AnnotationChangeEvent {
-  caseId: number
-  variantId: number
-  kind: 'star' | 'comment' | 'acmg' | 'evidence'
-}
+export type { AnnotationChangeEvent }

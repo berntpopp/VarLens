@@ -59,8 +59,18 @@ Add free-text comments to document your reasoning:
 
 Comments and the evidence editor open for input once the stored values are loaded. If they cannot be loaded, VarLens says so and offers **Retry**; until then nothing can be saved over them.
 
-A save that is not answered within a few seconds is reported as "may not be saved"; the message is replaced as soon as VarLens finds out that the change was stored after all. If another user changed the ACMG class of a variant since you opened it, your choice is not saved at first: VarLens shows the class that is stored now, and you choose again to replace it. **Undo** likewise restores nothing once a later change is stored. A comment that was changed while you were editing it is not overwritten either: both texts are shown, and you decide which one to keep.
+A save that is not answered within a few seconds is reported as "may not be saved"; the message is replaced as soon as VarLens finds out that the change was stored after all. If another user changed the ACMG class of a variant, or the variant already had a class that was not loaded yet, your choice is not saved at first: VarLens shows the class that is stored now, and you choose again to replace it. A bulk action replaces existing classes without asking; its ACMG menu says how many of the selected variants already have one. **Undo** likewise restores nothing once a later change is stored. A comment that was changed while you were editing it is not overwritten either: both texts are shown, and you decide which one to keep.
 
 ## Tags
 
 Create and assign custom tags (e.g., "Review", "Report", "Candidate") to organize variants. Tags can be managed in Settings and filtered in the toolbar.
+
+## Working with Others (Web Version)
+
+Stars, classes, comments and tags that another user sets appear within about a second in the tables, the details panel, the shortlist and open dialogs. In the cohort view, tags can take up to about 15 seconds.
+
+The same goes for what is recorded about a case: status, sex, age, HPO terms, cohort groups, case comments, metrics, external IDs and data info, and for new and deleted cases in the case list. Phenotype scores follow the HPO terms and the sex of the case.
+
+A list does not change by itself while you work in it. If it is filtered by stars, comments, classes or tags, if it is sorted or filtered by phenotype score, or if a shortlist ranks by stars or HPO terms, a change by another user could add, remove or move rows. The rows stay where they are, only their annotations and scores are updated, and a notice below the table (or above the shortlist) says that the list may be out of date. **Refresh** loads it again.
+
+What you are typing or have chosen but not saved is kept. If the evidence or the class of a variant is changed while you have unapplied ACMG criteria, the editor names what is stored now, and you decide whether to replace it. A value that you are editing in the case metadata, a case comment or a cohort group is not saved over a newer one either: VarLens shows what is stored now, and you replace it or keep it. If the open case is deleted, VarLens closes it and shows the text and criteria you had not saved, so that you can copy them.

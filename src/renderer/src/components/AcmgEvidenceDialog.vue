@@ -40,6 +40,7 @@
           :evidence-json="evidenceJson"
           :stored-classification="storedClassification"
           :variant-data="variantData"
+          :variant-label="variantLabel"
           :save="handleSave"
         />
       </v-card-text>

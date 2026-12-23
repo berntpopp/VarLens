@@ -5,7 +5,7 @@
  * Used by CaseList, CaseMetadataCard for status, cohort, and HPO display/editing.
  */
 
-import { ref, shallowRef, triggerRef } from 'vue'
+import { onScopeDispose, ref, shallowRef, triggerRef, watch } from 'vue'
 import { logService } from '../services/LogService'
 import { useApiService } from './useApiService'
 import { LruMap } from '../../../shared/utils/lru-map'
@@ -28,6 +28,7 @@ import type {
 import { formatError } from '../utils/ipc-result'
 import { unwrapIpcResult } from '../../../shared/types/errors'
 import { notifyPhenotypeChanged } from './phenotypeChanges'
+import { normalizedComment, requireSeenValue, type SeenComments } from './useCommentDraft'
 import type { HpoTermFlags } from '../../../shared/types/hpo-profile'
 import { resolveHpoTermFlags } from '../../../shared/utils/hpo-term-flags'
 
@@ -42,6 +43,13 @@ const metadataCache = shallowRef<LruMap<number, FullCaseMetadata>>(
 
 // Loading states per case — shallowRef since we trigger manually
 const loadingStates = shallowRef<Map<number, boolean>>(new Map())
+
+/** How many places on screen show a case's metadata. */
+const shownCases = new Map<number, number>()
+/** Changed elsewhere since they were read: read again when next asked for. */
+const outdatedCases = new Set<number>()
+/** The latest read of each case on its way; what an older one brings is dropped. */
+const latestReads = new Map<number, symbol>()
 
 /**
  * Notify Vue that metadataCache changed (batched via microtask).
@@ -108,35 +116,92 @@ async function serializeCaseMutation<T>(
   }
 }
 
+const FIELD_LABELS = {
+  affected_status: 'status',
+  sex: 'sex',
+  age: 'age',
+  date_of_birth: 'date of birth'
+} as const
+type MetadataField = keyof typeof FIELD_LABELS
+
+/** A field as the text that a draft of it knows. */
+const asText = (value: string | number | null | undefined): string | null =>
+  normalizedComment(value?.toString())
+
 export function useCaseMetadata() {
   const { api } = useApiService()
 
   // Load full metadata for a case (metadata + cohorts + HPO terms)
   async function loadMetadata(caseId: number): Promise<void> {
-    if (!api) return
-    const generation = cacheGeneration
     // Skip if already cached or loading
-    if (metadataCache.value.has(caseId) || loadingStates.value.get(caseId) === true) {
-      return
-    }
+    if (metadataCache.value.has(caseId) && !outdatedCases.has(caseId)) return
+    if (!latestReads.has(caseId)) await readMetadata(caseId)
+  }
 
-    loadingStates.value.set(caseId, true)
+  async function readMetadata(caseId: number): Promise<void> {
+    if (!api) return
+    const read = Symbol('case-metadata-read')
+    latestReads.set(caseId, read)
+    // False once a newer read began, the case was deleted or another database was opened.
+    const isLatest = (): boolean => latestReads.get(caseId) === read
+
+    // What is shown stays, also what is being typed there, while it is read again.
+    loadingStates.value.set(caseId, !metadataCache.value.has(caseId))
     triggerRef(loadingStates)
+    outdatedCases.delete(caseId)
     try {
       const result = unwrapIpcResult(await api.caseMetadata.getFullMetadata(caseId))
-      if (!isCurrentGeneration(generation)) return
-      // invalidateCase() ran while this was in flight (case deleted): drop it.
-      if (loadingStates.value.get(caseId) !== true) return
+      if (!isLatest()) return
       metadataCache.value.set(caseId, result)
       triggerCacheUpdate()
     } catch (error) {
-      if (!isCurrentGeneration(generation)) return
+      if (!isLatest()) return
+      outdatedCases.add(caseId)
       logService.error('Failed to load case metadata: ' + formatError(error), 'case-metadata')
     } finally {
-      if (isCurrentGeneration(generation) && loadingStates.value.has(caseId)) {
+      if (isLatest()) {
+        latestReads.delete(caseId)
         loadingStates.value.set(caseId, false)
         triggerRef(loadingStates)
       }
+    }
+  }
+
+  /** For what shows a case's metadata: loads it, and follows changes made elsewhere. */
+  function showMetadata(shownId: () => number | null | undefined): void {
+    let release = (): void => {}
+    watch(
+      shownId,
+      (caseId) => {
+        release()
+        release = (): void => {}
+        if (caseId === null || caseId === undefined || caseId === 0) return
+        shownCases.set(caseId, (shownCases.get(caseId) ?? 0) + 1)
+        release = (): void => {
+          const others = (shownCases.get(caseId) ?? 1) - 1
+          if (others > 0) shownCases.set(caseId, others)
+          else shownCases.delete(caseId)
+        }
+        void loadMetadata(caseId)
+      },
+      { immediate: true }
+    )
+    onScopeDispose(() => release())
+  }
+
+  /**
+   * The metadata of a case (null: of any) was changed elsewhere. What is on
+   * screen is read again, after this tab's own writes; the rest is forgotten.
+   */
+  function readChangedMetadata(changedId: number | null): void {
+    const known = new Set([...metadataCache.value.keys(), ...latestReads.keys()])
+    for (const caseId of changedId === null ? known : [changedId]) {
+      if (!shownCases.has(caseId)) {
+        invalidateCase(caseId)
+        continue
+      }
+      outdatedCases.add(caseId)
+      void serializeCaseMutation(caseId, cacheGeneration, () => readMetadata(caseId))
     }
   }
 
@@ -164,17 +229,22 @@ export function useCaseMetadata() {
     return loadingStates.value.get(caseId) ?? false
   }
 
-  /** Upsert one metadata field, optimistic with rollback to the previous value. */
-  async function upsertMetadataField<K extends 'affected_status' | 'sex' | 'age' | 'date_of_birth'>(
+  /**
+   * Upsert one metadata field, optimistic with rollback to the previous value.
+   * Refused when another value is stored than the user has seen: the one on
+   * screen or, for a typed field, those of its draft.
+   */
+  async function upsertMetadataField<K extends MetadataField>(
     caseId: number,
     field: K,
     value: CaseMetadata[K],
-    label: string
+    seen?: SeenComments
   ): Promise<void> {
     if (!api) return
     const generation = cacheGeneration
     await serializeCaseMutation(caseId, generation, async () => {
-      const previous = metadataCache.value.get(caseId)?.metadata?.[field] ?? null
+      let previous: CaseMetadata[K] | null =
+        metadataCache.value.get(caseId)?.metadata?.[field] ?? null
       const withValue =
         (v: CaseMetadata[K] | null) =>
         (entry: FullCaseMetadata): Partial<FullCaseMetadata> => ({
@@ -183,12 +253,24 @@ export function useCaseMetadata() {
       patchCachedEntry(caseId, withValue(value))
 
       try {
+        const stored = unwrapIpcResult(await api.caseMetadata.get(caseId))
+        if (!isCurrentGeneration(generation)) return
+        const known = seen ?? new Set([asText(previous)])
+        // Shown when this write is called off, or fails.
+        previous = stored?.[field] ?? null
+        if (previous !== value) {
+          requireSeenValue(FIELD_LABELS[field], asText(previous), known)
+        }
         const updated = unwrapIpcResult(await api.caseMetadata.upsert(caseId, { [field]: value }))
         if (!isCurrentGeneration(generation)) return
         patchCachedEntry(caseId, () => ({ metadata: updated }))
+        if (field === 'sex') notifyPhenotypeChanged(caseId, 'sex')
       } catch (error) {
         if (!isCurrentGeneration(generation)) return
-        logService.error(`Failed to update ${label}: ` + formatError(error), 'case-metadata')
+        logService.error(
+          `Failed to update ${FIELD_LABELS[field]}: ` + formatError(error),
+          'case-metadata'
+        )
         patchCachedEntry(caseId, (entry) => (entry.metadata ? withValue(previous)(entry) : {}))
         throw error
       }
@@ -196,15 +278,16 @@ export function useCaseMetadata() {
   }
 
   const updateStatus = (caseId: number, status: AffectedStatus): Promise<void> =>
-    upsertMetadataField(caseId, 'affected_status', status, 'status')
+    upsertMetadataField(caseId, 'affected_status', status)
   const updateSex = (caseId: number, sex: CaseSex): Promise<void> =>
-    upsertMetadataField(caseId, 'sex', sex, 'sex')
-  const updateAge = (caseId: number, age: number | null): Promise<void> =>
-    upsertMetadataField(caseId, 'age', age, 'age')
-  const updateDob = (caseId: number, dateOfBirth: string | null): Promise<void> =>
-    upsertMetadataField(caseId, 'date_of_birth', dateOfBirth, 'date of birth')
+    upsertMetadataField(caseId, 'sex', sex)
+  const updateAge = (caseId: number, age: number | null, seen?: SeenComments): Promise<void> =>
+    upsertMetadataField(caseId, 'age', age, seen)
+  const updateDob = (caseId: number, date: string | null, seen?: SeenComments): Promise<void> =>
+    upsertMetadataField(caseId, 'date_of_birth', date, seen)
 
-  // Set case cohorts with optimistic update (bulk replace)
+  // Set case cohorts with optimistic update. Only what the user added or removed is
+  // written: another user may have changed the others.
   async function setCaseCohorts(caseId: number, cohortIds: number[]): Promise<void> {
     if (!api) return
     const generation = cacheGeneration
@@ -214,8 +297,15 @@ export function useCaseMetadata() {
       patchCachedEntry(caseId, () => ({ cohorts: newCohorts }))
 
       try {
-        unwrapIpcResult(await api.caseMetadata.setCohorts(caseId, cohortIds))
-        if (!isCurrentGeneration(generation)) return
+        const previousIds = previousCohorts.map((c) => c.id)
+        for (const id of cohortIds.filter((id) => !previousIds.includes(id))) {
+          unwrapIpcResult(await api.caseMetadata.assignCohort(caseId, id))
+          if (!isCurrentGeneration(generation)) return
+        }
+        for (const id of previousIds.filter((id) => !cohortIds.includes(id))) {
+          unwrapIpcResult(await api.caseMetadata.removeCohort(caseId, id))
+          if (!isCurrentGeneration(generation)) return
+        }
       } catch (error) {
         if (!isCurrentGeneration(generation)) return
         logService.error('Failed to set cohorts: ' + formatError(error), 'case-metadata')
@@ -337,6 +427,8 @@ export function useCaseMetadata() {
   // Clear all caches (call on database switch)
   function clearCache(): void {
     cacheGeneration += 1
+    latestReads.clear()
+    outdatedCases.clear()
     caseMutationQueues.clear()
     metadataCache.value.clear()
     triggerRef(metadataCache)
@@ -348,6 +440,8 @@ export function useCaseMetadata() {
   // Evict one case's metadata — call when a case is deleted. Comments and
   // metrics live in the query cache and follow `invalidateServerData`.
   function invalidateCase(caseId: number): void {
+    latestReads.delete(caseId)
+    outdatedCases.delete(caseId)
     metadataCache.value.delete(caseId)
     triggerCacheUpdate()
     loadingStates.value.delete(caseId)
@@ -357,6 +451,8 @@ export function useCaseMetadata() {
   // Evict every case but keep the cohort groups — call when all cases are
   // deleted.
   function invalidateAllCases(): void {
+    latestReads.clear()
+    outdatedCases.clear()
     metadataCache.value.clear()
     triggerRef(metadataCache)
     loadingStates.value.clear()
@@ -365,6 +461,8 @@ export function useCaseMetadata() {
 
   return {
     loadMetadata,
+    showMetadata,
+    readChangedMetadata,
     loadCohortGroups,
     getMetadata,
     isLoading,

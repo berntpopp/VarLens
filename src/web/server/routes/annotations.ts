@@ -7,12 +7,13 @@ import {
   VariantCoordsSchema
 } from '../../../shared/api/schemas/annotations'
 import {
-  batchUpsertPerCaseAnnotationWithEvent,
+  batchUpsertPerCaseAnnotationViaSession,
   upsertGlobalAnnotationViaSession,
-  upsertPerCaseAnnotationWithEvent
+  upsertPerCaseAnnotationViaSession
 } from '../../../main/ipc/handlers/annotations-logic'
-import { WEB_EVENT_VARIANTS_ANNOTATION_CHANGED } from '../web-event-types'
 import type { OverrideHandler } from './types'
+
+// Changes are announced to every session by the dispatcher (annotation-events.ts).
 
 export function buildAnnotationOverrides(): Record<string, OverrideHandler> {
   return {
@@ -74,7 +75,7 @@ export function buildAnnotationOverrides(): Record<string, OverrideHandler> {
     },
 
     'annotations:upsertPerCase': {
-      async handle(args, request, reply, { session, events }) {
+      async handle(args, _request, reply, { session }) {
         const [caseId, variantId, updates] = args
         const validatedIds = CaseVariantIdSchema.safeParse({ caseId, variantId })
         const validatedUpdates = PerCaseAnnotationUpdatesSchema.safeParse(updates)
@@ -82,23 +83,17 @@ export function buildAnnotationOverrides(): Record<string, OverrideHandler> {
           reply.code(400)
           return { error: 'invalid-per-case-annotation-upsert' }
         }
-        return await upsertPerCaseAnnotationWithEvent(
+        return await upsertPerCaseAnnotationViaSession(
           validatedIds.data.caseId,
           validatedIds.data.variantId,
           validatedUpdates.data,
-          () => session,
-          (e) => {
-            const userId = request.session?.user?.id
-            if (userId !== undefined) {
-              events.publish(userId, WEB_EVENT_VARIANTS_ANNOTATION_CHANGED, e)
-            }
-          }
+          () => session
         )
       }
     },
 
     'annotations:batchUpsertPerCase': {
-      async handle(args, request, reply, { session, events }) {
+      async handle(args, _request, reply, { session }) {
         const [caseId, variantIds, updates] = args
         const validated = BatchPerCaseAnnotationInputSchema.safeParse({
           caseId,
@@ -109,17 +104,11 @@ export function buildAnnotationOverrides(): Record<string, OverrideHandler> {
           reply.code(400)
           return { error: 'invalid-batch-per-case-annotation-upsert' }
         }
-        return await batchUpsertPerCaseAnnotationWithEvent(
+        return await batchUpsertPerCaseAnnotationViaSession(
           validated.data.caseId,
           validated.data.variantIds,
           validated.data.updates,
-          () => session,
-          (e) => {
-            const userId = request.session?.user?.id
-            if (userId !== undefined) {
-              events.publish(userId, WEB_EVENT_VARIANTS_ANNOTATION_CHANGED, e)
-            }
-          }
+          () => session
         )
       }
     },

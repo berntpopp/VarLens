@@ -5,7 +5,8 @@
  * compile error; tests/shared/ipc/web-client-coverage.test.ts checks that this
  * table covers exactly the manifest's adapter methods.
  */
-import type { WindowAPI } from '../../shared/types/api'
+import type { AnnotationChangeEvent, WindowAPI } from '../../shared/types/api'
+import type { CaseChangeEvent } from '../../shared/types/case-events'
 import { isIpcError, type IpcResult } from '../../shared/types/errors'
 import {
   exportCohortDownload,
@@ -13,7 +14,7 @@ import {
   exportVariantsDownload
 } from './export-download'
 import { subscribeWebEvent } from './sse'
-import { httpInvoke } from './transport'
+import { CLIENT_ID, httpInvoke } from './transport'
 import { pickAndUploadFiles, uploadImportFiles } from './uploads'
 import { newRunId, resumeAssociation, startBatchImportRun, startRun } from './web-run'
 
@@ -108,6 +109,15 @@ async function deleteCases(method: string, target: unknown[]): Promise<IpcResult
 // Runtime services with a browser equivalent
 // ---------------------------------------------------------------------------
 
+/** Subscribes to changes of shared rows, and tells this tab's own from the others'. */
+const subscribeChanges = <T extends { elsewhere?: boolean }>(
+  type: string,
+  callback: (event: T) => void
+): (() => void) =>
+  subscribeWebEvent<T & { origin?: string }>(type, ({ origin, ...event }) =>
+    callback({ ...(event as unknown as T), elsewhere: origin !== CLIENT_ID })
+  )
+
 export const LOCAL_API: LocalApi = {
   cases: {
     delete: async (caseId) => {
@@ -118,7 +128,11 @@ export const LOCAL_API: LocalApi = {
     deleteAll: () => deleteCases('deleteAll', [])
   },
   variants: {
-    onAnnotationChanged: (callback) => subscribeWebEvent('variants:annotationChanged', callback)
+    onAnnotationChanged: (callback) =>
+      subscribeChanges<AnnotationChangeEvent>('variants:annotationChanged', callback)
+  },
+  caseMetadata: {
+    onChanged: (callback) => subscribeChanges<CaseChangeEvent>('case-metadata:changed', callback)
   },
   import: importApi,
   batchImport: batchImportApi,

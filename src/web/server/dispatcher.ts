@@ -82,6 +82,7 @@ import {
   DispatcherInvokeBodySchema,
   DispatcherParamsSchema
 } from '../../shared/api/schemas/dispatcher'
+import { announcingChange } from './annotation-events'
 import { recordOperationMetrics } from './operation-metrics'
 
 /**
@@ -325,8 +326,8 @@ export function registerDispatcher(
           } satisfies SerializableError
         }
 
-        const invoke = resolveInvocation(key, args, request, reply, deps, override)
-        if (invoke === undefined) {
+        const resolved = resolveInvocation(key, args, request, reply, deps, override)
+        if (resolved === undefined) {
           reply.code(404)
           return {
             code: ErrorCode.NOT_FOUND,
@@ -336,6 +337,7 @@ export function registerDispatcher(
           } satisfies SerializableError
         }
 
+        const invoke = announcingChange(key, args, request, reply, deps.events, resolved)
         // One wrapper for every method: role check from the security map,
         // request context (actor) for the handler, then the audit rule.
         const result = await secure(key, request, reply, deps, args, invoke, invokeAsIpcResult)

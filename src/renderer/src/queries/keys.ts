@@ -63,5 +63,8 @@ export const queryKeys = {
   typesPresent: (scope: QueryScope) => [...scopeKey(scope), 'types-present'] as const,
   columnMeta: (scope: QueryScope, columnKey: string) =>
     [...scopeKey(scope), 'column-meta', columnKey] as const,
+  /** `caseId` null: of any case. */
+  isCaseData: (key: EntryKey, caseId: number | null, data: string) =>
+    key[2] === 'case' && key[4] === data && (caseId === null || key[3] === caseId),
   isVariantTags: (key: EntryKey) => key[key.length - 2] === VARIANT_TAGS
 }
