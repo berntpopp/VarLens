@@ -39,6 +39,8 @@ The result lists the genes by p-value, and genes with the same p-value by name.
 
 In the web version an analysis continues when you reload or close the page. When you open Gene Burden again, VarLens shows the running analysis, or its result for about ten minutes after it ended, together with the settings it used. **Cancel** stops it, in every tab.
 
+When you change the form while a result is on screen, VarLens says that the result belongs to other settings and lists the settings it used.
+
 The burden test uses variants on chromosomes 1-22. All selected cases must have the same genome build. Your filters choose the variants; VarLens then reads every stored call of the selected cases at those variants, so a filter cannot hide a carrier.
 
 A variant is left out for a gene when a selected sample has no usable call there: a no-call (`./.`), or two stored calls that disagree (`0/1` and `1/1`). The result table shows how many variants were used and how many were left out, with the reason. Variants on chrX, chrY and MT are not tested; the result says how many of your qualifying variants that concerns. Variants are weighted by their minor allele frequency among the tested samples.

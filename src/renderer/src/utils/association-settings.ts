@@ -2,6 +2,7 @@
 import type { BurdenSettings } from '../../../shared/types/association-api'
 import type { FilterState } from '../../../shared/types/filters'
 import { createFilterState } from '../../../shared/filters/filterDefaults'
+import { describeColumnFilters } from '../../../shared/filters/column-filter-text'
 
 export const PRIMARY_TESTS = [
   { label: "Fisher's exact", value: 'fisher' },
@@ -35,15 +36,20 @@ const labelOf = (options: typeof PRIMARY_TESTS, value: string): string =>
 
 /**
  * Every setting an analysis used, also what the form cannot show: deleted cases, ClinVar.
- * `storedCaseIds` is null while the cases of the database are not known.
+ * `caseNames` (by id) is null while the cases of the database are not known.
  */
 export function describeBurdenSettings(
   config: BurdenSettings,
-  storedCaseIds: ReadonlySet<number> | null
+  caseNames: ReadonlyMap<number, string> | null
 ): string[] {
   const group = (name: string, ids: number[]): string => {
-    const deleted = ids.filter((id) => storedCaseIds?.has(id) === false).map((id) => `#${id}`)
-    const note = deleted.length > 0 ? ` (no longer in the database: ${list(deleted)})` : ''
+    const stored = ids.flatMap((id) => caseNames?.get(id) ?? [])
+    const deleted = ids.filter((id) => caseNames?.has(id) === false).map((id) => `#${id}`)
+    const notes = [
+      ...(stored.length > 0 ? [list(stored)] : []),
+      ...(deleted.length > 0 ? [`no longer in the database: ${list(deleted)}`] : [])
+    ]
+    const note = notes.length > 0 ? ` (${notes.join('; ')})` : ''
     return `${name}: ${ids.length} ${ids.length === 1 ? 'case' : 'cases'}${note}`
   }
   const { filters } = config
@@ -52,8 +58,7 @@ export function describeBurdenSettings(
     ['Impact', filters.consequences],
     ['Consequences', filters.funcs],
     ['ClinVar', filters.clinvars],
-    ['Genes', filters.gene_list],
-    ['Column filters', Object.keys(filters.column_filters ?? {})]
+    ['Genes', filters.gene_list]
   ]
   return [
     group('Group A', config.groupA_ids),
@@ -64,6 +69,26 @@ export function describeBurdenSettings(
     ...(filters.cadd_min !== undefined ? [`Min CADD: ${filters.cadd_min}`] : []),
     ...optional.flatMap(([name, values = []]) =>
       values.length > 0 ? [`${name}: ${list(values)}`] : []
-    )
+    ),
+    ...describeColumnFilters(filters.column_filters).map(([column, text]) => `${column} ${text}`)
   ]
+}
+
+/** Whether two analyses would test the same: the order of the choices does not matter. */
+export function isSameBurdenSettings(a: BurdenSettings, b: BurdenSettings): boolean {
+  const key = ({ filters, ...config }: BurdenSettings): string =>
+    JSON.stringify([
+      [...config.groupA_ids].sort(),
+      [...config.groupB_ids].sort(),
+      config.primary_test,
+      config.weight_scheme,
+      [...config.covariates].sort(),
+      filters.gnomad_af_max ?? null,
+      filters.cadd_min ?? null,
+      ...[filters.consequences, filters.funcs, filters.clinvars, filters.gene_list].map(
+        (values = []) => [...values].sort()
+      ),
+      describeColumnFilters(filters.column_filters).sort()
+    ])
+  return key(a) === key(b)
 }

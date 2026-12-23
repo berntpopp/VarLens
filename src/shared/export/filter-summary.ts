@@ -7,10 +7,10 @@
  * Each label table is keyed by *every* field of the filter type: adding a
  * filter without deciding how the sheet names it fails typecheck.
  */
-import { findColumn } from '../dsl/column-registry'
+import { describeColumnFilters } from '../filters/column-filter-text'
 import { MAX_CELL_CHARS, SHORTENED_CELL_MARK } from './xlsx-stream'
 import type { CohortCaseFilterParams, CohortSearchParams } from '../types/cohort'
-import type { ColumnFilter, ColumnFiltersParam } from '../types/column-filters'
+import type { ColumnFiltersParam } from '../types/column-filters'
 import type { VariantFilter } from '../types/database'
 
 type SummaryValue = string | number
@@ -154,33 +154,8 @@ function defaultFormat(value: unknown): SummaryValue | null {
   return null
 }
 
-function describeColumnFilter(key: string, filter: ColumnFilter): string | null {
-  const { operator, value } = filter
-  if (operator === 'is_null') return 'has no value'
-  if (operator === 'not_null') return 'has a value'
-  if (operator === 'in') {
-    if (!Array.isArray(value)) return `= ${value}`
-    return value.length > 0 ? `one of ${value.join(', ')}` : null
-  }
-  if (operator === 'like') return String(value).trim() === '' ? null : `contains ${value}`
-  if (operator === '=' || operator === '!=') return `${operator} ${value}`
-  const range =
-    operator === 'between' && Array.isArray(value)
-      ? `between ${value[0]} and ${value[1]}`
-      : `${operator} ${value}`
-  // The query builders keep rows without a value in a range on a base column
-  // and drop them on an extension or INFO column, unless the filter says so.
-  const keepsEmpty = filter.includeEmpty ?? !key.includes('.')
-  return keepsEmpty ? `${range} (or no value)` : range
-}
-
 function columnFilterRows(filters: ColumnFiltersParam | null | undefined): SummaryRow[] {
-  const rows: SummaryRow[] = []
-  for (const [key, filter] of Object.entries(filters ?? {})) {
-    const text = describeColumnFilter(key, filter)
-    if (text !== null) rows.push([`Column: ${findColumn(key, 'cohort')?.label ?? key}`, text])
-  }
-  return rows
+  return describeColumnFilters(filters).map(([label, text]) => [`Column: ${label}`, text])
 }
 
 function filterRows<Filters extends { column_filters?: ColumnFiltersParam }>(
