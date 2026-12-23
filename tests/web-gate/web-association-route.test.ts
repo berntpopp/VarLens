@@ -140,7 +140,7 @@ describe('web cohort association', () => {
       await gate
       yield sampleBatch()
     })
-    const { call, outcome } = harness(batches)
+    const { call, outcome, audit } = harness(batches)
 
     const first = await call('cohort:runAssociation', [CONFIG], 7)
     const second = await call('cohort:runAssociation', [CONFIG], 7)
@@ -153,6 +153,9 @@ describe('web cohort association', () => {
     const done = (await outcome(first.result)) as { results: unknown[]; warnings: string[] }
     expect(done.results).toEqual([])
     expect(done.warnings).toEqual(['Analysis cancelled'])
+    expect(auditedOutcomes(audit)).toEqual([
+      { success: false, method: 'cohort:runAssociation', outcome: 'cancelled' }
+    ])
   })
 
   test('the result is read by its owner, and the event only says that it is there', async () => {

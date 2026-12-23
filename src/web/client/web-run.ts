@@ -19,11 +19,13 @@
  * operation all the same, so the run is asked for before that is an error.
  *
  * A reload loses this promise but not the operation. An import or a deletion
- * shows up in the jobs list, and can be cancelled there.
+ * shows up in the jobs list, and can be cancelled there; an analysis is found
+ * again by `resumeAssociation`, which follows it from the new page.
  */
 import type { ImportFieldProfile } from '../../shared/config/import-fields.config'
 import { EVENTS_RESYNC_DOM_EVENT } from '../../shared/ipc/domains/jobs'
 import type { BatchResult, DuplicateChoice } from '../../shared/types/api'
+import type { EarlierAssociationRun } from '../../shared/types/association-api'
 import {
   ErrorCode,
   isIpcError,
@@ -155,9 +157,35 @@ export function startBatchImportRun(
   return startRun({ kind: 'batch-import', method: 'start', args, runId: args[3] }, deps)
 }
 
-export async function startRun<R extends object>(
-  { kind: kindName, method, args, runId }: RunCall,
+export function startRun<R extends object>(
+  { kind, method, args, runId }: RunCall,
   deps: RunDeps
+): Promise<IpcResult<R>> {
+  return settleRun(kind, runId, deps, () => deps.invoke(RUN_KINDS[kind].domain, method, args))
+}
+
+/** The user's latest analysis, whichever page started it; null when there is nothing to show. */
+export async function resumeAssociation(
+  onFound: (run: EarlierAssociationRun) => void,
+  deps: RunDeps
+): Promise<IpcResult<object | null>> {
+  const { domain, statusMethod } = RUN_KINDS.association
+  const latest = (await deps.invoke(domain, statusMethod, [])) as
+    | SerializableError
+    | { state: string; runId?: string; details?: EarlierAssociationRun & { cancelled: boolean } }
+  if (isIpcError(latest)) return latest
+  const { runId, details } = latest
+  if (runId === undefined || details === undefined || details.cancelled) return null
+  onFound({ config: details.config, progress: details.progress })
+  return settleRun('association', runId, deps)
+}
+
+/** Follows a run to its end. `start` begins it; without it, the run is already there. */
+async function settleRun<R extends object>(
+  kindName: keyof typeof RUN_KINDS,
+  runId: string,
+  deps: RunDeps,
+  start?: () => Promise<unknown>
 ): Promise<IpcResult<R>> {
   const kind: RunKind = RUN_KINDS[kindName]
   const { domain, noun } = kind
@@ -257,14 +285,15 @@ export async function startRun<R extends object>(
 
   try {
     try {
-      const started = await deps.invoke(domain, method, args)
+      const started = await start?.()
       // Refused (validation, another one running, role): nothing was started.
-      if (!isAccepted(started)) return started as IpcResult<R>
+      if (start !== undefined && !isAccepted(started)) return started as IpcResult<R>
     } catch (error) {
       await recoverStart(error)
     }
     timer = setInterval(() => void poll(), deps.pollMs ?? RUN_STATUS_POLL_MS)
     if (typeof window !== 'undefined') window.addEventListener(EVENTS_RESYNC_DOM_EVENT, onResync)
+    if (start === undefined) void poll()
     return await settled
   } finally {
     cleanup()

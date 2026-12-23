@@ -15,7 +15,7 @@ import {
 import { subscribeWebEvent } from './sse'
 import { httpInvoke } from './transport'
 import { pickAndUploadFiles, uploadImportFiles } from './uploads'
-import { newRunId, startBatchImportRun, startRun } from './web-run'
+import { newRunId, resumeAssociation, startBatchImportRun, startRun } from './web-run'
 
 declare const __APP_VERSION__: string
 
@@ -128,6 +128,7 @@ export const LOCAL_API: LocalApi = {
       const args = [config, runId]
       return startRun({ kind: 'association', method: 'runAssociation', args, runId }, RUN_DEPS)
     },
+    resumeAssociation: (onFound) => resumeAssociation(onFound, RUN_DEPS),
     onSummaryRebuilt: (callback) => subscribeWebEvent('cohort:summaryRebuilt', callback),
     onAssociationProgress: (callback) => subscribeWebEvent('cohort:geneBurdenProgress', callback)
   },

@@ -83,6 +83,7 @@ import type { ColumnFilterMeta } from './column-filters'
 import type { VariantPageResult } from './variant-paging'
 import type { FilterPreset, FilterPresetCreate, FilterPresetUpdate } from './filter-presets'
 import type { ShortlistResult } from './shortlist'
+import type { AssociationAPI } from './association-api'
 import type { ValidatedGetShortlistParams } from './ipc-schemas'
 import type { LogMessage } from './log'
 import type { TranscriptAnnotation, TranscriptInsertRow } from './transcript'
@@ -400,7 +401,7 @@ export interface BatchImportAPI {
   cleanupZipTemp: (extractionId: string) => Promise<IpcResult<void>>
 }
 
-export interface CohortAPI {
+export interface CohortAPI extends AssociationAPI {
   getVariants: (params: CohortSearchParams) => Promise<
     IpcResult<{
       data: CohortVariant[]
@@ -440,11 +441,6 @@ export interface CohortAPI {
       phase_total?: number
       label?: string
     }) => void
-  ) => () => void
-  runAssociation: (config: unknown) => Promise<IpcResult<unknown>>
-  cancelAssociation: () => Promise<IpcResult<void>>
-  onAssociationProgress: (
-    callback: (progress: { completed: number; total: number }) => void
   ) => () => void
 }
 

@@ -10,7 +10,8 @@
  *     that there is one (a result too large for the event ring)
  *   - the `failed` event carries the error
  *   - the status call returns either for the run id, for a client that
- *     reconnects or missed the event
+ *     reconnects or missed the event; without a run id, the state and the
+ *     `details` of the user's latest run, for a page that knows no id
  *
  * Runs are kept in memory, as the work itself is: after a server restart a
  * run is `unknown`. What a stopped import or deletion left behind is cleaned
@@ -41,6 +42,11 @@ type TrackedStatus<R> =
 
 export type WebRunStatus<R> = TrackedStatus<R> | { state: 'unknown' }
 
+/** A run without its result, which can be large. */
+export type LatestWebRun =
+  | { state: 'running' | 'completed' | 'failed'; runId: string; details?: object }
+  | { state: 'unknown' }
+
 /** What a start call answers with. */
 export interface RunAccepted {
   accepted: true
@@ -52,6 +58,7 @@ interface TrackedRun<R> {
   userId: number
   runId: string
   status: TrackedStatus<R>
+  details?: object
   settledAt: number | null
 }
 
@@ -86,12 +93,18 @@ export class WebRuns<R> {
     return this.runs.has(runKey(userId, runId))
   }
 
-  start(runId: string, userId: number, jobId?: string): void {
+  /** `details` describe the run to its user; the owner of the object may update it. */
+  start(
+    runId: string,
+    userId: number,
+    { jobId, details }: { jobId?: string; details?: object } = {}
+  ): void {
     this.prune()
     this.runs.set(runKey(userId, runId), {
       userId,
       runId,
       status: { state: 'running', ...(jobId !== undefined ? { jobId } : {}) },
+      ...(details !== undefined ? { details } : {}),
       settledAt: null
     })
   }
@@ -118,6 +131,15 @@ export class WebRuns<R> {
       if (run.runId === runId) return run.status
     }
     return { state: 'unknown' }
+  }
+
+  /** The run this user started last, by whichever page. */
+  latest(userId: number): LatestWebRun {
+    this.prune()
+    const run = [...this.runs.values()].filter((candidate) => candidate.userId === userId).pop()
+    if (run === undefined) return { state: 'unknown' }
+    const { runId, details } = run
+    return { state: run.status.state, runId, ...(details !== undefined ? { details } : {}) }
   }
 
   /** `end` settles when nothing is left to do for the run, its audit row included. */

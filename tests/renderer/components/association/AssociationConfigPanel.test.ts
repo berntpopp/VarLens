@@ -306,4 +306,40 @@ describe('AssociationConfigPanel (post-migration to shared FilterState)', () => 
     await cadd.setValue('20')
     expect(run()).toBe(false)
   })
+
+  it('restores the settings of an earlier run: running again sends the same ones', async () => {
+    const allCases = [1, 2, 3].map((id) => ({
+      id,
+      name: `c${id}`,
+      status: null,
+      sex: null,
+      cohortIds: []
+    }))
+    const wrapper = mountPanel({ allCases })
+    const config = {
+      groupA_ids: [1],
+      groupB_ids: [2, 3],
+      primary_test: 'logistic_burden' as const,
+      weight_scheme: 'beta_maf_cadd' as const,
+      covariates: ['sex'],
+      filters: {
+        gnomad_af_max: 0.01,
+        cadd_min: 20,
+        consequences: ['HIGH'],
+        funcs: ['missense_variant'],
+        gene_list: ['BRCA1', 'C9orf72'],
+        column_filters: { 'sv.sv_length': { operator: '>=' as const, value: 50 } }
+      },
+      max_threads: 4
+    }
+    const vm = wrapper.vm as unknown as PanelVm & { restore: (value: unknown) => void }
+    vm.restore(config)
+    await flushPromises()
+    vm.handleRun()
+    expect(wrapper.emitted('run')).toEqual([[config]])
+
+    // A case that was deleted since then cannot be selected.
+    vm.restore({ ...config, groupB_ids: [2, 99] })
+    expect(vm.groupBIds).toEqual([2])
+  })
 })

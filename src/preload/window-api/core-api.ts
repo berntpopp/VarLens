@@ -76,6 +76,8 @@ export function createCoreApi(domains: PreloadDomainApis): CoreWindowApi {
       ...domains.cohortDomain,
       onAssociationProgress: (callback) =>
         subscribeToIpcEvent('cohort:geneBurdenProgress', callback),
+      // One window, which keeps its call: there is no analysis of another page.
+      resumeAssociation: () => Promise.resolve(null),
       onSummaryRebuilt: (callback) => subscribeToIpcEvent('cohort:summaryRebuilt', callback)
     },
 

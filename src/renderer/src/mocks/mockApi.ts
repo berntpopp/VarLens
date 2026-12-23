@@ -6,6 +6,7 @@
  * for rapid UI/UX iteration.
  */
 
+import { mockAssociationApi } from './associationMock'
 import type { WindowAPI, CommentCategory } from '../../../shared/types/api'
 import { MOCK_SQLITE_CAPABILITIES } from './storageCapabilitiesMock'
 import { mockReferenceServicesApi } from './referenceServicesMock'
@@ -652,15 +653,7 @@ export const mockApi: WindowAPI = {
     }),
     rebuildSummary: async () => {},
     onSummaryRebuilt: () => () => {},
-    runAssociation: async () => ({
-      results: [],
-      warnings: [],
-      non_autosomal_variants: 0,
-      elapsed_ms: 0,
-      primary_test: 'fisher'
-    }),
-    cancelAssociation: async () => {},
-    onAssociationProgress: () => () => {}
+    ...mockAssociationApi
   },
 
   annotations: {
