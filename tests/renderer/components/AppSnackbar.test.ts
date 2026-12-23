@@ -5,6 +5,7 @@ import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
 import AppSnackbar from '../../../src/renderer/src/components/AppSnackbar.vue'
+import { DATABASE_CONFIG } from '../../../src/shared/config'
 
 describe('AppSnackbar', () => {
   let wrapper: VueWrapper<InstanceType<typeof AppSnackbar>>
@@ -30,6 +31,13 @@ describe('AppSnackbar', () => {
     expect(text()).toContain('did not answer')
     await vi.advanceTimersByTimeAsync(2600)
     expect(text()).toContain('Classified as Benign')
+  })
+
+  it('says nothing of what failed in views that another database has replaced', async () => {
+    wrapper.vm.show('Switched to b.db')
+    wrapper.vm.show(`Export failed: ${DATABASE_CONFIG.MESSAGES.OTHER_SHOWN}`, 'error')
+    await nextTick()
+    expect(text()).toContain('Switched to b.db')
   })
 
   it('shows a further error at once, and a success after an error was closed', async () => {

@@ -272,7 +272,7 @@ import { createOnce } from '../../composables/createOnce'
 import { usePanelManager, type PanelGene } from '../../composables/usePanelManager'
 import { useApiService } from '../../composables/useApiService'
 import { unwrapIpcResult } from '../../../../shared/types/errors'
-import { describeFailure, formatError } from '../../utils/ipc-result'
+import { describeFailure, formatError, isFromOtherDatabase } from '../../utils/ipc-result'
 import type { ApprovedGene, ValidationResult } from '../../composables/useGeneValidation'
 import { mdiClose, mdiCheckCircle, mdiAlertCircle, mdiCloseCircle } from '@mdi/js'
 import { logService } from '../../services/LogService'
@@ -551,6 +551,7 @@ async function createWithGenes(
     if (isFound) await updatePanel(panelId, metadata)
     await setGenes(panelId, genes)
   } catch (e) {
+    if (isFromOtherDatabase(e)) throw e
     try {
       await deletePanel(panelId)
     } catch {

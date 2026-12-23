@@ -22,6 +22,9 @@ here** to look at them, or **Open anyway** to give them up. The window does not 
 other database is shown. If that takes long, for example because a network drive or a PostgreSQL
 server does not answer, choose **Cancel** to go on in the current database.
 
+What was still running for the first database ends there and changes nothing in the other one. If an
+import of several samples stops this way, VarLens names the samples to check in the first database.
+
 Click the **VarLens** title text to return to the home screen.
 
 ## Sidebar (Left)

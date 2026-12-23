@@ -67,6 +67,8 @@ export const DATABASE_CONFIG = {
     NO_DATABASE_OPEN:
       'No database is open. Create or open one from the database menu in the toolbar.',
     SWITCHED: 'Another database was opened before this could be done. Nothing was changed.',
+    /** The answer to a call of views that another database has replaced meanwhile. */
+    OTHER_SHOWN: 'Another database was opened meanwhile.',
     /** After a successful open, when the key registry of this computer cannot be written. */
     KEYS_NOT_STORED:
       'Its encryption key could not be stored on this computer, so you may be asked for the ' +

@@ -157,7 +157,13 @@ describe('opening another database', () => {
           BuildReviewBanner: Shell('BuildReviewBanner'),
           BackgroundJobsPanel: Shell('BackgroundJobsPanel'),
           VariantDetailsPanel: Shell('VariantDetailsPanel'),
-          AppDialogHost: Shell('AppDialogHost'),
+          AppDialogHost: defineComponent({
+            name: 'AppDialogHost',
+            setup(_, { expose }) {
+              expose({ showDeleteAllCases: async () => true, showSnackbar: vi.fn() })
+              return () => h('div')
+            }
+          }),
           ProteinViewHost: Shell('ProteinViewHost'),
           ViewTransitionOverlay: Shell('ViewTransitionOverlay'),
           ManhattanPlot: true,
@@ -284,6 +290,21 @@ describe('opening another database', () => {
     expect(useShortlistRankingDialog().state).toEqual({ open: false, presetId: null })
     expect(useCaseMetadata().getMetadata(1)).toBeUndefined()
     expect(router.currentRoute.value.fullPath).toBe('/case')
+  })
+
+  it('leaves the case open there when all cases of the last one were deleted', async () => {
+    const deletion = deferred<unknown>()
+    window.api.cases.deleteAll = vi.fn(() => deletion.promise) as never
+    await wrapper.findComponent({ name: 'AppToolbar' }).vm.$emit('delete-all-cases')
+    await settle()
+    expect(window.api.cases.deleteAll).toHaveBeenCalled()
+
+    await switchToBeta()
+    state.selectCase({ caseId: 2, caseName: 'beta-2' })
+    deletion.resolve(3)
+    await settle()
+
+    expect(state.selectedCaseId.value).toBe(2)
   })
 
   it("does not carry a view's filters over through the URL", async () => {

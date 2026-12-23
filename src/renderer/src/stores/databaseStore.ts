@@ -3,7 +3,7 @@
  * Manages current database state, recent databases, and database operations
  */
 
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { defineStore } from 'pinia'
 import type { DatabaseOpenResult, RecentDatabase, WindowAPI } from '../../../shared/types/api'
 import { unwrapIpcResult } from '../../../shared/types/errors'
@@ -80,15 +80,17 @@ export const useDatabaseStore = defineStore('database', () => {
   const isTestingPostgres = ref<boolean>(false)
   /** The startup "reopen last database" option switched databases; the shell refreshes on it. */
   const reopenedAtStartup = ref<boolean>(false)
+  /** The views of the last database go away and those of the next one do not come yet. */
+  const isReplacingViews = ref<boolean>(false)
   /**
-   * At startup, until the last database was reopened or could not be: no cases of
-   * the default database are loaded and shown before those of the last one.
+   * No view is shown then. Also at startup, until the last database was reopened or
+   * could not be: no cases of the default database are shown before those of that one.
    */
   const isReopening = computed(() => {
     const settings = useSettingsStore()
-    return (
+    const isStarting =
       !isStartupSettled.value && settings.reopenLastDatabase && settings.lastDatabasePath !== null
-    )
+    return isStarting || isReplacingViews.value
   })
   const isStartupSettled = ref<boolean>(false)
   /** The database is open, but something that belongs to it could not be done. */
@@ -120,8 +122,19 @@ export const useDatabaseStore = defineStore('database', () => {
     if (!isSameData) revision.value++
   }
 
-  /** Resolves when only this database is shown (null: none). Writes are meant for it then. */
+  /**
+   * Resolves when only this database is shown (null: none). What the old views still
+   * write while they go away is meant for the last one, and what the new ones ask as
+   * they come for this one: the preload is told in between.
+   */
   async function showInfo(info: DatabaseInfo | null, isSameData = false): Promise<void> {
+    const isStartup = revision.value === 0
+    const keepsViews = isSameData || isStartup
+    if (!keepsViews) {
+      isReplacingViews.value = true
+      await nextTick()
+    }
+    const reported = reportShownDatabase(getApi(), info?.sessionId, keepsViews)
     shownSession = info?.sessionId ?? null
     if (info) {
       applyInfo(info, isSameData)
@@ -133,7 +146,9 @@ export const useDatabaseStore = defineStore('database', () => {
       keyManaged.value = false
       revision.value++
     }
-    await reportShownDatabase(getApi(), info?.sessionId)
+    isReplacingViews.value = false
+    await reported
+    await nextTick()
   }
 
   /**
@@ -378,6 +393,7 @@ export const useDatabaseStore = defineStore('database', () => {
     revision,
     databaseKey,
     isReopening,
+    isReplacingViews,
     isStartupSettled,
     openWarning,
     currentPath,

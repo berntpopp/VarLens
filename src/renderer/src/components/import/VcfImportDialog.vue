@@ -251,7 +251,8 @@ import type {
 } from '../../../../shared/types/api'
 import type { VcfMultiPreviewResult } from '../../../../shared/types/import'
 import { unwrapIpcResult } from '../../../../shared/types/errors'
-import { formatError } from '../../utils/ipc-result'
+import { formatError, isFromOtherDatabase } from '../../utils/ipc-result'
+import { IMPORT_MESSAGES } from '../../../../shared/config/import.config'
 import { useApiService } from '../../composables/useApiService'
 import { useAppState } from '../../composables/useAppState'
 import { onDatabaseSwitch } from '../../composables/useDatabaseSwitch'
@@ -307,9 +308,7 @@ const { selectCase, showSnack } = useAppState()
 const importStore = useImportStatusStore()
 const settingsStore = useSettingsStore()
 
-// ---------------------------------------------------------------------------
 // Phase state
-// ---------------------------------------------------------------------------
 const phase = ref<Phase>('select')
 const errorMessage = ref<string | null>(null)
 /** An import ended with errors while the dialog was closed: keep them for the next opening. */
@@ -319,9 +318,7 @@ const phaseLabels = ['Select', 'Review', 'Import', 'Done']
 const phaseOrder: Record<Phase, number> = { select: 0, review: 1, progress: 2, summary: 3 }
 const currentPhaseIndex = computed<number>(() => phaseOrder[phase.value] ?? 0)
 
-// ---------------------------------------------------------------------------
 // Select phase
-// ---------------------------------------------------------------------------
 const isDragging = ref(false)
 const previewLoading = ref(false)
 const pendingFileCount = ref(0)
@@ -419,9 +416,7 @@ function useSuggestedBed(): void {
   filters.value = { ...filters.value, bedPath: suggestedBedFile.value }
 }
 
-// ---------------------------------------------------------------------------
 // Progress phase
-// ---------------------------------------------------------------------------
 const fileStatuses = ref(new Map<string, FileStatusEntry>())
 const currentFile = ref<string | null>(null)
 const overallPercent = ref(0)
@@ -680,6 +675,10 @@ async function startImport(): Promise<void> {
     errorMessage.value = message
     // Clear the background pill — the import stopped.
     importStore.reset()
+    if (isFromOtherDatabase(err)) {
+      const text = IMPORT_MESSAGES.stoppedBySwitch([caseName.value.trim()])
+      return showSnack(text, 'error', { timeout: -1 })
+    }
     // Return to review so the user can retry or adjust
     phase.value = 'review'
     notifyIfClosed(`VCF import of "${caseName.value.trim()}" did not finish: ${message}`)

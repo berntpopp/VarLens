@@ -29,6 +29,9 @@ const rows = (count: number): string =>
 const skipReasons = ({ reasons, moreReasons }: ImportRowOutcome): string =>
   reasons.length === 0 ? '' : ` (${reasons.join('; ')}${moreReasons ? '; ...' : ''})`
 
+/** So many cases are named in a message. */
+const MAX_NAMES = 5
+
 /** User-facing import messages, shared by the desktop and web import paths. */
 export const IMPORT_MESSAGES = {
   /** A columnar row whose width differs from the header would shift every later value. */
@@ -84,6 +87,15 @@ export const IMPORT_MESSAGES = {
       ? 'split the file into one file per sample.'
       : 'import such a file on its own, or split it into one file per sample.'),
   databaseSwitched: 'Another database was opened. Choose the files again to import them there.',
+  /** The rest of an import ends with a switch; of the last file or sample nothing is known. */
+  stoppedBySwitch: (names: readonly string[]): string => {
+    const more = names.length - MAX_NAMES
+    return (
+      'The import stopped because another database was opened. Check which of these ' +
+      `the previous one has: ${names.slice(0, MAX_NAMES).join(', ')}` +
+      `${more > 0 ? ` and ${more} more` : ''}.`
+    )
+  },
   /** Several different frequencies, or one value for several ALT alleles: the column stays empty. */
   unclearNumbers: (count: number): string =>
     `${count.toLocaleString('en-US')} gnomAD or CADD value(s) were left empty because the file ` +

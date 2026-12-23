@@ -131,13 +131,16 @@ export async function switchDatabase(
   }
 }
 
-/** After the views of the old database are gone; `sessionId` is missing on the web only. */
+/**
+ * To be called when the views of the old database are gone and those of the new one are
+ * not there yet; it has its effect at once. `sessionId` is missing on the web only.
+ */
 export async function reportShownDatabase(
   api: WindowAPI,
-  sessionId: string | undefined
+  sessionId: string | undefined,
+  isSameData: boolean
 ): Promise<void> {
-  await nextTick()
   if (sessionId === undefined) return
   useCapabilityStore().requireCapability('localDatabaseFiles')
-  unwrapIpcResult(await api.database.viewsReplaced(sessionId))
+  unwrapIpcResult(await api.database.viewsReplaced(sessionId, isSameData))
 }

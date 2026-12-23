@@ -17,6 +17,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from 'vue'
 import { APP_CONFIG } from '../../../shared/config'
+import { isFromOtherDatabase } from '../utils/ipc-result'
 
 const snackbar = ref(false)
 const message = ref('')
@@ -39,6 +40,7 @@ let errorShownUntil = 0
 let nextMessage: ReturnType<typeof setTimeout> | undefined
 
 const show = (msg: string, type: 'success' | 'error' = 'success', options?: ShowOptions): void => {
+  if (isFromOtherDatabase(msg)) return // of a view that is gone
   clearTimeout(nextMessage)
   const now = Date.now()
   if (type === 'error') errorShownUntil = now + MIN_ERROR_MS

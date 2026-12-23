@@ -4,6 +4,7 @@ import {
   saveGroupDraft,
   type GroupDraft
 } from '../../../../src/renderer/src/components/analysis-groups/group-draft'
+import { DATABASE_CONFIG } from '../../../../src/shared/config'
 import type { WindowAPI } from '../../../../src/shared/types/api'
 import { createMockApi } from '../../../utils/mock-api'
 
@@ -49,5 +50,15 @@ describe('saveGroupDraft rollback', () => {
       individualId: undefined
     })
     expect(api.analysisGroups.delete).not.toHaveBeenCalled()
+  })
+
+  it('restores nothing when another database was opened during an edit', async () => {
+    const original: GroupDraft = { id: 5, name: 'T', groupType: 'family', members: [kid, dad] }
+    const { OTHER_SHOWN } = DATABASE_CONFIG.MESSAGES
+    api.analysisGroups.update.mockRejectedValueOnce(new Error(OTHER_SHOWN))
+    const saving = saveGroupDraft(api as unknown as WindowAPI, { ...original, name: 'N' }, original)
+    await expect(saving).rejects.toThrow(OTHER_SHOWN)
+    expect(api.analysisGroups.get).not.toHaveBeenCalled()
+    expect(api.analysisGroups.update).toHaveBeenCalledOnce()
   })
 })

@@ -14,7 +14,7 @@ import type { Ref } from 'vue'
 import { useApiService } from './useApiService'
 import { logService } from '../services/LogService'
 import { unwrapIpcResult } from '../../../shared/types/errors'
-import { formatError } from '../utils/ipc-result'
+import { formatError, isFromOtherDatabase } from '../utils/ipc-result'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -106,10 +106,8 @@ export function usePanelManager(): UsePanelManagerReturn {
   const loading = _loading
   const error = _error
 
-  /**
-   * Fetch all panels from the database
-   */
-  const loadPanels = async (): Promise<void> => {
+  /** Reads the list. A failure is kept in `error`; only another database ends what called this. */
+  const readPanels = async (): Promise<void> => {
     if (!api) return
 
     const sequence = ++_loadSequence
@@ -122,6 +120,7 @@ export function usePanelManager(): UsePanelManagerReturn {
       panels.value = list
       _loaded.value = true
     } catch (e) {
+      if (isFromOtherDatabase(e)) throw e
       if (sequence !== _loadSequence) return
       const message = formatError(e)
       error.value = message
@@ -130,6 +129,11 @@ export function usePanelManager(): UsePanelManagerReturn {
       if (sequence === _loadSequence) loading.value = false
     }
   }
+
+  /**
+   * Fetch all panels from the database
+   */
+  const loadPanels = (): Promise<void> => readPanels().catch(() => undefined)
 
   /** Run a panel operation: log a failure and pass it on to the caller. */
   async function run<T>(what: string, operation: () => Promise<T>): Promise<T> {
@@ -159,7 +163,7 @@ export function usePanelManager(): UsePanelManagerReturn {
           sourceMetadata: input.sourceMetadata ?? null
         })
       )
-      await loadPanels()
+      await readPanels()
       return result.id
     })
   }
@@ -175,7 +179,7 @@ export function usePanelManager(): UsePanelManagerReturn {
 
     await run('update panel', async () => {
       unwrapIpcResult(await api.panels.update({ id, ...updates }))
-      await loadPanels()
+      await readPanels()
     })
   }
 
@@ -189,7 +193,7 @@ export function usePanelManager(): UsePanelManagerReturn {
       unwrapIpcResult(await api.panels.delete(id))
       // Drop it at once: the filters follow this list, also if the reload fails.
       panels.value = panels.value.filter((panel) => panel.id !== id)
-      await loadPanels()
+      await readPanels()
     })
   }
 
@@ -202,7 +206,7 @@ export function usePanelManager(): UsePanelManagerReturn {
 
     return run('duplicate panel', async () => {
       const result = unwrapIpcResult(await api.panels.duplicate(id, newName))
-      await loadPanels()
+      await readPanels()
       return result.id
     })
   }
@@ -215,7 +219,7 @@ export function usePanelManager(): UsePanelManagerReturn {
 
     await run('set panel genes', async () => {
       unwrapIpcResult(await api.panels.setGenes(panelId, genes))
-      await loadPanels()
+      await readPanels()
     })
   }
 

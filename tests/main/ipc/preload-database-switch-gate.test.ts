@@ -3,6 +3,7 @@ import {
   createDatabaseSwitchGate,
   type DatabaseSwitchGate
 } from '../../../src/preload/database-switch-gate'
+import { DATABASE_CONFIG } from '../../../src/shared/config'
 import { splitSessionTag } from '../../../src/shared/ipc/desktop-channel-access'
 
 type Invoke = (channel: string, ...args: unknown[]) => Promise<unknown>
@@ -12,14 +13,19 @@ function setup(): {
   invoke: Invoke
   sent: unknown[][]
   answer: (channel: string, result: unknown) => Promise<void>
+  fail: (channel: string, error: Error) => void
   gate: DatabaseSwitchGate
 } {
   const sent: unknown[][] = []
   const waiting = new Map<string, (result: unknown) => void>()
+  const failing = new Map<string, (error: Error) => void>()
   const ipc = {
     invoke: vi.fn((channel: string, ...args: unknown[]) => {
       sent.push([channel, ...args])
-      return new Promise((resolve) => waiting.set(channel, resolve))
+      return new Promise((resolve, reject) => {
+        waiting.set(channel, resolve)
+        failing.set(channel, reject)
+      })
     })
   }
   const gate = createDatabaseSwitchGate()
@@ -28,6 +34,7 @@ function setup(): {
     gate,
     invoke: (channel, ...args) => ipc.invoke(channel, ...(args as [])),
     sent,
+    fail: (channel, error) => failing.get(channel)?.(error),
     answer: async (channel, result) => {
       waiting.get(channel)?.(result)
       await new Promise((resolve) => setTimeout(resolve, 0))
@@ -72,6 +79,99 @@ describe('the database that a call is meant for', () => {
     for (const channel of others) void invoke(channel, 1)
     expect(sent).toEqual(others.map((channel) => [channel, 1]))
   })
+})
+
+describe('an answer that comes when another database is shown', () => {
+  const { OTHER_SHOWN } = DATABASE_CONFIG.MESSAGES
+
+  it('is an error, so what waited for it does not go on', async () => {
+    const { invoke, sent, answer, gate } = setup()
+    gate.viewsReplaced('a')
+    const saving = invoke('cases:list').then(() => invoke('case-metadata:upsertExternalId', 1))
+    const isRefused = expect(saving).rejects.toThrow(OTHER_SHOWN)
+    gate.viewsReplaced('b')
+    await answer('cases:list', [])
+    await isRefused
+    expect(sent.map(([channel]) => channel)).toEqual(['cases:list'])
+  })
+
+  it('is that error too when the call failed', async () => {
+    const { invoke, fail, gate } = setup()
+    gate.viewsReplaced('a')
+    const saving = expect(invoke('tags:create')).rejects.toThrow(OTHER_SHOWN)
+    gate.viewsReplaced('b')
+    fail('tags:create', new Error('broken'))
+    await saving
+  })
+
+  it.each([
+    'cases:list',
+    'database:overview',
+    'hpo-data:status',
+    'import:selectFile',
+    'import:start',
+    'something:new'
+  ])('is an error for %s', async (channel) => {
+    const { invoke, answer, gate } = setup()
+    gate.viewsReplaced('a')
+    const call = expect(invoke(channel)).rejects.toThrow(OTHER_SHOWN)
+    gate.viewsReplaced('b')
+    await answer(channel, 1)
+    await call
+  })
+
+  it.each([
+    'auth:currentUser',
+    'batch-import:cleanupZipTemp',
+    'batch-import:extractZip',
+    'database:open',
+    'database:recentList',
+    'hpo-data:update',
+    'jobs:cancel',
+    'system:capabilities'
+  ])('is handed out for %s, which is for any database', async (channel) => {
+    const { invoke, answer, gate } = setup()
+    gate.viewsReplaced('a')
+    const call = invoke(channel)
+    gate.viewsReplaced('b')
+    await answer(channel, 1)
+    expect(await call).toBe(1)
+  })
+
+  it('is handed out while the views stay: at the start and after an encryption', async () => {
+    const { invoke, answer, gate } = setup()
+    const first = invoke('cases:list')
+    gate.viewsReplaced('a', true)
+    const second = invoke('tags:list')
+    gate.viewsReplaced('a2', true)
+    await answer('cases:list', 1)
+    await answer('tags:list', 2)
+    expect([await first, await second]).toEqual([1, 2])
+  })
+
+  it('is no longer waited for by the next switch', async () => {
+    const { invoke, answer, gate } = setup()
+    gate.viewsReplaced('a')
+    const save = invoke('tags:create').catch(() => undefined)
+    gate.viewsReplaced('b')
+    await answer('tags:create', 1)
+    await save
+    expect(await gate.finishWrites()).toBe(true)
+  })
+})
+
+it('a page that is loaded again first ends what it was opening', async () => {
+  const invoke = vi.fn(async () => undefined)
+  vi.doMock('electron', () => ({
+    contextBridge: { exposeInMainWorld: vi.fn() },
+    ipcRenderer: { invoke, on: vi.fn(), removeListener: vi.fn() },
+    webUtils: {}
+  }))
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  await import('../../../src/preload/index')
+  expect(invoke.mock.calls).toEqual([['database:cancelSwitch']])
+  vi.doUnmock('electron')
+  vi.restoreAllMocks()
 })
 
 describe('waiting for saves', () => {

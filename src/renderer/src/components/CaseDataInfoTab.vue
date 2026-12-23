@@ -158,6 +158,7 @@ import { caseDataInfoQuery } from '../queries/case-data-info'
 import { queryApi } from '../queries/gate'
 import { refetchAfterWrite } from '../queries/invalidation'
 import { queryKeys } from '../queries/keys'
+import { openDatabaseCheck } from '../stores/databaseStore'
 
 const props = defineProps<{
   caseId: number
@@ -339,8 +340,9 @@ async function applyDialogResult(select: () => void): Promise<void> {
   const caseId = dialogCaseId.value
   if (caseId === null || !isFormReady(caseId)) return
   dialogCaseId.value = null
+  const isSameDatabase = openDatabaseCheck()
   await refetchAfterWrite(queryKeys.caseDataInfo(caseId))
-  if (!isFormReady(caseId)) return
+  if (!isSameDatabase() || !isFormReady(caseId)) return
   select()
   await save()
 }

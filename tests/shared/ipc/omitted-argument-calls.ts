@@ -43,6 +43,7 @@ export const OMITTED_ARGUMENT_CALLS = {
   // Desktop only.
   'database.open': null,
   'database.create': null,
+  'database.viewsReplaced': null,
   'batchImport.checkDuplicates': [['UPLOAD'], undefined, undefined],
   'batchImport.start': [['UPLOAD'], 'skip', undefined, 'run-batch', undefined, undefined],
   'batchImport.extractZip': ['ZIP', undefined],

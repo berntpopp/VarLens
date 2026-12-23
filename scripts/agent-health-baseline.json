@@ -31,7 +31,7 @@
     },
     {
       "path": "src/renderer/src/components/import/VcfImportDialog.vue",
-      "lines": 821,
+      "lines": 820,
       "threshold": 600,
       "category": "source",
       "reason": "existing large renderer component; must not grow before component split"

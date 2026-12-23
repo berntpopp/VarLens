@@ -38,6 +38,7 @@ import { requireSeenComment, type SeenComments } from './useCommentDraft'
 import { buildGetter, type UseAnnotationsOptions } from './annotation-scope'
 import { lateMessage, NotSentError } from './annotation-messages'
 import { OtherDatabaseError, WriteNotAnsweredError, writeAnnotations } from './annotation-writes'
+import { isFromOtherDatabase } from '../utils/ipc-result'
 
 export { AnnotationBuildKey, type UseAnnotationsOptions } from './annotation-scope'
 
@@ -112,6 +113,7 @@ export function useAnnotationSaver(): SaveAnnotation {
     } catch (error) {
       const scope = row?.kind === 'case' ? '' : 'global '
       logService.error(`Failed to save ${scope}${what}: ` + errorText(error), logSource)
+      if (isFromOtherDatabase(error)) return false // the view is gone
       const isExplained =
         error instanceof NotSentError ||
         error instanceof OtherDatabaseError ||
