@@ -84,20 +84,29 @@ export async function withTwoDatabases(run: (databases: TwoDatabases) => Promise
   }
 }
 
-/** Main answers these calls `ms` later, as with a large file or a busy disk. */
-export async function slowDown(app: ElectronApplication, channel: string, ms: number): Promise<void> {
+/**
+ * Main answers these calls `ms` later, as with a large file or a busy disk: the work is
+ * done `last`, or at once and only its answer takes long.
+ */
+export async function slowDown(
+  app: ElectronApplication,
+  channel: string,
+  ms: number,
+  work: 'last' | 'first' = 'last'
+): Promise<void> {
   await app.evaluate(
-    ({ ipcMain }, [name, wait]) => {
+    ({ ipcMain }, [name, wait, order]) => {
       type Handler = (...args: unknown[]) => unknown
       const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })
         ._invokeHandlers
       const answer = handlers.get(name)!
       handlers.set(name, async (...args) => {
+        const done = order === 'first' ? answer(...args) : undefined
         await new Promise((resolve) => setTimeout(resolve, wait))
-        return answer(...args)
+        return done ?? answer(...args)
       })
     },
-    [channel, ms] as const
+    [channel, ms, work] as const
   )
 }
 

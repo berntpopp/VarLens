@@ -47,6 +47,9 @@ const UNBOUND_CHANNELS = new Set([
   'hpo-data:update'
 ])
 
+/** They need no database, but must not answer that there is none while it is encrypted. */
+const ASK_WHAT_IS_OPEN = new Set(['database:info', 'auth:isAccountsEnabled', 'auth:currentUser'])
+
 function refusal(channel: string, manager: Manager): SerializableError {
   const { SWITCHED, NO_DATABASE_OPEN } = DATABASE_CONFIG.MESSAGES
   const message = `${channel} was not made for the database that is open`
@@ -61,8 +64,12 @@ export function bindIpcCallsToDatabase(ipcMain: IpcMain, getDbManager: () => Man
       const { args, sessionId } = splitSessionTag(sent)
       const call = (): unknown => listener(event, ...args)
       const manager = getDbManager()
-      if (SWITCHING_CHANNELS.has(channel)) return manager.runSwitch(async () => call())
-      if (!needsNoDatabase(channel)) await manager.whenReopened()
+      if (SWITCHING_CHANNELS.has(channel)) {
+        // The page that asked was loaded again; the new one would not learn of it.
+        if (event.senderFrame === null) return refusal(channel, manager)
+        return manager.runSwitch(async () => call())
+      }
+      if (!needsNoDatabase(channel) || ASK_WHAT_IS_OPEN.has(channel)) await manager.whenReopened()
       if (mayWriteToDatabase(channel) && !manager.isOpenSession(sessionId)) {
         return refusal(channel, manager)
       }

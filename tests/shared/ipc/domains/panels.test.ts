@@ -330,6 +330,7 @@ describe('panels preload domain behavior', () => {
   it('preload index preserves panels transport results when exposing window.api', async () => {
     const invoke = vi
       .fn()
+      .mockResolvedValueOnce(undefined) // database:cancelSwitch, sent as the page is loaded
       .mockResolvedValueOnce({
         code: ErrorCode.DB_ERROR,
         message: 'panels:list failed',
