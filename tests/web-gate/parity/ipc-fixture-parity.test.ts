@@ -13,13 +13,9 @@ import {
   waitForAppShell,
   type LaunchElectronAppResult
 } from '../../e2e/helpers/electron-app'
-import {
-  importOnWeb,
-  startIsolatedWebSchema,
-  startWebDriver,
-  type WebDriver
-} from '../helpers/web-driver'
-import { callElectronApi, unwrapIpcResultForParity } from './electron-harness'
+import { startIsolatedWebSchema, startWebDriver, type WebDriver } from '../helpers/web-driver'
+import { callElectronApi } from './electron-harness'
+import { callWebApi } from './web-harness'
 import { IPC_SCENARIOS, REQUIRED_IPC_AREAS } from './ipc/scenarios'
 import {
   rowsOf,
@@ -86,21 +82,6 @@ async function electronCall<T>(
   args: unknown[] = []
 ): Promise<T> {
   return await callElectronApi(session, domain, method, args)
-}
-
-async function webCall<T>(
-  driver: WebDriver,
-  domain: string,
-  method: string,
-  args: unknown[] = []
-): Promise<T> {
-  if (domain === 'import' && (method === 'start' || method === 'startMultiFile')) {
-    return unwrapIpcResultForParity<T>(await importOnWeb(driver, method, args))
-  }
-  const response = await driver.api(domain, method, ...args)
-  expect(response.statusCode, response.body).toBe(200)
-  if (response.body.trim() === '') return undefined as T
-  return unwrapIpcResultForParity<T>(response.json())
 }
 
 function importEnvelope(raw: unknown): ImportEnvelope {
@@ -176,7 +157,7 @@ async function createWebRuntime(): Promise<{
   try {
     driver = await startWebDriver()
     const call: ApiCall = async (domain, method, args = []) =>
-      await webCall(driver!, domain, method, args)
+      await callWebApi(driver!, domain, method, args)
     return { context: await seedRuntime(call, exportDir), cleanup }
   } catch (error) {
     await cleanup()
