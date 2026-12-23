@@ -90,7 +90,7 @@ export async function runImportSession(
         results: {
           succeeded: 0,
           failed: 0,
-          skipped: msg.files.length,
+          skipped: 0,
           cancelled: true,
           details: msg.files.map(cancelledResult)
         }

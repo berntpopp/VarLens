@@ -147,7 +147,7 @@ describe('jobs that wait for the lock', () => {
     expect(ms).toBeLessThan(PROMPT_MS)
     expect(result).toMatchObject({
       type: 'complete',
-      results: { cancelled: true, skipped: 1, details: [{ caseName: 'new', status: 'skipped' }] }
+      results: { cancelled: true, skipped: 0, details: [{ caseName: 'new', status: 'cancelled' }] }
     })
     expect(caseNames()).toEqual(['stored'])
   })
@@ -186,7 +186,7 @@ describe('jobs that wait for the lock', () => {
         after(200, () => (cancelled = true))
       }
     )
-    expect(result).toMatchObject({ results: { cancelled: true, skipped: 1, failed: 0 } })
+    expect(result).toMatchObject({ results: { cancelled: true, skipped: 0, failed: 0 } })
     expect(Date.now() - start).toBeLessThan(9_000)
     const status = service.database.prepare(
       "SELECT import_status FROM cases WHERE name = 'cut off'"

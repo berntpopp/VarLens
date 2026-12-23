@@ -219,7 +219,7 @@ describe('SQLite multi-file import (main process)', () => {
       caseId: 0,
       variantCount: 0,
       skipped: 0,
-      errors: ['Import cancelled by user'],
+      errors: [],
       elapsed: 0
     })
     const session = { capabilities: { backend: 'sqlite' }, getImportExecutor: () => executor }

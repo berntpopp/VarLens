@@ -26,6 +26,15 @@ export interface BatchResult {
   details: BatchFileDetail[]
 }
 
+/** How a run of the import wizard ended, for the message about it. */
+export interface BatchImportOutcome {
+  totalImported: number
+  /** Only for a cancelled run: the files or samples without a case. */
+  notImported?: number
+  /** The wizard is closed and shows its summary when it is opened. */
+  unseen?: boolean
+}
+
 export interface DuplicateCheckItem {
   filePath: string
   fileName: string

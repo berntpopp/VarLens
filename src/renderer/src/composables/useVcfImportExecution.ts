@@ -157,7 +157,7 @@ export function useVcfImportExecution({
           caseName: detail.caseName ?? detail.fileName
         }))
       })
-      if (results.succeeded > 0) onImported(results.succeeded)
+      if (results.succeeded > 0 || results.cancelled) onImported(results.succeeded)
     } catch (error) {
       if (authority.isTerminal(generation)) return
       const message = formatErrorMessage(error, 'VCF import failed')

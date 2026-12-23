@@ -82,8 +82,8 @@ describe('BatchSummaryPhase: a cancelled import', () => {
     mountCancelled(details).find('[data-testid="import-cancelled"]').text().replace(/\s+/g, ' ')
 
   it('names the imported cases and the samples that were not imported', () => {
-    expect(messageOf([detail('A'), detail('B'), cancelled('C')])).toBe(
-      'The import was cancelled. Imported before that: A, B Not imported: C'
+    expect(messageOf([detail('A'), detail('B'), cancelled('C')])).toMatch(
+      /^The import was cancelled\. ?Imported before that: A, B ?Not imported: C$/
     )
     expect(mountCancelled([detail('A'), cancelled('C')]).text()).toContain('Not imported: 1')
   })

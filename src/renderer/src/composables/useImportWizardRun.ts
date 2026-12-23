@@ -82,9 +82,8 @@ export function useImportWizardRun({
   }
 
   function isImportTerminal(generation: number): boolean {
-    return (
-      generation !== importRunGeneration || step.value !== 3 || importStore.phase === 'cancelled'
-    )
+    // Not by the store's phase: the shell may have handled the end of the batch first.
+    return generation !== importRunGeneration || step.value !== 3
   }
 
   function isActiveBatchRun(generation: number, runId: string): boolean {
@@ -101,22 +100,21 @@ export function useImportWizardRun({
     summary.value = result
     step.value = 4
     importStore.importComplete(withCaseNames(result))
+    if (result.cancelled) onImported(result.succeeded)
   }
 
   /** A cancelled batch that failed instead of answering: what it did until then. */
   function completeCancelledBatch(error: unknown): void {
     const count = (status: string): number =>
       finishedFiles.filter((file) => file.status === status).length
-    const succeeded = count('success')
     completeBatchRun({
-      succeeded,
+      succeeded: count('success'),
       failed: count('failed'),
       skipped: count('skipped'),
       cancelled: true,
       details: finishedFiles
     })
     cancelError.value = formatErrorMessage(error, 'Import failed')
-    if (succeeded > 0) onImported(succeeded)
   }
 
   const { startVcfImport } = useVcfImportExecution({
@@ -184,7 +182,7 @@ export function useImportWizardRun({
       if (!isActiveBatchRun(generation, runId)) return
       completeBatchRun(result)
       void cleanupBatchRunExtraction(runId, 'import completion')
-      if (result.succeeded > 0) onImported(result.succeeded)
+      if (!result.cancelled && result.succeeded > 0) onImported(result.succeeded)
     } catch (err) {
       if (isActiveBatchRun(generation, runId)) {
         if (cancellationRequestedGeneration === generation) {
@@ -262,9 +260,8 @@ export function useImportWizardRun({
   }
 
   function onBatchFileComplete(event: BatchFileCompleteEvent): void {
-    if (event.runId !== activeBatchRunId) return
-    const { runId: _runId, index: _index, totalFiles: _total, caseId: _caseId, ...file } = event
-    finishedFiles.push({ ...file, filePath: file.fileName })
+    const { runId, ...file } = event
+    if (runId === activeBatchRunId) finishedFiles.push({ ...file, filePath: file.fileName })
   }
 
   function onBatchComplete(event: BatchCompleteEvent): void {

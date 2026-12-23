@@ -17,14 +17,15 @@ export function completeMultiFileResult(
     const reasons = result.files.map((file) => `${fileName(file.filePath)}: ${file.error}`)
     throw new Error(`No file could be imported. ${reasons.join('; ')}`)
   }
-  const files = specs.map(
-    ({ filePath, variantType }) =>
-      result.files.find((file) => file.filePath === filePath) ?? {
-        filePath,
-        variantType,
-        variantCount: 0,
-        error: CANCELLED_IMPORT_COPY.reason
-      }
-  )
-  return { ...result, files }
+  if (!cancelled) return result
+  const named = new Set(result.files.map((file) => file.filePath))
+  const missing = specs
+    .filter((spec) => !named.has(spec.filePath))
+    .map(({ filePath, variantType }) => ({
+      filePath,
+      variantType,
+      variantCount: 0,
+      error: CANCELLED_IMPORT_COPY.reason
+    }))
+  return { ...result, files: [...result.files, ...missing] }
 }
