@@ -1,6 +1,6 @@
 /**
- * Every method that changes what is known about a case, and where the change
- * is (`CaseChangeEvent`): never a value, a text, a term or a name.
+ * Every method that changes what is known about a case, or a definition that
+ * cases share, and where the change is (`CaseChangeEvent`): never a value, a text, a term or a name.
  */
 import { ANY_CASE_CHANGED, type CaseChangeEvent } from '../../shared/types/case-events'
 import type { WebEventHub } from './events'
@@ -16,6 +16,19 @@ const cohortList: Where = () => ({ caseId: null, kind: 'cohort-list' })
 const inCaseOfComment: Where = (_args, result) => ({
   caseId: (result as { case_id?: number } | null)?.case_id ?? null,
   kind: 'comments'
+})
+
+/** A panel, a family, ...: named by the first argument, or new. */
+const definition =
+  (kind: CaseChangeEvent['kind']): Where =>
+  ([id]: [number]) => ({ caseId: null, kind, id })
+const newDefinition =
+  (kind: CaseChangeEvent['kind']): Where =>
+  (_args, result) => ({ caseId: null, kind, id: (result as { id?: number } | null)?.id })
+const activePanel: Where = ([caseId, id]: [number, number]) => ({
+  caseId,
+  kind: 'active-panels',
+  id
 })
 
 /** Tells every user that a case is new, replaced or gone. */
@@ -46,5 +59,34 @@ export const CASE_CHANGES: Record<string, Where | undefined> = {
   'case-metrics:upsert': inCase('metrics'),
   'case-metrics:delete': inCase('metrics'),
   'case-metrics:createDefinition': () => ({ caseId: null, kind: 'metrics' }),
-  'cases:resolveBuildReviews': () => ANY_CASE_CHANGED
+  'cases:resolveBuildReviews': () => ANY_CASE_CHANGED,
+
+  'panels:create': newDefinition('panels'),
+  'panels:duplicate': newDefinition('panels'),
+  'panels:importPanelApp': newDefinition('panels'),
+  'panels:generateStringDb': newDefinition('panels'),
+  'panels:update': ([{ id }]: [{ id: number }]) => ({ caseId: null, kind: 'panels', id }),
+  'panels:setGenes': definition('panels'),
+  'panels:delete': definition('panels'),
+  'panels:activate': activePanel,
+  'panels:deactivate': activePanel,
+  'gene-lists:create': newDefinition('gene-lists'),
+  'gene-lists:setGenes': definition('gene-lists'),
+  'gene-lists:delete': definition('gene-lists'),
+  'region-files:create': newDefinition('region-files'),
+  'region-files:importBed': definition('region-files'),
+  'region-files:delete': definition('region-files'),
+  'analysis-groups:create': newDefinition('families'),
+  'analysis-groups:update': definition('families'),
+  'analysis-groups:delete': definition('families'),
+  'analysis-groups:addMember': ([{ groupId }]: [{ groupId: number }]) => ({
+    caseId: null,
+    kind: 'families',
+    id: groupId
+  }),
+  'analysis-groups:removeMember': definition('families'),
+  'presets:create': newDefinition('presets'),
+  'presets:update': definition('presets'),
+  'presets:delete': definition('presets'),
+  'presets:reorder': () => ({ caseId: null, kind: 'presets' })
 }
