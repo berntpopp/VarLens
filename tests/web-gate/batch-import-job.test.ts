@@ -142,6 +142,10 @@ describe('batch-import:start as a job', () => {
       ...(done.result as object),
       runId
     })
+    // Everybody else is only told that there is a case to list.
+    expect(vi.mocked(deps.events.publishHint).mock.calls).toEqual([
+      ['case-metadata:changed', { caseId: 12, kind: 'stored' }, { caseId: null, kind: 'any' }]
+    ])
     expect(jobRunner.get(accepted.jobId)).toMatchObject({ status: 'completed' })
   })
 

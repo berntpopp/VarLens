@@ -19,6 +19,7 @@ import { AuditBuffer, resolveAuditBufferSettings } from './audit-buffer'
 import type { WebEventHub } from './events'
 import { PostgresCaseDeleteJobs } from './jobs/case-delete-jobs'
 import { WebJobRegistry } from './jobs/web-job-registry'
+import { announceStoredCase } from './case-events'
 import { WEB_EVENT_COHORT_SUMMARY_REBUILT } from './web-event-types'
 import { allRunsEnded } from './web-runs'
 
@@ -87,6 +88,7 @@ export function createWebRuntimeServices(options: {
     runner,
     logger: options.logger,
     batchSize: resolveCaseDeleteBatchSize(env),
+    onCaseHidden: (caseId) => announceStoredCase(options.events, caseId),
     onJobChanged: (job) => {
       // `jobs:changed` itself is pushed by the registry (owner + admins).
       // Cases are shared: every open cohort view refreshes, as after an import.

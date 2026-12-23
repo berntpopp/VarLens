@@ -3,6 +3,8 @@
  * is (`CaseChangeEvent`): never a value, a text, a term or a name.
  */
 import { ANY_CASE_CHANGED, type CaseChangeEvent } from '../../shared/types/case-events'
+import type { WebEventHub } from './events'
+import { WEB_EVENT_CASE_CHANGED } from './web-event-types'
 
 type Where = (args: never, result: unknown) => CaseChangeEvent
 
@@ -15,6 +17,12 @@ const inCaseOfComment: Where = (_args, result) => ({
   caseId: (result as { case_id?: number } | null)?.case_id ?? null,
   kind: 'comments'
 })
+
+/** Tells every user that a case is new, replaced or gone. */
+export function announceStoredCase(events: Pick<WebEventHub, 'publishHint'>, caseId: number): void {
+  const change: CaseChangeEvent = { caseId, kind: 'stored' }
+  events.publishHint(WEB_EVENT_CASE_CHANGED, change, ANY_CASE_CHANGED)
+}
 
 export const CASE_CHANGES: Record<string, Where | undefined> = {
   'case-metadata:upsert': ([caseId, updates]: [number, { sex?: unknown }]) => ({

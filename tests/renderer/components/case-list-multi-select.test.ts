@@ -161,6 +161,13 @@ describe('CaseList multi-selection', () => {
       expect(loaded[0].affected_status).toBe('affected')
     })
 
+    it('lists a case that somebody else imports with many others at once', async () => {
+      rows = [caseRow(1, 'Alpha'), caseRow(2, 'Beta'), caseRow(3, 'Gamma')]
+      await changed({ caseId: 3, kind: 'stored' })
+      expect(wrapper.text()).toContain('Gamma')
+      expect(selectedCount()).toBe(1)
+    })
+
     it('asks nothing for a kind of change that the list does not show', async () => {
       vi.mocked(api.cases.query).mockClear()
       await changed({ caseId: 1, kind: 'comments' })
