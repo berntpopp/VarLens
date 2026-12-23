@@ -336,6 +336,20 @@ describe('another user changed the row', () => {
   })
 })
 
+// Deliberate, so nothing is refused, but the user is told beforehand.
+it('a bulk pick replaces classes, counted as far as they are loaded', async () => {
+  const other = { ...L, id: 12, pos: 200 }
+  const { annotations, bulk } = setup([ROW, other])
+  db.seedCase(CASE, 11, { acmg_classification: 'Pathogenic' })
+  await annotations.loadAnnotationsBatch(CASE, [ROW])
+  bulk.toggleSelectAll(true)
+  expect(bulk.countClassified()).toEqual({ count: 1, isComplete: false })
+  await annotations.loadAnnotationsBatch(CASE, [ROW, other])
+  expect(bulk.countClassified()).toEqual({ count: 1, isComplete: true })
+  await bulk.applyBulkTriage({ acmg_classification: 'Benign' })
+  expect(classInDb()).toBe('Benign')
+})
+
 describe('a read without an answer', () => {
   it('stops holding up its view, and its late answer is shown', async () => {
     db.seedCase(CASE, 11, { acmg_classification: 'Benign' })

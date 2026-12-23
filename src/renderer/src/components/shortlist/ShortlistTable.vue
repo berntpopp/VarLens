@@ -469,6 +469,7 @@ onKeyStroke(
     v-if="!props.readOnly"
     :selected-count="bulkSelection.selectedCount.value"
     :is-executing="bulkSelection.isExecuting.value"
+    :count-classified="bulkSelection.countClassified"
     @apply="bulkSelection.applyBulkTriage"
     @clear="bulkSelection.clearSelection"
   />

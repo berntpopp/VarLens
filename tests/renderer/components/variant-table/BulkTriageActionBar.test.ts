@@ -49,6 +49,23 @@ describe('BulkTriageActionBar', () => {
     wrapper.unmount()
   })
 
+  it.each([
+    [3, true, '3 selected already have a class'],
+    [1, false, 'At least 1 selected already has a class'],
+    [0, false, 'Some selected variants may have a class'],
+    [0, true, undefined]
+  ])('says how many classes a pick replaces (%i, all known: %s)', async (count, all, text) => {
+    const wrapper = mount(BulkTriageActionBar, {
+      props: { selectedCount: 3, countClassified: () => ({ count, isComplete: all }) },
+      global: { plugins: [vuetify, createPinia()] },
+      attachTo: document.body
+    })
+    await click('bulk-action-acmg')
+    const hint = document.querySelector('[data-testid="bulk-acmg-classified"]')
+    expect(hint?.textContent?.trim()).toBe(text)
+    wrapper.unmount()
+  })
+
   it('renders nothing while no row is selected', () => {
     const wrapper = mount(BulkTriageActionBar, {
       props: { selectedCount: 0 },
