@@ -13,7 +13,9 @@ The preset bar appears below the toolbar. Click a preset chip to toggle it on or
 - Multiple presets can be active at once (their filters combine with AND logic)
 - Hover over a preset to see its description
 
-A preset changes only the fields it sets. It replaces what you had chosen in such a field, and turning it off clears the field. Every other filter you set by hand stays, whichever presets you turn on or off.
+A preset changes only the fields it sets. It replaces what you had chosen in such a field, and turning it off clears the field, or leaves it to another active preset that sets it. Every other filter you set by hand stays, whichever presets you turn on or off.
+
+If you change such a field by hand, every active preset that sets it is turned off. The other filters of these presets stay on as if you had set them.
 
 ## Built-in Presets
 

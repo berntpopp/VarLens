@@ -293,8 +293,8 @@ describe('definitions that cases share, changed elsewhere', () => {
       return useFilterPresetStore('case')
     })
     await later()
-    const { togglePreset, activePresetIds } = host.result as ReturnType<typeof useFilterPresetStore>
-    for (const id of [1, 2, 3]) togglePreset(id)
+    const { activePresetIds } = host.result as ReturnType<typeof useFilterPresetStore>
+    activePresetIds.value = new Set([1, 2, 3])
     api.presets.list = vi.fn(async () => [preset(1, 0.1), preset(2, 0.5)])
     announce({ caseId: null, kind: 'presets', id: 2 })
     await later()

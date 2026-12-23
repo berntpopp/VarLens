@@ -2,22 +2,25 @@
  * Toggling, saving and managing the filter presets of one view: the same for the
  * case toolbar and the cohort filter bar.
  */
-import { computed, inject, nextTick, ref, watch, type Ref } from 'vue'
+import { computed, inject, ref, watch, type Ref } from 'vue'
 import type { FilterState } from '../../../shared/types/filters'
 import { isTrioMode } from '../../../shared/types/inheritance'
 import { unwrapIpcResult } from '../../../shared/types/errors'
 import { logService } from '../services/LogService'
 import {
-  applyPresetStateToFilters,
-  isPresetDiverged,
+  isSameValue,
+  nextPresetState,
+  presetFieldsIn,
   presetJsonToSave,
-  readPresetFilterJson
+  readPresetFilterJson,
+  type PresetAction
 } from '../utils/filters'
 import { formatError } from '../utils/ipc-result'
 import { AppStateKey } from './useAppState'
 import { useApiService } from './useApiService'
 import {
   cohortScopeBeforePresets,
+  isShortlistPreset,
   useFilterPresetStore,
   type PresetScope
 } from './useFilterPresetStore'
@@ -38,13 +41,21 @@ export function useFilterPresetActions(options: FilterPresetActionsOptions) {
   const { api } = useApiService()
   const appState = inject(AppStateKey, null)
   const store = useFilterPresetStore(view)
-  const { presets, activePresetIds, togglePreset, isPresetActive, getActiveFilterState } = store
+  const { presets, activePresetIds, isPresetActive } = store
 
   const showSavePresetDialog = ref(false)
   const showManagePresetsDialog = ref(false)
   const savingPreset = ref(false)
   const savePresetError = ref<string | null>(null)
-  let applyingPresets = false // no divergence check while presets are applied
+
+  const fieldsByPreset = computed(
+    () =>
+      new Map(
+        presets.value
+          .filter((preset) => !isShortlistPreset(preset))
+          .map((preset) => [preset.id, presetFieldsIn(view, preset.filterJson)])
+      )
+  )
 
   /** The family of the open case: the one selected, or else the one it belongs to. */
   async function familyOfCase(): Promise<number | null> {
@@ -58,15 +69,45 @@ export function useFilterPresetActions(options: FilterPresetActionsOptions) {
     }
   }
 
-  /**
-   * What the active presets set in this view. In the case view the annotation scope
-   * also decides where a new star, class or comment is saved, so it stays the user's.
-   */
-  function activeState(): Partial<FilterState> {
-    const state = getActiveFilterState()
-    if (view === 'case') delete state.annotationScope
-    return state
+  /** A copy of the filter in which the impact chips are among the consequences. */
+  function readFilters(): FilterState {
+    const consequences = [...new Set([...impactPresets.value, ...filters.value.consequences])]
+    return JSON.parse(JSON.stringify({ ...filters.value, consequences })) as FilterState
   }
+
+  /** The filter that the active presets were last compared with; null in a new filter bar. */
+  let known: FilterState | null = null
+
+  function dispatch(action: PresetAction): void {
+    const now = readFilters()
+    const next = nextPresetState(
+      {
+        // Of a filter not seen before, every field counts as edited.
+        filters: action.type === 'edit' ? (known ?? ({} as FilterState)) : now,
+        active: activePresetIds.value,
+        scopeBefore: cohortScopeBeforePresets.value
+      },
+      action,
+      fieldsByPreset.value
+    )
+    if (next.active.size !== activePresetIds.value.size)
+      activePresetIds.value = new Set(next.active)
+    // A preset of the case view sets no scope: what the cohort view goes back to stays.
+    if (view === 'cohort') cohortScopeBeforePresets.value = next.scopeBefore
+    for (const key of Object.keys(next.filters) as Array<keyof FilterState>) {
+      if (isSameValue(next.filters[key], now[key])) continue
+      Object.assign(filters.value, { [key]: key === 'consequences' ? [] : next.filters[key] })
+      if (key === 'consequences') impactPresets.value = next.filters.consequences
+    }
+    known = readFilters()
+  }
+
+  /** End the presets that set a field which was edited since the last call. */
+  const endEditedPresets = (): void => dispatch({ type: 'edit', filters: readFilters() })
+  watch(
+    computed(() => JSON.stringify([filters.value, impactPresets.value])),
+    endEditedPresets
+  )
 
   function tellIgnoredScope(presetId: number): void {
     const preset = presets.value.find((p) => p.id === presetId)
@@ -81,74 +122,37 @@ export function useFilterPresetActions(options: FilterPresetActionsOptions) {
     )
   }
 
+  const waitingForFamily = new Set<number>()
+
+  /** Sets the family that a segregation preset needs in the case view; false: do not turn it on. */
+  async function setFamilyFor(presetId: number): Promise<boolean> {
+    const openCase = caseId?.()
+    waitingForFamily.add(presetId)
+    const family = await familyOfCase()
+    // Clicked again, or another case was opened, meanwhile
+    if (!waitingForFamily.delete(presetId) || caseId?.() !== openCase) return false
+    if (family === null) {
+      const name = presets.value.find((p) => p.id === presetId)?.name
+      appState?.showSnack(
+        `The preset "${name}" filters by segregation and needs a family. This case has none.`,
+        'warning'
+      )
+      return false
+    }
+    filters.value.analysisGroupId = family
+    return true
+  }
+
   async function handlePresetToggle(presetId: number): Promise<void> {
     if (!(await canUsePresets())) return
-    const previous = activeState()
-    togglePreset(presetId)
-    const state = activeState()
-    if (view === 'case' && state.inheritanceModes?.some(isTrioMode) === true) {
-      const family = await familyOfCase()
-      if (!isPresetActive(presetId)) return // another case was opened meanwhile
-      if (family === null) {
-        togglePreset(presetId)
-        const name = presets.value.find((p) => p.id === presetId)?.name
-        appState?.showSnack(
-          `The preset "${name}" filters by segregation and needs a family. This case has none.`,
-          'warning'
-        )
-        return
-      }
-      state.analysisGroupId = family
-    }
-    applyPresets(state, previous)
+    if (waitingForFamily.delete(presetId)) return
+    const modes = fieldsByPreset.value.get(presetId)?.inheritanceModes
+    const needsFamily = view === 'case' && modes?.some(isTrioMode) === true
+    if (needsFamily && !isPresetActive(presetId) && !(await setFamilyFor(presetId))) return
+    endEditedPresets()
+    dispatch({ type: 'toggle', id: presetId })
     tellIgnoredScope(presetId)
   }
-
-  /** Replace what the presets active before have set by what the active ones set. */
-  function applyPresets(
-    presetState: Partial<FilterState>,
-    previousState: Partial<FilterState>
-  ): void {
-    applyingPresets = true
-    if (previousState.annotationScope === undefined) {
-      cohortScopeBeforePresets.value = filters.value.annotationScope
-    } else if (presetState.annotationScope === undefined) {
-      filters.value.annotationScope = cohortScopeBeforePresets.value
-    }
-    applyPresetStateToFilters({
-      filters,
-      presetState,
-      previousState,
-      consequencesTarget: impactPresets,
-      includeCohortFields: view === 'cohort'
-    })
-    void nextTick(() => {
-      applyingPresets = false
-    })
-  }
-
-  // Auto-deactivate presets when the user changes a filter they set
-  const divergenceKey = computed(() => JSON.stringify([filters.value, impactPresets.value]))
-  watch(divergenceKey, () => {
-    if (applyingPresets || activePresetIds.value.size === 0) return
-    const merged = activeState()
-    for (const id of [...activePresetIds.value]) {
-      const preset = presets.value.find((p) => p.id === id)
-      if (preset === undefined) continue
-      // Several presets can set one field: each still applies while their merged value does.
-      const keys = Object.keys(readPresetFilterJson(preset.filterJson)) as Array<keyof FilterState>
-      if (
-        isPresetDiverged({
-          filters: filters.value,
-          presetFilterJson: Object.fromEntries(keys.map((key) => [key, merged[key]])),
-          consequencesValue: impactPresets.value,
-          includeCohortFields: view === 'cohort'
-        })
-      ) {
-        togglePreset(id)
-      }
-    }
-  })
 
   async function handleSavePreset(data: {
     name: string

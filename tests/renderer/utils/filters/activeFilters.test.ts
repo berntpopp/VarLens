@@ -7,6 +7,7 @@ import {
 import type { FilterState } from '../../../../src/shared/types/filters'
 import { CARRIER_FREQUENCY_COPY } from '../../../../src/renderer/src/config/uiCopyConfig'
 import type { ColumnFiltersParam } from '../../../../src/shared/types/column-filters'
+import { presetView } from '../../helpers/preset-view'
 
 function makeDefaultFilters(overrides: Partial<FilterState> = {}): FilterState {
   return {
@@ -95,15 +96,16 @@ describe('buildActiveFiltersList', () => {
       value: 'Unreviewed hot'
     })
     expect(f.getIpcParams().unreviewed_hot).toBe(true)
-    const { applyPresetStateToFilters, presetJsonToSave } =
+    const { presetJsonToSave } =
       await import('../../../../src/renderer/src/utils/filters/presetApplication')
     const presetJson = presetJsonToSave(f.filters.value, [], 'cohort')
     expect(presetJson.unreviewedHotOnly).toBe(true)
     f.clearFilter('unreviewedHot')
     expect(f.filters.value.unreviewedHotOnly).toBe(false)
     expect(f.activeFiltersList.value.find((c) => c.id === 'unreviewedHot')).toBeUndefined()
-    applyPresetStateToFilters({ filters: f.filters, presetState: presetJson })
-    expect(f.filters.value.unreviewedHotOnly).toBe(true)
+    const view = presetView('cohort')
+    view.turnOn(presetJson)
+    expect(view.filters().unreviewedHotOnly).toBe(true)
   })
 
   it('includes ACMG filter', () => {

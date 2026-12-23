@@ -20,10 +20,8 @@ import type {
   FilterPresetUpdate
 } from '../../../shared/types/filter-presets'
 import type { AnnotationScope } from '../../../shared/types/annotations'
-import type { FilterState } from '../../../shared/types/filters'
 import { unwrapIpcResult } from '../../../shared/types/errors'
 import { filterPresetsQuery } from '../queries/filter-presets'
-import { readPresetFilterJson } from '../utils/filters/presetApplication'
 import { loadIfAllowed, queryApi } from '../queries/gate'
 import { queryKeys } from '../queries/keys'
 
@@ -110,83 +108,12 @@ export function useFilterPresetStore(scope: PresetScope = 'case') {
     await cache.invalidateQueries({ key: queryKeys.filterPresets() })
   }
 
-  function togglePreset(id: number): void {
-    const newSet = new Set(activePresetIds.value)
-    if (newSet.has(id)) {
-      newSet.delete(id)
-    } else {
-      newSet.add(id)
-    }
-    activePresetIds.value = newSet
-  }
-
   function isPresetActive(id: number): boolean {
     return activePresetIds.value.has(id)
   }
 
   function clearActivePresets(): void {
     activePresetIds.value = new Set()
-  }
-
-  /**
-   * Merge all active presets' filterJson into a single Partial<FilterState>.
-   * Later presets (by sort order) override earlier ones for scalar fields.
-   * Array fields are concatenated and deduplicated.
-   */
-  function getActiveFilterState(): Partial<FilterState> {
-    const active = presets.value.filter(
-      (p) => activePresetIds.value.has(p.id) && !isShortlistPreset(p)
-    )
-    const merged: Partial<FilterState> = {}
-
-    for (const preset of active) {
-      // Presets saved before #504 hold explicit defaults (null/false), which
-      // must not override another active preset's value.
-      const fj = readPresetFilterJson(preset.filterJson)
-      // Scalar fields: last wins
-      if (fj.maxGnomadAf !== undefined) merged.maxGnomadAf = fj.maxGnomadAf
-      if (fj.maxInternalAf !== undefined) merged.maxInternalAf = fj.maxInternalAf
-      if (fj.maxCarriers !== undefined) merged.maxCarriers = fj.maxCarriers
-      if (fj.minCadd !== undefined) merged.minCadd = fj.minCadd
-      if (fj.minCarriers !== undefined) merged.minCarriers = fj.minCarriers
-      if (fj.starredOnly !== undefined) merged.starredOnly = fj.starredOnly
-      if (fj.hasCommentOnly !== undefined) merged.hasCommentOnly = fj.hasCommentOnly
-      if (fj.unreviewedHotOnly !== undefined) merged.unreviewedHotOnly = fj.unreviewedHotOnly
-
-      if (fj.annotationScope !== undefined) merged.annotationScope = fj.annotationScope
-      if (fj.analysisGroupId !== undefined) merged.analysisGroupId = fj.analysisGroupId
-      if (fj.considerPhasing !== undefined) merged.considerPhasing = fj.considerPhasing
-      if (fj.deNovoMinGq !== undefined) merged.deNovoMinGq = fj.deNovoMinGq
-      if (fj.deNovoMinDp !== undefined) merged.deNovoMinDp = fj.deNovoMinDp
-      if (fj.deNovoMinAb !== undefined) merged.deNovoMinAb = fj.deNovoMinAb
-      if (fj.deNovoMaxParentAb !== undefined) merged.deNovoMaxParentAb = fj.deNovoMaxParentAb
-
-      // Array fields: concatenate and deduplicate
-      if (fj.consequences !== undefined && fj.consequences.length > 0) {
-        merged.consequences = [...new Set([...(merged.consequences ?? []), ...fj.consequences])]
-      }
-      if (fj.funcs !== undefined && fj.funcs.length > 0) {
-        merged.funcs = [...new Set([...(merged.funcs ?? []), ...fj.funcs])]
-      }
-      if (fj.clinvars !== undefined && fj.clinvars.length > 0) {
-        merged.clinvars = [...new Set([...(merged.clinvars ?? []), ...fj.clinvars])]
-      }
-      if (fj.acmgClassifications !== undefined && fj.acmgClassifications.length > 0) {
-        merged.acmgClassifications = [
-          ...new Set([...(merged.acmgClassifications ?? []), ...fj.acmgClassifications])
-        ]
-      }
-      if (fj.tagIds !== undefined) {
-        merged.tagIds = [...new Set([...(merged.tagIds ?? []), ...fj.tagIds])]
-      }
-      if (fj.inheritanceModes !== undefined) {
-        merged.inheritanceModes = [
-          ...new Set([...(merged.inheritanceModes ?? []), ...fj.inheritanceModes])
-        ]
-      }
-    }
-
-    return merged
   }
 
   async function savePreset(params: FilterPresetCreate): Promise<FilterPreset> {
@@ -222,10 +149,8 @@ export function useFilterPresetStore(scope: PresetScope = 'case') {
     activePresetIds,
     loading,
     loadPresets,
-    togglePreset,
     isPresetActive,
     clearActivePresets,
-    getActiveFilterState,
     savePreset,
     updatePreset,
     deletePreset,
