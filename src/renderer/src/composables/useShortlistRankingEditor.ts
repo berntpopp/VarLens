@@ -132,6 +132,18 @@ export function useShortlistRankingEditor() {
     return name
   }
 
+  /** As they are saved. */
+  function fieldsOf(d: RankingDraft): Pick<FilterPreset, 'name' | 'description' | 'filterJson'> {
+    const description = d.description?.trim() ?? ''
+    return {
+      name: d.name.trim(),
+      description: description === '' ? null : description,
+      filterJson: { shortlist: clone(d.config) }
+    }
+  }
+  const textOf = (fields: ReturnType<typeof fieldsOf>): string =>
+    JSON.stringify([fields.name, fields.description, fields.filterJson])
+
   /** The saved ranking being edited; another user may save it meanwhile. */
   const record = useRecordDraft<FilterPreset>({
     what: 'ranking',
@@ -142,7 +154,7 @@ export function useShortlistRankingEditor() {
       if (preset === undefined) throw new Error(COPY.errors.gone)
       return preset
     },
-    textOf: ({ name, description, filterJson }) => JSON.stringify([name, description, filterJson]),
+    textOf,
     shown: (preset) =>
       COPY.storedRanking(
         preset.name,
@@ -159,6 +171,7 @@ export function useShortlistRankingEditor() {
         },
         true
       ),
+    mine: () => (draft.value === null ? '' : textOf(fieldsOf(draft.value))),
     entered: () => (dirty.value ? JSON.stringify(draft.value) : '')
   })
 
@@ -375,13 +388,8 @@ export function useShortlistRankingEditor() {
   async function write(): Promise<FilterPreset | null> {
     const d = draft.value
     if (d === null || readOnly.value || problems.value.length > 0) return null
-    const name = d.name.trim()
-    const description = d.description?.trim() ?? ''
-    const fields = {
-      name,
-      description: description === '' ? null : description,
-      filterJson: { shortlist: clone(d.config) }
-    }
+    const fields = fieldsOf(d)
+    const { name } = fields
     const sent = clone(d)
     await record.requireSeen()
     const saved =

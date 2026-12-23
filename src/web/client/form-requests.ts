@@ -6,7 +6,7 @@ export const FORM_WRITE_TIMEOUT_MS = 10_000
 export const FORM_READ_TIMEOUT_MS = 15_000
 
 const READS: Record<string, readonly string[]> = {
-  analysisGroups: ['get'],
+  analysisGroups: ['get', 'list'],
   caseComments: ['list'],
   caseMetadata: [
     'distinctExternalIdTypes',

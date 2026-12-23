@@ -175,7 +175,8 @@ describe('useCaseComments', () => {
   it('a write still succeeds when the refetch after it fails', async () => {
     const { comments, createComment } = mountComments()
     await flushPromises()
-    list.mockResolvedValue(failure)
+    // The read before it is answered.
+    list.mockResolvedValueOnce([comment(1)]).mockResolvedValue(failure)
 
     await expect(createComment('Clinical Note', 'new')).resolves.toEqual(comment(1, 99))
     expect(comments.value).toEqual([comment(1)])

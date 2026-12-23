@@ -68,6 +68,13 @@ const EDITORS = {
     entered: () => vm().panelName,
     mine: 'Mine',
     holds: () => vm().validationResults.map((r) => r.symbol),
+    enterSecond: () =>
+      (vm().validationResults = ['SCN1A', 'TTN'].map((symbol) => ({
+        input: symbol,
+        status: 'approved',
+        symbol,
+        hgncId: symbol
+      }))),
     writes: () => api.panels.setGenes
   },
   'gene list': {
@@ -83,6 +90,7 @@ const EDITORS = {
     entered: () => vm().geneListGenesText,
     mine: 'BRCA1',
     holds: () => vm().geneListGenesText.split('\n'),
+    enterSecond: () => (vm().geneListGenesText = 'TTN, SCN1A'),
     writes: () => api.geneLists.setGenes
   },
   family: {
@@ -97,6 +105,13 @@ const EDITORS = {
     entered: () => vm().draft.name,
     mine: 'Mine',
     holds: () => vm().draft.members.map((m) => CASES[m.caseId!].name),
+    enterSecond: () =>
+      vm().draft.members.push({
+        caseId: 3,
+        role: 'other',
+        affectedStatus: 'affected',
+        individualId: null
+      }),
     writes: () => api.analysisGroups.update
   }
 } as const
@@ -198,6 +213,17 @@ describe.each(Object.entries(EDITORS))(
       expect(conflict()).not.toBeNull()
     })
 
+    // The answer to the user's own save was lost.
+    it('is no conflict when exactly what was entered is stored', async () => {
+      editor.enterSecond()
+      await saveElsewhere()
+      expect(conflict()).toBeNull()
+      button('Save').click()
+      await settle()
+      expect(conflict()).toBeNull()
+      expect(document.body.textContent).not.toContain('changed meanwhile')
+    })
+
     it('another one of its kind changes nothing', async () => {
       editor.edit()
       await saveElsewhere(6)
@@ -220,6 +246,7 @@ it('an editor that follows a newer record after the click has not shown it at th
           read: () => new Promise((resolve) => answers.push(resolve)),
           textOf: (text) => text,
           fill: (text) => void (entered = text),
+          mine: () => entered,
           entered: () => entered
         })
         return () => null

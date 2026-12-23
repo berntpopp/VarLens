@@ -26,6 +26,8 @@ export function useRecordDraft<T>(options: {
   shown?: (record: T) => string
   /** Puts the record into the editor. */
   fill: (record: T) => unknown
+  /** The text of the record that a save would store now. */
+  mine: () => string
   /** What the editor holds: whether it changed since it was filled. */
   entered: () => string
 }) {
@@ -37,6 +39,8 @@ export function useRecordDraft<T>(options: {
   let last: Promise<unknown> = Promise.resolve()
 
   const isSeen = (record: T): boolean => seen.value.has(textOf(record))
+  /** Stored as entered, for example by a save whose answer was lost: nothing to decide. */
+  const isMine = (record: T): boolean => textOf(record) === options.mine()
 
   async function fill(record: T): Promise<void> {
     stored.value = record
@@ -62,10 +66,10 @@ export function useRecordDraft<T>(options: {
   }
 
   useCaseChanges((changes) => {
-    const isMine = changes.some(
+    const isAffected = changes.some(
       (change) => isOneOf(change, options.kind) && (change.id === undefined || change.id === id())
     )
-    if (!isMine) return
+    if (!isAffected) return
     last = last.then(follow).catch((error: unknown) => {
       logService.warn(`The ${what} could not be read again: ${formatError(error)}`, 'record-draft')
     })
@@ -78,7 +82,9 @@ export function useRecordDraft<T>(options: {
     open,
     /** The stored record that is not the one the user started from, in words. */
     conflict: computed(() =>
-      id() === null || stored.value === null || isSeen(stored.value) ? null : shown(stored.value)
+      id() === null || stored.value === null || isSeen(stored.value) || isMine(stored.value)
+        ? null
+        : shown(stored.value)
     ),
     /** Call before a save: calls it off when it would replace a record the user has not seen. */
     requireSeen: async (): Promise<void> => {
@@ -86,7 +92,7 @@ export function useRecordDraft<T>(options: {
       if (opened === null) return
       // Before the read: an unchanged editor may follow a newer record meanwhile, and the
       // caller may already hold what was entered.
-      const known = seen.value
+      const known = new Set([...seen.value, options.mine()])
       const record = await read(opened)
       stored.value = record
       if (known.has(textOf(record))) return

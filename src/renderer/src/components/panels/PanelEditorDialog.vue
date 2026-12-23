@@ -268,6 +268,7 @@ import { useRecordDraft } from '../../composables/useRecordDraft'
 import { useDialogClose } from '../../composables/useDialogClose'
 import { useUnsavedText } from '../../composables/useTypedText'
 import { useGeneValidation } from '../../composables/useGeneValidation'
+import { createOnce } from '../../composables/createOnce'
 import { usePanelManager, type PanelGene } from '../../composables/usePanelManager'
 import { useApiService } from '../../composables/useApiService'
 import { unwrapIpcResult } from '../../../../shared/types/errors'
@@ -328,6 +329,8 @@ const targetPanelId = computed(() => props.editPanelId ?? unfinishedPanelId.valu
  * opened for another panel belong to the old session and are dropped.
  */
 let session = 0
+const creator = () => createOnce(async () => unwrapIpcResult(await api!.panels.list()))
+let createOnly = creator()
 
 interface StoredPanel {
   name: string
@@ -346,6 +349,14 @@ const textOf = ({ name, version, description, genes }: StoredPanel): string =>
   ]
     .filter(Boolean)
     .join('\n')
+
+const enteredText = (): string =>
+  textOf({
+    name: panelName.value.trim(),
+    version: panelVersion.value.trim(),
+    description: panelDescription.value.trim(),
+    genes: approvedGenes.value
+  })
 
 const record = useRecordDraft<StoredPanel>({
   what: 'gene panel',
@@ -367,6 +378,7 @@ const record = useRecordDraft<StoredPanel>({
     await validateSymbols(genes.map((gene) => gene.symbol))
     if (current === session) editable.value = true
   },
+  mine: enteredText,
   entered: () =>
     JSON.stringify([
       panelName.value,
@@ -379,12 +391,7 @@ const record = useRecordDraft<StoredPanel>({
 const body = ref<ComponentPublicInstance | null>(null)
 function unsavedText(): string | null {
   if (!editable.value) return null
-  const text = textOf({
-    name: panelName.value,
-    version: panelVersion.value,
-    description: panelDescription.value,
-    genes: approvedGenes.value
-  })
+  const text = enteredText()
   const none = { name: '', version: null, description: null, genes: [] }
   return text === textOf(record.stored.value ?? none) ? null : text
 }
@@ -531,9 +538,17 @@ async function createWithGenes(
   metadata: { name: string; description: string | null; version: string | null },
   genes: ApprovedGene[]
 ): Promise<void> {
-  const panelId = await createPanel({ ...metadata, source: 'manual' })
-  if (panelId === undefined) throw new Error('No database connection.')
+  const { record: panel, isFound } = await createOnly(
+    (stored) => stored.name === metadata.name && stored.gene_count === 0,
+    async () => {
+      const id = await createPanel({ ...metadata, source: 'manual' })
+      if (id === undefined) throw new Error('No database connection.')
+      return { id }
+    }
+  )
+  const panelId = panel.id
   try {
+    if (isFound) await updatePanel(panelId, metadata)
     await setGenes(panelId, genes)
   } catch (e) {
     try {
@@ -549,6 +564,7 @@ async function createWithGenes(
 
 function reset(): void {
   session++
+  createOnly = creator()
   pasteDialogOpen.value = false
   pasteText.value = ''
   pasteError.value = ''
