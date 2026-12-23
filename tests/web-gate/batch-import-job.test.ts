@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { jobRunner } from '../../src/main/services/jobs/runner'
 import { buildDispatcher } from '../../src/web/server/dispatcher'
+import { AppMetrics } from '../../src/web/server/metrics'
 import { DISPATCHER_SECURITY_MAP } from '../../src/web/server/security/operation-security-map'
 import { stageExistingFileUpload } from '../../src/web/server/routes/upload-staging'
 import { WebRuns } from '../../src/web/server/web-runs'
@@ -188,6 +189,28 @@ describe('batch-import:start as a job', () => {
       ]
     })
     execute.mockReset()
+  })
+
+  test.each([
+    ['success', () => IMPORTED],
+    ['error', () => Promise.reject(new Error('not a VCF'))]
+  ])('counts the batch as %s when it ends, not when it is accepted', async (outcome, end) => {
+    const { start, status, gate, deps } = await setup()
+    const metrics = new AppMetrics({ app: 'varlens', environment: 'test' })
+    deps.metrics = metrics
+    const counted = (): string[] =>
+      metrics
+        .metricsText()
+        .split('\n')
+        .filter((line) => line.startsWith('varlens_operation_events_total{'))
+    const runId = nextRunId()
+    await start(alice, runId)
+    expect(counted()).toEqual([])
+    gate.resolve(end() as typeof IMPORTED)
+    await settledStatus(status, runId)
+    expect(counted()).toEqual([
+      expect.stringMatching(new RegExp(`operation="batch-import",result="${outcome}"\\} 1$`))
+    ])
   })
 
   test('a cancelled batch settles as a cancelled result', async () => {

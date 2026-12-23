@@ -23,6 +23,7 @@ import type { ZipExtraction } from '../../../shared/types/import'
 import { GenomeBuildIdSchema } from '../../../shared/ipc/domains/import-schemas'
 import { addDetectedBuilds } from '../../../main/import/batch-utils'
 import { recordRunAudit } from '../audit'
+import { recordOperationMetrics } from '../operation-metrics'
 import { batchImportRuns, type RunAccepted } from '../web-runs'
 import { logThrownError, toThrownWebError } from '../dispatcher-errors'
 import {
@@ -150,9 +151,17 @@ export function buildBatchImportOverrides(): Record<string, OverrideHandler> {
         })
         batchImportRuns.start(validRunId, userId, job.jobId)
         const releaseUploads = holdWebUploads(resolution.files.map((file) => file.inputPath))
+        const countRun = (statusCode: number, result: unknown): void =>
+          recordOperationMetrics({
+            metrics: deps.metrics,
+            key: 'batch-import:start',
+            statusCode,
+            result
+          })
         void job.result.then(
           (result) => {
             releaseUploads(!result.cancelled && result.failed === 0)
+            countRun(200, result)
             batchImportRuns.complete(validRunId, userId, result)
           },
           (error: unknown) => {
@@ -160,6 +169,7 @@ export function buildBatchImportOverrides(): Record<string, OverrideHandler> {
             const answer = toThrownWebError(error)
             const { body } = answer
             logThrownError(request.log, error, answer, 'batch import')
+            countRun(answer.status, body)
             batchImportRuns.fail(validRunId, userId, body)
             events.publish(userId, WEB_EVENT_BATCH_IMPORT_FAILED, {
               runId: validRunId,

@@ -44,6 +44,8 @@ function resultLooksLikeFailure(result: unknown): boolean {
   const body = result as Record<string, unknown>
   if (typeof body.error === 'string' && body.error.trim() !== '') return true
   if (typeof body.code === 'string' && body.code.trim() !== '') return true
+  // A batch of which nothing was imported.
+  if (typeof body.failed === 'number' && body.failed > 0 && body.succeeded === 0) return true
   if (
     Array.isArray(body.errors) &&
     body.errors.length > 0 &&

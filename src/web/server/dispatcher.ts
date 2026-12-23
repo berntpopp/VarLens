@@ -338,9 +338,9 @@ export function registerDispatcher(
         // One wrapper for every method: role check from the security map,
         // request context (actor) for the handler, then the audit rule.
         const result = await secure(key, request, reply, deps, args, invoke, invokeAsIpcResult)
-        // An accepted import is counted when it ends (routes/accept-run.ts).
+        // An accepted run is counted when it ends (routes/accept-run.ts).
         const { accepted } = (result ?? {}) as { accepted?: unknown }
-        if (accepted !== true || !key.startsWith('import:')) {
+        if (accepted !== true) {
           recordOperationMetrics({
             metrics: deps.metrics,
             key,
