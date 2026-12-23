@@ -60,6 +60,37 @@ function writeOldProfile(): void {
   }
 }
 
+function varint(value: number): Buffer {
+  const bytes: number[] = []
+  for (; value >= 0x80; value >>>= 7) bytes.push((value & 0x7f) | 0x80)
+  return Buffer.from([...bytes, value])
+}
+
+/** A LevelDB log with one entry, split over blocks of 32 KiB as LevelDB does. */
+function logWithEntry(key: string, value: string): Buffer {
+  const storedKey = Buffer.from(`_file://\0\u0001${key}`, 'latin1')
+  const storedValue = Buffer.from(`\u0001${value}`, 'latin1')
+  const batch = Buffer.concat([
+    Buffer.alloc(12),
+    Buffer.from([1]),
+    varint(storedKey.length),
+    storedKey,
+    varint(storedValue.length),
+    storedValue
+  ])
+  const parts: Buffer[] = []
+  const room = 32_768 - 7
+  for (let start = 0; start < batch.length; start += room) {
+    const data = batch.subarray(start, start + room)
+    const isLast = start + room >= batch.length
+    const header = Buffer.alloc(7)
+    header.writeUInt16LE(data.length, 4)
+    header[6] = start === 0 ? (isLast ? 1 : 2) : isLast ? 4 : 3
+    parts.push(header, data)
+  }
+  return Buffer.concat(parts)
+}
+
 /** Runs what was sent to the page against a storage that already holds `current`. */
 function storedInPage(current: Record<string, string> = {}): Record<string, string> {
   const localStorage = {
@@ -108,6 +139,36 @@ describe('file:// localStorage', () => {
     writeFileSync(join(leveldb, table), 'damaged')
     await takeFileOriginStorage()()
     expect(electron.loadURL).not.toHaveBeenCalled()
+  })
+
+  it('keeps what was changed between a failed start and the retry', async () => {
+    writeOldProfile()
+    electron.loadURL.mockRejectedValueOnce(new Error('no page'))
+    await takeFileOriginStorage()()
+
+    await takeFileOriginStorage()()
+    const changed = { varlens_user_settings_v1: '{"themePreference":"light"}', empty: 'now set' }
+    expect(storedInPage({ ...changed })).toEqual({ ...STORED, ...changed })
+  })
+
+  it('starts without the settings while a file cannot be read, and moves them later', async () => {
+    writeOldProfile()
+    // Reading a folder fails like a file that another program has locked.
+    const locked = join(leveldb, '999999.ldb')
+    mkdirSync(locked)
+    await takeFileOriginStorage()()
+    expect(electron.loadURL).not.toHaveBeenCalled()
+
+    rmSync(locked, { recursive: true })
+    await takeFileOriginStorage()()
+    expect(storedInPage()).toEqual(STORED)
+  })
+
+  it('reads a store as large as Chromium allows', () => {
+    const value = 'x'.repeat(10 * 1024 * 1024)
+    mkdirSync(leveldb, { recursive: true })
+    writeFileSync(join(leveldb, '000003.log'), logWithEntry('layout', value))
+    expect(readFileOriginStorage(electron.profile)).toEqual({ layout: value })
   })
 
   it('ignores a write that was cut off', () => {
