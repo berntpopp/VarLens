@@ -253,7 +253,10 @@ const { startVcfImport, startImport, cancelImport } = useImportWizardRun({
     })
 })
 
-watch(stripText, zipCleanup.scheduleDuplicateRecheck)
+watch(stripText, () => {
+  // Only what is typed in the review, not the reset before the next files are checked.
+  if (step.value === 2) zipCleanup.scheduleDuplicateRecheck()
+})
 
 function onVcfSelectionChanged(options: VcfSampleSelection): void {
   vcfNamesValid.value = options.valid

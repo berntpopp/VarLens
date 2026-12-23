@@ -38,6 +38,15 @@ export function useImportSourceStep({
     zipCleanup.abandonZipImport(context)
   }
 
+  /** Files were picked: nothing chosen for the previous ones, of whatever kind, applies to them. */
+  function startSelection(): number {
+    abandonZipImport('new selection')
+    zipCleanup.cancelDuplicateRecheck()
+    state.resetSelection()
+    if (importStore.phase === 'error') importStore.reset()
+    return sourceFlowGeneration
+  }
+
   async function pickFiles(mode: Exclude<ImportSourceMode, 'zip'>): Promise<string[]> {
     if (mode === 'files') return unwrapIpcResult(await api!.batchImport.selectFiles())
     if (mode === 'folder') return unwrapIpcResult(await api!.batchImport.selectFolder())
@@ -48,13 +57,14 @@ export function useImportSourceStep({
   async function selectZip(generation: number): Promise<void> {
     const result = unwrapIpcResult(await api!.batchImport.selectZip())
     if (generation !== sourceFlowGeneration || result === null) return
+    const selection = startSelection()
     state.zipPath.value = result.filePath
     state.isZipImport.value = true
     if (result.isEncrypted) {
       state.zipPasswordNeeded.value = true
       return
     }
-    await extractAndAdvance(result.filePath, generation)
+    await extractAndAdvance(result.filePath, selection)
   }
 
   async function selectSource(mode: ImportSourceMode): Promise<void> {
@@ -67,6 +77,7 @@ export function useImportSourceStep({
       if (mode === 'zip') return await selectZip(generation)
       const filePaths = await pickFiles(mode)
       if (filePaths.length === 0) return
+      startSelection()
       state.selectedFilePaths.value = filePaths
       if (filePaths.length === 1 && /\.vcf(\.gz)?$/i.test(filePaths[0])) {
         state.isVcfImport.value = true

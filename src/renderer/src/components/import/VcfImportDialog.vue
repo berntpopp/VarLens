@@ -606,8 +606,8 @@ async function startImport(): Promise<void> {
   // "Continue in Background" — matches the JSON batch import flow.
   importStore.startImport(specs.length)
 
+  errorMessage.value = null
   phase.value = 'progress'
-
   try {
     // Map the wizard's filter state into the serializable IPC payload shape.
     // Only meaningful filter content is sent; an empty payload skips the filter

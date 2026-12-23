@@ -134,6 +134,17 @@ describe('VcfImportDialog import in the background', () => {
     expect(document.body.querySelector('.drop-zone')).not.toBeNull()
   })
 
+  it('does not show the end of the last attempt while the next one runs', async () => {
+    await wrapper.setProps({ open: true })
+    finish.reject(new Error('The import was cancelled'))
+    await flushPromises()
+    expect(document.body.textContent).toContain('The import was cancelled')
+
+    await clickButton(/^\s*Import \d/)
+    expect(api.import.startMultiFile).toHaveBeenCalledTimes(2)
+    expect(document.body.textContent).not.toContain('The import was cancelled')
+  })
+
   it('names the files that failed in an otherwise successful run', async () => {
     finish.resolve(
       result([
