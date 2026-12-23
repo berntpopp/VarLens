@@ -303,18 +303,17 @@ async function startPostgres(): Promise<Backend> {
   const variants = new PostgresVariantReadRepository(pool, schema)
   const cohort = new PostgresCohortRepository(pool, schema)
   return {
-    inCase: async (query) =>
-      positions(
-        (
-          await variants.queryVariants(
-            { case_id: caseId, search_query: query },
-            1000,
-            0,
-            undefined,
-            true
-          )
-        ).data
-      ),
+    inCase: async (query) => {
+      const filter = { case_id: caseId, search_query: query }
+      const all = await variants.queryVariants(filter, 1000, 0, undefined, true)
+      // A short page and a count are read in other ways (postgres-search-page.ts).
+      const page = await variants.queryVariants(filter, 5)
+      expect([page.total_count, positions(page.data)], query).toEqual([
+        all.data.length,
+        positions(all.data).slice(0, 5)
+      ])
+      return positions(all.data)
+    },
     inCohort: async (query) =>
       positions((await cohort.queryVariants(cohortQuery(query))).data as never),
     close: async () => {

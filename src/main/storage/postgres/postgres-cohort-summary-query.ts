@@ -352,6 +352,14 @@ function summaryTermSql(term: string, addParam: (value: unknown) => string): str
     return `(cvs.chr IN (${names}) AND cvs.pos = ${addParam(Number(genomicMatch[2]))})`
   }
   if (HGVS_TOKEN.test(term)) return hgvsSearchSql('cvs', term, addParam)
+  // ASCII without a space: one comparison of all columns takes half the time of
+  // five. It folds ASCII only, like SQLite. Anything else could match across the
+  // line break between two columns, or needs the case rules of the database.
+  if (/^[!-~]+$/.test(term)) {
+    const columns = COHORT_SEARCH_COLUMNS.map((column) => `COALESCE(cvs.${column}, '')`)
+    const pattern = addParam(cohortTermPattern(term).toLowerCase())
+    return `(lower((${columns.join(` || E'\\n' || `)}) COLLATE "C") LIKE ${pattern})`
+  }
   const pattern = addParam(cohortTermPattern(term))
   const like = COHORT_SEARCH_COLUMNS.map((column) => `cvs.${column} ILIKE ${pattern} ESCAPE '\\'`)
   return `(${like.join(' OR ')})`

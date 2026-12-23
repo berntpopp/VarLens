@@ -18,19 +18,25 @@ const PG_URL =
 
 function emit(term: string): { sql: string; params: unknown[] } {
   const params: unknown[] = []
-  const sql = emitCaseSearchTermSql(term, '"s"', (value) => `$${params.push(value)}`)
+  const sql = emitCaseSearchTermSql(term, '"s"', '$1', (value) => `$${params.push(value)}`)
   return { sql, params }
 }
 
 describe('case search term SQL', () => {
   it('binds the words as a phrase whose last word is a prefix', () => {
     const [start, between] = ['(^|[^[:alnum:]])', '[^[:alnum:]\n]+']
-    expect(emit('BRCA1').params).toEqual([`${start}BRCA1`, '%BRCA1%'])
-    expect(emit('HLA-A').params).toEqual([`${start}HLA${between}A`, '%HLA%'])
+    expect(emit('BRCA1').params).toEqual([`${start}BRCA1`, '%brca1%', '%\nbrca1%'])
+    expect(emit('HLA-A').params).toEqual([`${start}HLA${between}A`, '%hla%a%', '%\nhla-a%'])
     expect(emit('missense variant').params).toEqual([
       `${start}missense${between}variant`,
-      '%missense%'
+      '%missense%variant%',
+      '%\nmissense\\_variant%'
     ])
+  })
+
+  it('leaves words with other letters to the regular expression', () => {
+    expect(emit('Müller zelle').params.slice(1)).toEqual(['%zelle%'])
+    expect(emit('Ж').params).toHaveLength(1)
   })
 
   it.each(['*', '( )', '-', '§'])('matches nothing for %s', (term) => {
@@ -106,6 +112,7 @@ describe.skipIf(!RUN)('case search index use on a real PostgreSQL', () => {
       const sql = emitCaseSearchTermSql(
         'HLA-A',
         `"${schema}"`,
+        '$1',
         (value) => `$${params.push(value)}`,
         useIndex
       )
@@ -137,6 +144,7 @@ describe.skipIf(!RUN)('case search index use on a real PostgreSQL', () => {
       const sql = emitCaseSearchTermSql(
         term,
         `"${schema}"`,
+        '$1',
         (value) => `$${params.push(value)}`,
         useIndex
       )

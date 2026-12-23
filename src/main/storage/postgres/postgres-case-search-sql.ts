@@ -83,6 +83,14 @@ function phraseRegex(words: readonly string[]): string {
   return `(^|[^[:alnum:]])${forms.join('[^[:alnum:]\n]+')}`
 }
 
+/** The words the way a column mostly holds them: `splice_region` for `splice region`, `HLA-A`. */
+function asStored(term: string, words: readonly string[]): string {
+  const last = words[words.length - 1]
+  return term
+    .slice(term.indexOf(words[0]), term.lastIndexOf(last) + last.length)
+    .replace(/\s+/g, '_')
+}
+
 /**
  * A term matches the variant's own columns, or those of its SV or STR row.
  * The columns are read, not `search_document`: that also holds the HGVS texts
@@ -92,6 +100,7 @@ function phraseRegex(words: readonly string[]): string {
 function wordsMatchSql(
   term: string,
   schemaName: string,
+  caseParam: string,
   addParam: AddParam,
   useIndex: boolean
 ): string {
@@ -99,27 +108,37 @@ function wordsMatchSql(
   // Punctuation only: no index holds it, as on SQLite.
   if (words.length === 0) return 'FALSE'
   const regex = addParam(phraseRegex(words))
-  // COALESCE keeps the planner from multiplying two guesses of 0.5 %: it expected
-  // one row and ran the joined case count again for each of 6,720.
-  const conditions = [`COALESCE(${joinedColumnsSql('v', VARIANT_COLUMNS)} ~* ${regex}, FALSE)`]
-  // Folding ASCII only is far cheaper than the regular expression (72,000 rows: 50 instead of 130 ms).
+  const columns = joinedColumnsSql('v', VARIANT_COLUMNS)
+  const conditions = [`${columns} ~* ${regex}`]
+  // Two plain comparisons settle nearly every row, each far cheaper than the
+  // regular expression: the words in this order, which every match has, and a
+  // column that begins with them, which is a match. Both fold ASCII only.
   const ascii = words.filter((word) => /^[a-z0-9]+$/i.test(word))
   if (ascii.length > 0) {
-    conditions.unshift(
-      `${joinedColumnsSql('v', VARIANT_COLUMNS)} COLLATE "C" ILIKE ${addParam(`%${longestOf(ascii)}%`)}`
-    )
+    const folded = `lower((E'\\n' || ${columns}) COLLATE "C")`
+    const contains = addParam(`%${ascii.join('%').toLowerCase()}%`)
+    if (ascii.length === words.length) {
+      // CASE also keeps the planner from multiplying guesses of 0.5 %: it expected
+      // one row and ran the joined case count again for each of 6,720.
+      const begins = addParam(`%\n${escapeLikePattern(asStored(term, words)).toLowerCase()}%`)
+      conditions[0] = `CASE WHEN ${folded} LIKE ${begins} THEN TRUE ELSE ${conditions[0]} END`
+    }
+    conditions.unshift(`${folded} LIKE ${contains}`)
   }
   const lookup = indexedWord(term)
   if (useIndex && lookup !== '') {
     const entries = addParam(`'${lookup.toLowerCase()}':* | ${TOO_LONG_ENTRY}`)
     conditions.unshift(`v.search_document @@ ${entries}::tsquery`)
   }
+  // Read once per query. As a condition on `v` the planner priced it for every
+  // row of the case, and so did not share the pass between parallel workers.
   const extensions = EXTENSION_FTS_TABLES.map(
     ({ variantTypeValue: type, sourceTable, ftsColumns }) => `
-        OR (v.variant_type = '${type}' AND EXISTS (
-          SELECT 1 FROM ${schemaName}."${sourceTable}" ${type}_search
-          WHERE ${type}_search.variant_id = v.id
-            AND ${joinedColumnsSql(`${type}_search`, ftsColumns)} ~* ${regex}
+        OR (v.variant_type = '${type}' AND v.id IN (
+          SELECT x.variant_id FROM ${schemaName}."variants_all" own
+          JOIN ${schemaName}."${sourceTable}" x ON x.variant_id = own.id
+          WHERE own.case_id = ${caseParam} AND own.variant_type = '${type}'
+            AND ${joinedColumnsSql('x', ftsColumns)} ~* ${regex}
         ))`
   )
   return `(
@@ -127,9 +146,11 @@ function wordsMatchSql(
       )`
 }
 
+/** `caseParam` is the placeholder of the case that `v` is read from. */
 export function emitCaseSearchTermSql(
   term: string,
   schemaName: string,
+  caseParam: string,
   addParam: AddParam,
   useIndex: boolean = false
 ): string {
@@ -139,5 +160,5 @@ export function emitCaseSearchTermSql(
     return `(v.chr IN (${names}) AND v.pos = ${addParam(Number(coordMatch[2]))})`
   }
   if (HGVS_TOKEN.test(term)) return hgvsSearchSql('v', term, addParam)
-  return wordsMatchSql(term, schemaName, addParam, useIndex)
+  return wordsMatchSql(term, schemaName, caseParam, addParam, useIndex)
 }

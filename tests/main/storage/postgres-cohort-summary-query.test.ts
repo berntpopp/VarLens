@@ -150,12 +150,20 @@ describe('buildSummaryQueryParts', () => {
     const result = buildSummaryQueryParts({ search_term: 'BRCA' }, TOTAL_CASES)
     const where = result.parts.whereParts.join(' ')
 
-    expect(where).toContain('cvs.gene_symbol ILIKE')
-    expect(where).toContain('cvs.consequence ILIKE')
-    expect(where).toContain('cvs.omim_mim_number ILIKE')
-    expect(where).toContain('cvs.func ILIKE')
-    expect(where).toContain('cvs.transcript ILIKE')
-    expect(result.parts.values).toEqual(['%BRCA%'])
+    for (const column of ['gene_symbol', 'consequence', 'omim_mim_number', 'func', 'transcript']) {
+      expect(where).toContain(`COALESCE(cvs.${column}, '')`)
+    }
+    expect(result.parts.values).toEqual(['%brca%'])
+  })
+
+  // A space matches any character, so also the line break between joined columns.
+  it.each(['stop gained', 'MÜLLER'])('compares each column on its own with %s', (term) => {
+    const { whereParts, values } = buildSummaryQueryParts(
+      { search_term: `"${term}"` },
+      TOTAL_CASES
+    ).parts
+    expect(whereParts.join(' ')).toContain('cvs.consequence ILIKE $1')
+    expect(values).toEqual([`%${term.replace(' ', '_')}%`])
   })
 
   it.each(['c.1_2del', 'p.Val600Glu'])(
