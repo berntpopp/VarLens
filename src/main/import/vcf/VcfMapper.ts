@@ -12,7 +12,12 @@ import type {
   VcfMappedVariant,
   InfoFieldMapping
 } from './types'
-import { effectiveAdNumber, isVariantAllele, splitAlleleForSample } from './vcf-allele-splitter'
+import {
+  effectiveAdNumber,
+  isVariantAllele,
+  splitAlleleForSample,
+  unevenInfoFields
+} from './vcf-allele-splitter'
 import { parseAnnotationsForAlleles } from './vcf-annotation-parser'
 import { isVepClinSigAlleleSpecific, normalizeVepClinSig } from './vep-clin-sig'
 import { parseGenotype, sumAdVector } from './vcf-genotype-parser'
@@ -32,6 +37,7 @@ import {
   CSQ_COLUMN_FIELDS
 } from '../../../shared/config/import-fields.config'
 import { FieldProfileResolver } from '../../../shared/utils/import-field-profile'
+import { sequenceEnd } from '../../../shared/genome/sequence-end'
 import {
   isTrimmableVariantType,
   leftAlignAlleles,
@@ -140,6 +146,8 @@ export function mapVcfRecord(
     record.alt
   )
 
+  const uneven = unevenInfoFields(record, header.infoDefs)
+
   const rawAdIdx = record.format.indexOf('AD')
   const rawAdStr = rawAdIdx >= 0 ? selectedValues[rawAdIdx] : undefined
   const adNum = effectiveAdNumber(header.formatDefs.get('AD')?.number, rawAdStr, record.alt.length)
@@ -167,7 +175,8 @@ export function mapVcfRecord(
       annotation,
       altIdx,
       record.alt,
-      header.infoDefs
+      header.infoDefs,
+      uneven
     )
 
     // Step 5: Assemble the mapped variant. Trimmed only now: the split keeps the
@@ -218,7 +227,7 @@ export function mapVcfRecord(
       source_format: 'vcf',
       _transcripts: annotation.transcripts.length > 0 ? annotation.transcripts : undefined,
       variant_type: trimmedVariantType(recordType, ref, alt),
-      end_pos: parseIntOrNull(rec.info.get('END')),
+      end_pos: parseIntOrNull(rec.info.get('END')) ?? sequenceEnd(pos, ref, alt),
       sv_type: rec.info.get('SVTYPE') ?? null,
       sv_length: parseIntOrNull(rec.info.get('SVLEN')),
       caller: callerName
@@ -229,6 +238,8 @@ export function mapVcfRecord(
       mapped.cadd ?? annotation.caddLost ?? infoResult.lost.get('cadd')
     ].filter((lost) => typeof lost === 'string')
     if (lostNumbers.length > 0) mapped._lostNumbers = lostNumbers
+
+    if (uneven !== undefined) mapped._unevenFields = [...uneven.keys()]
 
     // Step 6: Attach extension data for non-SNV/indel variant types (build FORMAT Map lazily)
     const vt = mapped.variant_type

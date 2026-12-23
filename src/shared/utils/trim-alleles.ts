@@ -21,7 +21,7 @@ export type ReferenceWindowLookup = (
 ) => string | null
 
 /** Symbolic (`<DEL>`), breakend (`A[chr2:1[`), spanning (`*`) or missing (`.`) ALT. */
-function isSymbolic(allele: string): boolean {
+export function isSymbolic(allele: string): boolean {
   return (
     allele === '*' ||
     allele === '.' ||

@@ -9,6 +9,7 @@ import { OBJECT_FORMAT_COLUMNS } from '../../../shared/config/import-fields.conf
 import { FieldProfileResolver, jsonValueText } from '../../../shared/utils/import-field-profile'
 import { hpoMatchText } from './hpo-match'
 import { CONTIG_NAME_TOO_LONG, MAX_CONTIG_NAME_CHARS } from '../../../shared/utils/contig'
+import { sequenceEnd } from '../../../shared/genome/sequence-end'
 import { leftAlignAlleles } from '../../../shared/utils/trim-alleles'
 import type { ContigReferenceLookup } from '../vcf/FastaIndexedReader'
 
@@ -231,6 +232,7 @@ export class ObjectFormatMapper extends Transform {
         )
       )
       mapped.variant_type ??= mapped.ref.length === 1 && mapped.alt.length === 1 ? 'snv' : 'indel'
+      mapped.end_pos ??= sequenceEnd(mapped.pos, mapped.ref, mapped.alt)
       if (recordBytes !== undefined) setRecordBytes(mapped, recordBytes)
       this.push(mapped as MappedVariantWithTranscripts)
       callback()

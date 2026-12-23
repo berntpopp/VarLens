@@ -38,6 +38,7 @@ export {
   ChangePasswordSchema,
   UserRoleSchema
 } from '../api/schemas/auth'
+export { PanelGenesSchema } from '../api/schemas/panels'
 export {
   TagIdSchema,
   TagCreateSchema,
@@ -549,14 +550,6 @@ export const PanelUpdateSchema = z.object({
   name: z.string().min(1).max(200).optional(),
   description: z.string().nullable().optional(),
   version: z.string().nullable().optional()
-})
-
-/**
- * Schema for setting genes on a panel
- */
-export const PanelGenesSchema = z.object({
-  panelId: z.number().int().positive(),
-  genes: z.array(z.object({ hgncId: z.string().min(1), symbol: z.string().min(1) })).max(50000)
 })
 
 /**

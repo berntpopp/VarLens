@@ -165,4 +165,6 @@ export interface FormatInfo {
   caseKey: string
   /** For columnar: whether data/header are wrapped under caseKey (default true) */
   wrapped?: boolean
+  /** `caseKey` was chosen by the user: its variants are read, and no others are missed. */
+  sampleChosen?: boolean
 }

@@ -34,6 +34,7 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod'
 
 import type { StorageReadTask } from '../../main/storage/read-executor'
 import type { StorageWriteTask } from '../../main/storage/write-executor'
+import { identifierProblem } from '../../shared/api/schemas/identifier'
 import { ErrorCode, type SerializableError } from '../../shared/types/errors'
 import {
   applyJsonResponseHeaders,
@@ -240,7 +241,7 @@ function resolveInvocation(
       return {
         code: ErrorCode.INVALID_PARAMETERS,
         message: `invalid arguments for ${key}`,
-        userMessage: 'Invalid request.'
+        userMessage: identifierProblem(parsed.error) ?? 'Invalid request.'
       } satisfies SerializableError
     }
     if (isReadTaskType(key)) {

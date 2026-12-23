@@ -1,4 +1,5 @@
 import { wrapHandler } from '../errorHandler'
+import { InvalidParametersError } from '../errors'
 import type { HandlerDependencies } from '../types'
 import {
   PanelCreateSchema,
@@ -17,6 +18,7 @@ import {
   StringDbGenerateSchema,
   PanelExportBedSchema
 } from '../../../shared/types/ipc-schemas'
+import { identifierProblem } from '../../../shared/api/schemas/identifier'
 import { mainLogger } from '../../services/MainLogger'
 import { getGeneReferenceDb } from '../../database/geneReferenceLoader'
 import { PanelAppClient } from '../../services/api/PanelAppClient'
@@ -140,7 +142,10 @@ export function registerPanelHandlers({ ipcMain, getDb, getDbManager }: HandlerD
       const validated = PanelGenesSchema.safeParse(params)
       if (!validated.success) {
         mainLogger.error(`Invalid panels:setGenes params: ${validated.error.message}`, 'panels')
-        throw new Error('Invalid panel genes parameters')
+        throw new InvalidParametersError(
+          'Invalid panel genes parameters',
+          identifierProblem(validated.error)
+        )
       }
       const session = getDbManager().getCurrentSession()
       await session.getWriteExecutor().execute({

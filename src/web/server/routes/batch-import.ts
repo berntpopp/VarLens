@@ -21,7 +21,7 @@ import {
 } from '../../../shared/ipc/domains/batch-import-schemas'
 import type { ZipExtraction } from '../../../shared/types/import'
 import { GenomeBuildIdSchema } from '../../../shared/ipc/domains/import-schemas'
-import { addDetectedBuilds } from '../../../main/import/batch-utils'
+import { expandSampleChoices, inspectBatchFiles } from '../../../main/import/batch-utils'
 import { recordRunAudit } from '../audit'
 import { recordOperationMetrics } from '../operation-metrics'
 import { batchImportRuns, type RunAccepted } from '../web-runs'
@@ -85,7 +85,7 @@ export function buildBatchImportOverrides(): Record<string, OverrideHandler> {
         if (detectBuilds !== true) return report
         return {
           ...report,
-          files: await addDetectedBuilds(
+          files: await inspectBatchFiles(
             report.files,
             resolution.files.map((file) => file.storedPath)
           )
@@ -140,7 +140,7 @@ export function buildBatchImportOverrides(): Record<string, OverrideHandler> {
         // enqueue (an import is already running) still throws synchronously
         // and is answered as an error.
         const job = enqueueSessionBatchImport({
-          files: resolution.files,
+          files: expandSampleChoices(resolution.files, parsedOptions.data?.samples),
           duplicateStrategy,
           stripText: typeof stripText === 'string' ? stripText : undefined,
           fallbackGenomeBuild: parsedFallback.data,

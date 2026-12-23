@@ -10,7 +10,7 @@ import {
   type ImportFilters
 } from '../import/vcf/import-filters'
 import {
-  noteLostNumber,
+  noteImportedVariant,
   noteOtherVcfSamples,
   noteRowFiltered,
   noteRowRead
@@ -110,7 +110,7 @@ export async function* streamMappedVcfRows(
         if (passing.length === 0 && mapped.length > 0) noteRowFiltered()
         for (const variant of passing) {
           fillGene(variant)
-          variant._lostNumbers?.forEach(noteLostNumber)
+          noteImportedVariant(variant)
           // Charge every variant split from this line the whole line, so the
           // worker can bound its batches by source bytes.
           setRecordBytes(variant, line.length)

@@ -42,7 +42,9 @@ export interface FileImportRequest {
   caseName: string
   isDuplicate: boolean
   duplicateStrategy: 'skip' | 'overwrite'
-  /** VCF-specific: which samples to import */
+  /** How progress and results name the file (default: its file name). */
+  displayName?: string
+  /** Which sample of a VCF, or of a JSON file with several, to import. */
   vcfSelectedSamples?: string[]
   /** Genome build the user confirmed for this file; wins over the header. */
   vcfGenomeBuild?: string

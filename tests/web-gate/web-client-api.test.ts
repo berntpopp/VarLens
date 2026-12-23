@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
-import { WEB_UPLOAD_CANCEL_EVENT, WEB_UPLOAD_EVENT, createApi } from '../../src/web/client/api'
+import { createApi } from '../../src/web/client/api'
+import { webUploadLink } from '../../src/shared/utils/web-upload-link'
 
 interface TestApi {
   cases: {
@@ -594,9 +595,7 @@ describe('web client api', () => {
     const file = new File(['{}'], 'case-progress.json')
     stubUploadPicker([file])
     const uploadEvents: unknown[] = []
-    window.addEventListener(WEB_UPLOAD_EVENT, (event) => {
-      uploadEvents.push((event as CustomEvent).detail)
-    })
+    webUploadLink.listen((report) => uploadEvents.push(report))
 
     const api = createApi() as unknown as TestApi
     await expect(api.import.selectFile()).resolves.toBe(
@@ -632,9 +631,7 @@ describe('web client api', () => {
     const file = new File(['too-large'], 'too-large.vcf')
     stubUploadPicker([file])
     const uploadEvents: unknown[] = []
-    window.addEventListener(WEB_UPLOAD_EVENT, (event) => {
-      uploadEvents.push((event as CustomEvent).detail)
-    })
+    webUploadLink.listen((report) => uploadEvents.push(report))
 
     const api = createApi() as unknown as TestApi
     await expect(api.import.selectFile()).rejects.toThrow('too-large.vcf: upload exceeds limit')
@@ -667,7 +664,7 @@ describe('web client api', () => {
         second.status = 413
         second.onload?.()
       } else {
-        window.dispatchEvent(new CustomEvent(WEB_UPLOAD_CANCEL_EVENT))
+        webUploadLink.cancel()
       }
 
       await expect(upload).rejects.toThrow()
@@ -678,16 +675,14 @@ describe('web client api', () => {
     }
   )
 
-  test('the discard event gives back upload refs, and only upload refs', async () => {
+  test('a discard gives back upload refs, and only upload refs', async () => {
     resetMockXhr()
     stubUploadPicker([new File(['a'], 'a.vcf')])
     const fetchMock = mockFetch({ ok: true, status: 204, statusText: 'No Content', body: '' })
     const api = createApi() as unknown as TestApi
     const ref = await api.import.selectFile()
 
-    window.dispatchEvent(
-      new CustomEvent('varlens:web-upload-discard', { detail: { refs: [ref, '/desktop/a.vcf'] } })
-    )
+    webUploadLink.discard([ref, '/desktop/a.vcf'])
     await flushPromises()
 
     expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
@@ -696,20 +691,18 @@ describe('web client api', () => {
     )
   })
 
-  test('upload helper aborts the active upload through the cancel event', async () => {
+  test('upload helper aborts the active upload on cancel', async () => {
     resetMockXhr('manual')
     const file = new File(['pending'], 'pending.vcf')
     stubUploadPicker([file])
     const uploadEvents: unknown[] = []
-    window.addEventListener(WEB_UPLOAD_EVENT, (event) => {
-      uploadEvents.push((event as CustomEvent).detail)
-    })
+    webUploadLink.listen((report) => uploadEvents.push(report))
 
     const api = createApi() as unknown as TestApi
     const selection = api.import.selectFile()
     await flushPromises()
     expect(MockXMLHttpRequest.instances).toHaveLength(1)
-    window.dispatchEvent(new CustomEvent(WEB_UPLOAD_CANCEL_EVENT))
+    webUploadLink.cancel()
 
     await expect(selection).rejects.toThrow('Upload cancelled')
     expect(uploadEvents).toContainEqual(

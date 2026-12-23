@@ -43,6 +43,35 @@ describe('web dispatcher: auto-route argument schemas', () => {
     expect(Object.keys(AUTO_ROUTE_ARG_SCHEMAS).filter((key) => !served.has(key))).toEqual([])
   })
 
+  const tooLong = 'x'.repeat(201)
+
+  test.each<[string, unknown[], string]>([
+    ['case-metadata/assignHpoTerm', [1, tooLong, 'Seizure'], 'The HPO ID'],
+    ['case-metadata/upsertExternalId', [1, tooLong, 'A1'], 'The type of the external ID'],
+    ['panels/setGenes', [1, [{ hgncId: tooLong, symbol: 'BRCA1' }]], 'The HGNC ID of a gene']
+  ])('%s refuses an identifier Postgres cannot index and says which', async (path, args, name) => {
+    const { response, writeExecute } = await call(path, args)
+
+    expect(response.statusCode).toBe(400)
+    expect(response.json()).toMatchObject({
+      code: 'INVALID_PARAMETERS',
+      userMessage: `${name} is too long. It can have at most 200 characters.`
+    })
+    expect(writeExecute).not.toHaveBeenCalled()
+  })
+
+  test.each<[string, unknown[]]>([
+    ['case-metadata/removeHpoTerm', [1, tooLong]],
+    ['case-metadata/deleteExternalId', [1, tooLong]],
+    // Saved filter views are stored as an external ID value, which has no index.
+    ['case-metadata/upsertExternalId', [1, 'varlens.case-filter-snapshot', 'x'.repeat(5000)]]
+  ])('%s still accepts long text where nothing limits it', async (path, args) => {
+    const { response, writeExecute } = await call(path, args)
+
+    expect(response.statusCode).toBe(200)
+    expect(writeExecute).toHaveBeenCalledWith({ type: path.replace('/', ':'), params: args })
+  })
+
   test.each<[string, unknown[]]>([
     ['case-metadata/get', [{}]],
     ['case-metadata/get', [-1]],

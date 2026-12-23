@@ -35,7 +35,7 @@ import {
   startSessionBatchImport
 } from './batch-import-session'
 import type { BatchImportCallbacks } from './batch-import-logic'
-import { addDetectedBuilds } from '../../import/batch-utils'
+import { expandSampleChoices, inspectBatchFiles } from '../../import/batch-utils'
 import {
   IMPORTABLE_VARIANT_EXTENSIONS,
   isImportableVariantFileName
@@ -165,7 +165,7 @@ export function registerBatchImportHandlers({
               )
             : checkDuplicateFiles(getDb, validatedFilePaths, validatedStripText)
         if (validatedDetectBuilds !== true) return report
-        return { ...report, files: await addDetectedBuilds(report.files, validatedFilePaths) }
+        return { ...report, files: await inspectBatchFiles(report.files, validatedFilePaths) }
       })
     }
   )
@@ -206,7 +206,6 @@ export function registerBatchImportHandlers({
           validatedFallbackBuild,
           validatedOptions
         ] = parsed.data
-        const fieldProfile = validatedOptions?.fieldProfile
         validatedFilePaths.forEach((filePath, index) => {
           if (!isStrictlyEnrolledPath(filePath)) {
             throwUnallowedBatchPath('batch-import:start', filePath, `filePaths[${index}]`)
@@ -217,16 +216,19 @@ export function registerBatchImportHandlers({
           // The SQLite import worker cannot write to Postgres: use the shared
           // session batch (same logic as web mode).
           return startSessionBatchImport({
-            files: validatedFilePaths.map((filePath) => ({
-              inputPath: filePath,
-              storedPath: filePath,
-              fileName: basename(filePath)
-            })),
+            files: expandSampleChoices(
+              validatedFilePaths.map((filePath) => ({
+                inputPath: filePath,
+                storedPath: filePath,
+                fileName: basename(filePath)
+              })),
+              validatedOptions?.samples
+            ),
             duplicateStrategy: validatedStrategy,
             stripText: validatedStripText,
             fallbackGenomeBuild: validatedFallbackBuild,
             runId: validatedRunId,
-            fieldProfile,
+            fieldProfile: validatedOptions?.fieldProfile,
             session,
             callbacks: createBatchImportCallbacks(validatedRunId)
           })
@@ -238,7 +240,7 @@ export function registerBatchImportHandlers({
           validatedStripText,
           createBatchImportCallbacks(validatedRunId),
           validatedFallbackBuild,
-          fieldProfile
+          validatedOptions
         )
       })
     }

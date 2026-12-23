@@ -165,6 +165,58 @@ describe('batch-import:start as a job', () => {
     expect(await status(alice, 'never-started')).toEqual({ state: 'unknown' })
   })
 
+  test('imports each chosen sample of an uploaded JSON file under its own case name', async () => {
+    const { deps, importSingleFile, reply } = makeDeps()
+    const sourcePath = join(tempDir, 'family.json')
+    await writeFile(sourcePath, '{"metadata":{},"samples":{"S1":{"variants":[]},"S2":{}}}')
+    const { ref } = await stageExistingFileUpload({
+      userId: 7,
+      originalName: 'family.json',
+      sourcePath
+    })
+    const { overrides } = buildDispatcher(deps)
+    const call = (key: string, args: unknown[]): Promise<unknown> =>
+      Promise.resolve(
+        (overrides[key].handle as (...a: unknown[]) => unknown)(args, alice, reply, deps)
+      )
+
+    expect(await call('batch-import:checkDuplicates', [[ref], undefined, true])).toMatchObject({
+      files: [{ filePath: ref, samples: [{ name: 'S1' }, { name: 'S2' }] }]
+    })
+    const choice = (sample: string, caseName: string): unknown => ({
+      filePath: ref,
+      sample,
+      caseName
+    })
+    const start = (runId: string, samples: unknown[]): Promise<unknown> =>
+      call('batch-import:start', [[ref], 'skip', undefined, runId, 'GRCh38', { samples }])
+
+    expect(await start(nextRunId(), [choice('S1', ' ')])).toMatchObject({
+      error: 'invalid-options'
+    })
+    const runId = nextRunId()
+    await start(runId, [choice('S1', 'Mother'), choice('S2', 'Case A')])
+    const done = await settledStatus(
+      (_request, id) => call('batch-import:status', [id]) as Promise<{ state: string }>,
+      runId
+    )
+    // "Case A" exists: the sample is a duplicate like a file would be.
+    expect(done.result).toMatchObject({
+      succeeded: 1,
+      skipped: 1,
+      details: [
+        { filePath: ref, fileName: 'family.json (S1)', caseName: 'Mother', status: 'success' },
+        { filePath: ref, fileName: 'family.json (S2)', caseName: 'Case A', status: 'skipped' }
+      ]
+    })
+    expect(importSingleFile).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        caseName: 'Mother',
+        vcfOptions: expect.objectContaining({ selectedSample: 'S1', fallbackGenomeBuild: 'GRCh38' })
+      })
+    )
+  })
+
   test.each([
     [1, { succeeded: 1, failed: 0 }, { status: 'success' }],
     [99, { succeeded: 0, failed: 1 }, { status: 'failed', error: expect.stringContaining('audit') }]
