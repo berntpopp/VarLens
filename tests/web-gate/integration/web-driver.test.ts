@@ -18,7 +18,9 @@ describe.skipIf(!isWebBuilt || !HAS_PG)('web driver helper', () => {
       expect(res.json()).toEqual({
         path: 'web:postgres',
         name: 'VarLens Web',
-        encrypted: false
+        encrypted: false,
+        unencryptedMigratable: false,
+        keyManaged: false
       })
     } finally {
       await driver.close()

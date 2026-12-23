@@ -250,7 +250,12 @@ describe.skipIf(PG_URL === '')('imports without a held request (web/Postgres)', 
     await eventually(async () => expect(await caseNames()).toContain('Reconnect 2'))
     await waitUntilIdle(user)
     const gap = await user.stream('other-boot.7')
-    await eventually(() => expect(gap.events[0]?.type).toBe('events:resync'))
+    await eventually(() =>
+      expect(gap.events.slice(0, 2).map((event) => event.type)).toEqual([
+        'events:heartbeat',
+        'events:resync'
+      ])
+    )
     deliver(gap.events)
     await second
     expect(results).toHaveLength(2)
