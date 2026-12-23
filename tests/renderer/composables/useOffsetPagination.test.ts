@@ -40,7 +40,7 @@ function makeFetchPage(items: MockItem[], total: number) {
  * pages of the mocks are then full, so their total is counted, not inferred.
  */
 function useOffsetPagination<T>(
-  options: Omit<UseOffsetPaginationOptions<T>, 'fetchPage' | 'fetchCount'> & {
+  options: Omit<UseOffsetPaginationOptions<T>, 'fetchPage'> & {
     fetchPage: (params: never) => Promise<OffsetPageResult<T>>
   }
 ) {
@@ -52,9 +52,8 @@ function useOffsetPagination<T>(
       const request = ++requests
       const answer = await options.fetchPage(params as never)
       if (request === requests) total = answer.total_count
-      return { data: answer.data }
-    },
-    fetchCount: () => Promise.resolve(total)
+      return { data: answer.data, count: () => Promise.resolve(total) }
+    }
   })
   result.itemsPerPage.value = 1
   return result

@@ -41,11 +41,15 @@ interface View {
 function caseView(): View {
   const filters = ref<FilterState>(createFilterState())
   const impact = ref<string[]>([])
+  let previousState: Partial<FilterState> = {}
   return {
     name: 'case',
     filters,
     impact,
-    apply: (presetState) => applyPresetStateToFilters({ filters, presetState }),
+    apply: (presetState) => {
+      applyPresetStateToFilters({ filters, presetState, previousState, consequencesTarget: impact })
+      previousState = presetState
+    },
     diverged: (presetFilterJson) => isPresetDiverged({ filters: filters.value, presetFilterJson })
   }
 }
@@ -53,17 +57,21 @@ function caseView(): View {
 function cohortView(): View {
   const filters = ref<FilterState>(createFilterState())
   const impact = ref<string[]>([])
+  let previousState: Partial<FilterState> = {}
   return {
     name: 'cohort',
     filters,
     impact,
-    apply: (presetState) =>
+    apply: (presetState) => {
       applyPresetStateToFilters({
         filters,
         presetState,
+        previousState,
         consequencesTarget: impact,
         includeCohortFields: true
-      }),
+      })
+      previousState = presetState
+    },
     diverged: (presetFilterJson) =>
       isPresetDiverged({
         filters: filters.value,
@@ -118,6 +126,51 @@ describe.each([['case', caseView] as const, ['cohort', cohortView] as const])(
       expect(view.filters.value.maxGnomadAf).toBe(0.01)
       expect(view.filters.value.maxInternalAf).toBeNull()
       expect(buildFilterIpcParams(view.filters.value).max_internal_af).toBeUndefined()
+    })
+
+    // A preset must not widen the list by a filter the user did not touch.
+    it('leaves every filter set by hand that no preset sets', () => {
+      const view = makeView()
+      const byHand = {
+        tagIds: [3],
+        inheritanceModes: ['de_novo', 'compound_het'],
+        analysisGroupId: 1,
+        considerPhasing: true,
+        deNovoMinGq: 20,
+        minCadd: 25,
+        funcs: ['stop_gained'],
+        clinvars: ['Pathogenic'],
+        starredOnly: true,
+        hasCommentOnly: true,
+        acmgClassifications: ['Pathogenic'],
+        maxCarriers: 3,
+        minCarriers: 2
+      }
+      Object.assign(view.filters.value, structuredClone(byHand))
+      view.impact.value = ['HIGH']
+
+      view.apply({ maxGnomadAf: 0.01 })
+      expect(view.filters.value).toMatchObject({ ...byHand, maxGnomadAf: 0.01 })
+      view.apply({})
+      expect(view.filters.value).toMatchObject({ ...byHand, maxGnomadAf: null })
+      expect(view.impact.value).toEqual(['HIGH'])
+    })
+
+    it('replaces a filter set by hand only by a value of its own', () => {
+      const view = makeView()
+      view.filters.value.tagIds = [3]
+      view.impact.value = ['LOW']
+      view.apply({ tagIds: [7], consequences: ['HIGH'] })
+      expect([view.filters.value.tagIds, view.impact.value]).toEqual([[7], ['HIGH']])
+      view.apply({})
+      expect([view.filters.value.tagIds, view.impact.value]).toEqual([[], []])
+    })
+
+    it('does not bring back thresholds of a de novo filter that is off', () => {
+      const view = makeView()
+      view.filters.value.deNovoMinGq = 20
+      view.apply({ inheritanceModes: ['de_novo'] })
+      expect(view.filters.value.deNovoMinGq).toBeNull()
     })
 
     it('reports divergence once the user changes the internal threshold', () => {
@@ -230,11 +283,9 @@ describe('presets with filters on what a case has', () => {
 
   it('ends with the preset, but leaves the family of the case and the scope alone', () => {
     const filters = ref(createFilterState({ analysisGroupId: 3, annotationScope: 'all' }))
-    applyPresetStateToFilters({
-      filters,
-      presetState: { tagIds: [7], inheritanceModes: ['de_novo'], deNovoMinGq: 30 }
-    })
-    applyPresetStateToFilters({ filters, presetState: {} })
+    const presetState = { tagIds: [7], inheritanceModes: ['de_novo'], deNovoMinGq: 30 }
+    applyPresetStateToFilters({ filters, presetState })
+    applyPresetStateToFilters({ filters, presetState: {}, previousState: presetState })
     expect(filters.value).toEqual(createFilterState({ analysisGroupId: 3, annotationScope: 'all' }))
   })
 

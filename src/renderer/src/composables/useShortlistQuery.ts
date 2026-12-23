@@ -47,7 +47,7 @@ import { familiesRead, useChangesElsewhere } from './useChangesElsewhere'
 import { followTranscripts, withTranscript } from '../queries/transcript-use'
 
 const gatesOf = (config: ShortlistConfig): Array<Partial<FilterState>> => [
-  config.baseFilters,
+  config.baseFilters ?? {}, // a stored ranking may lack it
   ...Object.values(config.perTypeOverrides ?? {})
 ]
 

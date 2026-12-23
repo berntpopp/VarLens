@@ -29,7 +29,9 @@ const PRESETS = [
   preset(1, 'De novo', { inheritanceModes: ['de_novo'], maxGnomadAf: 0.01 }),
   preset(2, 'Starred here', { starredOnly: true, annotationScope: 'case' }),
   preset(3, 'Starred anywhere', { starredOnly: true, annotationScope: 'all' }),
-  preset(4, 'Family 5', { inheritanceModes: ['de_novo'], analysisGroupId: 5 })
+  preset(4, 'Family 5', { inheritanceModes: ['de_novo'], analysisGroupId: 5 }),
+  preset(5, 'CADD 20', { minCadd: 20 }),
+  preset(6, 'CADD 30', { minCadd: 30 })
 ]
 
 let host: VueWrapper
@@ -106,20 +108,61 @@ describe('a segregation preset', () => {
   })
 })
 
+describe('filters set by hand', () => {
+  it('stay when a preset is turned on and off', async () => {
+    const { filters, toggle } = await open('cohort')
+    const byHand = { inheritanceModes: ['de_novo'], analysisGroupId: 7, tagIds: [3] }
+    Object.assign(filters.value, byHand)
+    await toggle(5)
+    expect(filters.value).toMatchObject({ ...byHand, minCadd: 20 })
+    await toggle(5)
+    expect(filters.value).toMatchObject({ ...byHand, minCadd: null })
+  })
+
+  it('do not end the presets that together set another field', async () => {
+    const { filters, actions, toggle } = await open('cohort')
+    await toggle(5)
+    await toggle(6)
+    filters.value.starredOnly = true
+    await flushPromises()
+    expect([actions.isPresetActive(5), actions.isPresetActive(6)]).toEqual([true, true])
+    filters.value.minCadd = 10
+    await flushPromises()
+    expect([actions.isPresetActive(5), actions.isPresetActive(6)]).toEqual([false, false])
+  })
+})
+
+// In the case view the scope also decides where a new star, class or comment is saved.
 describe('the annotation scope of a preset', () => {
   it.each([
-    ['case', 3, 'all', 'case'],
-    ['cohort', 2, 'case', 'all']
-  ] as const)(
-    '%s view: is set, and the scope from before comes back',
-    async (view, id, set, own) => {
-      const { filters, toggle } = await open(view)
-      await toggle(id)
-      expect(filters.value).toMatchObject({ starredOnly: true, annotationScope: set })
-      await toggle(id)
-      expect(filters.value).toMatchObject({ starredOnly: false, annotationScope: own })
-    }
-  )
+    [3, 'case', 'All'],
+    [2, 'all', 'Case']
+  ] as const)('case view: preset %i keeps the scope %s, and says so', async (id, own, saved) => {
+    const { filters, actions, toggle } = await open('case')
+    filters.value.annotationScope = own
+    await toggle(id)
+    expect(filters.value).toMatchObject({ starredOnly: true, annotationScope: own })
+    expect(actions.isPresetActive(id)).toBe(true)
+    expect(showSnack).toHaveBeenCalledWith(expect.stringContaining(`scope ${saved}.`), 'warning')
+    filters.value.minCadd = 5
+    await flushPromises()
+    expect(actions.isPresetActive(id)).toBe(true)
+    await toggle(id)
+    expect(filters.value).toMatchObject({ starredOnly: false, annotationScope: own })
+    expect(showSnack).toHaveBeenCalledTimes(1)
+  })
+
+  it('cohort view: is set, and the scope from before comes back, also in a new filter bar', async () => {
+    const first = await open('cohort')
+    await first.toggle(2)
+    expect(first.filters.value).toMatchObject({ starredOnly: true, annotationScope: 'case' })
+    host.unmount()
+    const { filters, toggle } = await open('cohort')
+    Object.assign(filters.value, first.filters.value)
+    await toggle(2)
+    expect(filters.value).toMatchObject({ starredOnly: false, annotationScope: 'all' })
+    expect(showSnack).not.toHaveBeenCalled()
+  })
 
   it('stays as the user sets it after the preset has ended', async () => {
     const { filters, actions, toggle } = await open('cohort')

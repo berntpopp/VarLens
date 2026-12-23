@@ -16,7 +16,11 @@ import { installCapabilities } from '../helpers/capabilities'
 import { mountPanelNotice } from '../helpers/panel-status'
 import VariantTable from '../../../src/renderer/src/components/VariantTable.vue'
 import { AppStateKey, type AppStateReturn } from '../../../src/renderer/src/composables/useAppState'
-import { bumpFamilyRevision } from '../../../src/renderer/src/composables/useAnalysisGroups'
+import {
+  bumpFamilyRevision,
+  resetAnalysisGroupsState,
+  useAnalysisGroups
+} from '../../../src/renderer/src/composables/useAnalysisGroups'
 import { bumpPanelRevision } from '../../../src/renderer/src/composables/usePanelRevision'
 import { notifyPhenotypeChanged } from '../../../src/renderer/src/composables/phenotypeChanges'
 import ChangedElsewhereNotice from '../../../src/renderer/src/components/table-state/ChangedElsewhereNotice.vue'
@@ -105,6 +109,7 @@ describe('VariantTable refetching', () => {
     await flushPromises()
   }
 
+  beforeEach(resetAnalysisGroupsState)
   beforeEach(() => {
     pinia = createPinia()
     setActivePinia(pinia)
@@ -355,6 +360,20 @@ describe('VariantTable refetching', () => {
         expect(notice().props('outOfDate')).toBe(false)
         await goToPage(2)
         expect(rows()).toEqual(['after'])
+      })
+
+      it.each([
+        [3, true],
+        [4, false]
+      ])('family 3 is filtered by, the import of a parent in %i ended', async (id, isOutOfDate) => {
+        const list = (unfinished_members?: unknown[]) =>
+          vi.fn(async () => [{ id, name: 'F', group_type: 'family', unfinished_members }]) as never
+        window.api.analysisGroups.list = list([{ case_name: 'Dad', role: 'father' }])
+        await mountTable(trio)
+        window.api.analysisGroups.list = list()
+        await useAnalysisGroups().loadGroups()
+        await flushPromises()
+        expect(notice().props('outOfDate')).toBe(isOutOfDate)
       })
 
       it('a genotype filter does not read the family', async () => {

@@ -56,7 +56,12 @@ export async function querySummaryPage(
   params: CohortSearchParams,
   totalCases: number
 ): Promise<CohortPaginatedResult | null> {
-  const summary = buildSummaryQueryParts(params, totalCases, ctx.schema, cohortPageLookup(params))
+  const summary = buildSummaryQueryParts(
+    params,
+    totalCases,
+    ctx.schema,
+    cohortPageLookup(params, 'postgres')
+  )
   if (summary.unavailable) return null
   const { whereParts, orderBy, values, keyset } = summary.parts
   const buildTotalsJoin = summaryBuildTotalsJoin(ctx.tbl, ctx.carrierTotals)

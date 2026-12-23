@@ -3,16 +3,24 @@
  * case toolbar and the cohort filter bar.
  */
 import { computed, inject, nextTick, ref, watch, type Ref } from 'vue'
-import type { AnnotationScope } from '../../../shared/types/annotations'
 import type { FilterState } from '../../../shared/types/filters'
 import { isTrioMode } from '../../../shared/types/inheritance'
 import { unwrapIpcResult } from '../../../shared/types/errors'
 import { logService } from '../services/LogService'
-import { applyPresetStateToFilters, isPresetDiverged, presetJsonToSave } from '../utils/filters'
+import {
+  applyPresetStateToFilters,
+  isPresetDiverged,
+  presetJsonToSave,
+  readPresetFilterJson
+} from '../utils/filters'
 import { formatError } from '../utils/ipc-result'
 import { AppStateKey } from './useAppState'
 import { useApiService } from './useApiService'
-import { useFilterPresetStore, type PresetScope } from './useFilterPresetStore'
+import {
+  cohortScopeBeforePresets,
+  useFilterPresetStore,
+  type PresetScope
+} from './useFilterPresetStore'
 
 export interface FilterPresetActionsOptions {
   view: PresetScope
@@ -37,7 +45,6 @@ export function useFilterPresetActions(options: FilterPresetActionsOptions) {
   const savingPreset = ref(false)
   const savePresetError = ref<string | null>(null)
   let applyingPresets = false // no divergence check while presets are applied
-  let scopeBeforePresets: AnnotationScope | null = null
 
   /** The family of the open case: the one selected, or else the one it belongs to. */
   async function familyOfCase(): Promise<number | null> {
@@ -51,10 +58,34 @@ export function useFilterPresetActions(options: FilterPresetActionsOptions) {
     }
   }
 
+  /**
+   * What the active presets set in this view. In the case view the annotation scope
+   * also decides where a new star, class or comment is saved, so it stays the user's.
+   */
+  function activeState(): Partial<FilterState> {
+    const state = getActiveFilterState()
+    if (view === 'case') delete state.annotationScope
+    return state
+  }
+
+  function tellIgnoredScope(presetId: number): void {
+    const preset = presets.value.find((p) => p.id === presetId)
+    if (view !== 'case' || preset === undefined || !isPresetActive(presetId)) return
+    const scope = readPresetFilterJson(preset.filterJson).annotationScope
+    if (scope === undefined || scope === filters.value.annotationScope) return
+    const [saved, own] = scope === 'all' ? ['All', 'Case'] : ['Case', 'All']
+    appState?.showSnack(
+      `The preset "${preset.name}" was saved with the annotation scope ${saved}. ` +
+        `This view keeps ${own}, which also decides where new annotations are saved.`,
+      'warning'
+    )
+  }
+
   async function handlePresetToggle(presetId: number): Promise<void> {
     if (!(await canUsePresets())) return
+    const previous = activeState()
     togglePreset(presetId)
-    const state = getActiveFilterState()
+    const state = activeState()
     if (view === 'case' && state.inheritanceModes?.some(isTrioMode) === true) {
       const family = await familyOfCase()
       if (!isPresetActive(presetId)) return // another case was opened meanwhile
@@ -69,24 +100,25 @@ export function useFilterPresetActions(options: FilterPresetActionsOptions) {
       }
       state.analysisGroupId = family
     }
-    applyPresets(state)
+    applyPresets(state, previous)
+    tellIgnoredScope(presetId)
   }
 
-  /**
-   * Reset preset-managed filter fields to defaults, then re-apply all currently
-   * active presets. Routes consequences to the impact chips.
-   */
-  function applyPresets(presetState: Partial<FilterState>): void {
+  /** Replace what the presets active before have set by what the active ones set. */
+  function applyPresets(
+    presetState: Partial<FilterState>,
+    previousState: Partial<FilterState>
+  ): void {
     applyingPresets = true
-    if (presetState.annotationScope !== undefined) {
-      scopeBeforePresets ??= filters.value.annotationScope
-    } else if (scopeBeforePresets !== null) {
-      filters.value.annotationScope = scopeBeforePresets
-      scopeBeforePresets = null
+    if (previousState.annotationScope === undefined) {
+      cohortScopeBeforePresets.value = filters.value.annotationScope
+    } else if (presetState.annotationScope === undefined) {
+      filters.value.annotationScope = cohortScopeBeforePresets.value
     }
     applyPresetStateToFilters({
       filters,
       presetState,
+      previousState,
       consequencesTarget: impactPresets,
       includeCohortFields: view === 'cohort'
     })
@@ -99,13 +131,16 @@ export function useFilterPresetActions(options: FilterPresetActionsOptions) {
   const divergenceKey = computed(() => JSON.stringify([filters.value, impactPresets.value]))
   watch(divergenceKey, () => {
     if (applyingPresets || activePresetIds.value.size === 0) return
+    const merged = activeState()
     for (const id of [...activePresetIds.value]) {
       const preset = presets.value.find((p) => p.id === id)
+      if (preset === undefined) continue
+      // Several presets can set one field: each still applies while their merged value does.
+      const keys = Object.keys(readPresetFilterJson(preset.filterJson)) as Array<keyof FilterState>
       if (
-        preset !== undefined &&
         isPresetDiverged({
           filters: filters.value,
-          presetFilterJson: preset.filterJson,
+          presetFilterJson: Object.fromEntries(keys.map((key) => [key, merged[key]])),
           consequencesValue: impactPresets.value,
           includeCohortFields: view === 'cohort'
         })
@@ -113,9 +148,6 @@ export function useFilterPresetActions(options: FilterPresetActionsOptions) {
         togglePreset(id)
       }
     }
-  })
-  watch(activePresetIds, (active) => {
-    if (active.size === 0 && !applyingPresets) scopeBeforePresets = null
   })
 
   async function handleSavePreset(data: {

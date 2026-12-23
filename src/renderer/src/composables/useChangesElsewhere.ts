@@ -17,6 +17,7 @@ import { isTrioMode } from '../../../shared/types/inheritance'
 import { PHENOTYPE_SCORE_KEY } from '../../../shared/sql/phenotype-score-sql'
 import { spreadDelay } from '../utils/spreadDelay'
 import { useApiService } from './useApiService'
+import { familyImportChanges, useAnalysisGroups } from './useAnalysisGroups'
 import { onChangedElsewhere, onElsewhere } from './useAnnotationEvents'
 
 export interface FilterDefinitions {
@@ -63,6 +64,9 @@ export interface ChangesElsewhere {
   noteChange: (isListAffected: boolean) => void
 }
 
+const isOneOf = (id: number | undefined, ids: readonly number[] | 'any'): boolean =>
+  ids === 'any' || (id === undefined ? ids.length > 0 : ids.includes(id))
+
 /** The loaded pages contain what changed. */
 const changesPages = ({ kind, global }: AnnotationChangeEvent): boolean =>
   kind === 'tag' || kind === 'transcript' || (kind === 'any' && global === undefined)
@@ -102,6 +106,7 @@ export function readsTranscripts(list: {
 export function useChangesElsewhere(list: AnnotatedList): ChangesElsewhere {
   const { api } = useApiService()
   const { tags } = list
+  const { loadGroups } = useAnalysisGroups()
   const isOutOfDate = ref(false)
   let isReloadDue = false
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -130,18 +135,21 @@ export function useChangesElsewhere(list: AnnotatedList): ChangesElsewhere {
     ANY_CASE_CHANGED,
     ({ kind, id }: CaseChangeEvent) => {
       const { panels, families, sex } = list.filteredBy()
-      const isOneOf = (ids: readonly number[] | 'any'): boolean =>
-        ids === 'any' || (id === undefined ? ids.length > 0 : ids.includes(id))
       const isAny = kind === 'any'
       const isAffected =
-        ((isAny || kind === 'panels') && isOneOf(panels)) ||
-        ((isAny || kind === 'families') && isOneOf(families)) ||
+        ((isAny || kind === 'panels') && isOneOf(id, panels)) ||
+        ((isAny || kind === 'families') && isOneOf(id, families)) ||
         ((isAny || kind === 'sex') && sex === true)
       if (!isAffected) return
       isOutOfDate.value = true
       tags?.forgetOtherPages()
     }
   )
+  watch(familyImportChanges, (ids) => {
+    if (!ids.some((id) => isOneOf(id, list.filteredBy().families))) return
+    isOutOfDate.value = true
+    tags?.forgetOtherPages()
+  })
   if (tags !== undefined) watch(tags.canReload, reloadIfDue)
   onScopeDispose(() => {
     unsubscribe()
@@ -151,7 +159,11 @@ export function useChangesElsewhere(list: AnnotatedList): ChangesElsewhere {
 
   return {
     isOutOfDate,
-    markUpToDate: () => (isOutOfDate.value = false),
+    markUpToDate: () => {
+      isOutOfDate.value = false
+      // Which families these rows leave out, as the filter panel says.
+      if (list.filteredBy().families.length > 0) void loadGroups()
+    },
     noteChange: (isListAffected) => {
       if (isListAffected) isOutOfDate.value = true
       tags?.forgetOtherPages()

@@ -22,7 +22,11 @@ import type { AnnotationChangeEvent } from '../../../src/shared/types/annotation
 import type { CaseChangeEvent } from '../../../src/shared/types/case-events'
 import CohortTable from '../../../src/renderer/src/components/CohortTable.vue'
 import { FiltersKey, createFilters } from '../../../src/renderer/src/composables/useFilters'
-import { bumpFamilyRevision } from '../../../src/renderer/src/composables/useAnalysisGroups'
+import {
+  bumpFamilyRevision,
+  resetAnalysisGroupsState,
+  useAnalysisGroups
+} from '../../../src/renderer/src/composables/useAnalysisGroups'
 import { bumpPanelRevision } from '../../../src/renderer/src/composables/usePanelRevision'
 import { useSettingsStore } from '../../../src/renderer/src/stores/settingsStore'
 import { _resetAnnotationsForTesting } from '../../../src/renderer/src/composables/useAnnotations'
@@ -112,6 +116,7 @@ describe('CohortTable paging', () => {
     )
   }
 
+  beforeEach(resetAnalysisGroupsState)
   beforeEach(async () => {
     pinia = createPinia()
     setActivePinia(pinia)
@@ -178,6 +183,22 @@ describe('CohortTable paging', () => {
     expect(queries()[1]).toMatchObject({ offset: limit, cursor: `cursor-after-${limit}` })
     expect(queries()[2]).toMatchObject({ offset: 2 * limit, cursor: `cursor-after-${2 * limit}` })
     expect(shownRows()).toEqual([`v${2 * limit}`])
+  })
+
+  // Typed filters are applied after a pause: they may change while rows are on their way.
+  it('counts with the filters of the rows, not with those chosen meanwhile', async () => {
+    let answer!: (page: unknown) => void
+    getVariants.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)))
+    filtersCtx.filters.value.minCadd = 2
+    filtersCtx.filters.value.inheritanceModes = ['heterozygous']
+    await wrapper.findComponent({ name: 'CohortFilterBar' }).vm.$emit('filter-change')
+    await flushPromises()
+    filtersCtx.filters.value.minCadd = 25
+    filtersCtx.filters.value.inheritanceModes.push('homozygous')
+    answer({ data: [row('v0')], total_count: 0 })
+    await flushPromises()
+
+    expect(counts().at(-1)).toMatchObject({ cadd_min: 2, inheritance_modes: ['heterozygous'] })
   })
 
   // #485: the exported file must contain exactly the rows the table shows.
@@ -369,6 +390,19 @@ describe('CohortTable paging', () => {
       return query
     })
     expect(next).toMatchObject({ cursor: `cursor-after-${2 * limit}`, _count_needed: false })
+  })
+
+  it.each([
+    ['compound_het', false],
+    ['autosomal_recessive', true]
+  ])('%s: the adjacent page is read before it is asked for: %s', async (mode, isRead) => {
+    useSettingsStore(pinia).prefetchEnabled = true
+    filtersCtx.filters.value.inheritanceModes = [mode]
+    await wrapper.findComponent({ name: 'CohortFilterBar' }).vm.$emit('filter-change')
+    // Adjacent pages are read when the renderer is idle.
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    const ofMode = queries().filter((q) => (q.inheritance_modes as string[])?.includes(mode))
+    expect(ofMode.map((q) => q.offset ?? 0)).toEqual(isRead ? [0, ofMode[0].limit] : [0])
   })
 
   it('renders the newest request when an older response arrives late', async () => {
@@ -648,6 +682,21 @@ describe('CohortTable paging', () => {
       for (const listener of caseListeners) listener({ ...event, elsewhere: true })
       await vi.advanceTimersByTimeAsync(20_000)
       expect(notice().props('outOfDate')).toBe(false)
+    })
+
+    it('a family whose parent is complete now was left out: says so', async () => {
+      const list = (unfinished_members?: unknown[]) =>
+        vi.fn(async () => [
+          { id: 3, name: 'F3', group_type: 'family', unfinished_members }
+        ]) as never
+      window.api.analysisGroups.list = list([{ case_name: 'Dad', role: 'father' }])
+      await filterBy({ inheritanceModes: ['de_novo'] })
+      expect(notice().props('outOfDate')).toBe(false)
+      window.api.analysisGroups.list = list()
+      await useAnalysisGroups().loadGroups()
+      await flushPromises()
+      expect(queries()).toHaveLength(0)
+      expect(notice().props('outOfDate')).toBe(true)
     })
 
     // Which rows a tag concerns only the server can tell.

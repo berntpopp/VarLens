@@ -88,7 +88,7 @@ function randomFamilies(random: Random, cases: ModelCase[]): ModelMember[] {
   const members: ModelMember[] = []
   const add = (group: number, index: number, role: ModelMember['role']): void => {
     const member = cases[index]
-    if (member === undefined || !member.ready) return
+    if (member === undefined) return
     if (members.some((m) => m.group === group && m.caseId === member.id)) return
     const affected = random.pick(['affected', 'unaffected', 'unknown'] as const)
     members.push({ group, caseId: member.id, role, affected })
@@ -205,6 +205,7 @@ export function randomFilter(seed: number): CohortSearchParams {
   if (random.chance(0.2)) filter.search_term = random.pick(Object.keys(SEARCHES))
   if (random.chance(0.15)) filter.carrier_count_min = 2
   if (random.chance(0.15)) filter.genome_build = 'GRCh38'
+  if (random.chance(0.15)) filter.variant_type = random.pick(['snv', 'sv'])
   if (random.chance(0.15)) filter.max_internal_af = 0.5
   const columns: NonNullable<CohortSearchParams['column_filters']> = {}
   if (random.chance(0.12)) columns['info.DP'] = { operator: '>=', value: 30 }
@@ -253,6 +254,7 @@ export function matchingRows(cohort: ModelCohort, filter: CohortSearchParams): s
       (filter.search_term === undefined || SEARCHES[filter.search_term](row.gene)) &&
       (filter.carrier_count_min === undefined || count >= filter.carrier_count_min) &&
       (filter.genome_build === undefined || buildOf(row) === filter.genome_build) &&
+      (filter.variant_type === undefined || row.type === filter.variant_type) &&
       (filter.max_internal_af === undefined ||
         count / denominator(row) <= filter.max_internal_af) &&
       (!filtersSv || row.type === 'sv')
@@ -390,6 +392,17 @@ function inheritanceModel(
       )
     }
   }
+  /** A mode says nothing about a family while a member it reads is not completely imported. */
+  const canJudge = (mode: string, row: ModelVariant, group: number): boolean => {
+    const isRead = ({ caseId, role, affected }: ModelMember): boolean => {
+      if (mode.endsWith('_dominant')) return caseId !== row.caseId && affected !== 'unknown'
+      if (mode === 'x_recessive' && role === 'father') return affected === 'unaffected'
+      return role === 'father' || role === 'mother'
+    }
+    return membersOf(group)
+      .filter(isRead)
+      .every((member) => cohort.cases.find((c) => c.id === member.caseId)!.ready)
+  }
   const alone: Record<string, (row: ModelVariant) => boolean> = {
     homozygous: isHom,
     heterozygous: isHet,
@@ -402,5 +415,6 @@ function inheritanceModel(
       )
   }
   return (mode, row) =>
-    alone[mode]?.(row) ?? families(row).some((group) => inFamily[mode](row, group))
+    alone[mode]?.(row) ??
+    families(row).some((group) => canJudge(mode, row, group) && inFamily[mode](row, group))
 }

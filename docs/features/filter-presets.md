@@ -13,6 +13,8 @@ The preset bar appears below the toolbar. Click a preset chip to toggle it on or
 - Multiple presets can be active at once (their filters combine with AND logic)
 - Hover over a preset to see its description
 
+A preset changes only the fields it sets. It replaces what you had chosen in such a field, and turning it off clears the field. Every other filter you set by hand stays, whichever presets you turn on or off.
+
 ## Built-in Presets
 
 These presets ship with VarLens and cover common filtering needs:
@@ -46,7 +48,7 @@ Your preset appears in the preset bar and persists across sessions (stored in th
 A preset stores the filters of the drawer except the text search, the gene, the gene panels and the column filters (SV, CNV and STR fields included). It works in case view and in cohort view:
 
 - **Tags, annotations and inheritance** mean in cohort view that [at least one carrier](./cohort-analysis.md#filters-on-what-a-carrier-has) meets them.
-- **Annotation scope** is stored together with a star, comment or ACMG filter, so the preset reads the same annotations in both views. Turning the preset off restores your previous scope.
+- **Annotation scope** is stored together with a star, comment or ACMG filter, and cohort view uses it while the preset is on. In case view the scope also decides where a new star, comment or class is saved, so a preset never changes it there: your scope stays, and VarLens tells you when the preset was saved with another one.
 - **Family** — a preset saved in case view stores no family: it uses the family of the open case, and any family in cohort view. If the open case has no family, a preset with a segregation mode is not applied and VarLens says so. A preset saved in cohort view with a selected family uses that family in cohort view.
 
 A preset saved by an earlier version may lack its tag and inheritance filters. Save it again to add them.

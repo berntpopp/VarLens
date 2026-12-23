@@ -22,15 +22,16 @@ describe('the count is a request of its own', () => {
   function mount(total: number) {
     const counts: Array<{ resolve: (n: number) => void; reject: (e: unknown) => void }> = []
     const state = { total }
-    const fetchPage = vi.fn(async ({ offset, limit }: { offset: number; limit: number }) => ({
-      data: Array.from({ length: Math.max(0, Math.min(limit, state.total - offset)) }, (_, i) => ({
-        id: offset + i
-      }))
-    }))
     const fetchCount = vi.fn(
       () => new Promise<number>((resolve, reject) => counts.push({ resolve, reject }))
     )
-    const [result, appInstance] = withSetup(() => useOffsetPagination({ fetchPage, fetchCount }))
+    const fetchPage = vi.fn(async ({ offset, limit }: { offset: number; limit: number }) => ({
+      data: Array.from({ length: Math.max(0, Math.min(limit, state.total - offset)) }, (_, i) => ({
+        id: offset + i
+      })),
+      count: fetchCount
+    }))
+    const [result, appInstance] = withSetup(() => useOffsetPagination({ fetchPage }))
     app = appInstance
     result.itemsPerPage.value = 2
     return { result, counts, state, fetchPage, fetchCount }

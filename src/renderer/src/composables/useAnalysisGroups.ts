@@ -2,12 +2,14 @@ import { ref, computed, readonly } from 'vue'
 import { useApiService } from './useApiService'
 import { logService } from '../services/LogService'
 import { isIpcError, unwrapIpcResult } from '../../../shared/types/errors'
+import type { UnfinishedFamilyMember } from '../../../shared/ipc/domains/analysis-groups'
 import { isTrioMode } from '../../../shared/types/inheritance'
 
 interface AnalysisGroupOption {
   id: number
   name: string
   group_type: string
+  unfinished_members?: UnfinishedFamilyMember[]
 }
 
 const groups = ref<AnalysisGroupOption[]>([])
@@ -42,6 +44,16 @@ export function familyRevisionKey(modes: readonly string[] | undefined): number 
   return modes?.some(isTrioMode) === true ? revision.value : 0
 }
 
+/**
+ * The families for which a member's import began or ended since the list was read
+ * before: segregation filters judge a family only while all are complete.
+ */
+const importChanges = ref<number[]>([])
+export const familyImportChanges = readonly(importChanges)
+
+const unfinishedOf = (group: AnalysisGroupOption | undefined): string =>
+  JSON.stringify(group?.unfinished_members ?? [])
+
 export function useAnalysisGroups() {
   const { api } = useApiService()
 
@@ -52,8 +64,14 @@ export function useAnalysisGroups() {
     try {
       const result = unwrapIpcResult(await api.analysisGroups.list()) as AnalysisGroupOption[]
       if (seq !== loadSeq) return
+      const before = new Map(groups.value.map((group) => [group.id, group]))
       loaded.value = true
       groups.value = result
+      const changed = result.filter(
+        (group) =>
+          before.has(group.id) && unfinishedOf(before.get(group.id)) !== unfinishedOf(group)
+      )
+      if (changed.length > 0) importChanges.value = changed.map((group) => group.id)
     } catch (error) {
       if (seq !== loadSeq) return
       const message =

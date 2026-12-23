@@ -19,6 +19,7 @@ import type {
   FilterPresetCreate,
   FilterPresetUpdate
 } from '../../../shared/types/filter-presets'
+import type { AnnotationScope } from '../../../shared/types/annotations'
 import type { FilterState } from '../../../shared/types/filters'
 import { unwrapIpcResult } from '../../../shared/types/errors'
 import { filterPresetsQuery } from '../queries/filter-presets'
@@ -32,6 +33,9 @@ const activeByScope: Record<PresetScope, Ref<Set<number>>> = {
   case: ref(new Set<number>()),
   cohort: ref(new Set<number>())
 }
+
+/** The annotation scope the active presets of the cohort view replaced; kept with them. */
+export const cohortScopeBeforePresets = ref<AnnotationScope>('all')
 
 /** Clear the active presets of both views (on database switch or tests). */
 export function resetActivePresets(): void {

@@ -149,6 +149,7 @@ export function useVariantData(options: UseVariantDataOptions) {
         return { data: [] }
       }
 
+      const queriedCase = caseId.value
       const plainFilters = buildQueryFilters()
       const shouldFetchUnfiltered = needsUnfilteredCount
       const requestGeneration = caseGeneration
@@ -156,12 +157,12 @@ export function useVariantData(options: UseVariantDataOptions) {
       const cursorScope = `${caseId.value}|${limit}|${JSON.stringify(sortItems)}|${JSON.stringify(plainFilters)}|${panelRevisionKey(plainFilters.active_panel_ids)}`
       const result = unwrapIpcResult(
         await api.variants.query(
-          caseId.value,
+          queriedCase,
           plainFilters,
           offset,
           limit,
           sortItems,
-          true, // the total is a request of its own (fetchCount)
+          true, // the total is a request of its own (`count`)
           shouldFetchUnfiltered,
           pageCursors.get(`${cursorScope}@${offset}`) ?? ''
         )
@@ -179,13 +180,13 @@ export function useVariantData(options: UseVariantDataOptions) {
       }
 
       const total = result.counted ? result.total_count : undefined
-      return { data: markRaw(result.data), total }
-    },
-    fetchCount: async () => {
-      if (!api) return 0
-      // A page of no rows: only the count is read.
-      return unwrapIpcResult(await api.variants.query(caseId.value, buildQueryFilters(), 0, 0))
-        .total_count
+      return {
+        data: markRaw(result.data),
+        total,
+        // A page of no rows: only the count is read.
+        count: async () =>
+          unwrapIpcResult(await api.variants.query(queriedCase, plainFilters, 0, 0)).total_count
+      }
     },
     onSortChange: onSortUpdate,
     // Header filters scope the request too (as in the cohort table); the reload
