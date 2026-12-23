@@ -44,6 +44,10 @@ export interface DuplicateCheckItem {
   build?: { suggested: string | null; confidence: BuildConfidence }
   /** The samples of a JSON file with several (when requested), in file order. */
   samples?: JsonSample[]
+  /** Why the samples of the file cannot be listed: it is left out of the import. */
+  samplesProblem?: string
+  /** Not read to its end in time: it may hold more samples than the first. */
+  samplesUnchecked?: boolean
 }
 
 /** One sample of a JSON file; a `repeated` name stands for several and cannot be imported. */

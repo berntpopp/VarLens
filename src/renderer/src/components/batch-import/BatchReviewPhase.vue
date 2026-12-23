@@ -121,6 +121,18 @@
       </v-list-item>
     </v-list>
 
+    <v-alert
+      v-if="unchecked.length > 0"
+      type="warning"
+      variant="tonal"
+      density="compact"
+      class="mt-3"
+      data-testid="batch-samples-unchecked"
+    >
+      <strong>{{ listNames(unchecked.map((file) => file.fileName)) }}:</strong>
+      {{ IMPORT_MESSAGES.samplesUnchecked }}
+    </v-alert>
+
     <v-alert v-if="hasEmptyCaseNames" type="error" variant="tonal" density="compact" class="mt-3">
       Some case names are empty after stripping. Adjust the text to remove.
     </v-alert>
@@ -137,6 +149,7 @@ import type { BuildDetection } from '../../../../shared/genome/genome-build'
 import type { BatchSampleRow } from '../../composables/useBatchSampleChoices'
 import GenomeBuildField from '../import/GenomeBuildField.vue'
 import BatchSampleList from './BatchSampleList.vue'
+import { listNames } from '../import/batch-status'
 
 const props = withDefaults(
   defineProps<{
@@ -170,7 +183,10 @@ const NO_DETECTION: BuildDetection = {
 }
 const fallbackField = ref<InstanceType<typeof GenomeBuildField> | null>(null)
 
-const wholeFiles = computed(() => props.reviewFiles.filter((f) => f.samples === undefined))
+/** Files left out of the import are only named with the reason. */
+const importable = computed(() => props.reviewFiles.filter((f) => f.samplesProblem === undefined))
+const unchecked = computed(() => importable.value.filter((f) => f.samplesUnchecked === true))
+const wholeFiles = computed(() => importable.value.filter((f) => f.samples === undefined))
 const filesWithSamples = computed(() => props.reviewFiles.filter((f) => f.samples !== undefined))
 
 // In a batch the tally is the confirmation: each VCF that decides its build keeps it.
@@ -180,11 +196,12 @@ const decided = computed(() =>
   )
 )
 const withoutBuild = computed(() =>
-  props.reviewFiles.filter((f) => (f.build?.confidence ?? 'none') === 'none')
+  importable.value.filter((f) => (f.build?.confidence ?? 'none') === 'none')
 )
 const allJson = computed(() => withoutBuild.value.every((f) => /\.json(\.gz)?$/i.test(f.fileName)))
 const unimportable = computed(() =>
   props.reviewFiles.flatMap((f) => {
+    if (f.samplesProblem !== undefined) return [{ fileName: f.fileName, reason: f.samplesProblem }]
     const def = GENOME_BUILDS.find((b) => b.id === f.build?.suggested)
     if (def !== undefined && !def.importable) {
       return [{ fileName: f.fileName, reason: BUILD_COPY.notImportable(def.label) }]

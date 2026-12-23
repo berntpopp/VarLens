@@ -19,6 +19,7 @@ import {
   BatchImportOptionsSchema,
   BatchImportRunIdSchema
 } from '../../../shared/ipc/domains/batch-import-schemas'
+import { JSON_SAMPLE_LIMITS } from '../../../shared/config/import.config'
 import type { ZipExtraction } from '../../../shared/types/import'
 import { GenomeBuildIdSchema } from '../../../shared/ipc/domains/import-schemas'
 import { expandSampleChoices, inspectBatchFiles } from '../../../main/import/batch-utils'
@@ -88,7 +89,8 @@ export function buildBatchImportOverrides(): Record<string, OverrideHandler> {
           ...report,
           files: await inspectBatchFiles(
             report.files,
-            resolution.files.map((file) => file.storedPath)
+            resolution.files.map((file) => file.storedPath),
+            JSON_SAMPLE_LIMITS.webScanMs
           )
         }
       }

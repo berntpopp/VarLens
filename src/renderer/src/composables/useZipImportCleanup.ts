@@ -155,13 +155,34 @@ export function useZipImportCleanup({
     state.step.value = 1
   }
 
+  /** Only this first check reads the files (build, samples); rechecks keep that. */
+  async function inspectFiles(
+    filePaths: string[],
+    stripText: string | undefined
+  ): Promise<DuplicateCheckResult> {
+    let answer: IpcResult<DuplicateCheckResult>
+    try {
+      answer = await checkDuplicatesRequest(filePaths, stripText, true)
+    } catch (error) {
+      // No answer, such as a proxy's time limit: that is no reason to give up the uploads.
+      const reason = formatErrorMessage(error, 'no answer')
+      logService.warn(`The files were not read before the import: ${reason}`, 'ImportWizard')
+      const { files, ...report } = unwrapIpcResult(
+        await checkDuplicatesRequest(filePaths, stripText)
+      )
+      const unread = (name: string): boolean => !/\.vcf(\.gz)?$/i.test(name)
+      return {
+        ...report,
+        files: files.map((f) => (unread(f.fileName) ? { ...f, samplesUnchecked: true } : f))
+      }
+    }
+    return unwrapIpcResult(answer)
+  }
+
   async function checkDuplicatesAndAdvance(filePaths: string[]): Promise<void> {
     const generation = beginDuplicateRequest()
     try {
-      const result = unwrapIpcResult(
-        // Only this first call reads the files (build, samples); rechecks keep that.
-        await checkDuplicatesRequest(filePaths, state.stripText.value || undefined, true)
-      )
+      const result = await inspectFiles(filePaths, state.stripText.value || undefined)
       if (generation !== duplicateRequestGeneration) return
       state.reviewFiles.value = result.files
       state.duplicateCount.value = result.duplicateCount
@@ -187,8 +208,9 @@ export function useZipImportCleanup({
           const known = new Map(state.reviewFiles.value.map((f) => [f.filePath, f]))
           state.reviewFiles.value = result.files.map((f) => ({
             ...f,
-            build: known.get(f.filePath)?.build,
-            samples: known.get(f.filePath)?.samples
+            ...known.get(f.filePath),
+            caseName: f.caseName,
+            isDuplicate: f.isDuplicate
           }))
           state.duplicateCount.value = result.duplicateCount
         } catch (error) {
