@@ -23,21 +23,26 @@ function emit(term: string): { sql: string; params: unknown[] } {
 }
 
 describe('case search term SQL', () => {
-  it('binds the word as written, as a prefix', () => {
-    expect(emit('HLA-A').params).toEqual(["'hla-a':*", "'HLA-A'"])
-    expect(emit('BRCA1').params).toEqual(["'brca1':*"])
+  it('binds the words as a phrase whose last word is a prefix', () => {
+    const [start, between] = ['(^|[^[:alnum:]])', '[^[:alnum:]\n]+']
+    expect(emit('BRCA1').params).toEqual([`${start}BRCA1`, '%BRCA1%'])
+    expect(emit('HLA-A').params).toEqual([`${start}HLA${between}A`, '%HLA%'])
+    expect(emit('missense variant').params).toEqual([
+      `${start}missense${between}variant`,
+      '%missense%'
+    ])
   })
 
   it.each(['*', '( )', '-', '§'])('matches nothing for %s', (term) => {
     expect(emit(term)).toEqual({ sql: 'FALSE', params: [] })
   })
 
-  it('quotes backslashes and quotes inside a word', () => {
-    expect(emit("a'b\\c").params[0]).toBe("'a''b\\\\c':*")
+  it('takes the characters of a pattern as punctuation', () => {
+    expect(emit("a'b\\c.*").params[0]).toBe('(^|[^[:alnum:]])a[^[:alnum:]\n]+b[^[:alnum:]\n]+c')
   })
 
-  it('hides the search index unless told that it pays', () => {
-    expect(emit('BRCA1').sql).toContain('(v.search_document @@ $1::tsquery) IS TRUE')
+  it('leaves the search index alone unless told that it pays', () => {
+    expect(emit('BRCA1').sql).not.toContain('search_document')
   })
 })
 

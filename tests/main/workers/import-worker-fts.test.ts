@@ -42,6 +42,15 @@ describe('import worker: FTS upkeep per session (#559)', () => {
       )
       .get(gene) as { indexed: number; stored: number }
 
+  /** External-content FTS5: rank 1 compares each index with the stored rows. */
+  const expectIndexesExact = (): void => {
+    for (const table of ['variants_fts', fts.VARIANT_TERMS_FTS_TABLE]) {
+      expect(() =>
+        h.db.exec(`INSERT INTO ${table}(${table}, rank) VALUES('integrity-check', 1)`)
+      ).not.toThrow()
+    }
+  }
+
   /** Four stored cases make a one-file session "small" (KEEP_INDEXES_MIN_CASES_PER_FILE). */
   async function populate(): Promise<void> {
     await h.run(
@@ -80,9 +89,7 @@ describe('import worker: FTS upkeep per session (#559)', () => {
     expect(hits('NEWGENE')).toEqual({ indexed: 1, stored: 1 })
     expect(hits('GONEGENE')).toEqual({ indexed: 0, stored: 0 })
     expect(fts.ftsTriggersComplete(h.db)).toBe(true)
-    expect(() =>
-      h.db.exec("INSERT INTO variants_fts(variants_fts, rank) VALUES('integrity-check', 1)")
-    ).not.toThrow()
+    expectIndexesExact()
   })
 
   it('a bulk session rebuilds the index once and restores the triggers', async () => {
@@ -90,6 +97,7 @@ describe('import worker: FTS upkeep per session (#559)', () => {
 
     expect(sessionStatuses(messages)).toEqual(['a:success'])
     expect(fts.rebuildAllFtsIndexes).toHaveBeenCalledTimes(1)
+    expectIndexesExact()
     expect(hits('BULKGENE')).toEqual({ indexed: 1, stored: 1 })
     expect(fts.ftsTriggersComplete(h.db)).toBe(true)
   })
@@ -97,6 +105,7 @@ describe('import worker: FTS upkeep per session (#559)', () => {
   it('a small session that finds the triggers gone (a session died) rebuilds', async () => {
     await populate()
     h.db.exec('DROP TRIGGER variants_fts_ai')
+    h.db.exec('DROP TRIGGER variant_terms_fts_ai')
 
     await h.run([h.file('new', [variantAt(200, 'NEWGENE')])])
 
@@ -124,9 +133,7 @@ describe('import worker: FTS upkeep per session (#559)', () => {
     )
 
     expect(restored).toBe(true)
-    expect(() =>
-      h.db.exec("INSERT INTO variants_fts(variants_fts, rank) VALUES('integrity-check', 1)")
-    ).not.toThrow()
+    expectIndexesExact()
     const count = (sql: string): number => (h.db.prepare(sql).get() as { c: number }).c
     expect(count('SELECT COUNT(*) AS c FROM variants_fts_docsize')).toBe(
       count('SELECT COUNT(*) AS c FROM variants')

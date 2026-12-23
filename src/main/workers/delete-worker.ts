@@ -15,6 +15,7 @@ import Database from 'better-sqlite3-multiple-ciphers'
 import type { Database as DatabaseType } from 'better-sqlite3-multiple-ciphers'
 import { DATABASE_CONFIG } from '../../shared/config'
 import type { CaseDeletePhase } from '../../shared/types/case-delete-job'
+import { ensureSecondaryFtsTriggers } from '../database/fts-trigger-management'
 import { createFTSTriggers } from '../database/schema'
 import { assertNotHexLiteralKey } from '../database/sqlcipher-key-guard'
 import { MARK_STALE_SQL } from '../../shared/sql/cohort-summary-rebuild'
@@ -66,6 +67,7 @@ async function runDelete(msg: Extract<DeleteWorkerRequest, { type: 'start' }>): 
         // FTS stays incremental: the row triggers delete each variant's index
         // entries as its case cascades away (no global 'rebuild', audit D-1).
         workerDb.exec(createFTSTriggers)
+        ensureSecondaryFtsTriggers(workerDb)
         // Single/batch deletes patch the cohort summary per case inside the
         // delete transaction; delete-all, an already-stale summary and an open
         // import session fall back to one (cancellable) full rebuild at the end.

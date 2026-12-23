@@ -146,15 +146,16 @@ describe('buildSummaryQueryParts', () => {
     expect(result.parts.values).toEqual(['chr17', '17', 43044295])
   })
 
-  it('builds the gene/consequence/OMIM ILIKE search on cvs', () => {
+  it('searches gene, impact, OMIM number, consequence terms and transcript on cvs', () => {
     const result = buildSummaryQueryParts({ search_term: 'BRCA' }, TOTAL_CASES)
     const where = result.parts.whereParts.join(' ')
 
     expect(where).toContain('cvs.gene_symbol ILIKE')
     expect(where).toContain('cvs.consequence ILIKE')
     expect(where).toContain('cvs.omim_mim_number ILIKE')
-    // Mirrors the live builder: one bound param per ILIKE branch.
-    expect(result.parts.values).toEqual(['%BRCA%', '%BRCA%', '%BRCA%'])
+    expect(where).toContain('cvs.func ILIKE')
+    expect(where).toContain('cvs.transcript ILIKE')
+    expect(result.parts.values).toEqual(['%BRCA%'])
   })
 
   it.each(['c.1_2del', 'p.Val600Glu'])(

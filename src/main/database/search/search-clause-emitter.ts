@@ -20,7 +20,8 @@ export type SearchClause =
 
 export interface PresentFtsTables {
   baseFts: 'variants_fts'
-  extensionFts: readonly ExtensionFtsTableEntry[]
+  /** The other full-text tables; the rowid of each is a variants id too. */
+  extensionFts: readonly Pick<ExtensionFtsTableEntry, 'ftsTable'>[]
 }
 
 /** Walk the boolean AST and classify each term leaf as FTS or HGVS. */

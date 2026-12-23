@@ -88,8 +88,7 @@ describe('variant search parity', () => {
       sqliteResults.map((variant) => variant.consequence)
     )
     const sql = (pool.query.mock.calls[0][0] as { text: string }).text
-    expect(sql).toContain('search_document @@')
-    expect(sql).not.toContain('gene_symbol ILIKE')
+    expect(sql).toContain("COALESCE(v.func, '')")
   })
 })
 

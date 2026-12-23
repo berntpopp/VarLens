@@ -25,12 +25,13 @@ import { migrateAnnotationBuildKey } from './annotation-build-key-migration'
 import { migrateAlleleTrim } from './allele-trim-migration'
 import { migrateNumericText } from './numeric-text-migration'
 import { dropRedundantIndexes } from './redundant-index-migration'
+import { migrateVariantTermsFts } from './fts-trigger-management'
 import { acmgLabelCaseSql, acmgRankCaseSql } from '../../shared/config/severity.config'
 import { RECOUNT_UNIQUE_VARIANTS_SQL } from '../../shared/sql/cohort-summary-rebuild'
 import { DEFAULT_TAGS } from '../../shared/config/default-tags.config'
 
 /** Schema version a fully migrated SQLite database reports in PRAGMA user_version. */
-export const LATEST_SQLITE_SCHEMA_VERSION = 61
+export const LATEST_SQLITE_SCHEMA_VERSION = 64
 
 /**
  * Run schema migrations based on PRAGMA user_version
@@ -2225,6 +2226,12 @@ export function runMigrations(db: Database.Database): void {
   if (currentVersion < 61) {
     migrateNumericText(db)
     db.exec('PRAGMA user_version = 61')
+  }
+
+  // v64: a search index of consequence terms and transcripts, as PostgreSQL has.
+  if (currentVersion < 64) {
+    migrateVariantTermsFts(db)
+    db.exec('PRAGMA user_version = 64')
   }
 
   // Not a version: derived summary keys that drifted on real data are restored on every open.

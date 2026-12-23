@@ -108,9 +108,10 @@ describe('PostgresVariantReadRepository', () => {
     ])
 
     const spec = pool.query.mock.calls[0][0] as { text: string; values: unknown[] }
-    expect(spec.text).toContain('search_document @@')
-    expect(spec.text).not.toContain('gene_symbol ILIKE')
-    expect(spec.values).toEqual([1, "'stop':*", 20, 0])
+    // The columns themselves: the search document also holds the HGVS texts.
+    expect(spec.text).toContain("COALESCE(v.func, '')")
+    expect(spec.text).not.toContain('search_document @@')
+    expect(spec.values).toEqual([1, '(^|[^[:alnum:]])stop', '%stop%', 20, 0])
   })
 
   it.each([
@@ -231,7 +232,7 @@ describe('PostgresVariantReadRepository', () => {
     expect(dataSql).toContain('EXISTS')
     expect(dataSql).toContain('"public"."variant_sv"')
     expect(dataSql).toContain('"public"."variant_str"')
-    expect(dataSql).toContain('search_document @@')
+    expect(dataSql).toContain('COLLATE "C" ILIKE')
     expect(dataSql).toContain('v.consequence IN')
     expect(dataSql).toContain('v.gene_symbol ILIKE')
     expect(dataSql).toContain("variant_type IN ('snv', 'indel')")
