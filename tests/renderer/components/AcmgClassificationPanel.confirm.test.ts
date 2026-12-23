@@ -89,6 +89,32 @@ describe('AcmgClassificationPanel confirm step', () => {
     expect(wrapper.find('[data-testid="acmg-apply-bar"]').text()).toContain('Pathogenic')
   })
 
+  it('a criterion chosen while the class is saved stays a draft; nothing is saved twice', async () => {
+    const answers: Array<(saved: boolean) => void> = []
+    const save = vi.fn(() => new Promise<boolean>((resolve) => answers.push(resolve)))
+    const wrapper = mountPanel()
+    await wrapper.setProps({ save } as never)
+    const [pathogenic] = wrapper.findAllComponents(AcmgEvidenceGrid)
+    pathogenic.vm.$emit('code-click', 'PVS1')
+    await wrapper.vm.$nextTick()
+    await wrapper.find('[data-testid="acmg-apply"]').trigger('click')
+    pathogenic.vm.$emit('code-click', 'PM2')
+    await wrapper.vm.$nextTick()
+    await wrapper.find('[data-testid="acmg-apply"]').trigger('click')
+    expect(save).toHaveBeenCalledOnce()
+
+    answers[0](true)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="acmg-apply-bar"]').text()).toContain('PM2')
+    await wrapper.find('[data-testid="acmg-apply"]').trigger('click')
+    expect(save).toHaveBeenCalledTimes(2)
+    const [draft] = save.mock.calls[1] as unknown as [{ evidenceJson: string }]
+    expect(JSON.parse(draft.evidenceJson).pathogenic).toHaveLength(2)
+    answers[1](false)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="acmg-apply-bar"]').text()).toContain('PM2')
+  })
+
   it('an unsaved note keeps a class picked by its chip meanwhile', async () => {
     const wrapper = mountPanel()
     await wrapper.setProps({ storedClassification: 'Pathogenic' })

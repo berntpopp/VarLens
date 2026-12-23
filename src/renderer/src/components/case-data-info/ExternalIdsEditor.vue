@@ -33,7 +33,8 @@
     @replace="replaceStored"
     @keep="clearInput"
   />
-  <v-row dense class="mb-4">
+  <!-- Emptied after the save: nothing typed meanwhile would be kept. -->
+  <v-row dense class="mb-4" :inert="adding">
     <v-col cols="5">
       <v-combobox
         v-model="newIdType"

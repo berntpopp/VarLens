@@ -207,6 +207,7 @@ export function useAnnotationDialogs(
     perCaseChanged: boolean
     globalSeen: SeenComments
     perCaseSeen: SeenComments
+    isTypedOn?: () => boolean
   }): Promise<void> => {
     if (!selectedVariantForComment.value) return
     const v = selectedVariantForComment.value
@@ -240,7 +241,7 @@ export function useAnnotationDialogs(
 
     // A failed save keeps the dialog open, so the typed comment is not lost (#486).
     if ((await Promise.all(saves)).includes(false) || opening !== commentOpening) return
-    commentDialogOpen.value = false
+    if (data.isTypedOn?.() !== true) commentDialogOpen.value = false
   }
 
   return {

@@ -452,7 +452,7 @@ const isStored = (draft: AcmgDraft): boolean =>
 async function applyPending(): Promise<void> {
   emitChange()
   const draft = pending.value
-  if (draft === null) return
+  if (draft === null || isSaving.value) return
   if (overrideReasonMissing.value) {
     appState?.showSnack(OVERRIDE_REASON_REQUIRED, 'error')
     return
@@ -468,8 +468,8 @@ async function applyPending(): Promise<void> {
     if (variantEpoch !== epochAtStart) return
     if (!saved && !isStored(draft)) {
       // The failed write's rollback reloaded the saved evidence: put the draft back.
-      loadDraft(draft.evidenceJson, takesDerived)
-      pending.value = draft
+      if (pending.value === null) loadDraft(draft.evidenceJson, takesDerived)
+      pending.value ??= draft
       return // the save has told the user why
     }
   } else {
@@ -478,6 +478,7 @@ async function applyPending(): Promise<void> {
   markSaved(draft.classification, draftDecision)
   baselineJson = evidenceFingerprint(draft.evidenceJson)
   pending.value = null
+  emitChange() // what was chosen or typed while saving is a new draft
 }
 
 function discardPending(): void {

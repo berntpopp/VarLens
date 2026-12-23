@@ -1,5 +1,5 @@
 <template>
-  <div data-testid="analysis-group-editor">
+  <div ref="root" data-testid="analysis-group-editor" :inert="saving">
     <CommentConflictNotice
       v-if="record.conflict.value !== null"
       what="family"
@@ -82,6 +82,7 @@ import { mdiClose, mdiPlus } from '@mdi/js'
 import CommentConflictNotice from '../CommentConflictNotice.vue'
 import { useApiService } from '../../composables/useApiService'
 import { useRecordDraft } from '../../composables/useRecordDraft'
+import { useUnsavedText } from '../../composables/useTypedText'
 import { unwrapIpcResult } from '../../../../shared/types/errors'
 import { formatError } from '../../utils/ipc-result'
 import {
@@ -108,19 +109,27 @@ const emit = defineEmits<{ saved: [groupId: number]; cancel: [] }>()
 
 const { api } = useApiService()
 const draft = ref<GroupDraft>(cloneDraft(props.initial))
+/** The editor closes after a save and is locked until then: nothing entered meanwhile would be kept. */
 const saving = ref(false)
 const error = ref<string | null>(null)
+const root = ref<HTMLElement | null>(null)
 
+const textOf = ({ name, members }: GroupDraft): string =>
+  [name, ...members.map(describeMember).sort()].join('\n')
 const record = useRecordDraft<GroupDraft>({
   what: 'family',
   kind: 'families',
   id: () => props.original?.id ?? null,
   read: async (id) => draftFromGroup(unwrapIpcResult(await api!.analysisGroups.get(id))),
-  textOf: ({ name, members }) => [name, ...members.map(describeMember).sort()].join('\n'),
+  textOf,
   fill: (stored) => (draft.value = cloneDraft(stored)),
   entered: () => JSON.stringify(draft.value)
 })
 if (props.original !== null) void record.open(props.original)
+useUnsavedText(root, () => {
+  const text = textOf(draft.value)
+  return text === textOf(props.original ?? props.initial) ? null : text
+})
 
 function describeMember({ caseId, role, affectedStatus, individualId }: MemberDraft): string {
   const name = props.cases.find((c) => c.id === caseId)?.name ?? `case ${caseId}`
@@ -149,7 +158,7 @@ function addMember(): void {
 }
 
 async function save(): Promise<void> {
-  if (!api || problem.value !== null) return
+  if (!api || problem.value !== null || saving.value) return
   saving.value = true
   error.value = null
   try {

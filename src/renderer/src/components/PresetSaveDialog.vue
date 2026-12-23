@@ -6,7 +6,8 @@
   >
     <v-card>
       <v-card-title class="text-h6">Save Filter Preset</v-card-title>
-      <v-card-text>
+      <!-- The dialog closes after the save: nothing typed meanwhile would be kept. -->
+      <v-card-text :inert="saving">
         <v-text-field
           v-model="name"
           label="Preset name"
@@ -81,7 +82,7 @@ watch(
 )
 
 function save(): void {
-  if (!name.value.trim()) return
+  if (!name.value.trim() || props.saving === true) return
   errorMessage.value = ''
   emit('save', {
     name: name.value.trim(),

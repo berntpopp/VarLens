@@ -34,6 +34,7 @@
         <v-textarea
           v-model="newContent"
           label="Add a comment..."
+          :readonly="isCreating"
           density="compact"
           variant="outlined"
           hide-details
@@ -106,6 +107,7 @@
           <template v-if="edited?.id === comment.id">
             <v-textarea
               v-model="editContent"
+              :readonly="isSaving"
               density="compact"
               variant="outlined"
               hide-details
@@ -195,7 +197,7 @@ const shownComments = computed(() => {
 })
 
 async function handleCreate(): Promise<void> {
-  if (!newContent.value.trim()) return
+  if (!newContent.value.trim() || isCreating.value) return
   isCreating.value = true
   try {
     await createComment(newCategory.value, newContent.value.trim())
@@ -227,7 +229,7 @@ function replaceStored(): void {
 async function handleUpdate(): Promise<void> {
   const comment = edited.value
   const content = editContent.value.trim()
-  if (comment === null || content === '') return
+  if (comment === null || content === '' || isSaving.value) return
   isSaving.value = true
   try {
     // Deleted meanwhile, and the user wants the typed text all the same.

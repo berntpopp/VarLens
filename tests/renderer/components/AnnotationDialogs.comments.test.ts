@@ -116,6 +116,28 @@ describe('comment dialog', () => {
   })
 })
 
+it('stays open with what is typed while an earlier text is saved', async () => {
+  const inDb = (): unknown => db.globalAnnotation('GRCh38', VARIANT)?.global_comment
+  await openDialog(null, 'all')
+  db.hold = (name) => name === 'upsertGlobal'
+  await typeAndSave('first')
+  const area = document.body.querySelector<HTMLTextAreaElement>(
+    '.v-window-item--active textarea:not([aria-hidden])'
+  )!
+  area.value = 'first, and more'
+  area.dispatchEvent(new Event('input'))
+  db.hold = () => false
+  db.open[0].answer()
+  await flushPromises()
+  expect(inDb()).toBe('first')
+  expect(dialogIsOpen()).toBe(true)
+  expect(area.value).toBe('first, and more')
+
+  await typeAndSave('first, and more')
+  expect(inDb()).toBe('first, and more')
+  expect(dialogIsOpen()).toBe(false)
+})
+
 it.each([true, false])(
   'a comment stored by another tab meanwhile is replaced only on request (announced: %s)',
   async (announced) => {

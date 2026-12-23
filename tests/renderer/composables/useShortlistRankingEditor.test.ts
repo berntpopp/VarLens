@@ -324,6 +324,53 @@ describe('useShortlistRankingEditor — persistence', () => {
     expect(e.dirty.value).toBe(false)
   })
 
+  it('keeps what is entered during a save as unsaved, and saves it next', async () => {
+    const e = await editor(3)
+    let answer!: () => void
+    const stored = updatePreset.getMockImplementation()!
+    updatePreset.mockImplementationOnce(async (id, p) => {
+      await new Promise<void>((resolve) => (answer = resolve))
+      return stored(id, p)
+    })
+    e.draft.value!.name = 'First'
+    const first = e.save()
+    await vi.waitFor(() => expect(updatePreset).toHaveBeenCalledOnce())
+    e.draft.value!.description = 'typed during the save'
+    // Ctrl+S again: no second save beside the first.
+    const again = e.save()
+    answer()
+    await Promise.all([first, again])
+
+    expect(updatePreset).toHaveBeenCalledOnce()
+    expect(e.record.conflict.value).toBeNull()
+    expect(e.draft.value).toMatchObject({ name: 'First', description: 'typed during the save' })
+    expect(e.dirty.value).toBe(true)
+    expect(e.unsavedText()).toContain('typed during the save')
+    await e.save()
+    expect(updatePreset).toHaveBeenLastCalledWith(
+      3,
+      expect.objectContaining({ name: 'First', description: 'typed during the save' })
+    )
+    expect(e.dirty.value).toBe(false)
+    expect(e.unsavedText()).toBeNull()
+  })
+
+  it('a save that ends after another ranking was opened leaves that one alone', async () => {
+    const e = await editor(3)
+    let answer!: (saved: FilterPreset) => void
+    updatePreset.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)))
+    e.draft.value!.name = 'First'
+    const first = e.save()
+    await vi.waitFor(() => expect(updatePreset).toHaveBeenCalledOnce())
+    e.newFromTemplate()
+    const opened = e.draft.value
+    answer(preset(3, 'First', evidenceConfig()))
+    await first
+    expect(e.draft.value).toStrictEqual(opened)
+    expect(e.draft.value?.presetId).toBeNull()
+    expect(e.dirty.value).toBe(true)
+  })
+
   it('deletes user rankings only and clears a default that pointed at it', async () => {
     const settings = useSettingsStore()
     settings.defaultShortlistPresetId = 3
