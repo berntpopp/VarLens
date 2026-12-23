@@ -387,7 +387,7 @@ export function useCaseMetadata() {
         const stored = unwrapIpcResult(await api!.caseMetadata.getFullMetadata(caseId))
         if (!isCurrentGeneration(generation)) return
         // Shown when this write is called off, or fails.
-        if (stored) entries.patchStored(caseId, () => ({ hpoTerms: stored.hpoTerms }))
+        entries.patchStored(caseId, ({ hpoTerms }) => ({ hpoTerms: stored?.hpoTerms ?? hpoTerms }))
         const status = statusIn(stored?.hpoTerms)
         if (status !== change.status) requireSeenValue('HPO term', status, seen)
         const created = await change.send()
