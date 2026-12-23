@@ -23,6 +23,7 @@ import { useCapabilityStore } from './capabilityStore'
 import { useSettingsStore } from './settingsStore'
 import { logService } from '../services/LogService'
 import { formatError } from '../utils/ipc-result'
+import { forgetViewStates } from '../utils/url-state/view-state-memory'
 
 /** Lazy accessor for window.api -- avoids import-time evaluation */
 function getApi(): WindowAPI {
@@ -48,6 +49,12 @@ export const useDatabaseStore = defineStore('database', () => {
    * can be recreated at the same path and the web workspace has none.
    */
   const revision = ref(0)
+  /**
+   * What shows the contents of a database is keyed by this (App.vue), so that
+   * nothing chosen in one is still there in the next, where its ids belong to
+   * other cases. Unlike `revision` it stays when the startup database becomes known.
+   */
+  const databaseKey = computed(() => Math.max(1, revision.value))
   const currentPath = ref<string | null>(null)
   const currentName = ref<string>('')
   const isEncrypted = ref<boolean>(false)
@@ -81,14 +88,17 @@ export const useDatabaseStore = defineStore('database', () => {
 
   // Actions
 
-  /** Applies a `DatabaseInfo` snapshot to the current-database state refs. */
+  /**
+   * Applies a `DatabaseInfo` snapshot to the current-database state refs. The
+   * revision comes last: the shell drops the old database's state on it at once.
+   */
   function applyInfo(info: DatabaseInfo): void {
-    revision.value++
     currentPath.value = info.path
     currentName.value = info.name
     isEncrypted.value = info.encrypted
     unencryptedMigratable.value = info.unencryptedMigratable ?? false
     keyManaged.value = info.keyManaged ?? false
+    revision.value++
   }
 
   async function fetchInfo(): Promise<void> {
@@ -96,12 +106,12 @@ export const useDatabaseStore = defineStore('database', () => {
     if (info) {
       applyInfo(info)
     } else {
-      revision.value++
       currentPath.value = null
       currentName.value = ''
       isEncrypted.value = false
       unencryptedMigratable.value = false
       keyManaged.value = false
+      revision.value++
     }
     await loadCapabilities()
     await fetchRecent()
@@ -212,6 +222,9 @@ export const useDatabaseStore = defineStore('database', () => {
         await getApi().database.create(path, password, setupPassphrase)
       )
       if (result.success && result.info) {
+        // Of a database that was at this path before.
+        forgetViewStates(result.info.path)
+        useSettingsStore().forgetDatabase(result.info.path)
         useSettingsStore().lastDatabasePath = result.info.path
         applyInfo(result.info)
         await loadCapabilities()
@@ -303,6 +316,7 @@ export const useDatabaseStore = defineStore('database', () => {
 
   return {
     revision,
+    databaseKey,
     currentPath,
     currentName,
     isEncrypted,
@@ -333,3 +347,13 @@ export const useDatabaseStore = defineStore('database', () => {
     setRecoveryPassphrase
   }
 })
+
+/**
+ * For an answer that may come after another database was opened: call it with
+ * the request, and ask the returned function when the answer is there.
+ */
+export function openDatabaseCheck(): () => boolean {
+  const database = useDatabaseStore()
+  const key = database.databaseKey
+  return () => database.databaseKey === key
+}

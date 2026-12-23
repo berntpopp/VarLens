@@ -74,7 +74,7 @@ Open **Settings → Shortlist ranking**, or click **Edit ranking** next to the p
 - **Evidence groups** — add, remove and reorder rules (keyboard: the arrow buttons), edit each rule's label, condition and points. Conditions get autocomplete and are checked as you type; errors show at the field and in the footer, and **Save** stays disabled until every rule is valid.
 - **Preview** — when a case is open, compare the first rows under your draft with the saved ranking.
 
-Rankings can be exported and imported as JSON to share them between installations. Choose the ranking the Shortlist tab opens with under **Default for the shortlist**. Rules can use any imported annotation field as `info.<KEY>` (see [Importing Data → Annotation fields](../guide/importing-data.md#annotation-fields)).
+Rankings can be exported and imported as JSON to share them between installations. Choose the ranking the Shortlist tab opens with under **Default for the shortlist**; each database remembers its own. Rules can use any imported annotation field as `info.<KEY>` (see [Importing Data → Annotation fields](../guide/importing-data.md#annotation-fields)).
 
 ## Score breakdown on hover
 

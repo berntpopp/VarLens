@@ -14,6 +14,7 @@ import {
   createAppState,
   type AppStateReturn
 } from '../../../src/renderer/src/composables/useAppState'
+import { useDatabaseStore } from '../../../src/renderer/src/stores/databaseStore'
 import { createMockApi, type MockApi } from '../../utils/mock-api'
 import { createQueryPinia } from '../helpers/with-queries'
 
@@ -128,6 +129,16 @@ describe('open case deleted elsewhere', () => {
     await changed()
     expect(appState.selectedCaseId.value).toBe(1)
     expect(dialogText()).toBe('')
+  })
+
+  it('does not judge a case by the list of the database that was open before', async () => {
+    let answer!: (cases: typeof stored) => void
+    api.cases.list = vi.fn(() => new Promise((resolve) => (answer = resolve))) as never
+    await changed()
+    useDatabaseStore().revision += 2
+    answer([{ id: 2 }])
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(appState.selectedCaseId.value).toBe(1)
   })
 
   it('does not close the panel of the cohort view, but the case on the way back', async () => {

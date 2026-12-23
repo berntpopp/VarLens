@@ -10,12 +10,13 @@
  * - In child components: call `useAppState()` which injects from the provider
  */
 import { invalidateServerData } from '../queries/invalidation'
-import { clearAnnotationCache } from './annotation-cache'
+import { clearAnnotationCache, databaseSession } from './annotation-cache'
 import { _resetPanelManagerState } from './usePanelManager'
 import { resetAnalysisGroupsState } from './useAnalysisGroups'
 import type { CountState } from './useOffsetPagination'
 import { resetActivePresets } from './useFilterPresetStore'
 import { clearPhenotypeExplanations } from '../components/variant-table/usePhenotypeColumn'
+import { resetShortlistRankingDialog } from './useShortlistRankingDialog'
 import { useAuthStore } from '../stores/authStore'
 import { ref, shallowRef, computed, inject, toRaw } from 'vue'
 import type { Ref, ComputedRef, InjectionKey } from 'vue'
@@ -321,6 +322,11 @@ export function createAppState(): AppStateReturn {
    */
   function resetForDatabaseSwitch(options: { keepView?: boolean } = {}): void {
     closePanelWithoutAsking()
+    carrierTarget.value = null
+    proteinViewOpen.value = false
+    proteinViewRequest.value = null
+    resetShortlistRankingDialog()
+    databaseSession() // forgets the writes that the last database did not answer
     clearAnnotationCache()
     clearPhenotypeExplanations()
     // Initial startup path discovery (`keepView: true`) must not wipe an
