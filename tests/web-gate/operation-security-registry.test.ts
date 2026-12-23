@@ -155,6 +155,13 @@ describe('operation security registry', () => {
     expect(auditTargets(key, args, result)).toEqual(expected)
   })
 
+  test.each(['constructor', 'toString', '__proto__'])(
+    'no inherited method is a target: %s',
+    (key) => {
+      expect(auditTargets(key, [1], { id: 2 })).toEqual([{}])
+    }
+  )
+
   test('viewers can only perform self-service writes', () => {
     const viewerWrites = ENTRIES.filter(
       ([, p]) => p.kind === 'write' && (p.minRole === 'viewer' || p.minRole === 'public')

@@ -156,13 +156,16 @@ export const AUDIT_TARGETS: Readonly<Record<string, TargetOf | string>> = Object
   'export:variants': caseArg
 } satisfies Record<string, TargetOf | string>)
 
+/** A map, so that no name reaches a method every object inherits (`constructor`). */
+const TARGETS = new Map(Object.entries(AUDIT_TARGETS))
+
 /** The targets of one successful call: a single empty one when none is known, [] for no row. */
 export function auditTargets(
   key: string,
   args: readonly unknown[],
   result: unknown
 ): AuditTarget[] {
-  const target = AUDIT_TARGETS[key]
+  const target = TARGETS.get(key)
   if (typeof target !== 'function') return [{}]
   return [target(args, result)].flat()
 }
