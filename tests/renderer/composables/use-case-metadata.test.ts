@@ -308,6 +308,10 @@ describe('useCaseMetadata write cluster — IpcResult unwrapping', () => {
       }
       const pending = deferred<unknown>()
       window.api.caseMetadata.assignHpoTerm = vi.fn().mockReturnValue(pending.promise)
+      // Read before the write: a status that was not on screen is not replaced.
+      window.api.caseMetadata.getFullMetadata = vi
+        .fn()
+        .mockResolvedValue(makeFullMetadata({ hpoTerms: [present] }))
 
       const [result, appInstance] = withSetup(() => useCaseMetadata())
       app = appInstance

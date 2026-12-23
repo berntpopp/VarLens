@@ -20,21 +20,29 @@ import { queryApi } from '../queries/gate'
 import { refetchAfterWrite } from '../queries/invalidation'
 import { queryKeys } from '../queries/keys'
 
+const valueText = (value: MetricValue | null | undefined): string | null =>
+  (value?.numeric_value ?? value?.text_value ?? value?.date_value)?.toString() ?? null
+
 export function useCaseMetrics(caseId: MaybeRefOrGetter<number>) {
   const { data: definitionData } = useQuery(metricDefinitionsQuery)
-  const { data, isPending, refetch } = useQuery(() => caseMetricsQuery(toValue(caseId)))
+  const { data, isPending } = useQuery(() => caseMetricsQuery(toValue(caseId)))
   const definitions = computed<MetricDefinition[]>(() => definitionData.value ?? [])
   const metrics = computed<CaseMetricWithDefinition[]>(() => data.value ?? [])
 
-  /** With `isNew`, refused when the case already has a value of this metric. */
-  async function upsertMetric(metricId: number, value: MetricValue, isNew = false): Promise<void> {
+  /** Refused when another value is stored than `seen`, the one shown at the click (null: none). */
+  async function upsertMetric(
+    metricId: number,
+    value: MetricValue,
+    seen: MetricValue | null
+  ): Promise<void> {
     const id = toValue(caseId)
     const key = queryKeys.caseMetrics(id)
-    if (isNew) {
-      await refetch(true)
-      if (metrics.value.some((metric) => metric.metric_id === metricId)) {
-        throw new NotSentError('This metric was added meanwhile, so yours was not saved.')
-      }
+    const known = valueText(seen)
+    const stored = unwrapIpcResult(await queryApi().caseMetrics.listForCase(id))
+    const current = valueText(stored.find((metric) => metric.metric_id === metricId))
+    if (current !== null && current !== known && current !== valueText(value)) {
+      await refetchAfterWrite(key) // shows it
+      throw new NotSentError('Another value was stored meanwhile, so yours was not saved.')
     }
     unwrapIpcResult(await queryApi().caseMetrics.upsert(id, metricId, value))
     await refetchAfterWrite(key)

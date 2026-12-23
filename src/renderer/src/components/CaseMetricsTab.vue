@@ -77,7 +77,7 @@
               size="small"
               :disabled="!hasValidInput || addedMeanwhile !== undefined"
               :loading="isSaving"
-              @click="handleSave(true)"
+              @click="handleSave"
             >
               Save
             </v-btn>
@@ -86,7 +86,7 @@
             v-if="addedMeanwhile && !isSaving"
             :what="addedMeanwhile.name"
             :stored="formatMetricValue(addedMeanwhile)"
-            @replace="handleSave(false)"
+            @replace="handleSave"
             @keep="resetInput"
           />
         </template>
@@ -270,7 +270,7 @@ const hasValidInput = computed(() => {
   }
 })
 
-async function handleSave(isNew: boolean): Promise<void> {
+async function handleSave(): Promise<void> {
   if (!selectedDefinition.value || !hasValidInput.value) return
 
   isSaving.value = true
@@ -282,7 +282,7 @@ async function handleSave(isNew: boolean): Promise<void> {
           ? { text_value: textInput.value.trim() }
           : { date_value: dateInput.value }
 
-    await upsertMetric(selectedDefinition.value.id, value, isNew)
+    await upsertMetric(selectedDefinition.value.id, value, addedMeanwhile.value ?? null)
     resetInput()
   } catch (error) {
     reportSaveError('save the metric', error)

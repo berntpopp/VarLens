@@ -307,4 +307,102 @@ describe('case metadata is not written over what another user stored', () => {
     await useCaseMetadata().updateAge(1, 31)
     expect(api.caseMetadata.upsert).toHaveBeenCalledWith(1, { age: 31 })
   })
+
+  describe('at the click, while the read for an event is still under way', () => {
+    const group = (id: number) => ({ id, name: `G${id}` })
+    interface Stored {
+      metadata: object
+      cohorts: Array<{ id: number }>
+      hpoTerms: Array<{ hpo_id: string; excluded: boolean; key: boolean }>
+    }
+    const term = (excluded: boolean) => ({ hpo_id: 'HP:1', hpo_label: 'x', excluded, key: false })
+    let stored: Stored
+    let finishRead: () => void
+
+    beforeEach(async () => {
+      stored = {
+        metadata: { case_id: 1, affected_status: 'unknown', sex: 'unknown', age: 30 },
+        cohorts: [group(1)],
+        hpoTerms: [term(false)]
+      }
+      api.caseMetadata.listCohorts = vi.fn(async () => [1, 2, 3].map(group) as never)
+      api.caseMetadata.get = vi.fn(async () => stored.metadata as never)
+      api.caseMetadata.upsert = vi.fn(async (_id: number, patch: object) => {
+        stored.metadata = { ...stored.metadata, ...patch }
+        return stored.metadata as never
+      })
+      api.caseMetadata.getFullMetadata = vi.fn(async () => ({ ...stored }) as never)
+      host = withQueries(() => {
+        useCaseEvents()
+        useCaseMetadata().showMetadata(() => 1)
+        void useCaseMetadata().loadCohortGroups()
+      })
+      await later()
+    })
+
+    /** Another user's change; its read hangs until `finishRead`. */
+    async function changeElsewhere(change: Partial<Stored>): Promise<void> {
+      Object.assign(stored, change)
+      const answer = { ...stored }
+      api.caseMetadata.getFullMetadata.mockImplementationOnce(
+        () => new Promise((resolve) => (finishRead = () => resolve(answer as never)))
+      )
+      announce({ caseId: 1, kind: 'metadata' })
+      await later()
+    }
+
+    it.each([
+      ['affected_status', 'affected', () => useCaseMetadata().updateStatus(1, 'unaffected')],
+      ['sex', 'female', () => useCaseMetadata().updateSex(1, 'male')],
+      ['age', 35, () => useCaseMetadata().updateAge(1, 31)]
+    ])('%s: the value that the read brings counts as unseen', async (field, theirs, click) => {
+      await changeElsewhere({ metadata: { ...stored.metadata, [field]: theirs } })
+      const write = expect(click()).rejects.toThrow('changed meanwhile')
+      finishRead()
+      await write
+      expect(api.caseMetadata.upsert).not.toHaveBeenCalled()
+      expect(useCaseMetadata().getMetadata(1)?.metadata).toMatchObject({ [field]: theirs })
+    })
+
+    it('a group that the read brings is not removed', async () => {
+      await changeElsewhere({ cohorts: [group(1), group(2)] })
+      const write = useCaseMetadata().setCaseCohorts(1, [1, 3])
+      finishRead()
+      await write
+      expect(api.caseMetadata.assignCohort.mock.calls).toEqual([[1, 3]])
+      expect(api.caseMetadata.removeCohort).not.toHaveBeenCalled()
+      expect(
+        useCaseMetadata()
+          .getMetadata(1)
+          ?.cohorts.map((c) => c.id)
+      ).toEqual([1, 2, 3])
+    })
+
+    it.each([
+      [
+        'given another status',
+        () => useCaseMetadata().assignHpoTerm(1, 'HP:1', 'x', { key: true })
+      ],
+      ['removed', () => useCaseMetadata().removeHpoTerm(1, 'HP:1')]
+    ])('an HPO term that was excluded meanwhile is not %s', async (_name, click) => {
+      await changeElsewhere({ hpoTerms: [term(true)] })
+      const write = expect(click()).rejects.toThrow('changed meanwhile')
+      finishRead()
+      await write
+      expect(api.caseMetadata.assignHpoTerm).not.toHaveBeenCalled()
+      expect(api.caseMetadata.removeHpoTerm).not.toHaveBeenCalled()
+      expect(useCaseMetadata().getMetadata(1)?.hpoTerms).toEqual([term(true)])
+    })
+
+    it('several clicks in a row are all saved: own values are seen', async () => {
+      const { updateStatus } = useCaseMetadata()
+      await Promise.all([
+        updateStatus(1, 'affected'),
+        updateStatus(1, 'unaffected'),
+        updateStatus(1, 'affected')
+      ])
+      expect(stored.metadata).toMatchObject({ affected_status: 'affected' })
+      expect(api.caseMetadata.upsert).toHaveBeenCalledTimes(3)
+    })
+  })
 })

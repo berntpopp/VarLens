@@ -28,7 +28,8 @@ import type {
 import { formatError } from '../utils/ipc-result'
 import { unwrapIpcResult } from '../../../shared/types/errors'
 import { notifyPhenotypeChanged } from './phenotypeChanges'
-import { normalizedComment, requireSeenValue, type SeenComments } from './useCommentDraft'
+import { asText, createSeenWhileQueued } from './seen-while-queued'
+import { requireSeenValue, type SeenComments } from './useCommentDraft'
 import type { HpoTermFlags } from '../../../shared/types/hpo-profile'
 import { resolveHpoTermFlags } from '../../../shared/utils/hpo-term-flags'
 
@@ -124,9 +125,14 @@ const FIELD_LABELS = {
 } as const
 type MetadataField = keyof typeof FIELD_LABELS
 
-/** A field as the text that a draft of it knows. */
-const asText = (value: string | number | null | undefined): string | null =>
-  normalizedComment(value?.toString())
+const seenWhileQueued = createSeenWhileQueued()
+
+/** An HPO term's status as text; null: the case does not have the term. */
+const hpoStatus = (term: HpoTermFlags | undefined): string | null => {
+  if (term === undefined) return null
+  const { excluded, key } = resolveHpoTermFlags(term)
+  return excluded ? 'excluded' : key ? 'key' : 'present'
+}
 
 export function useCaseMetadata() {
   const { api } = useApiService()
@@ -242,9 +248,10 @@ export function useCaseMetadata() {
   ): Promise<void> {
     if (!api) return
     const generation = cacheGeneration
-    await serializeCaseMutation(caseId, generation, async () => {
-      let previous: CaseMetadata[K] | null =
-        metadataCache.value.get(caseId)?.metadata?.[field] ?? null
+    const shownNow = (): CaseMetadata[K] | null =>
+      metadataCache.value.get(caseId)?.metadata?.[field] ?? null
+    const run = async (known: SeenComments): Promise<void> => {
+      let previous = shownNow()
       const withValue =
         (v: CaseMetadata[K] | null) =>
         (entry: FullCaseMetadata): Partial<FullCaseMetadata> => ({
@@ -255,7 +262,6 @@ export function useCaseMetadata() {
       try {
         const stored = unwrapIpcResult(await api.caseMetadata.get(caseId))
         if (!isCurrentGeneration(generation)) return
-        const known = seen ?? new Set([asText(previous)])
         // Shown when this write is called off, or fails.
         previous = stored?.[field] ?? null
         if (previous !== value) {
@@ -274,7 +280,14 @@ export function useCaseMetadata() {
         patchCachedEntry(caseId, (entry) => (entry.metadata ? withValue(previous)(entry) : {}))
         throw error
       }
-    })
+    }
+    await seenWhileQueued.write(
+      `${caseId}:${field}`,
+      asText(shownNow()),
+      asText(value),
+      async (atClick) =>
+        void (await serializeCaseMutation(caseId, generation, () => run(seen ?? atClick)))
+    )
   }
 
   const updateStatus = (caseId: number, status: AffectedStatus): Promise<void> =>
@@ -291,18 +304,23 @@ export function useCaseMetadata() {
   async function setCaseCohorts(caseId: number, cohortIds: number[]): Promise<void> {
     if (!api) return
     const generation = cacheGeneration
+    // Taken from what the user saw at the click, not from what is shown when the turn comes.
+    const shownIds = (metadataCache.value.get(caseId)?.cohorts ?? []).map((c) => c.id)
+    const added = cohortIds.filter((id) => !shownIds.includes(id))
+    const removed = shownIds.filter((id) => !cohortIds.includes(id))
     await serializeCaseMutation(caseId, generation, async () => {
       const previousCohorts = metadataCache.value.get(caseId)?.cohorts ?? []
-      const newCohorts = cohortGroupsCache.value.filter((c) => cohortIds.includes(c.id))
-      patchCachedEntry(caseId, () => ({ cohorts: newCohorts }))
+      const kept = previousCohorts.filter((c) => ![...added, ...removed].includes(c.id))
+      patchCachedEntry(caseId, () => ({
+        cohorts: [...kept, ...cohortGroupsCache.value.filter((c) => added.includes(c.id))]
+      }))
 
       try {
-        const previousIds = previousCohorts.map((c) => c.id)
-        for (const id of cohortIds.filter((id) => !previousIds.includes(id))) {
+        for (const id of added) {
           unwrapIpcResult(await api.caseMetadata.assignCohort(caseId, id))
           if (!isCurrentGeneration(generation)) return
         }
-        for (const id of previousIds.filter((id) => !cohortIds.includes(id))) {
+        for (const id of removed) {
           unwrapIpcResult(await api.caseMetadata.removeCohort(caseId, id))
           if (!isCurrentGeneration(generation)) return
         }
@@ -355,7 +373,60 @@ export function useCaseMetadata() {
     return newCohort
   }
 
-  // Assign (upsert) an HPO term with its status flags, optimistic with rollback.
+  /**
+   * Change one HPO term, optimistic with rollback. Refused when the term is
+   * stored with another status than the user has seen.
+   */
+  async function changeHpoTerm(
+    caseId: number,
+    hpoId: string,
+    change: {
+      action: 'assign' | 'remove'
+      /** Afterwards; null: the case does not have the term. */
+      status: string | null
+      update: (terms: CaseHpoTerm[]) => CaseHpoTerm[]
+      /** Resolves to the stored term; null: it is gone. */
+      send: () => Promise<CaseHpoTerm | null>
+    }
+  ): Promise<void> {
+    const generation = cacheGeneration
+    const statusIn = (terms: CaseHpoTerm[] | undefined): string | null =>
+      hpoStatus(terms?.find((t) => t.hpo_id === hpoId))
+    const run = async (seen: SeenComments): Promise<void> => {
+      let previousTerms = metadataCache.value.get(caseId)?.hpoTerms ?? []
+      setCachedHpoTerms(caseId, change.update)
+      try {
+        const stored = unwrapIpcResult(await api!.caseMetadata.getFullMetadata(caseId))
+        if (!isCurrentGeneration(generation)) return
+        // Shown when this write is called off, or fails.
+        previousTerms = stored?.hpoTerms ?? previousTerms
+        const status = statusIn(stored?.hpoTerms)
+        if (status !== change.status) requireSeenValue('HPO term', status, seen)
+        const created = await change.send()
+        if (!isCurrentGeneration(generation)) return
+        notifyPhenotypeChanged(caseId)
+        if (created !== null) {
+          setCachedHpoTerms(caseId, (terms) => terms.map((t) => (t.hpo_id === hpoId ? created : t)))
+        }
+      } catch (error) {
+        if (!isCurrentGeneration(generation)) return
+        logService.error(
+          `Failed to ${change.action} HPO term: ` + formatError(error),
+          'case-metadata'
+        )
+        setCachedHpoTerms(caseId, () => previousTerms)
+        throw error
+      }
+    }
+    await seenWhileQueued.write(
+      `${caseId}:${hpoId}`,
+      statusIn(metadataCache.value.get(caseId)?.hpoTerms),
+      change.status,
+      async (seen) => void (await serializeCaseMutation(caseId, generation, () => run(seen)))
+    )
+  }
+
+  /** Assign (upsert) an HPO term with its status flags. */
   async function assignHpoTerm(
     caseId: number,
     hpoId: string,
@@ -363,63 +434,43 @@ export function useCaseMetadata() {
     flags?: HpoTermFlags
   ): Promise<void> {
     if (!api) return
-    const generation = cacheGeneration
-    await serializeCaseMutation(caseId, generation, async () => {
-      const previousTerms = metadataCache.value.get(caseId)?.hpoTerms ?? []
-      const existing = previousTerms.find((t) => t.hpo_id === hpoId)
-      // Flags set the whole status (excluded wins over key); without flags a term keeps its own.
-      const optimistic: CaseHpoTerm = {
-        id: 0,
-        case_id: caseId,
-        created_at: Date.now(),
-        excluded: false,
-        key: false,
-        ...existing,
-        hpo_id: hpoId,
-        hpo_label: hpoLabel,
-        ...(flags ? resolveHpoTermFlags(flags) : {})
-      }
-
-      // New terms go where the server lists them (ORDER BY hpo_id on SQLite and Postgres).
-      setCachedHpoTerms(caseId, (terms) =>
-        existing
+    const shown = metadataCache.value.get(caseId)?.hpoTerms.find((t) => t.hpo_id === hpoId)
+    await changeHpoTerm(caseId, hpoId, {
+      action: 'assign',
+      status: hpoStatus(flags ?? shown ?? {}),
+      update: (terms) => {
+        const existing = terms.find((t) => t.hpo_id === hpoId)
+        // Flags set the whole status (excluded wins over key); without flags a term keeps its own.
+        const optimistic: CaseHpoTerm = {
+          id: 0,
+          case_id: caseId,
+          created_at: Date.now(),
+          excluded: false,
+          key: false,
+          ...existing,
+          hpo_id: hpoId,
+          hpo_label: hpoLabel,
+          ...(flags ? resolveHpoTermFlags(flags) : {})
+        }
+        // New terms go where the server lists them (ORDER BY hpo_id on SQLite and Postgres).
+        return existing
           ? terms.map((t) => (t.hpo_id === hpoId ? optimistic : t))
           : [...terms, optimistic].sort((x, y) => (x.hpo_id < y.hpo_id ? -1 : 1))
-      )
-
-      try {
-        const created = unwrapIpcResult(
-          await api.caseMetadata.assignHpoTerm(caseId, hpoId, hpoLabel, flags)
-        )
-        if (!isCurrentGeneration(generation)) return
-        notifyPhenotypeChanged(caseId)
-        setCachedHpoTerms(caseId, (terms) => terms.map((t) => (t.hpo_id === hpoId ? created : t)))
-      } catch (error) {
-        if (!isCurrentGeneration(generation)) return
-        logService.error('Failed to assign HPO term: ' + formatError(error), 'case-metadata')
-        setCachedHpoTerms(caseId, () => previousTerms)
-        throw error
-      }
+      },
+      send: async () =>
+        unwrapIpcResult(await api.caseMetadata.assignHpoTerm(caseId, hpoId, hpoLabel, flags))
     })
   }
 
-  // Remove HPO term from case with optimistic update
   async function removeHpoTerm(caseId: number, hpoId: string): Promise<void> {
     if (!api) return
-    const generation = cacheGeneration
-    await serializeCaseMutation(caseId, generation, async () => {
-      const previousTerms = metadataCache.value.get(caseId)?.hpoTerms ?? []
-      setCachedHpoTerms(caseId, (terms) => terms.filter((t) => t.hpo_id !== hpoId))
-
-      try {
+    await changeHpoTerm(caseId, hpoId, {
+      action: 'remove',
+      status: null,
+      update: (terms) => terms.filter((t) => t.hpo_id !== hpoId),
+      send: async () => {
         unwrapIpcResult(await api.caseMetadata.removeHpoTerm(caseId, hpoId))
-        if (!isCurrentGeneration(generation)) return
-        notifyPhenotypeChanged(caseId)
-      } catch (error) {
-        if (!isCurrentGeneration(generation)) return
-        logService.error('Failed to remove HPO term: ' + formatError(error), 'case-metadata')
-        setCachedHpoTerms(caseId, () => previousTerms)
-        throw error
+        return null
       }
     })
   }
@@ -430,6 +481,7 @@ export function useCaseMetadata() {
     latestReads.clear()
     outdatedCases.clear()
     caseMutationQueues.clear()
+    seenWhileQueued.clear()
     metadataCache.value.clear()
     triggerRef(metadataCache)
     loadingStates.value.clear()
