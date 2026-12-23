@@ -69,7 +69,7 @@ export default defineConfig({
     build: {
       minify: 'esbuild',
       cssMinify: true,
-      // Inline small assets to avoid extra file-protocol round-trips in Electron
+      // Inline small assets to avoid extra protocol round-trips in Electron
       assetsInlineLimit: 8192,
       rollupOptions: {
         output: {

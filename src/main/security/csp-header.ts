@@ -1,5 +1,5 @@
 /**
- * Authoritative session-level Content-Security-Policy response header.
+ * Authoritative Content-Security-Policy response header.
  *
  * This MUST stay in lockstep with the meta CSP in `src/renderer/index.html`
  * and `src/web/index.html` (Codex F-08) — those files carry the full
