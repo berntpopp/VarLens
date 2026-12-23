@@ -11,9 +11,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isRef } from 'vue'
 
 import type { ImportSourceMode } from '../../../src/renderer/src/components/import/ImportSourceSelector.vue'
+import BatchReviewPhase from '../../../src/renderer/src/components/batch-import/BatchReviewPhase.vue'
 import ImportSourceSelector from '../../../src/renderer/src/components/import/ImportSourceSelector.vue'
 import ImportWizard from '../../../src/renderer/src/components/import/ImportWizard.vue'
 import type { ImportWizardState } from '../../../src/renderer/src/composables/useImportWizardState'
+import { useDatabaseStore } from '../../../src/renderer/src/stores/databaseStore'
+import { IMPORT_MESSAGES } from '../../../src/shared/config/import.config'
 import { createMockApi, type MockApi } from '../../utils/mock-api'
 
 const vuetify = createVuetify({ components, directives })
@@ -138,11 +141,87 @@ describe('ImportWizard after Back and another selection', () => {
     await click(/^\s*Back/)
     await select(to)
     expect(choices()).toEqual(fresh)
-    // The text to remove was reset, not typed: no second check of the files.
+  })
+
+  it.each(KINDS)('checks no names again when "%s" follows a text to remove', async (to) => {
+    await open()
+    await select('files')
     vi.useFakeTimers()
+    wrapper.findComponent(BatchReviewPhase).vm.$emit('update:stripText', 'old')
+    await click(/^\s*Back/)
+    vi.mocked(api.batchImport.checkDuplicates).mockClear()
+    await select(to)
+    const checks = to === 'single' ? 0 : 1
+    expect(api.batchImport.checkDuplicates).toHaveBeenCalledTimes(checks)
+    vi.mocked(api.batchImport.checkDuplicates).mockRejectedValue(new Error('network'))
     await vi.advanceTimersByTimeAsync(400)
     vi.useRealTimers()
-    expect(choices()).toEqual(fresh)
+    expect(api.batchImport.checkDuplicates).toHaveBeenCalledTimes(checks)
+    expect(state().step.value).toBe(2)
+  })
+
+  describe('when another database is opened', () => {
+    const openDatabase = async (): Promise<void> => {
+      useDatabaseStore().revision += 1
+      await flushPromises()
+    }
+
+    it.each(KINDS)('asks for the files again after "%s"', async (mode) => {
+      await open()
+      await openDatabase()
+      await select(mode)
+      const chosen = state().step.value
+      changeEveryChoice()
+      await openDatabase()
+      expect(chosen).toBe(2)
+      expect(state()).toMatchObject({
+        step: { value: 1 },
+        selectedFilePaths: { value: [] },
+        duplicateStrategy: { value: 'skip' },
+        vcfSelectedSamples: { value: [] }
+      })
+      expect(document.body.textContent).toContain(IMPORT_MESSAGES.databaseSwitched)
+      expect(api.batchImport.cleanupZipTemp).toHaveBeenCalledTimes(mode === 'zip' ? 1 : 0)
+    })
+
+    it('ignores the answer of a name check in the database that was open before', async () => {
+      let answer!: (value: unknown) => void
+      api.batchImport.checkDuplicates = vi.fn(() => new Promise((r) => (answer = r))) as never
+      await open()
+      await openDatabase()
+      wrapper.findComponent(ImportSourceSelector).vm.$emit('select', 'files')
+      await flushPromises()
+      await openDatabase()
+      answer({ files: [], duplicateCount: 0 })
+      await flushPromises()
+      expect(state().step.value).toBe(1)
+    })
+
+    it('does not show the summary of a background import into the database before', async () => {
+      let finish!: (value: unknown) => void
+      api.batchImport.start = vi.fn(() => new Promise((r) => (finish = r))) as never
+      await open()
+      await openDatabase()
+      await select('files')
+      await click(/^\s*Import 2 files/)
+      await click(/Continue in Background/)
+      finish({ succeeded: 2, failed: 0, skipped: 0, cancelled: false, details: [] })
+      await flushPromises()
+      expect(state().step.value).toBe(4)
+      await openDatabase()
+      ;(wrapper.vm as unknown as { show: () => void }).show()
+      await flushPromises()
+      expect(state().step.value).toBe(1)
+      expect(document.body.textContent).not.toContain('Succeeded')
+      expect(document.body.textContent).not.toContain(IMPORT_MESSAGES.databaseSwitched)
+    })
+
+    it('keeps the selection when the database at startup becomes known', async () => {
+      await open()
+      await select('files')
+      await openDatabase()
+      expect(state().step.value).toBe(2)
+    })
   })
 
   it.each([

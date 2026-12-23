@@ -142,6 +142,15 @@ describe('ImportWizard with a JSON file of several samples', () => {
     expect(started()[0]).toEqual(['/data/single.json'])
   })
 
+  it('neither counts a refused file as existing nor asks for its name', async () => {
+    const refused = { ...FAMILY, samples: undefined, samplesProblem: 'Too many.', caseName: '' }
+    await openReview([refused, SINGLE])
+    expect(wrapper.findComponent(BatchReviewPhase).text()).not.toContain('already exist')
+    // The annotation fields offered are those of a file that is imported.
+    expect(mockApi.import.jsonPreview).toHaveBeenCalledExactlyOnceWith('/data/single.json')
+    expect(importButton().disabled).toBe(false)
+  })
+
   it('has nothing to import when the only file has too many samples', async () => {
     await openReview([{ ...FAMILY, samples: undefined, samplesProblem: 'Too many.' }])
     expect(importButton().disabled).toBe(true)

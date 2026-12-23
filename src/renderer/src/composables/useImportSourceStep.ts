@@ -29,6 +29,7 @@ export function useImportSourceStep({
   unlockZip: () => Promise<void>
   cancelZip: () => void
   abandonZipImport: (context: string) => void
+  startSelection: () => number
 } {
   const { zipPassword, zipError, zipUnlocking, sourceSelectionPending } = state
   let sourceFlowGeneration = 0
@@ -38,10 +39,9 @@ export function useImportSourceStep({
     zipCleanup.abandonZipImport(context)
   }
 
-  /** Files were picked: nothing chosen for the previous ones, of whatever kind, applies to them. */
+  /** Files were picked, or another database opened: nothing chosen for the previous ones, of whatever kind, applies to them. */
   function startSelection(): number {
     abandonZipImport('new selection')
-    zipCleanup.cancelDuplicateRecheck()
     state.resetSelection()
     if (importStore.phase === 'error') importStore.reset()
     return sourceFlowGeneration
@@ -149,5 +149,5 @@ export function useImportSourceStep({
     abandonZipImport('password prompt cancellation')
   }
 
-  return { selectSource, unlockZip, cancelZip, abandonZipImport }
+  return { selectSource, unlockZip, cancelZip, abandonZipImport, startSelection }
 }
