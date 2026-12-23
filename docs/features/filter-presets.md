@@ -43,7 +43,7 @@ When you have filters active, the **Save** button appears in the preset bar:
 
 Your preset appears in the preset bar and persists across sessions (stored in the database).
 
-A preset stores every filter of the drawer except the text search, the gene and the gene panels. It works in case view and in cohort view:
+A preset stores the filters of the drawer except the text search, the gene, the gene panels and the column filters (SV, CNV and STR fields included). It works in case view and in cohort view:
 
 - **Tags, annotations and inheritance** mean in cohort view that [at least one carrier](./cohort-analysis.md#filters-on-what-a-carrier-has) meets them.
 - **Annotation scope** is stored together with a star, comment or ACMG filter, so the preset reads the same annotations in both views. Turning the preset off restores your previous scope.
