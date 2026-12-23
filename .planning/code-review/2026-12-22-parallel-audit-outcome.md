@@ -64,7 +64,7 @@ All P1 findings are fixed, with regression tests. The P2 and P3 findings are fix
 
 **Desktop app**
 
-- **Another database is opened:** nothing chosen, typed or saved for one database reaches another. Before, comments, metadata, exports and burden analyses could end up with, or use, the case that has the same number in the other database. Every call that may write names the database that the page shows, and the main process refuses it when another one is open. Typed text is saved first; if that fails, the field and the case are named and the user decides. An opening that takes long can be cancelled.
+- **Another database is opened:** nothing chosen, typed or saved for one database reaches another. Before, comments, metadata, exports and burden analyses could end up with, or use, the case that has the same number in the other database. Every call that may write names the database that the page shows, and the main process refuses it when another one is open. What still waits for an answer from the database before is stopped, and an import that stops this way names the cases to check. Typed text is saved first; if that fails, the field and the case are named and the user decides. An opening that takes long can be cancelled.
 - The packaged app loads its pages from `app://varlens` instead of `file://`. Display settings are moved on the first start. Settings changed after going back to an older version are not moved again.
 - A password change writes a new copy of the database and swaps it in, so it needs free space of the size of the database.
 - The 3D protein viewer works in packaged and production builds again.
@@ -83,6 +83,7 @@ All P1 findings are fixed, with regression tests. The P2 and P3 findings are fix
 | A panel, gene list, family or comment can be stored twice when the server stores the first save only after the second one | Rare; the records name no creator that could settle it |
 | Opening a database file on a drive that no longer responds may block the app, so that Cancel does not react | SQLite reads files synchronously in the main process. Not tested |
 | An export cut off by opening another database shows only a general error | No file is written |
+| "Save case state" that is cut off by opening another database within moments says nothing | The state is not saved, in either database |
 | Platform identity check `active \|\| allowed` | Open decisions about the login provider, #330 |
 | `LoginView.vue` | Owned by #708 and #709 |
 
