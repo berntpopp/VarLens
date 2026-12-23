@@ -10,6 +10,7 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import { withSetup } from '../../utils/test-helpers'
 import { createFilters } from '@renderer/composables/useFilters'
+import { createFilterState } from '../../../src/shared/filters/filterDefaults'
 
 describe('useFilters', () => {
   let app: { unmount: () => void }
@@ -429,5 +430,55 @@ describe('useFilters: carrier cap (#455)', () => {
     } finally {
       app.unmount()
     }
+  })
+
+  describe('Filters on what a carrier has', () => {
+    const NAMES = {
+      tag: (id: number) => (id === 4 ? 'Candidate' : undefined),
+      family: (id: number) => (id === 2 ? 'Smith' : undefined)
+    }
+    const chips = (f: ReturnType<typeof createFilters>) =>
+      f.activeFiltersList.value.map(({ id, value }) => [id, value])
+
+    it('reads global annotations by default and has a chip only for another scope', () => {
+      const f = createFilters()
+      expect(f.filters.value.annotationScope).toBe('all')
+      f.filters.value.annotationScope = 'case'
+      expect(chips(f)).toEqual([]) // it changes nothing without an annotation filter
+      f.filters.value.starredOnly = true
+      expect(chips(f)).toEqual([
+        ['starred', 'only'],
+        ['annotationScope', "Carrier's own"]
+      ])
+      f.clearFilter('annotationScope')
+      expect(f.filters.value.annotationScope).toBe('all')
+      f.filters.value.annotationScope = 'case'
+      f.clearAllFilters()
+      expect(f.filters.value.annotationScope).toBe('all')
+    })
+
+    it('names the tags and the family on the chips', () => {
+      const f = createFilters(NAMES)
+      f.filters.value.tagIds = [4, 5]
+      f.filters.value.inheritanceModes = ['homozygous']
+      expect(chips(f)).toEqual([
+        ['tags', 'Candidate, tag 5'],
+        ['inheritance', 'HOM']
+      ])
+      f.filters.value.inheritanceModes = ['de_novo']
+      expect(chips(f)[1]).toEqual(['inheritance', 'DN (any family)'])
+      f.filters.value.analysisGroupId = 2
+      expect(chips(f)[1]).toEqual(['inheritance', 'DN (Smith)'])
+
+      f.clearFilter('inheritance')
+      f.clearFilter('tags')
+      expect(f.filters.value.analysisGroupId).toBeNull()
+      expect(f.hasActiveFilters.value).toBe(false)
+    })
+
+    it('has every filter field of the case view', () => {
+      const f = createFilters()
+      expect(Object.keys(f.filters.value).sort()).toEqual(Object.keys(createFilterState()).sort())
+    })
   })
 })

@@ -16,6 +16,7 @@ import {
 import { BUILT_IN_SHORTLIST_PRESETS } from './built-in-shortlist-presets'
 import { EVIDENCE_BETA_PRESET, evidenceBetaFilterJson } from './evidence-ranking-preset'
 import { createChrRankIndexes } from './chr-rank-indexes'
+import { migrateCohortChrOrderIndex } from './cohort-chr-order-index'
 import { migrateUserRoles } from './user-roles-migration'
 import { migrateCohortKeysetIndex } from './cohort-keyset-index'
 import { migrateSeverityRanks } from './severity-rank-migration'
@@ -30,7 +31,7 @@ import { RECOUNT_UNIQUE_VARIANTS_SQL } from '../../shared/sql/cohort-summary-reb
 import { DEFAULT_TAGS } from '../../shared/config/default-tags.config'
 
 /** Schema version a fully migrated SQLite database reports in PRAGMA user_version. */
-export const LATEST_SQLITE_SCHEMA_VERSION = 61
+export const LATEST_SQLITE_SCHEMA_VERSION = 62
 
 /**
  * Run schema migrations based on PRAGMA user_version
@@ -2225,6 +2226,14 @@ export function runMigrations(db: Database.Database): void {
   if (currentVersion < 61) {
     migrateNumericText(db)
     db.exec('PRAGMA user_version = 61')
+  }
+
+  // v62 (#743): the cohort's chromosome order is total, and its index carries it.
+  if (currentVersion < 62) {
+    db.transaction(() => {
+      migrateCohortChrOrderIndex(db)
+      db.exec('PRAGMA user_version = 62')
+    })()
   }
 
   // Not a version: derived summary keys that drifted on real data are restored on every open.

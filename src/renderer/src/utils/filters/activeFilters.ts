@@ -11,7 +11,7 @@ import { activeMaxGnomadAf, activeMaxInternalAf, activeMinCadd } from './thresho
 
 import type { FilterState, ActiveFilter } from '../../../../shared/types/filters'
 import type { ColumnFiltersParam } from '../../../../shared/types/column-filters'
-import { INHERITANCE_MODE_META } from '../../../../shared/types/inheritance'
+import { INHERITANCE_MODE_META, isTrioMode } from '../../../../shared/types/inheritance'
 import { CARRIER_FREQUENCY_COPY } from '../../config/uiCopyConfig'
 
 /**
@@ -102,13 +102,35 @@ function formatColumnFilterValue(
   return includeEmpty === true ? `${operator} ${value} or missing` : `${operator} ${value}`
 }
 
+/** The annotation filters, which the annotation scope applies to. */
+export function hasAnnotationFilters(
+  filters: Pick<FilterState, 'starredOnly' | 'hasCommentOnly' | 'acmgClassifications'>
+): boolean {
+  return filters.starredOnly || filters.hasCommentOnly || filters.acmgClassifications.length > 0
+}
+
+/** Names behind the ids in a filter, for its chips; undefined when not (or no longer) known. */
+export interface FilterNames {
+  tag?: (id: number) => string | undefined
+  family?: (id: number) => string | undefined
+}
+
+/** The family the segregation modes are judged in; '' when no such mode is selected. */
+function familyLabel(filters: FilterState, names: FilterNames): string {
+  if (!filters.inheritanceModes.some(isTrioMode)) return ''
+  const id = filters.analysisGroupId
+  if (id === null) return ' (any family)'
+  return ` (${names.family?.(id) ?? `family ${id}`})`
+}
+
 /**
- * Build active filters list for chip display
+ * Build active filters list for the chips of the cohort view
  * Pure function - components wrap in computed() for reactivity
  *
  * @param filters - Current filter state
  * @param impactPresets - Selected impact preset names (optional)
  * @param columnFilters - Per-column typed filters (optional)
+ * @param names - Names of the tags and families (optional; ids are shown without)
  * @returns Array of active filters for chip display
  *
  * @example
@@ -122,7 +144,8 @@ function formatColumnFilterValue(
 export function buildActiveFiltersList(
   filters: FilterState,
   impactPresets: string[] = [],
-  columnFilters: ColumnFiltersParam = {}
+  columnFilters: ColumnFiltersParam = {},
+  names: FilterNames = {}
 ): ActiveFilter[] {
   const list: ActiveFilter[] = []
 
@@ -177,6 +200,11 @@ export function buildActiveFiltersList(
     list.push({ id: 'carriers', label: 'Carriers', value: `>= ${filters.minCarriers}` })
   }
 
+  if (filters.tagIds.length > 0) {
+    const tags = filters.tagIds.map((id) => names.tag?.(id) ?? `tag ${id}`)
+    list.push({ id: 'tags', label: 'Tags', value: tags.join(', ') })
+  }
+
   // Annotation filters
   if (filters.starredOnly) {
     list.push({ id: 'starred', label: 'Starred', value: 'only' })
@@ -190,6 +218,9 @@ export function buildActiveFiltersList(
   if (filters.acmgClassifications.length > 0) {
     list.push({ id: 'acmg', label: 'ACMG', value: filters.acmgClassifications.join(', ') })
   }
+  if (filters.annotationScope === 'case' && hasAnnotationFilters(filters)) {
+    list.push({ id: 'annotationScope', label: 'Scope', value: "Carrier's own" })
+  }
 
   // Inheritance modes
   if (filters.inheritanceModes.length > 0) {
@@ -197,7 +228,8 @@ export function buildActiveFiltersList(
       const meta = INHERITANCE_MODE_META[m as keyof typeof INHERITANCE_MODE_META]
       return meta?.abbr ?? m
     })
-    list.push({ id: 'inheritance', label: 'Inheritance', value: labels.join(', ') })
+    const value = labels.join(', ') + familyLabel(filters, names)
+    list.push({ id: 'inheritance', label: 'Inheritance', value })
   }
 
   // Gene panels

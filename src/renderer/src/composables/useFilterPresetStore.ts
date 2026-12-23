@@ -22,7 +22,7 @@ import type {
 import type { FilterState } from '../../../shared/types/filters'
 import { unwrapIpcResult } from '../../../shared/types/errors'
 import { filterPresetsQuery } from '../queries/filter-presets'
-import { buildPresetFilterJson } from '../utils/filters/presetApplication'
+import { readPresetFilterJson } from '../utils/filters/presetApplication'
 import { loadIfAllowed, queryApi } from '../queries/gate'
 import { queryKeys } from '../queries/keys'
 
@@ -109,7 +109,7 @@ export function useFilterPresetStore(scope: PresetScope = 'case') {
     for (const preset of active) {
       // Presets saved before #504 hold explicit defaults (null/false), which
       // must not override another active preset's value.
-      const fj = buildPresetFilterJson(preset.filterJson)
+      const fj = readPresetFilterJson(preset.filterJson)
       // Scalar fields: last wins
       if (fj.maxGnomadAf !== undefined) merged.maxGnomadAf = fj.maxGnomadAf
       if (fj.maxInternalAf !== undefined) merged.maxInternalAf = fj.maxInternalAf
@@ -119,6 +119,14 @@ export function useFilterPresetStore(scope: PresetScope = 'case') {
       if (fj.starredOnly !== undefined) merged.starredOnly = fj.starredOnly
       if (fj.hasCommentOnly !== undefined) merged.hasCommentOnly = fj.hasCommentOnly
       if (fj.unreviewedHotOnly !== undefined) merged.unreviewedHotOnly = fj.unreviewedHotOnly
+
+      if (fj.annotationScope !== undefined) merged.annotationScope = fj.annotationScope
+      if (fj.analysisGroupId !== undefined) merged.analysisGroupId = fj.analysisGroupId
+      if (fj.considerPhasing !== undefined) merged.considerPhasing = fj.considerPhasing
+      if (fj.deNovoMinGq !== undefined) merged.deNovoMinGq = fj.deNovoMinGq
+      if (fj.deNovoMinDp !== undefined) merged.deNovoMinDp = fj.deNovoMinDp
+      if (fj.deNovoMinAb !== undefined) merged.deNovoMinAb = fj.deNovoMinAb
+      if (fj.deNovoMaxParentAb !== undefined) merged.deNovoMaxParentAb = fj.deNovoMaxParentAb
 
       // Array fields: concatenate and deduplicate
       if (fj.consequences !== undefined && fj.consequences.length > 0) {
@@ -133,6 +141,14 @@ export function useFilterPresetStore(scope: PresetScope = 'case') {
       if (fj.acmgClassifications !== undefined && fj.acmgClassifications.length > 0) {
         merged.acmgClassifications = [
           ...new Set([...(merged.acmgClassifications ?? []), ...fj.acmgClassifications])
+        ]
+      }
+      if (fj.tagIds !== undefined) {
+        merged.tagIds = [...new Set([...(merged.tagIds ?? []), ...fj.tagIds])]
+      }
+      if (fj.inheritanceModes !== undefined) {
+        merged.inheritanceModes = [
+          ...new Set([...(merged.inheritanceModes ?? []), ...fj.inheritanceModes])
         ]
       }
     }

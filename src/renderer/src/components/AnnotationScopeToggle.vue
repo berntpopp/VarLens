@@ -6,32 +6,36 @@
     variant="outlined"
     divided
     class="annotation-scope-toggle"
+    role="group"
+    aria-label="Annotation scope"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <v-btn value="case" size="small">
       <v-icon start size="small" :icon="mdiBriefcaseOutline" />
-      Case
-      <v-tooltip activator="parent" location="bottom">
-        Case mode: filter and annotate for this case only
-      </v-tooltip>
+      {{ copy.own }}
+      <v-tooltip activator="parent" location="bottom">{{ copy.ownHelp }}</v-tooltip>
     </v-btn>
     <v-btn value="all" size="small">
       <v-icon start size="small" :icon="mdiEarth" />
       All
-      <v-tooltip activator="parent" location="bottom">
-        All mode: filter includes global annotations, actions target global
-      </v-tooltip>
+      <v-tooltip activator="parent" location="bottom">{{ copy.allHelp }}</v-tooltip>
     </v-btn>
   </v-btn-toggle>
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
 import type { AnnotationScope } from '../../../shared/types/annotations'
+import type { FilterView } from '../../../shared/filters/filterDefaults'
+import { ANNOTATION_SCOPE_COPY } from '../config/uiCopyConfig'
 import { mdiBriefcaseOutline, mdiEarth } from '@mdi/js'
 
-defineProps<{
+const { modelValue, view = 'case' } = defineProps<{
   modelValue: AnnotationScope
+  view?: FilterView
 }>()
+
+const copy = computed(() => ANNOTATION_SCOPE_COPY[view])
 
 const emit = defineEmits<{
   'update:modelValue': [value: AnnotationScope]

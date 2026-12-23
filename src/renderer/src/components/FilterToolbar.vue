@@ -150,12 +150,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, provide, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, provide } from 'vue'
 import { logService } from '../services/LogService'
-import { formatError } from '../utils/ipc-result'
 import { useFilterState } from '../composables/useFilterState'
 import { useColumnPreferences } from '../composables/useColumnPreferences'
-import { useFilterPresetStore } from '../composables/useFilterPresetStore'
+import { useFilterPresetActions } from '../composables/useFilterPresetActions'
 import { useDslFilterIntegration } from '../composables/useDslFilterIntegration'
 import { useCaseInfoFields } from '../composables/useCaseInfoFields'
 import SlimFilterToolbar from './SlimFilterToolbar.vue'
@@ -171,8 +170,7 @@ import type { VariantFilter } from '../../../shared/types/api'
 import type { ColumnFilter, ColumnFiltersParam } from '../../../shared/types/column-filters'
 import type { ActiveFilter } from '../../../shared/types/filters'
 import type { FilterDrawerState } from './filterDrawerTypes'
-import { ACMG_FILTER_OPTIONS, applyPresetStateToFilters, isPresetDiverged } from '../utils/filters'
-import { buildPresetFilterJson } from '../utils/filters/presetApplication'
+import { ACMG_FILTER_OPTIONS } from '../utils/filters'
 import { buildColumnFilterChips } from '../utils/filters/activeFilters'
 import type { ExportedFile } from '../utils/export-notice'
 import { isWebRuntime } from '../utils/runtime-mode'
@@ -335,20 +333,27 @@ const {
   }
 )
 
-// Preset store
 const {
-  presets: allPresets,
+  allPresets,
   visiblePresets,
-  activePresetIds,
-  loadPresets,
-  togglePreset,
   isPresetActive,
+  loadPresets,
   clearActivePresets,
-  getActiveFilterState,
-  savePreset,
-  updatePreset: updatePresetStore,
-  deletePreset: deletePresetStore
-} = useFilterPresetStore()
+  showSavePresetDialog,
+  showManagePresetsDialog,
+  savingPreset,
+  savePresetError,
+  handlePresetToggle,
+  handleSavePreset,
+  handleToggleVisibility,
+  handleDeletePreset
+} = useFilterPresetActions({
+  view: 'case',
+  filters,
+  impactPresets: selectedImpactPresets,
+  canUsePresets: () => canUseOrWarn('workflow.filterPresets'),
+  caseId: () => props.caseId
+})
 
 // DSL search integration — shared composable for all filter toolbars
 const {
@@ -383,84 +388,6 @@ const {
     if (!isPresetActive(id)) void handlePresetToggle(id)
   }
 })
-
-// Dialog state
-const showSavePresetDialog = ref(false)
-const showManagePresetsDialog = ref(false)
-const savingPreset = ref(false)
-const savePresetError = ref<string | null>(null)
-let applyingPresets = false // guard to skip divergence check during applyActivePresets
-
-// Preset toggle handler — applies merged preset filters
-async function handlePresetToggle(presetId: number): Promise<void> {
-  if (!(await canUseOrWarn('workflow.filterPresets'))) return
-  togglePreset(presetId)
-  applyActivePresets()
-}
-
-/**
- * Reset preset-managed filter fields to defaults, then re-apply all currently
- * active presets. Routes consequences to the impact chips, as in the cohort view.
- */
-function applyActivePresets(): void {
-  applyingPresets = true
-  applyPresetStateToFilters({
-    filters,
-    presetState: getActiveFilterState(),
-    consequencesTarget: selectedImpactPresets
-  })
-  // Reset guard after Vue reactivity settles
-  void nextTick(() => {
-    applyingPresets = false
-  })
-}
-
-// Auto-deactivate presets when user manually changes filter values
-const presetDivergenceKey = computed(() =>
-  JSON.stringify([filters.value, selectedImpactPresets.value])
-)
-watch(presetDivergenceKey, () => {
-  if (applyingPresets || activePresetIds.value.size === 0) return
-  for (const id of activePresetIds.value) {
-    const preset = allPresets.value.find((p) => p.id === id)
-    if (
-      preset !== undefined &&
-      isPresetDiverged({
-        filters: filters.value,
-        presetFilterJson: preset.filterJson,
-        consequencesValue: selectedImpactPresets.value
-      })
-    ) {
-      togglePreset(id)
-    }
-  }
-})
-
-async function handleSavePreset(data: { name: string; description: string | null }): Promise<void> {
-  if (!(await canUseOrWarn('workflow.filterPresets'))) return
-  savingPreset.value = true
-  savePresetError.value = null
-  try {
-    const filterJson = buildPresetFilterJson(filters.value, selectedImpactPresets.value)
-    await savePreset({ name: data.name, description: data.description, filterJson })
-    showSavePresetDialog.value = false
-  } catch (e) {
-    savePresetError.value = formatError(e, 'The preset could not be saved.')
-    logService.warn('Failed to save filter preset: ' + savePresetError.value, 'filters')
-  } finally {
-    savingPreset.value = false
-  }
-}
-
-async function handleToggleVisibility(id: number, visible: boolean): Promise<void> {
-  if (!(await canUseOrWarn('workflow.filterPresets'))) return
-  await updatePresetStore(id, { isVisible: visible })
-}
-
-async function handleDeletePreset(id: number): Promise<void> {
-  if (!(await canUseOrWarn('workflow.filterPresets'))) return
-  await deletePresetStore(id)
-}
 
 // Toggle methods for star/comment
 const toggleStarred = async () => {

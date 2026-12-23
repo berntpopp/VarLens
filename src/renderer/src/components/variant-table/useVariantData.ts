@@ -9,6 +9,7 @@ import { useDebounce } from '../../composables/useDebounce'
 import { useDeferredReload } from '../../composables/useDeferredReload'
 import { useApiService } from '../../composables/useApiService'
 import { activeMaxInternalAf } from '../../utils/filters/thresholds'
+import { familyRevisionKey } from '../../composables/useAnalysisGroups'
 import { panelRevisionKey } from '../../composables/usePanelRevision'
 import { recheckPanelsAfterRows } from '../../queries/panels'
 import { useCohortSummaryStale } from '../../composables/useSummaryFreshness'
@@ -57,10 +58,10 @@ export function useVariantData(options: UseVariantDataOptions) {
 
   // Serialized filter key — used to scope the prefetch cache so stale results
   // from a previous filter set are never served after a filter change. Editing
-  // the genes of an active panel changes the query too (panel revision).
+  // the genes of an active panel or a family changes the query too (revisions).
   const filterKey = computed(
     () =>
-      `${JSON.stringify(toRaw(filters.value))}|${panelRevisionKey(filters.value.active_panel_ids)}`
+      `${JSON.stringify(toRaw(filters.value))}|${panelRevisionKey(filters.value.active_panel_ids)}|${familyRevisionKey(filters.value.inheritance_modes)}`
   )
 
   // Domain-specific state (declared before useOffsetPagination so fetchPage closure can capture them)

@@ -6,29 +6,14 @@
  */
 
 import type { Ref } from 'vue'
+import type { FilterView } from '../../../../shared/filters/filterDefaults'
 import type { FilterState } from '../../../../shared/types/filters'
+import { isTrioMode } from '../../../../shared/types/inheritance'
+import { hasAnnotationFilters } from './activeFilters'
 import { filterResetCount } from './filterReset'
 
-/**
- * Minimal filter shape that all filter state variants share.
- * Both the case-view FilterState and cohort FilterState satisfy this.
- */
-interface FilterFields {
-  maxGnomadAf: number | null
-  /** Internal cohort frequency threshold — same meaning in case and cohort view. */
-  maxInternalAf: number | null
-  /** Carrier cap, same meaning in case and cohort view. */
-  maxCarriers: number | null
-  minCadd: number | null
-  consequences: string[]
-  funcs: string[]
-  clinvars: string[]
-  starredOnly: boolean
-  hasCommentOnly: boolean
-  unreviewedHotOnly?: boolean
-  acmgClassifications: string[]
-  minCarriers?: number | null
-}
+/** Quality thresholds of the de novo filter; they mean nothing without it. */
+const DE_NOVO_FIELDS = ['deNovoMinGq', 'deNovoMinDp', 'deNovoMinAb', 'deNovoMaxParentAb'] as const
 
 /**
  * Options for applying preset state to filters.
@@ -36,13 +21,13 @@ interface FilterFields {
  * to `selectedImpactPresets` instead of `filters.consequences`.
  */
 interface ApplyPresetOptions {
-  /** The reactive filter state ref (any shape that has the common filter fields) */
-  filters: Ref<FilterFields>
+  /** The reactive filter state ref */
+  filters: Ref<FilterState>
   /** Merged preset state from getActiveFilterState() */
   presetState: Partial<FilterState>
   /** Optional: separate ref for consequences (cohort uses selectedImpactPresets) */
   consequencesTarget?: Ref<string[]>
-  /** Optional: include cohort-specific fields (minCarriers) */
+  /** Optional: include cohort-specific fields (minCarriers, the family) */
   includeCohortFields?: boolean
 }
 
@@ -53,6 +38,9 @@ interface ApplyPresetOptions {
  * Note: searchQuery and geneSymbol are intentionally NOT managed by presets.
  * These are ad-hoc user inputs that should persist independently of preset
  * toggles, so they are neither saved nor applied/reset on toggle.
+ *
+ * The annotation scope is set only when a preset names one, never reset: in the
+ * case view it also decides where a new annotation is written.
  */
 export function applyPresetStateToFilters({
   filters,
@@ -72,9 +60,15 @@ export function applyPresetStateToFilters({
   filters.value.hasCommentOnly = false
   filters.value.unreviewedHotOnly = false
   filters.value.acmgClassifications = []
+  filters.value.tagIds = []
+  filters.value.inheritanceModes = []
+  filters.value.considerPhasing = false
+  for (const key of DE_NOVO_FIELDS) filters.value[key] = null
 
   if (includeCohortFields === true) {
     filters.value.minCarriers = null
+    // One family among many here; in the case view it is the family of the case.
+    filters.value.analysisGroupId = null
   }
 
   // Also reset the separate consequences target if provided
@@ -99,6 +93,19 @@ export function applyPresetStateToFilters({
     filters.value.unreviewedHotOnly = presetState.unreviewedHotOnly
   if (presetState.acmgClassifications !== undefined)
     filters.value.acmgClassifications = presetState.acmgClassifications
+  if (presetState.annotationScope !== undefined)
+    filters.value.annotationScope = presetState.annotationScope
+  if (presetState.tagIds !== undefined) filters.value.tagIds = [...presetState.tagIds]
+  if (presetState.inheritanceModes !== undefined)
+    filters.value.inheritanceModes = [...presetState.inheritanceModes]
+  if (presetState.analysisGroupId !== undefined)
+    filters.value.analysisGroupId = presetState.analysisGroupId
+  if (presetState.considerPhasing !== undefined)
+    filters.value.considerPhasing = presetState.considerPhasing
+  for (const key of DE_NOVO_FIELDS) {
+    const value = presetState[key]
+    if (value !== undefined) filters.value[key] = value
+  }
 
   // Consequences: route to the correct target
   if (presetState.consequences !== undefined) {
@@ -117,12 +124,12 @@ export function applyPresetStateToFilters({
 
 /**
  * The fields a preset manages (exactly those `applyPresetStateToFilters`
- * restores), without default-valued keys. Used on save, and on load to
- * normalise stored presets: an explicit null/false means "not set" and must
- * not override another active preset. `impactPresets` (the HIGH/MOD/LOW chips,
- * a separate ref) are saved as consequences.
+ * restores), without default-valued keys: an explicit null/false means "not
+ * set" and must not override another active preset. The annotation scope is
+ * named whenever a filter depends on it, because the views start with
+ * different ones.
  */
-export function buildPresetFilterJson(
+function presetFields(
   filters: Partial<FilterState>,
   impactPresets: string[] = []
 ): Partial<FilterState> {
@@ -146,6 +153,59 @@ export function buildPresetFilterJson(
     const value = filters[key]
     if (value !== undefined && value.length > 0) json[key] = [...value]
   }
+  const annotated = hasAnnotationFilters({
+    starredOnly: json.starredOnly === true,
+    hasCommentOnly: json.hasCommentOnly === true,
+    acmgClassifications: json.acmgClassifications ?? []
+  })
+  if (annotated && filters.annotationScope !== undefined) {
+    json.annotationScope = filters.annotationScope
+  }
+  if ((filters.tagIds?.length ?? 0) > 0) json.tagIds = [...filters.tagIds!]
+  const modes = filters.inheritanceModes ?? []
+  if (modes.length > 0) json.inheritanceModes = [...modes]
+  if (modes.includes('de_novo')) {
+    for (const key of DE_NOVO_FIELDS) {
+      const value = filters[key]
+      if (typeof value === 'number') json[key] = value
+    }
+  }
+  if (filters.considerPhasing === true && modes.some((mode) => mode.includes('compound'))) {
+    json.considerPhasing = true
+  }
+  if (modes.some(isTrioMode) && typeof filters.analysisGroupId === 'number') {
+    json.analysisGroupId = filters.analysisGroupId
+  }
+  return json
+}
+
+/**
+ * What a preset saved in `view` stores. `impactPresets` (the HIGH/MOD/LOW chips,
+ * a separate ref) are saved as consequences. The family is stored for the cohort
+ * view only: in the case view it is not a choice but the family of that case,
+ * and the preset is for any case.
+ */
+export function presetJsonToSave(
+  filters: FilterState,
+  impactPresets: string[],
+  view: FilterView
+): Partial<FilterState> {
+  const json = presetFields(filters, impactPresets)
+  if (view === 'case') delete json.analysisGroupId
+  return json
+}
+
+/**
+ * The fields a stored preset sets. Presets saved before #504 hold the whole
+ * filter state. Such a preset names a scope and a family no matter whether
+ * they were chosen, so only the scope that is no default counts.
+ */
+export function readPresetFilterJson(stored: Partial<FilterState>): Partial<FilterState> {
+  const json = presetFields(stored)
+  if (stored.searchQuery !== undefined) {
+    if (json.annotationScope === 'case') delete json.annotationScope
+    delete json.analysisGroupId
+  }
   return json
 }
 
@@ -153,7 +213,7 @@ export function buildPresetFilterJson(
  * Check if a single preset's filter values still match the current filter state.
  * Returns false if any field the preset sets has diverged from the preset's value.
  */
-function arraysEqual(a: string[], b: string[]): boolean {
+function arraysEqual<T extends string | number>(a: T[], b: T[]): boolean {
   if (a.length !== b.length) return false
   const sortedA = [...a].sort()
   const sortedB = [...b].sort()
@@ -161,18 +221,21 @@ function arraysEqual(a: string[], b: string[]): boolean {
 }
 
 interface DivergenceCheckOptions {
-  filters: FilterFields
+  filters: FilterState
   presetFilterJson: Partial<FilterState>
   /** The impact chips, which live outside the filter state */
   consequencesValue?: string[]
+  /** Compare the family too: the case view uses that of the case instead */
+  includeCohortFields?: boolean
 }
 
 export function isPresetDiverged({
   filters,
   presetFilterJson,
-  consequencesValue
+  consequencesValue,
+  includeCohortFields
 }: DivergenceCheckOptions): boolean {
-  const fj = buildPresetFilterJson(presetFilterJson) // explicit defaults are "not set"
+  const fj = readPresetFilterJson(presetFilterJson) // explicit defaults are "not set"
 
   if (fj.maxGnomadAf !== undefined && filters.maxGnomadAf !== fj.maxGnomadAf) return true
   if (fj.maxInternalAf !== undefined && filters.maxInternalAf !== fj.maxInternalAf) return true
@@ -196,6 +259,14 @@ export function isPresetDiverged({
   if (fj.acmgClassifications !== undefined) {
     if (!arraysEqual(filters.acmgClassifications, fj.acmgClassifications)) return true
   }
-
-  return false
+  if (fj.tagIds !== undefined && !arraysEqual(filters.tagIds, fj.tagIds)) return true
+  if (fj.inheritanceModes !== undefined) {
+    if (!arraysEqual(filters.inheritanceModes, fj.inheritanceModes)) return true
+  }
+  if (includeCohortFields === true && fj.analysisGroupId !== undefined) {
+    if (filters.analysisGroupId !== fj.analysisGroupId) return true
+  }
+  return (['annotationScope', 'considerPhasing', ...DE_NOVO_FIELDS] as const).some(
+    (key) => fj[key] !== undefined && filters[key] !== fj[key]
+  )
 }

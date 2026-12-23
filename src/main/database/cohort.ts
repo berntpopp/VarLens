@@ -29,9 +29,13 @@ import {
 import { booleanSearchSql } from '../../shared/utils/boolean-search'
 import { emitTerm } from './search/cohort-search-emitter'
 import { buildBaseWhere, type BaseFilterInput } from './variant-where-builder'
-import { buildExtensionExistsClauses } from './variant-extension-registry'
 import {
-  cohortInfoExistsClauses,
+  buildExtensionCarrierConditions,
+  VARIANT_EXTENSION_REGISTRY
+} from './variant-extension-registry'
+import { CARRIER_ROW, cohortCarrierConditions } from '../../shared/sql/cohort-carrier-filter-sql'
+import {
+  carrierInfoConditions,
   cohortUnreviewedHotClause
 } from '../../shared/sql/cohort-info-filter-sql'
 import { cohortOrderByClause } from '../../shared/sql/chromosome-order'
@@ -173,9 +177,6 @@ export class CohortService {
       funcs: params.funcs,
       gene_symbol: params.gene_symbol,
       max_internal_af: params.max_internal_af,
-      starred_only: params.starred_only,
-      has_comment: params.has_comment,
-      acmg_classifications: params.acmg_classifications,
       carrier_count_min: params.carrier_count_min,
       carrier_count_max: params.carrier_count_max,
       variant_type: params.variant_type,
@@ -193,21 +194,35 @@ export class CohortService {
       whereConditions.push(cohortUnreviewedHotClause('cvs', 'sqlite'))
     }
 
-    if (columnFilters !== undefined) {
-      const ext = buildExtensionExistsClauses(columnFilters, 'cvs')
-      if (ext.whereClause !== '') {
-        whereConditions.push(ext.whereClause)
-        paramsArray.push(...ext.params)
-      }
-      whereConditions.push(
-        ...cohortInfoExistsClauses(
-          columnFilters,
-          'cvs',
-          'sqlite',
-          (v) => (paramsArray.push(v), '?')
-        )
-      )
+    const ext = buildExtensionCarrierConditions(columnFilters ?? {}, CARRIER_ROW)
+    if (ext.types.length === 1) {
+      const { variantTypeValue } = VARIANT_EXTENSION_REGISTRY[ext.types[0]]
+      whereConditions.push(`cvs.variant_type = '${variantTypeValue}'`)
     }
+
+    // Last: it repeats the conditions above, with their values, for the compound-het modes.
+    const bind = (value: string | number): string => (paramsArray.push(value), '?')
+    const summaryConditions = [...whereConditions]
+    const summaryValues = [...paramsArray]
+    whereConditions.push(
+      ...cohortCarrierConditions(params, {
+        dialect: 'sqlite',
+        table: (name) => name,
+        bind,
+        rowConditions: () => {
+          paramsArray.push(...ext.params)
+          return [
+            ...ext.conditions,
+            ...carrierInfoConditions(columnFilters, CARRIER_ROW, 'sqlite', bind)
+          ]
+        },
+        summaryRows: () => {
+          paramsArray.push(...summaryValues)
+          const join = base.needsBuildTotals ? COHORT_BUILD_TOTALS_JOIN : ''
+          return { from: `cohort_variant_summary cvs ${join}`, conditions: summaryConditions }
+        }
+      })
+    )
 
     const whereClause = whereConditions.length > 0 ? `WHERE ${whereConditions.join(' AND ')}` : ''
     return { whereClause, paramsArray, needsBuildTotals: base.needsBuildTotals }
