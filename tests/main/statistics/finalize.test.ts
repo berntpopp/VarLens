@@ -113,6 +113,20 @@ describe('finalizeAssociationResults warnings', () => {
     expect(warnings).toEqual([`BROKEN: ${ASSOCIATION_WARNING_TEXT[ASSOCIATION_GENE_FAILED]}`])
   })
 
+  it('gives ties and warnings a fixed order by gene name, not by when a gene was tested', () => {
+    const gene = (gene_symbol: string, p_value: number | null): GeneAssociationResult => {
+      const row = geneWithWarning(p_value === null ? 'SINGLE_GROUP' : '')
+      return { ...row, gene_symbol, logistic_burden: { ...row.logistic_burden, p_value } }
+    }
+    const tested = [gene('b', 0.5), gene('Z2', null), gene('B', 0.5), gene('Z1', null)]
+    tested.push(gene('a', 0.5), gene('LAST', 0.1))
+    for (const raw of [tested, [...tested].reverse()]) {
+      const { results, warnings } = finalizeAssociationResults(raw, config, 0)
+      expect(results.map((r) => r.gene_symbol)).toEqual(['LAST', 'B', 'a', 'b', 'Z1', 'Z2'])
+      expect(warnings.map((text) => text.split(':')[0])).toEqual(['Z1', 'Z2'])
+    }
+  })
+
   it('reports the listed genes that match nothing, also when no gene is left', () => {
     const notes = { non_autosomal_variants: 0, unmatched_genes: ['BRAC1', 'TP35'] }
     const text = `2 ${ASSOCIATION_UNMATCHED_GENES_TEXT}: BRAC1, TP35`

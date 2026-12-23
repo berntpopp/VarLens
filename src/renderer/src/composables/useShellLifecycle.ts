@@ -53,6 +53,7 @@ export function useShellLifecycle({
   const finishedOwnRuns = new Set<string>()
   /** Files done per followed job, to tell a finished file from other progress. */
   const followedJobProgress = new Map<string, number>()
+  const runningBatches = new Set<string>()
   const { notifyDataAdded } = useLiveDataSignal()
 
   // Cases become visible one by one during a batch. Refresh what is on screen
@@ -155,18 +156,27 @@ export function useShellLifecycle({
     })
   }
 
-  // A batch import this page did not start: the page was reloaded while it
-  // ran (the job goes on in the background), or another window or user
-  // started it. Its per-run events are not ours, but its job snapshots are,
-  // so the case list and cohort still follow it file by file and reload once
-  // when it ends.
+  // An import this page did not start: the page was reloaded while it ran
+  // (the job goes on in the background), or another window or user started it.
+  // Its per-run events are not ours, but its job snapshots are, so the case
+  // list and cohort still follow it file by file and reload once when it ends.
   const registerBatchJobFollower = (): (() => void) | null => {
     if (!api?.jobs?.onChanged) return null
 
     return api.jobs.onChanged((job: Job) => {
-      if (job.kind !== 'import_batch') return
-      const runId = (job.params as { runId?: unknown } | undefined)?.runId
       const active = job.status === 'queued' || job.status === 'running'
+      if (job.kind === 'import_single') {
+        // One case: nothing to show before its end. An import dialog of this
+        // page that waits for it reloads the list itself, and a batch that
+        // imports file by file is followed as a batch.
+        const awaited = importStore.isActive || runningBatches.size > 0
+        if (!active && !awaited) void handleBatchImportComplete()
+        return
+      }
+      if (job.kind !== 'import_batch') return
+      if (active) runningBatches.add(job.id)
+      else runningBatches.delete(job.id)
+      const runId = (job.params as { runId?: unknown } | undefined)?.runId
       if (typeof runId === 'string') {
         if (finishedOwnRuns.has(runId)) return
         if (importStore.isCurrentBatchRun(runId)) {

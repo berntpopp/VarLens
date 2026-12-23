@@ -17,7 +17,11 @@ import {
   type StagedUpload
 } from '../../src/web/server/routes/upload-staging'
 import { mainLogger as webLogger } from '../../src/web/stubs/main-logger-stub'
-import { makeDeps, startBatchAndAwaitResult } from './helpers/dispatcher-adapters'
+import {
+  makeDeps,
+  startBatchAndAwaitResult,
+  startImportAndAwaitResult
+} from './helpers/dispatcher-adapters'
 
 const GENERIC = 'An unexpected error occurred. Please try again.'
 const RAW = 'null value in column "chr" of relation "variants_p7" violates not-null constraint'
@@ -71,7 +75,9 @@ describe('failed files in an import result (web)', () => {
       ]
     })
     const request = webRequest()
-    const result = (await buildDispatcher(deps).overrides['import:startMultiFile'].handle(
+    const { result } = await startImportAndAwaitResult(
+      'import:startMultiFile',
+      buildDispatcher(deps).overrides,
       [
         'Case M',
         [first, second].map(({ ref }) => ({
@@ -82,12 +88,12 @@ describe('failed files in an import result (web)', () => {
         })),
         { genomeBuild: 'GRCh38', selectedSample: 'S' }
       ],
-      request as never,
-      reply as never,
+      request,
+      reply,
       deps
-    )) as { files: object[] }
+    )
 
-    expect(result.files).toEqual([
+    expect((result as { files: object[] }).files).toEqual([
       file(first.ref, { error: GENERIC }),
       file(second.ref, { error: 'Genome build mismatch: ...' })
     ])

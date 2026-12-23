@@ -42,8 +42,8 @@ export class WebAssociationRuns {
     this.maxConcurrent = options.maxConcurrent ?? DEFAULT_MAX_CONCURRENT_ASSOCIATION_RUNS
   }
 
-  /** Run `execute` as the user's single association run. */
-  async run<T>(userId: number, execute: (ctx: AssociationRunContext) => Promise<T>): Promise<T> {
+  /** Throws {@link AssociationBusyError} while the user may not start a run. */
+  assertFree(userId: number): void {
     if (this.active.has(userId)) {
       throw new AssociationBusyError('An association analysis is already running')
     }
@@ -52,6 +52,11 @@ export class WebAssociationRuns {
         'The server is already running the maximum number of association analyses. Try again shortly.'
       )
     }
+  }
+
+  /** Run `execute` as the user's single association run. */
+  async run<T>(userId: number, execute: (ctx: AssociationRunContext) => Promise<T>): Promise<T> {
+    this.assertFree(userId)
     const controller = new AbortController()
     this.active.set(userId, controller)
     try {

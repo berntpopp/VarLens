@@ -8,7 +8,8 @@ import { makeDeps } from './helpers/dispatcher-adapters'
 
 /**
  * Cohort association in web mode (parity PR-W13): runs per user, progress on
- * the caller's SSE stream, cancel only stops the caller's own run.
+ * the caller's SSE stream, cancel only stops the caller's own run. The call is
+ * answered at once; the result is read with `cohort:associationStatus`.
  */
 const CONFIG = {
   groupA_ids: [1, 2],
@@ -56,23 +57,44 @@ function harness(
   const { overrides } = buildDispatcher(deps)
   const call = async (key: string, args: unknown[], userId = 7) => {
     const reply = { code: vi.fn() }
-    const request = { session: { user: { id: userId, username: `u${userId}`, role: 'user' } } }
+    const user = { id: userId, username: `u${userId}`, role: 'user' }
+    const log = { error: vi.fn(), warn: vi.fn(), info: vi.fn() }
+    const request = { session: { user }, log }
     const result = await overrides[key].handle(args, request as never, reply as never, deps)
     return { result, reply }
   }
-  return { call, publish, batches, association }
+  /** The outcome of a run: its result, or the error it ended with. */
+  const outcome = async (accepted: unknown, userId = 7): Promise<unknown> => {
+    const { runId } = accepted as { runId: string }
+    return await vi.waitFor(async () => {
+      const { result } = await call('cohort:associationStatus', [runId], userId)
+      const { state, ...end } = result as { state: string; result?: unknown; error?: unknown }
+      expect(state).not.toBe('running')
+      return end.result ?? end.error
+    })
+  }
+  return {
+    call,
+    outcome,
+    publish,
+    batches,
+    association,
+    audit: base.writeExecute,
+    events: base.deps.events.publish
+  }
 }
 
 describe('web cohort association', () => {
   test('runs on the server and returns FDR-corrected results', async () => {
-    const { call, publish, batches } = harness()
+    const { call, outcome, publish, batches } = harness()
     const { result, reply } = await call('cohort:runAssociation', [CONFIG])
     expect(reply.code).not.toHaveBeenCalled()
-    expect(batches).toHaveBeenCalledWith([1, 2], [3, 4], {}, [])
-    const body = result as {
+    expect(result).toEqual({ accepted: true, runId: expect.any(String) })
+    const body = (await outcome(result)) as {
       results: Array<{ gene_symbol: string; q_value: number | null }>
       non_autosomal_variants: number
     }
+    expect(batches).toHaveBeenCalledWith([1, 2], [3, 4], {}, [])
     expect(body.results.map((r) => r.gene_symbol)).toEqual(['GENE1'])
     expect(body.results[0].q_value).not.toBeNull()
     expect(body.non_autosomal_variants).toBe(2)
@@ -98,12 +120,15 @@ describe('web cohort association', () => {
         )
       })
     )
+    // Only found while the data is read: the outcome of the run.
     const mixed = await mixedBuild.call('cohort:runAssociation', [CONFIG])
-    expect(mixed.reply.code).toHaveBeenCalledWith(400)
-    expect(mixed.result).toMatchObject({
-      error: 'invalid-parameters',
-      message: expect.stringContaining('Mixed genome builds')
+    expect(await mixedBuild.outcome(mixed.result)).toMatchObject({
+      code: 'INVALID_PARAMETERS',
+      userMessage: expect.stringContaining('Mixed genome builds')
     })
+    expect(auditedOutcomes(mixedBuild.audit)).toEqual([
+      { success: false, method: 'cohort:runAssociation', outcome: 'failed' }
+    ])
   })
 
   test('a second run for the same user is refused; cancel stops only the caller', async () => {
@@ -115,10 +140,9 @@ describe('web cohort association', () => {
       await gate
       yield sampleBatch()
     })
-    const { call } = harness(batches)
+    const { call, outcome } = harness(batches)
 
-    const first = call('cohort:runAssociation', [CONFIG], 7)
-    await Promise.resolve()
+    const first = await call('cohort:runAssociation', [CONFIG], 7)
     const second = await call('cohort:runAssociation', [CONFIG], 7)
     expect(second.reply.code).toHaveBeenCalledWith(409)
 
@@ -126,8 +150,29 @@ describe('web cohort association', () => {
     await call('cohort:cancelAssociation', [], 8)
     await call('cohort:cancelAssociation', [], 7)
     release()
-    const done = (await first).result as { results: unknown[]; warnings: string[] }
+    const done = (await outcome(first.result)) as { results: unknown[]; warnings: string[] }
     expect(done.results).toEqual([])
     expect(done.warnings).toEqual(['Analysis cancelled'])
   })
+
+  test('the result is read by its owner, and the event only says that it is there', async () => {
+    const { call, outcome, events, audit } = harness()
+    const { result } = await call('cohort:runAssociation', [CONFIG, 'run-1'])
+    expect(result).toEqual({ accepted: true, runId: 'run-1' })
+    // The same call delivered twice is one analysis.
+    expect((await call('cohort:runAssociation', [CONFIG, 'run-1'])).result).toEqual(result)
+    expect((await call('cohort:associationStatus', ['run-1'], 8)).result).toEqual({
+      state: 'unknown'
+    })
+    expect(await outcome(result)).toMatchObject({ results: [{ gene_symbol: 'GENE1' }] })
+    expect(events).toHaveBeenCalledWith(7, 'cohort:associationComplete', { runId: 'run-1' })
+    expect(auditedOutcomes(audit)).toEqual([{ success: true, method: 'cohort:runAssociation' }])
+  })
 })
+
+function auditedOutcomes(writeExecute: ReturnType<typeof makeDeps>['writeExecute']): unknown[] {
+  return writeExecute.mock.calls
+    .map(([task]) => task as { type: string; params: Array<{ new_value: unknown }> })
+    .filter((task) => task.type === 'audit:append')
+    .map((task) => task.params[0].new_value)
+}
