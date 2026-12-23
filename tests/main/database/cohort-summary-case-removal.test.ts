@@ -133,9 +133,11 @@ describe('incremental case removal equals a full cohort-summary rebuild', () => 
 
   function expectFtsConsistent(): void {
     // External-content FTS5: rank 1 compares the index against `variants`.
-    expect(() =>
-      db().exec("INSERT INTO variants_fts(variants_fts, rank) VALUES('integrity-check', 1)")
-    ).not.toThrow()
+    for (const table of ['variants_fts', 'variant_terms_fts']) {
+      expect(() =>
+        db().exec(`INSERT INTO ${table}(${table}, rank) VALUES('integrity-check', 1)`)
+      ).not.toThrow()
+    }
     const ftsRows = db().prepare('SELECT COUNT(*) AS c FROM variants_fts').get() as { c: number }
     const rows = db().prepare('SELECT COUNT(*) AS c FROM variants').get() as { c: number }
     expect(ftsRows.c).toBe(rows.c)

@@ -136,14 +136,14 @@ export class CohortService {
     const whereConditions: string[] = []
     const paramsArray: (string | number)[] = []
 
-    if (params.search_term !== undefined && params.search_term !== '') {
+    if (params.search_term !== undefined && params.search_term.trim() !== '') {
       whereConditions.push(
         booleanSearchSql(
           params.search_term.trim(),
           (t) => emitTerm(t, paramsArray),
           (e) =>
             mainLogger.warn(
-              'Malformed boolean search expression, falling back to single-term: ' +
+              'Malformed boolean search expression, falling back to plain words: ' +
                 (e instanceof Error ? e.message : String(e)),
               'CohortService'
             )
