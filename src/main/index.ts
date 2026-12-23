@@ -38,6 +38,7 @@ import { cleanupAllZipExtractions } from './ipc/handlers/batch-import-logic'
 import { cancelActiveExport } from './ipc/handlers/export-logic'
 import { jobRunner } from './services/jobs/runner'
 import { desktopApiFetch, setApiFetch } from './services/api/http-fetch'
+import { netRequestFetch } from './services/api/net-request-fetch'
 import { sanitizeLogMessage } from '../shared/utils/sanitizers'
 
 if (process.env.VARLENS_APP_DATA_DIR !== undefined && process.env.VARLENS_APP_DATA_DIR !== '') {
@@ -180,8 +181,8 @@ if (gotTheLock !== true) {
     markMilestone('app-ready')
 
     // Reference API clients go through Chromium's network stack so the system
-    // proxy and PAC apply (#126); net.fetch is only usable after app-ready.
-    setApiFetch(desktopApiFetch(net.fetch))
+    // proxy and PAC apply (#126); net is only usable after app-ready.
+    setApiFetch(desktopApiFetch(netRequestFetch(net.request)))
 
     // HPO similarity data lives in userData; set before any DB worker starts so
     // the shortlist's hpo_resnik scorer finds it in every thread (#600).
