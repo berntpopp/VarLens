@@ -373,7 +373,7 @@ describe('useShellLifecycle', () => {
       progress?: { current: number; total: number }
     }
 
-    function setup(ownRunId: string | null = null) {
+    function setup(ownRunId: string | null = null, isActive = false) {
       let emitJob: (job: JobEvent) => void = () => {}
       let emitComplete: (event: { runId: string } & Record<string, unknown>) => void = () => {}
       const incrementDataGeneration = vi.fn()
@@ -405,6 +405,7 @@ describe('useShellLifecycle', () => {
         caseListRef: ref({ refreshCases, softRefreshCases, selectCase: vi.fn() }),
         dialogHostRef: ref(null),
         importStore: {
+          isActive,
           importComplete: vi.fn(),
           clearBatchRun: vi.fn(() => {
             currentRun = null
@@ -484,6 +485,30 @@ describe('useShellLifecycle', () => {
       ctx.emitComplete({ runId: 'run-1', succeeded: 8, failed: 0, skipped: 0, details: [] })
       ctx.emitJob(job({ params: { runId: 'run-1' }, status: 'completed' }))
       expect(ctx.refreshCases).toHaveBeenCalledTimes(1)
+    })
+
+    it('reloads once when an import of one case ends that this page does not wait for', () => {
+      const ctx = setup()
+      const single = { id: 'job-9', kind: 'import_single', params: {} }
+      ctx.emitJob(job(single))
+      expect(ctx.refreshCases).not.toHaveBeenCalled()
+      ctx.emitJob(job({ ...single, status: 'completed' }))
+      expect(ctx.refreshCases).toHaveBeenCalledTimes(1)
+      expect(ctx.incrementDataGeneration).toHaveBeenCalledTimes(1)
+    })
+
+    it('leaves the import of one case to the dialog or the batch it belongs to', () => {
+      const ended = job({ id: 'job-9', kind: 'import_single', params: {}, status: 'completed' })
+      const waiting = setup(null, true)
+      waiting.emitJob(ended)
+      expect(waiting.refreshCases).not.toHaveBeenCalled()
+
+      const following = setup()
+      following.emitJob(job())
+      following.emitJob(ended)
+      expect(following.refreshCases).not.toHaveBeenCalled()
+      following.emitJob(job({ status: 'completed' }))
+      expect(following.refreshCases).toHaveBeenCalledTimes(1)
     })
 
     it('ignores other kinds of jobs', () => {
