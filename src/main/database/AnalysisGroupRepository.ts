@@ -6,12 +6,22 @@ import type {
   AnalysisGroupRole,
   AffectedStatusValue
 } from './types'
+import type { ListedAnalysisGroup } from '../../shared/ipc/domains/analysis-groups'
+import {
+  unfinishedMembersSql,
+  withUnfinishedMembers,
+  type UnfinishedMemberRow
+} from '../../shared/sql/inheritance-sql'
 
 export class AnalysisGroupRepository extends BaseRepository {
-  listGroups(): AnalysisGroup[] {
-    return this.db
+  listGroups(): ListedAnalysisGroup[] {
+    const groups = this.db
       .prepare('SELECT * FROM analysis_groups ORDER BY created_at DESC')
       .all() as AnalysisGroup[]
+    const unfinished = this.db
+      .prepare(unfinishedMembersSql('analysis_group_members', 'cases'))
+      .all() as UnfinishedMemberRow[]
+    return withUnfinishedMembers(groups, unfinished)
   }
 
   createGroup(

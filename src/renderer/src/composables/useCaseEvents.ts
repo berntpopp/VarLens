@@ -93,6 +93,8 @@ export function useCaseEvents(): void {
   // Cases were imported or deleted, by anyone.
   useStoredCasesChanged(() => {
     if (isWebRuntime()) readChangedCases()
+    // A family with a member that is not completely imported is not judged.
+    if (areFamiliesLoaded.value) void loadGroups()
   })
 }
 

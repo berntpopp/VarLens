@@ -7,6 +7,12 @@ import type {
   AnalysisGroupRole,
   AnalysisGroupWithMembers
 } from '../../database/types'
+import type { ListedAnalysisGroup } from '../../../shared/ipc/domains/analysis-groups'
+import {
+  unfinishedMembersSql,
+  withUnfinishedMembers,
+  type UnfinishedMemberRow
+} from '../../../shared/sql/inheritance-sql'
 import { quoteIdentifier } from './identifiers'
 
 interface AnalysisGroupRow extends QueryResultRow {
@@ -67,12 +73,16 @@ export class PostgresAnalysisGroupsRepository {
     this.schemaName = quoteIdentifier(schema)
   }
 
-  async listGroups(): Promise<AnalysisGroup[]> {
+  async listGroups(): Promise<ListedAnalysisGroup[]> {
     const result = await this.pool.query<AnalysisGroupRow>(
       `SELECT * FROM ${this.groupsTable()} ORDER BY created_at DESC`
     )
+    // The view `cases` leaves out the cases asked for here.
+    const unfinished = await this.pool.query<UnfinishedMemberRow>(
+      unfinishedMembersSql(this.membersTable(), `${this.schemaName}."cases_all"`)
+    )
 
-    return result.rows.map(rowToGroup)
+    return withUnfinishedMembers(result.rows.map(rowToGroup), unfinished.rows)
   }
 
   async createGroup(

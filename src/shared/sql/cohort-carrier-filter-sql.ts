@@ -29,6 +29,7 @@ import {
   candidateCompoundHetGenesSql,
   compoundHetPairIdsOfFamiliesSql,
   deNovoSql,
+  membersReadySql,
   QUALIFYING_ROW_COLUMNS,
   xDominantSql,
   xHemizygousSql,
@@ -182,7 +183,8 @@ function qualifyingRowsSql(
   const family = perFamily
     ? `
         JOIN ${ctx.table('analysis_group_members')} fam
-          ON fam.case_id = cv.case_id AND ${childSql(params)}`
+          ON fam.case_id = cv.case_id AND ${childSql(params)}
+         AND ${membersReadySql(trioContext(ctx))}`
     : ''
   const columns = QUALIFYING_ROW_COLUMNS.map((column) => `cv.${column}`)
   if (perFamily) columns.push('fam.group_id', 'cv.variant_type', 'cc.genome_build')

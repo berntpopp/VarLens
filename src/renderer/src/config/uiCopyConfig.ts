@@ -126,3 +126,7 @@ export const COHORT_INHERITANCE_COPY = {
   rule: 'Shows a variant when one carrier meets this and all tag and annotation filters. Counts and frequencies stay those of all carriers.',
   noFamilies: 'No families are defined, so the segregation filters match no variants.'
 } as const
+
+/** Why a family is not judged, in both drawers. */
+export const UNFINISHED_FAMILY_COPY =
+  'Segregation filters that read an incomplete member match no variants in its family. A member is incomplete while it is imported or deleted, or when its import has failed.'

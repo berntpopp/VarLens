@@ -86,6 +86,17 @@
       De novo (DN) needs both parents and matches no variants here: this family has no
       {{ missingParents.join(' and no ') }}.
     </v-alert>
+    <v-alert
+      v-if="unfinishedFamilies.length > 0"
+      type="warning"
+      variant="tonal"
+      density="compact"
+      class="text-body-small mb-3"
+      data-testid="family-unfinished"
+    >
+      {{ UNFINISHED_FAMILY_COPY }}
+      <div v-for="family in unfinishedFamilies" :key="family">{{ family }}</div>
+    </v-alert>
     <div v-if="filters.inheritanceModes.includes('de_novo')" class="de-novo-quality-grid mb-2">
       <DecimalField
         v-model="filters.deNovoMinGq"
@@ -159,7 +170,7 @@ import { useApiService } from '../../../composables/useApiService'
 import { logService } from '../../../services/LogService'
 import { formatError } from '../../../utils/ipc-result'
 import type { FilterView } from '../../../../../shared/filters/filterDefaults'
-import { COHORT_INHERITANCE_COPY } from '../../../config/uiCopyConfig'
+import { COHORT_INHERITANCE_COPY, UNFINISHED_FAMILY_COPY } from '../../../config/uiCopyConfig'
 import { useFilterDrawerBase } from './drawerState'
 
 const { view = 'case' } = defineProps<{ view?: FilterView }>()
@@ -200,6 +211,22 @@ watch(
   },
   { immediate: true }
 )
+
+const MAX_NAMED_FAMILIES = 5
+/** The selected family, or in the cohort view any, that has an incomplete member, with its name. */
+const unfinishedFamilies = computed(() => {
+  const selected = filters.value.analysisGroupId
+  if (selected === null && !isCohort.value) return []
+  const all = groups.value
+    .filter((group) => selected === null || group.id === selected)
+    .flatMap(({ name, unfinished_members: members = [] }) =>
+      members.length === 0
+        ? []
+        : [`${name}: ${members.map((m) => `${m.case_name} (${m.role})`).join(', ')}`]
+    )
+  const more = all.length - MAX_NAMED_FAMILIES
+  return more > 0 ? [...all.slice(0, MAX_NAMED_FAMILIES), `and ${more} more`] : all
+})
 
 /** De novo without both parents matches nothing; one already selected can still be removed. */
 const isModeDisabled = (mode: string): boolean =>
