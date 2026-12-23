@@ -77,25 +77,23 @@ let cancelled = false
 // was escaping the per-file try/catch — root cause was an unhandled error
 // event on the readline-wrapped fs read stream.
 process.on('uncaughtException', (err) => {
-  console.warn('[postgres-import-worker] uncaughtException:', err.message, err.stack)
+  console.warn('[postgres-import-worker] uncaughtException:', errorStackForLog(err))
   parentPort?.postMessage({
     type: 'error',
     message: `uncaughtException: ${err.message}`,
-    cause: err.stack
+    cause: err.stack,
+    ...classifyWorkerError(err)
   } satisfies PostgresImportWorkerOutboundMessage)
 })
 process.on('unhandledRejection', (reason) => {
   const message = reason instanceof Error ? reason.message : String(reason)
   const stack = reason instanceof Error ? reason.stack : undefined
-
-  console.warn(
-    '[postgres-import-worker] unhandledRejection:',
-    stack !== undefined ? `${message}\n${stack}` : message
-  )
+  console.warn('[postgres-import-worker] unhandledRejection:', errorStackForLog(reason))
   parentPort?.postMessage({
     type: 'error',
     message: `unhandledRejection: ${message}`,
-    cause: stack
+    cause: stack,
+    ...classifyWorkerError(reason)
   } satisfies PostgresImportWorkerOutboundMessage)
 })
 

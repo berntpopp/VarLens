@@ -8,7 +8,7 @@
 import { basename } from 'path'
 import { randomUUID } from 'node:crypto'
 import { errorForLog } from '../error-for-log'
-import { ConflictError, ImportFileError } from '../errors'
+import { AppError, ConflictError, ImportFileError } from '../errors'
 import { mainLogger } from '../../services/MainLogger'
 import { jobRunner } from '../../services/jobs/runner'
 import { checkDuplicates, expandSampleChoices } from '../../import/batch-utils'
@@ -429,10 +429,12 @@ export async function extractZip(
     } catch (cleanupError) {
       orphanedZipExtractions.add(extractionId)
       const cleanupMessage = formatErrorMessage(cleanupError, 'cleanup failed')
-      throw new Error(
-        `${formatErrorMessage(error, 'ZIP extraction failed')}; temporary-file cleanup also failed: ${cleanupMessage}`,
-        { cause: cleanupError }
-      )
+      const message = `${formatErrorMessage(error, 'ZIP extraction failed')}; temporary-file cleanup also failed: ${cleanupMessage}`
+      // Entry names in a message for the user stay out of the logs only while its type says so.
+      if (error instanceof AppError) {
+        throw Object.assign(new ImportFileError(message), { cause: cleanupError })
+      }
+      throw new Error(message, { cause: cleanupError })
     }
     throw error
   }
