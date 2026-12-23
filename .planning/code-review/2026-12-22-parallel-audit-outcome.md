@@ -2,6 +2,8 @@
 
 What became of the findings in [2026-12-22-parallel-audit.md](./2026-12-22-parallel-audit.md). Ten agents fixed them in parallel, one per area; the branches were merged into one. Nine other agents then tried to break the merged result. Further rounds did the same with the fixes that followed, and drove the web app in a browser with delayed answers.
 
+A second round took on the list of what the first one had left: seven agents fixed it, one per area, and seven others reviewed the result.
+
 All P1 findings are fixed, with regression tests. The P2 and P3 findings are fixed except for those under "Not fixed".
 
 ## What users will notice
@@ -14,6 +16,11 @@ All P1 findings are fixed, with regression tests. The P2 and P3 findings are fix
 - `NOT` searches keep variants without annotation, and a quoted word is treated as the word in both views.
 - Decimal fields accept `0.05` and `0,05` and refuse `1,000`. Import, Run, Save and Apply are disabled while a number is invalid.
 - "De novo" needs both parents.
+- The cohort view can filter by tag, annotation scope and inheritance. **All filters on a carrier must now hold in the same carrier**, INFO and SV/CNV/STR filters included, so some cohort counts fall.
+- Text search: words side by side must all occur, quotes make a phrase, `NOT` works with phrases and groups. The desktop search also covers consequence terms and transcripts, as the web search does.
+- Rows appear before their total. A total that takes long or fails no longer hides them.
+- Region and panel filters find deletions that start before the region and reach into it.
+- Rows at the same position keep one order across pages and exports.
 - A deleted gene panel is dropped from the filters with a message. A panel without genes says that it does not filter.
 
 **Classification and statistics**
@@ -24,8 +31,17 @@ All P1 findings are fixed, with regression tests. The P2 and P3 findings are fix
 - Every burden p-value comes from one test, the penalised likelihood ratio. Values change, and the export has no `Burden_p_test` column.
 - CNV scores use the normal copy number for the sex of the case.
 
+**Working together in the web version**
+
+- Changes of other users appear without reopening the case: classes, stars, comments, tags, transcripts, case data, HPO terms, groups, families, panels, gene lists, presets, and new or deleted cases. A filtered list keeps its rows and says that it may be out of date.
+- Imports, burden analyses and deletions run on the server. The page can be closed and shows the result later.
+- A notice says when live updates are interrupted.
+
 **Import and export**
 
+- A JSON file with several samples makes one case per chosen sample.
+- A cancelled import lists what was saved and what was not. On PostgreSQL a cancelled multi-file case is removed as a whole; SQLite keeps the finished files.
+- Several files that all declare their genome build can be imported on the web. This used to fail.
 - An overwrite that yields no variants fails and keeps the old case.
 - Joined gnomAD values that differ are stored as unknown with a warning. The highest value used to be a risk for rare variants.
 - ZIP archives may contain plain `.vcf` files. Ignored entries are named.
@@ -35,9 +51,17 @@ All P1 findings are fixed, with regression tests. The P2 and P3 findings are fix
 **Databases**
 
 - SQLite migrations v60 (six redundant indexes) and v61 (numbers stored as text) run on first open.
-- Postgres migration 0043 locks the variant tables while it builds indexes (2.3 to 3.9 s for 434,000 rows). Alleles of any length can be imported, and gene lists up to about 0.9 MB of text.
+- Postgres migration 0043 locks the variant tables while it builds indexes (2.3 to 3.9 s for 434,000 rows). Alleles and gene lists of any length can be imported.
+- SQLite migrations v62 (order of the cohort), v63 (end of deletions) and v64 (search index of consequence terms and transcripts) run on first open: 1.3 s for 420,000 variants.
+- Postgres migrations 0044 (end of deletions) and 0045 (gene lists of any length) run at the first start of the server.
 - Postgres sorts text bytewise.
 - PgBouncer needs three entries in `ignore_startup_parameters`, see `docs/postgresql-hosted-workspaces.md`.
+
+**Desktop app**
+
+- The packaged app loads its pages from `app://varlens` instead of `file://`. Display settings are moved on the first start. Settings changed after going back to an older version are not moved again.
+- A password change writes a new copy of the database and swaps it in, so it needs free space of the size of the database.
+- The 3D protein viewer works in packaged and production builds again.
 
 **Existing data that stays damaged:** variants whose cDNA, protein change or inheritance was blanked by the old "Use" button. Load VEP again, switch the transcript and switch back.
 
@@ -45,21 +69,17 @@ All P1 findings are fixed, with regression tests. The P2 and P3 findings are fix
 
 | Item | Reason |
 |---|---|
-| The web `import:start` request stays open for the whole import | Needs a registry of running imports |
-| Burden analysis holds all genes in memory (650-700 MB in a large synthetic test) | Needs a different data flow |
-| A JSON file with several samples imports the first one | Now says which samples were not read; importing all is a feature |
-| Cohort view has no tag, scope or inheritance filter | Feature |
-| Desktop text search does not cover consequence terms and transcripts | Documented; needs a new search index |
-| `NOT` with a phrase of several words | Needs a parser change; use one word per `NOT` |
-| Another user's class, star or comment appears only when the case is reopened | The web server announces annotation changes only to the same user. Nothing is overwritten: a pick or an Undo reads the row first |
-| A class picked before the annotations have loaded can replace one that was not shown | Older, narrow window |
-| The candidate compound-het filter without any other filter takes 180 instead of 122 ms on 72,000 rows (Postgres) | Price of the bounded index; with an impact filter it is about twice as fast |
-| Fewer frequencies than alleles in a VCF (breaks the format) | Stored as unknown without a warning |
-| About 20 `window.api` methods without a caller, `LoginView.vue` | Part of the public contract, or owned by #708 and #709 |
-| Platform identity check `active \|\| allowed` | Owned by #330 |
-| #743 to #750 | Already tracked, not part of the audit |
+| Compound-het filters in large cohorts take several seconds on PostgreSQL | Every carrier has to be compared with the parents |
+| Counts of a text search are 20 to 220 ms slower on 1 million rows (PostgreSQL) | Price of finding gene lists of any length |
+| A Gene Burden tab that is already open does not notice a run started in another tab | Shown after a reload |
+| A region filter does not use an `end` given in a JSON file | As before; the end is computed from the reference bases |
+| Live updates: at most 8 open streams per account | Limit of the server, older than this work |
+| Platform identity check `active \|\| allowed` | Open decisions about the login provider, #330 |
+| `LoginView.vue` | Owned by #708 and #709 |
+
+Issues #743 to #750 are done.
 
 ## Not checked
 
-- Installers for Windows and macOS, a real update, a real GitHub release and a live OIDC login.
+- The app on Windows and macOS (CI builds the packages, nobody has used them), a real update, a real GitHub release and a live OIDC login.
 - Real CNVkit, ExomeDepth, gCNV, Straglr and Manta files. The headers in the tests are synthetic.
