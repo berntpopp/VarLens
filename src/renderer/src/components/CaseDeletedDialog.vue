@@ -41,6 +41,7 @@ import { useApiService } from '../composables/useApiService'
 import { useAppState } from '../composables/useAppState'
 import { useStoredCasesChanged } from '../composables/useStoredCasesChanged'
 import { useTypedText } from '../composables/useTypedText'
+import { openDatabaseCheck } from '../stores/databaseStore'
 import { logService } from '../services/LogService'
 import { formatError } from '../utils/ipc-result'
 
@@ -63,8 +64,10 @@ const openCaseId = (): number | null => (activeTab.value === 'case' ? selectedCa
 async function checkOpenCase(): Promise<void> {
   const id = openCaseId()
   if (!api || id === null) return
+  const isSameDatabase = openDatabaseCheck()
   try {
     const stored = unwrapIpcResult(await api.cases.list())
+    if (!isSameDatabase()) return
     if (stored.some((c) => c.id === id)) return
   } catch (e) {
     // Unknown is not deleted: the next change asks again.

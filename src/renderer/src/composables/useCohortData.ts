@@ -127,8 +127,8 @@ export interface UseCohortDataReturn {
   /** Fetch column metadata for filter auto-detection */
   fetchColumnMeta: () => Promise<void>
   /** Reset all state (for database context changes) */
-  /** `keepScope` keeps the genome build and the variant type (same database). */
-  reset: (options?: { keepScope?: boolean }) => void
+  /** Keeps the genome build and the variant type. */
+  reset: () => void
   /** Clean up IPC listeners (call on component unmount) */
   cleanupListeners: () => void
   /** Whether the composable is active (inside <keep-alive>) */
@@ -476,11 +476,8 @@ export function useCohortData(): UseCohortDataReturn {
     }
   }
 
-  /**
-   * Reset all state (for database context changes), or with `keepScope` all
-   * but the genome build and variant type the user chose.
-   */
-  const reset = (options: { keepScope?: boolean } = {}): void => {
+  /** Reset all state after a data change but the genome build and variant type the user chose. */
+  const reset = (): void => {
     resetEpoch++
     summaryStale.value = false
     rebuildPhase.value = null
@@ -489,11 +486,6 @@ export function useCohortData(): UseCohortDataReturn {
     rebuildPhaseLabel.value = null
     columnMeta.value = []
     availableBuilds.value = []
-    if (options.keepScope !== true) {
-      genomeBuild.value = 'GRCh38'
-      selectedVariantType.value = 'snv'
-    }
-    // Cursors belong to the database they were issued by.
     dropPageCursors()
   }
 

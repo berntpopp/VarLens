@@ -17,7 +17,7 @@
     },
     {
       "path": "src/renderer/src/components/cohort/CohortDataTable.vue",
-      "lines": 623,
+      "lines": 618,
       "threshold": 600,
       "category": "source",
       "reason": "existing large renderer component; must not grow before component split"

@@ -34,6 +34,7 @@
       :scrim="tier === 'narrow'"
     >
       <AppSidebar
+        :key="`cases-${databaseKey}`"
         :case-count="caseCount"
         @import-click="openImportDialog"
         @vcf-import-click="openVcfImportDialog"
@@ -58,8 +59,8 @@
     <v-main id="main-content" tabindex="-1">
       <h1 class="visually-hidden" data-testid="view-heading">{{ viewTitle.heading }}</h1>
       <ChunkLoadErrorBanner />
-      <BuildReviewBanner @resolved="caseListRef?.refreshCases()" />
-      <router-view v-slot="{ Component }">
+      <BuildReviewBanner :key="`builds-${databaseKey}`" @resolved="caseListRef?.refreshCases()" />
+      <router-view v-slot="{ Component }" :key="`view-${databaseKey}`">
         <keep-alive :max="2">
           <component :is="Component" />
         </keep-alive>
@@ -74,6 +75,7 @@
 
     <VariantDetailsPanel
       v-if="detailsPanelMounted"
+      :key="`details-${databaseKey}`"
       v-model:open="panelOpen"
       :variant="selectedPanelVariant"
       :case-id="activeTab === 'case' ? selectedCaseId : null"
@@ -91,9 +93,10 @@
     />
 
     <AppDialogHost
+      :key="`dialogs-${databaseKey}`"
       ref="dialogHostRef"
       @import-complete="handleImportComplete"
-      @batch-import-complete="handleDialogBatchImportComplete"
+      @batch-import-complete="handleBatchImportComplete"
       @metadata-changed="handleMetadataChanged"
     />
 
@@ -106,23 +109,15 @@
       :actions="shortcutActions"
       :extra-commands="paletteExtraCommands"
     />
-    <ProteinViewHost v-if="proteinViewMounted" />
+    <ProteinViewHost v-if="proteinViewMounted" :key="`protein-${databaseKey}`" />
 
     <ViewTransitionOverlay v-if="transitionOverlayMounted" :model-value="transitioning" />
   </v-app>
 </template>
 
 <script setup lang="ts">
-import {
-  ref,
-  computed,
-  watch,
-  onMounted,
-  onUnmounted,
-  provide,
-  defineAsyncComponent,
-  toRef
-} from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted, provide, defineAsyncComponent } from 'vue'
+import { storeToRefs } from 'pinia'
 import { useRouter } from 'vue-router'
 import { useDisplay } from 'vuetify'
 import AppToolbar from './components/AppToolbar.vue'
@@ -251,7 +246,8 @@ const proteinViewMounted = useMountOnFirstOpen(() => appState.proteinViewOpen.va
 
 // Database store
 const databaseStore = useDatabaseStore()
-const databasePath = toRef(databaseStore, 'currentPath')
+// What shows the contents of a database is keyed by it: it starts anew with another one.
+const { databaseKey, currentName: databaseName } = storeToRefs(databaseStore)
 
 // Case metadata
 const { clearCache: clearMetadataCache } = useCaseMetadata()
@@ -265,7 +261,6 @@ const { resetToDefaults: resetFilterPreferences } = useFilterPreferences()
 // Component refs
 const dialogHostRef = ref<InstanceType<typeof AppDialogHostType> | null>(null)
 const caseListRef = ref<InstanceType<typeof CaseList> | null>(null)
-const databaseName = toRef(databaseStore, 'currentName')
 
 // Sidebar resize
 const {
@@ -332,7 +327,7 @@ const handleCaseSelected = async (
   createdAt: number
 ): Promise<void> => {
   // The list re-emits the case its highlight was put back on: nothing to open.
-  if (caseId === restoredCaseId) {
+  if (caseId === restoredCaseId && caseId === selectedCaseId.value) {
     restoredCaseId = null
     return
   }
@@ -397,7 +392,6 @@ watch(selectedCaseId, (id) => {
 const { handleDatabaseSwitched, handleImportComplete, handleBatchImportComplete } =
   useShellLifecycle({
     api,
-    currentDatabasePath: databasePath,
     currentDatabaseName: databaseName,
     incrementDataGeneration,
     resetForDatabaseSwitch,
@@ -431,10 +425,6 @@ function openVcfImportDialog(): void {
   if (!blockedWithoutDatabase()) void dialogHostRef.value?.showVcfImportDialog()
 }
 appState.setImportHandler(openImportDialog)
-
-const handleDialogBatchImportComplete = async (): Promise<void> => {
-  await handleBatchImportComplete()
-}
 
 const handleMetadataChanged = async (): Promise<void> => {
   if (!isWebRuntime()) return

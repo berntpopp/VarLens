@@ -149,7 +149,7 @@ describe('App.vue', () => {
     expect(useShellNavigationSpy).toHaveBeenCalledTimes(1)
     expect(useShellLifecycleSpy).toHaveBeenCalledTimes(1)
     expect(useShellNavigationSpy.mock.calls[0]?.[0]).toHaveProperty('router')
-    expect(useShellLifecycleSpy.mock.calls[0]?.[0]).toHaveProperty('currentDatabasePath')
+    expect(useShellLifecycleSpy.mock.calls[0]?.[0]).toHaveProperty('currentDatabaseName')
     expect(useShellLifecycleSpy.mock.calls[0]?.[0]).toHaveProperty('api')
     expect(useShellLifecycleSpy.mock.calls[0]?.[0]).toHaveProperty('importStore')
   })

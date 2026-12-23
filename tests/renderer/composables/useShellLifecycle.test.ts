@@ -21,27 +21,63 @@ vi.mock('../../../src/renderer/src/queries/invalidation', () => ({
 describe('useShellLifecycle', () => {
   beforeEach(() => setActivePinia(createPinia()))
 
-  it('refreshes like a picker switch when the last database was reopened at startup (#575)', async () => {
-    const refreshCases = vi.fn().mockResolvedValue(undefined)
-    const clearMetadataCache = vi.fn()
-    useShellLifecycle({
+  function mountForSwitch(caseList = { refreshCases: vi.fn(), selectCase: vi.fn() }) {
+    const spies = {
+      resetForDatabaseSwitch: vi.fn(),
+      clearMetadataCache: vi.fn(),
+      resetImport: vi.fn(),
+      selectCase: vi.fn(),
+      showSnackbar: vi.fn()
+    }
+    const lifecycle = useShellLifecycle({
       api: undefined,
-      currentDatabasePath: ref(null),
       currentDatabaseName: ref('last.db'),
       incrementDataGeneration: vi.fn(),
-      resetForDatabaseSwitch: vi.fn(),
-      clearMetadataCache,
-      selectCase: vi.fn(),
-      caseListRef: ref({ refreshCases, selectCase: vi.fn() }),
-      dialogHostRef: ref(null),
-      importStore: {} as never
+      resetForDatabaseSwitch: spies.resetForDatabaseSwitch,
+      clearMetadataCache: spies.clearMetadataCache,
+      selectCase: spies.selectCase,
+      caseListRef: ref(caseList),
+      dialogHostRef: ref({ showSnackbar: spies.showSnackbar } as never),
+      importStore: { isActive: false, reset: spies.resetImport } as never
     })
+    return { ...spies, lifecycle }
+  }
 
+  it('announces the last database when it was reopened at startup (#575)', async () => {
+    const { showSnackbar } = mountForSwitch()
     useDatabaseStore().reopenedAtStartup = true
     await nextTick()
+    expect(showSnackbar).toHaveBeenCalledExactlyOnceWith('Switched to last.db', 'success')
+  })
 
-    expect(clearMetadataCache).toHaveBeenCalledOnce()
-    expect(refreshCases).toHaveBeenCalledOnce()
+  it('drops all state of a database before anything can read it under the next one', () => {
+    const spies = mountForSwitch()
+    const database = useDatabaseStore()
+
+    // Startup: the database that was open all along is reported.
+    database.$patch({ currentPath: '/a.db', revision: 1 })
+    expect(spies.resetForDatabaseSwitch).toHaveBeenLastCalledWith({ keepView: true })
+    expect(spies.clearMetadataCache).not.toHaveBeenCalled()
+
+    // Another one, also when it was recreated at the same path: at once, no tick later.
+    database.revision = 2
+    expect(spies.resetForDatabaseSwitch).toHaveBeenCalledTimes(2)
+    expect(spies.resetForDatabaseSwitch).toHaveBeenLastCalledWith({ keepView: false })
+    expect(spies.clearMetadataCache).toHaveBeenCalledOnce()
+    expect(spies.resetImport).toHaveBeenCalledOnce()
+  })
+
+  it('does not select an imported case after another database was opened', async () => {
+    let refreshed!: () => void
+    const refreshCases = vi.fn(() => new Promise<void>((resolve) => (refreshed = resolve)))
+    const { lifecycle, selectCase } = mountForSwitch({ refreshCases, selectCase: vi.fn() })
+    useDatabaseStore().$patch({ currentPath: '/a.db', revision: 1 })
+
+    const done = lifecycle.handleImportComplete({ caseId: 3, caseName: 'of A' })
+    useDatabaseStore().$patch({ currentPath: '/b.db', revision: 2 })
+    refreshed()
+    await done
+    expect(selectCase).not.toHaveBeenCalled()
   })
 
   it('bumps data generation and refreshes cases on batch import completion', async () => {
@@ -50,7 +86,6 @@ describe('useShellLifecycle', () => {
 
     const lifecycle = useShellLifecycle({
       api: undefined,
-      currentDatabasePath: ref(null),
       currentDatabaseName: ref('VarLens'),
       incrementDataGeneration,
       resetForDatabaseSwitch: vi.fn(),
@@ -76,7 +111,6 @@ describe('useShellLifecycle', () => {
   it('invalidates server data when a single import completes', async () => {
     const lifecycle = useShellLifecycle({
       api: undefined,
-      currentDatabasePath: ref(null),
       currentDatabaseName: ref('VarLens'),
       incrementDataGeneration: vi.fn(),
       resetForDatabaseSwitch: vi.fn(),
@@ -105,7 +139,6 @@ describe('useShellLifecycle', () => {
           onComplete
         }
       } as never,
-      currentDatabasePath: ref(null),
       currentDatabaseName: ref('VarLens'),
       incrementDataGeneration,
       resetForDatabaseSwitch: vi.fn(),
@@ -167,7 +200,6 @@ describe('useShellLifecycle', () => {
 
     const lifecycle = useShellLifecycle({
       api: { batchImport: { onComplete } } as never,
-      currentDatabasePath: ref(null),
       currentDatabaseName: ref('VarLens'),
       incrementDataGeneration,
       resetForDatabaseSwitch: vi.fn(),
@@ -211,7 +243,6 @@ describe('useShellLifecycle', () => {
 
     const lifecycle = useShellLifecycle({
       api: { batchImport: { onComplete } } as never,
-      currentDatabasePath: ref(null),
       currentDatabaseName: ref('VarLens'),
       incrementDataGeneration,
       resetForDatabaseSwitch: vi.fn(),
@@ -277,7 +308,6 @@ describe('useShellLifecycle', () => {
             }
           }
         } as never,
-        currentDatabasePath: ref(null),
         currentDatabaseName: ref('VarLens'),
         incrementDataGeneration,
         resetForDatabaseSwitch: vi.fn(),
@@ -400,7 +430,6 @@ describe('useShellLifecycle', () => {
             }
           }
         } as never,
-        currentDatabasePath: ref(null),
         currentDatabaseName: ref('VarLens'),
         incrementDataGeneration,
         resetForDatabaseSwitch: vi.fn(),

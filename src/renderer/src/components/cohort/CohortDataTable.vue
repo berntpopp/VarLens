@@ -258,7 +258,6 @@ import {
 } from '../table-cells'
 import CarrierExpandedRow from './CarrierExpandedRow.vue'
 import { EMPTY_VALUE_PLACEHOLDER } from '../../config/displayConfig'
-import { useDatabaseStore } from '../../stores/databaseStore'
 import AcmgQuickMenu from '../table-cells/AcmgQuickMenu.vue'
 import { provideAcmgQuickMenu } from '../table-cells/acmg-quick-menu'
 import TagQuickMenu from '../table-cells/TagQuickMenu.vue'
@@ -361,10 +360,6 @@ const { getRowProps } = useTableRowProps<CohortVariant>({
 })
 // Expanded rows (variant keys). Each expanded row loads its own carriers.
 const expandedRows = ref<string[]>([])
-watch(
-  () => useDatabaseStore().revision,
-  () => (expandedRows.value = [])
-)
 // Fresh <tr>s per result set (moved rows are layout shifts); expanded stays by variant_key
 const { rowKey, keyedModel } = useResultSetKeys(() => props.variants, 'variant_key')
 const expandedKeys = keyedModel(expandedRows)

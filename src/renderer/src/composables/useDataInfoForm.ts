@@ -10,6 +10,7 @@ import type { CaseDataInfo, CaseDataInfoUpdates } from '../../../shared/types/ap
 import { unwrapIpcResult } from '../../../shared/types/errors'
 import { caseDataInfoQuery } from '../queries/case-data-info'
 import { queryApi } from '../queries/gate'
+import { openDatabaseCheck } from '../stores/databaseStore'
 import { normalizedComment, requireSeenValue, useCommentDraft } from './useCommentDraft'
 
 export const DATA_INFO_LABELS = {
@@ -75,9 +76,16 @@ export function useDataInfoForm(
     if (loaded !== undefined) cache.setQueryData(key, { ...loaded, dataInfo })
   }
 
-  async function write(id: number, changes: Change[]): Promise<void> {
+  /** Stops when another database is open: `id` is another case there. */
+  async function write(
+    id: number,
+    changes: Change[],
+    isSameDatabase: () => boolean
+  ): Promise<void> {
+    if (!isSameDatabase()) return
     const { caseMetadata } = queryApi()
     const current = unwrapIpcResult(await caseMetadata.getDataInfo(id))
+    if (!isSameDatabase()) return
     const isSeen = ({ field, text, seen }: Change): boolean =>
       seen.has(textOf(current, field)) || textOf(current, field) === text
     const allowed = changes.filter(isSeen)
@@ -89,7 +97,9 @@ export function useDataInfoForm(
           isIdField(field) && text !== null ? Number(text) : text
         ])
       ) as CaseDataInfoUpdates
-      setStored(id, unwrapIpcResult(await caseMetadata.upsertDataInfo(id, updates)))
+      const saved = unwrapIpcResult(await caseMetadata.upsertDataInfo(id, updates))
+      if (!isSameDatabase()) return
+      setStored(id, saved)
     }
     for (const change of changes.filter((change) => !isSeen(change))) {
       requireSeenValue(DATA_INFO_LABELS[change.field], textOf(current, change.field), change.seen)
@@ -111,7 +121,8 @@ export function useDataInfoForm(
       return change
     })
     if (changes.length === 0) return Promise.resolve()
-    const next = lastWrite.then(() => write(id, changes))
+    const isSameDatabase = openDatabaseCheck()
+    const next = lastWrite.then(() => write(id, changes, isSameDatabase))
     lastWrite = next.catch(() => undefined)
     return next
   }
