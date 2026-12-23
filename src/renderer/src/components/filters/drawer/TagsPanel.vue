@@ -17,6 +17,7 @@
       chips
       closable-chips
       placeholder="Filter by tags..."
+      aria-label="Filter by tags"
     >
       <template #chip="{ item }">
         <v-chip
@@ -42,7 +43,7 @@
 </template>
 
 <script setup lang="ts">
-/** Tag filter. Case view only: the cohort query has none. */
+/** Tag filter of the case and the cohort drawer: any of the selected tags. */
 import { mdiCircle, mdiTagMultiple } from '@mdi/js'
 import FilterDrawerPanel from './FilterDrawerPanel.vue'
 import type { Tag } from '../../../../../shared/types/database-entities'

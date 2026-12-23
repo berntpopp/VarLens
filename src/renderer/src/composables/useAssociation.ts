@@ -13,6 +13,7 @@ import { unwrapIpcResult } from '../../../shared/types/errors'
 import { consequenceTerms } from '../utils/association-filters'
 import { formatError } from '../utils/ipc-result'
 import type { CaseWithCohorts, WindowAPI } from '../../../shared/types/api'
+import type { EarlierAssociationRun } from '../../../shared/types/association-api'
 
 interface CaseInfo {
   id: number
@@ -68,6 +69,32 @@ export function useAssociation() {
     if (!api) throw new Error('API not available')
     capabilities.requireCapability('cohortAssociation')
     return unwrapIpcResult(await api.cohort.runAssociation(config))
+  }
+
+  /**
+   * Follows the user's analysis that another page started (before a reload, in
+   * another tab) and resolves with its result. Null when there is none.
+   */
+  async function resumeAssociation(
+    onFound: (run: EarlierAssociationRun) => void
+  ): Promise<unknown> {
+    if (!api || !capabilities.canUse('cohortAssociation')) return null
+    let found = false
+    try {
+      return unwrapIpcResult(
+        await api.cohort.resumeAssociation((run) => {
+          found = true
+          onFound(run)
+        })
+      )
+    } catch (e) {
+      if (found) throw e
+      logService.warn(
+        'Failed to look for an earlier analysis: ' + formatError(e, 'unknown error'),
+        'association'
+      )
+      return null
+    }
   }
 
   function cancelAssociation(): void {
@@ -151,6 +178,7 @@ export function useAssociation() {
 
   return {
     runAssociation,
+    resumeAssociation,
     cancelAssociation,
     onAssociationProgress,
     loadCasesWithMetadata,

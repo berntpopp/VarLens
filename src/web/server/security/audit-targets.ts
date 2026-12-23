@@ -44,15 +44,6 @@ const caseVariantObject: TargetOf = ([caseId, variantId, id]) => ({
 })
 const variantArg: TargetOf = ([variantId]) => ({ variant_id: num(variantId) })
 const created: TargetOf = (_args, result) => ({ object_id: field(result, 'id') })
-/**
- * Cancelled, or every file failed: the import resolves with case 0 and stored
- * nothing. No row then, as for an import that is refused or throws.
- */
-const importedCase: TargetOf = (_args, result) => {
-  const caseId = field(result, 'caseId')
-  return caseId === 0 ? [] : { case_id: caseId }
-}
-
 const OWN_ROW = 'The write adds its own audit row that names the variant.'
 const NO_OBJECT = 'Affects no stored object.'
 const CACHE = 'Empties a whole cache of public reference data.'
@@ -68,6 +59,7 @@ export const AUDIT_TARGETS: Readonly<Record<string, TargetOf | string>> = Object
   'case-metadata:updateCohort': objectArg,
   'case-metadata:deleteCohort': objectArg,
   'case-metadata:assignCohort': caseAndObject,
+  'case-metadata:removeCohort': caseAndObject,
   'case-metadata:setCohorts': caseArg,
   'case-metadata:assignHpoTerm': caseArg,
   'case-metadata:removeHpoTerm': caseArg,
@@ -101,15 +93,12 @@ export const AUDIT_TARGETS: Readonly<Record<string, TargetOf | string>> = Object
   'tags:removeVariantTag': caseVariantObject,
   'tags:setVariantTags': caseVariant,
 
-  'import:start': importedCase,
-  'import:startMultiFile': importedCase,
   'import:cancel': NO_OBJECT,
   // Accepting the batch stores nothing: it adds one row per imported case itself.
   'batch-import:start': () => [],
   'batch-import:cancel': NO_OBJECT,
   'batch-import:extractZip': NO_OBJECT,
   'batch-import:cleanupZipTemp': NO_OBJECT,
-  'cohort:runAssociation': NO_OBJECT,
   'cohort:cancelAssociation': NO_OBJECT,
   'jobs:cancel': NO_OBJECT,
 
@@ -151,13 +140,16 @@ export const AUDIT_TARGETS: Readonly<Record<string, TargetOf | string>> = Object
   'export:variants': caseArg
 } satisfies Record<string, TargetOf | string>)
 
+/** A map, so that no name reaches a method every object inherits (`constructor`). */
+const TARGETS = new Map(Object.entries(AUDIT_TARGETS))
+
 /** The targets of one successful call: a single empty one when none is known, [] for no row. */
 export function auditTargets(
   key: string,
   args: readonly unknown[],
   result: unknown
 ): AuditTarget[] {
-  const target = AUDIT_TARGETS[key]
+  const target = TARGETS.get(key)
   if (typeof target !== 'function') return [{}]
   return [target(args, result)].flat()
 }

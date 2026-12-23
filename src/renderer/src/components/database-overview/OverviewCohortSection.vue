@@ -69,6 +69,13 @@
                 maxlength="100"
                 counter
               />
+              <CommentConflictNotice
+                v-if="nameDraft.isConflict.value"
+                what="group name"
+                :stored="storedGroup?.name ?? null"
+                @replace="replaceStored(nameDraft, storedGroup?.name)"
+                @keep="nameDraft.open()"
+              />
               <v-text-field
                 v-model="cohortEditForm.description"
                 label="Description (optional)"
@@ -77,6 +84,13 @@
                 class="mb-3"
                 maxlength="500"
                 counter
+              />
+              <CommentConflictNotice
+                v-if="descriptionDraft.isConflict.value"
+                what="description"
+                :stored="storedGroup?.description ?? null"
+                @replace="replaceStored(descriptionDraft, storedGroup?.description)"
+                @keep="descriptionDraft.open()"
               />
               <div class="d-flex ga-2">
                 <v-btn
@@ -145,9 +159,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, reactive, watch } from 'vue'
 import type { OverviewCohortGroup } from '../../../../shared/types/database-overview'
 import { useApiService } from '../../composables/useApiService'
+import { requireSeenValue, useCommentDraft } from '../../composables/useCommentDraft'
+import CommentConflictNotice from '../CommentConflictNotice.vue'
 import {
   mdiAccountMultiple,
   mdiAlert,
@@ -157,6 +173,7 @@ import {
   mdiDelete,
   mdiPencil
 } from '@mdi/js'
+import { NotSentError } from '../../composables/annotation-messages'
 import { logService } from '../../services/LogService'
 import { formatError } from '../../utils/ipc-result'
 import { isIpcError, unwrapIpcResult } from '../../../../shared/types/errors'
@@ -176,7 +193,17 @@ const expanded = ref(true)
 
 // Cohort edit state
 const editingCohort = ref<OverviewCohortGroup | null>(null)
-const cohortEditForm = ref({ name: '', description: '' })
+/** The edited group as it is stored now; as it was, once somebody deleted it. */
+const storedGroup = computed(
+  () => props.cohortGroups.find((g) => g.id === editingCohort.value?.id) ?? editingCohort.value
+)
+const nameDraft = useCommentDraft(() => storedGroup.value?.name ?? null)
+const descriptionDraft = useCommentDraft(() => storedGroup.value?.description ?? null)
+const cohortEditForm = reactive({ name: nameDraft.text, description: descriptionDraft.text })
+// What the user has not changed follows the database.
+for (const draft of [nameDraft, descriptionDraft]) {
+  watch(storedGroup, () => draft.isUntouched.value && draft.open())
+}
 const cohortSaving = ref(false)
 
 // Cohort delete state
@@ -195,10 +222,10 @@ function describeError(err: unknown): string {
 
 // Cohort name validation
 const cohortNameError = computed(() => {
-  if (editingCohort.value !== null && cohortEditForm.value.name.trim() === '') {
+  if (editingCohort.value !== null && cohortEditForm.name.trim() === '') {
     return 'Group name is required'
   }
-  const trimmedName = cohortEditForm.value.name.trim().toLowerCase()
+  const trimmedName = cohortEditForm.name.trim().toLowerCase()
   if (editingCohort.value) {
     const duplicate = props.cohortGroups.find(
       (g) => g.name.toLowerCase() === trimmedName && g.id !== editingCohort.value!.id
@@ -211,22 +238,26 @@ const cohortNameError = computed(() => {
 })
 
 const isCohortFormValid = computed(() => {
-  return cohortEditForm.value.name.trim() !== '' && cohortNameError.value === ''
+  return cohortEditForm.name.trim() !== '' && cohortNameError.value === ''
 })
 
 /** Start editing a cohort group */
 function startEditCohort(group: OverviewCohortGroup): void {
   editingCohort.value = group
-  cohortEditForm.value = {
-    name: group.name,
-    description: group.description ?? ''
-  }
+  nameDraft.open(group.name)
+  descriptionDraft.open(group.description)
 }
 
 /** Cancel cohort editing */
 function cancelCohortEdit(): void {
   editingCohort.value = null
-  cohortEditForm.value = { name: '', description: '' }
+  nameDraft.open('')
+  descriptionDraft.open('')
+}
+
+function replaceStored(draft: typeof nameDraft, stored: string | null | undefined): void {
+  draft.markSeen(stored ?? null)
+  void saveCohortEdit()
 }
 
 /** Save cohort edit */
@@ -239,15 +270,25 @@ async function saveCohortEdit(): Promise<void> {
     // would let a failed rename (e.g. a UNIQUE constraint violation) fall
     // through as if it had succeeded, closing the edit form and refreshing
     // the parent as though nothing went wrong.
-    unwrapIpcResult(
-      await api!.caseMetadata.updateCohort(editingCohort.value.id, {
-        name: cohortEditForm.value.name.trim(),
-        description: cohortEditForm.value.description.trim() || null
-      })
-    )
+    const { id } = editingCohort.value
+    const stored = unwrapIpcResult(await api!.caseMetadata.listCohorts()).find((g) => g.id === id)
+    const updates: { name?: string; description?: string | null } = {}
+    // Only what the user changed: another user may have changed the other field.
+    if (!nameDraft.isUntouched.value) {
+      if (stored) requireSeenValue('group name', stored.name, nameDraft.seen.value)
+      updates.name = cohortEditForm.name.trim()
+    }
+    if (!descriptionDraft.isUntouched.value) {
+      if (stored) requireSeenValue('description', stored.description, descriptionDraft.seen.value)
+      updates.description = descriptionDraft.value.value
+    }
+    if (Object.keys(updates).length > 0) {
+      unwrapIpcResult(await api!.caseMetadata.updateCohort(id, updates))
+    }
     cancelCohortEdit()
     emit('refresh')
   } catch (err) {
+    if (err instanceof NotSentError) emit('refresh') // shows what is stored now
     const message = describeError(err)
     logService.error('Failed to update cohort group: ' + message, 'cohort')
     errorSnackbarText.value = message

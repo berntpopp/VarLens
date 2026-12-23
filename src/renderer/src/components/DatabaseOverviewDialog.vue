@@ -41,6 +41,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { DatabaseOverview } from '../../../shared/types/database-overview'
 import { useApiService } from '../composables/useApiService'
+import { isOneOf, useCaseChanges } from '../composables/useCaseEvents'
 import { watchSummaryFreshness } from '../composables/useSummaryFreshness'
 import OverviewStatsGrid from './database-overview/OverviewStatsGrid.vue'
 import OverviewCohortSection from './database-overview/OverviewCohortSection.vue'
@@ -52,6 +53,9 @@ import { isIpcError, unwrapIpcResult } from '../../../shared/types/errors'
 import { getCurrentUnsupportedReason } from '../utils/backend-capabilities'
 
 const { api } = useApiService()
+
+/** The figures are of the whole database: read again at most this often. */
+const OVERVIEW_GATHER_MS = 2000
 
 const isOpen = ref(false)
 const loading = ref(false)
@@ -141,6 +145,11 @@ watch(isOpen, async (open) => {
   }
 })
 onBeforeUnmount(() => freshness?.stop())
+useCaseChanges((changes) => {
+  if (isOpen.value && changes.some((change) => isOneOf(change, 'hpo', 'cohorts', 'cohort-list'))) {
+    void loadOverview({ quiet: true })
+  }
+}, OVERVIEW_GATHER_MS)
 
 const show = (): void => {
   isOpen.value = true

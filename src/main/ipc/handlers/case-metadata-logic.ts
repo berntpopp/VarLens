@@ -19,6 +19,21 @@ import type {
 // ============================================================
 
 /**
+ * Get case metadata.
+ */
+export async function getMetadata(
+  caseId: number,
+  getSession: () => StorageSession
+): Promise<unknown> {
+  return await getSession()
+    .getReadExecutor()
+    .execute({
+      type: 'case-metadata:get',
+      params: [caseId]
+    })
+}
+
+/**
  * Upsert case metadata.
  */
 export async function upsertMetadata(
@@ -110,6 +125,22 @@ export async function assignCohort(
     .getWriteExecutor()
     .execute({
       type: 'case-metadata:assignCohort',
+      params: [caseId, cohortId]
+    })
+}
+
+/**
+ * Remove a case from a cohort.
+ */
+export async function removeCohort(
+  caseId: number,
+  cohortId: number,
+  getSession: () => StorageSession
+): Promise<unknown> {
+  return await getSession()
+    .getWriteExecutor()
+    .execute({
+      type: 'case-metadata:removeCohort',
       params: [caseId, cohortId]
     })
 }

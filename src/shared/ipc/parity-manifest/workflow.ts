@@ -4,6 +4,7 @@
  * account / audit domains. See ../parity-manifest.ts for how to flip an entry.
  */
 import {
+  adapter,
   sharedExempt,
   sharedRead,
   sharedWrite,
@@ -11,12 +12,14 @@ import {
 } from '../parity-manifest-types'
 
 export const caseMetadataManifest = {
+  get: sharedRead(),
   upsert: sharedWrite(),
   listCohorts: sharedRead(),
   createCohort: sharedWrite(),
   updateCohort: sharedWrite(),
   deleteCohort: sharedWrite(),
   assignCohort: sharedWrite(),
+  removeCohort: sharedWrite(),
   setCohorts: sharedWrite(),
   assignHpoTerm: sharedWrite(),
   removeHpoTerm: sharedWrite(),
@@ -28,7 +31,8 @@ export const caseMetadataManifest = {
   distinctHpoTerms: sharedRead(),
   distinctPlatforms: sharedRead(),
   distinctExternalIdTypes: sharedRead(),
-  getFullMetadata: sharedRead()
+  getFullMetadata: sharedRead(),
+  onChanged: adapter('sse')
 } satisfies DomainManifest<'caseMetadata'>
 
 export const caseCommentsManifest = {
@@ -94,7 +98,8 @@ export const analysisGroupsManifest = {
   update: sharedWrite(),
   delete: sharedWrite(),
   addMember: sharedWrite(),
-  removeMember: sharedWrite()
+  removeMember: sharedWrite(),
+  getForCase: sharedRead()
 } satisfies DomainManifest<'analysisGroups'>
 
 /**

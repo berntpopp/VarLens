@@ -13,8 +13,12 @@ import { ANNOTATION_WRITE_TIMEOUT_MS as WRITE_TIMEOUT_MS } from '../../../src/sh
 import { AppStateKey, createAppState } from '@renderer/composables/useAppState'
 import { logService } from '@renderer/services/LogService'
 import { useDatabaseStore } from '@renderer/stores/databaseStore'
-import { outdateCase } from '@renderer/composables/annotation-cache'
-import { AnnotationDatabase, type OpenRequest, type Row } from '../helpers/annotation-database'
+import {
+  AnnotationDatabase,
+  outdateCase,
+  type OpenRequest,
+  type Row
+} from '../helpers/annotation-database'
 
 const L = { chr: 'chr1', pos: 100, ref: 'A', alt: 'G' }
 const AT = ['chr1', 100, 'A', 'G'] as const
@@ -330,6 +334,20 @@ describe('another user changed the row', () => {
     await annotations.loadAnnotationsBatch(CASE, [ROW])
     expect(annotations.getCaseAnnotation(CASE, 11)?.acmg_classification).toBe('Pathogenic')
   })
+})
+
+// Deliberate, so nothing is refused, but the user is told beforehand.
+it('a bulk pick replaces classes, counted as far as they are loaded', async () => {
+  const other = { ...L, id: 12, pos: 200 }
+  const { annotations, bulk } = setup([ROW, other])
+  db.seedCase(CASE, 11, { acmg_classification: 'Pathogenic' })
+  await annotations.loadAnnotationsBatch(CASE, [ROW])
+  bulk.toggleSelectAll(true)
+  expect(bulk.countClassified()).toEqual({ count: 1, isComplete: false })
+  await annotations.loadAnnotationsBatch(CASE, [ROW, other])
+  expect(bulk.countClassified()).toEqual({ count: 1, isComplete: true })
+  await bulk.applyBulkTriage({ acmg_classification: 'Benign' })
+  expect(classInDb()).toBe('Benign')
 })
 
 describe('a read without an answer', () => {

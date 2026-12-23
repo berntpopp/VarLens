@@ -113,7 +113,7 @@
 import { computed, ref } from 'vue'
 import { mdiAccountGroup, mdiClose, mdiDelete, mdiPencil, mdiPlus } from '@mdi/js'
 import { useApiService } from '../../composables/useApiService'
-import { useAnalysisGroups } from '../../composables/useAnalysisGroups'
+import { bumpFamilyRevision, useAnalysisGroups } from '../../composables/useAnalysisGroups'
 import { unwrapIpcResult } from '../../../../shared/types/errors'
 import type { AnalysisGroup } from '../../../../shared/types/api'
 import { formatError } from '../../utils/ipc-result'
@@ -176,6 +176,7 @@ async function editGroup(id: number): Promise<void> {
 
 async function afterChange(): Promise<void> {
   editing.value = null
+  bumpFamilyRevision()
   await loadGroups()
 }
 
@@ -186,6 +187,7 @@ async function deleteGroup(): Promise<void> {
     unwrapIpcResult(await api!.analysisGroups.delete(target.id))
     toDelete.value = null
     emit('deleted', target.id)
+    bumpFamilyRevision()
     await loadGroups()
   }, 'delete group')
 }

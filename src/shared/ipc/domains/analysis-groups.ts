@@ -22,4 +22,5 @@ export interface AnalysisGroupsDomainContract {
     individualId?: string
   }) => Promise<IpcResult<AnalysisGroupMember>>
   removeMember: (groupId: number, caseId: number) => Promise<IpcResult<void>>
+  getForCase: (caseId: number) => Promise<IpcResult<AnalysisGroup | null>>
 }

@@ -167,7 +167,8 @@ export const WINDOW_API_SAMPLE_ARGS: WindowApiSampleArgs = {
       }
     ],
     cancelAssociation: [],
-    onAssociationProgress: [noop]
+    onAssociationProgress: [noop],
+    resumeAssociation: [noop]
   },
   annotations: {
     getGlobal: [...VARIANT, BUILD],
@@ -188,12 +189,14 @@ export const WINDOW_API_SAMPLE_ARGS: WindowApiSampleArgs = {
   myvariant: { fetch: [...VARIANT, BUILD] },
   spliceai: { fetch: [...VARIANT, BUILD] },
   caseMetadata: {
+    get: [CASE_ID],
     upsert: [CASE_ID, { sex: 'female' }],
     listCohorts: [],
     createCohort: ['cohort a', 'description'],
     updateCohort: [1, { name: 'cohort b' }],
     deleteCohort: [901],
     assignCohort: [CASE_ID, 1],
+    removeCohort: [CASE_ID, 1],
     setCohorts: [CASE_ID, [1]],
     assignHpoTerm: [CASE_ID, 'HP:0001250', 'Seizure', { key: true }],
     removeHpoTerm: [CASE_ID, 'HP:0001250'],
@@ -205,7 +208,8 @@ export const WINDOW_API_SAMPLE_ARGS: WindowApiSampleArgs = {
     distinctHpoTerms: [],
     distinctPlatforms: [],
     distinctExternalIdTypes: [],
-    getFullMetadata: [CASE_ID]
+    getFullMetadata: [CASE_ID],
+    onChanged: [noop]
   },
   caseComments: {
     list: [CASE_ID],
@@ -324,7 +328,8 @@ export const WINDOW_API_SAMPLE_ARGS: WindowApiSampleArgs = {
     update: [1, { name: 'trio b' }],
     delete: [901],
     addMember: [{ groupId: 1, caseId: CASE_ID, role: 'proband', affectedStatus: 'affected' }],
-    removeMember: [1, CASE_ID]
+    removeMember: [1, CASE_ID],
+    getForCase: [CASE_ID]
   },
   protein: {
     getMapping: ['TP53'],

@@ -120,7 +120,7 @@ describe('buildSummaryQueryParts', () => {
     expect(where).not.toContain('COUNT(')
   })
 
-  it('maps annotation flags to stored boolean/text columns', () => {
+  it('narrows by the stored annotation flags', () => {
     const params: CohortSearchParams = {
       starred_only: true,
       has_comment: true,
@@ -133,8 +133,9 @@ describe('buildSummaryQueryParts', () => {
     expect(result.unavailable).toBe(false)
     expect(where).toContain('cvs.has_star')
     expect(where).toContain('cvs.has_comment')
-    expect(where).toContain('cvs.acmg_best IN (')
-    expect(result.parts.values).toEqual(['pathogenic', 'likely_pathogenic'])
+    // The best class is not enough: a carrier may have another of the selected ones.
+    expect(where).toContain('cvs.acmg_best IS NOT NULL')
+    expect(new Set(result.parts.values)).toEqual(new Set(['pathogenic', 'likely_pathogenic']))
   })
 
   it('builds the genomic-coordinate search match on cvs', () => {

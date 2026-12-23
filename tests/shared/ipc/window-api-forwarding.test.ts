@@ -52,6 +52,9 @@ const NOT_FORWARDED: Record<string, { index: number; reason: string }> = {
 /** Methods whose arguments are transformed; each has its own test. */
 const TRANSFORMED = new Set(['import.enrollDroppedFiles'])
 
+/** Web only: answered in the preload, without a call. */
+const NO_CALL = new Set(['cohort.resumeAssociation'])
+
 beforeEach(() => {
   invoke.mockReset().mockResolvedValue(undefined)
   on.mockReset()
@@ -68,7 +71,8 @@ describe('window.api argument forwarding', () => {
 
   it.each(
     methods.filter(
-      ({ name, domain, method }) => domain !== 'perf' && !isEvent(method) && !TRANSFORMED.has(name)
+      ({ name, domain, method }) =>
+        domain !== 'perf' && !isEvent(method) && !TRANSFORMED.has(name) && !NO_CALL.has(name)
     )
   )('$name sends all of its $args.length arguments', async ({ name, domain, method, args }) => {
     const sentinels = args.map((_, index) => `argument-${index}`)
@@ -79,6 +83,13 @@ describe('window.api argument forwarding', () => {
     const dropped = sentinels.filter((sentinel) => !payload.includes(sentinel))
     const exempt = NOT_FORWARDED[name]
     expect(dropped).toEqual(exempt === undefined ? [] : [`argument-${exempt.index}`])
+  })
+
+  it('cohort.resumeAssociation finds no analysis of another page on desktop', async () => {
+    const onFound = vi.fn()
+    expect(await api.cohort.resumeAssociation(onFound)).toBeNull()
+    expect(onFound).not.toHaveBeenCalled()
+    expect(invoke).not.toHaveBeenCalled()
   })
 
   it.each(methods.filter(({ method }) => isEvent(method)))(

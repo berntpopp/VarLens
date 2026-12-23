@@ -199,6 +199,7 @@
                       v-else
                       ref="acmgPanelRef"
                       :variant-key="variantKey"
+                      :variant-label="`${variant.chr}:${variant.pos} ${variant.ref}>${variant.alt} (${heading})`"
                       :evidence-json="currentAcmgEvidence"
                       :stored-classification="currentQuickClassification"
                       :variant-data="currentVariantData"

@@ -6,6 +6,7 @@
  * for rapid UI/UX iteration.
  */
 
+import { mockAssociationApi } from './associationMock'
 import type { WindowAPI, CommentCategory } from '../../../shared/types/api'
 import { MOCK_SQLITE_CAPABILITIES } from './storageCapabilitiesMock'
 import { mockReferenceServicesApi } from './referenceServicesMock'
@@ -651,15 +652,7 @@ export const mockApi: WindowAPI = {
       last_rebuilt_at: Math.floor(Date.now() / 1000)
     }),
     onSummaryRebuilt: () => () => {},
-    runAssociation: async () => ({
-      results: [],
-      warnings: [],
-      non_autosomal_variants: 0,
-      elapsed_ms: 0,
-      primary_test: 'fisher'
-    }),
-    cancelAssociation: async () => {},
-    onAssociationProgress: () => () => {}
+    ...mockAssociationApi
   },
 
   annotations: {
@@ -736,6 +729,7 @@ export const mockApi: WindowAPI = {
   },
 
   caseMetadata: {
+    get: async () => null,
     upsert: async (caseId, updates) => ({
       id: 1,
       case_id: caseId,
@@ -771,6 +765,7 @@ export const mockApi: WindowAPI = {
     }),
     deleteCohort: async () => {},
     assignCohort: async () => {},
+    removeCohort: async () => {},
     setCohorts: async () => {},
     assignHpoTerm: async (caseId, hpoId, hpoLabel, flags) => ({
       id: 1,
@@ -812,7 +807,8 @@ export const mockApi: WindowAPI = {
     deleteExternalId: async () => {},
     distinctHpoTerms: async () => [],
     distinctPlatforms: async () => [],
-    distinctExternalIdTypes: async () => []
+    distinctExternalIdTypes: async () => [],
+    onChanged: () => () => {}
   },
 
   caseComments: {
@@ -838,12 +834,7 @@ export const mockApi: WindowAPI = {
 
   caseMetrics: {
     listDefinitions: async () => [],
-    createDefinition: async (
-      name: string,
-      valueType: 'numeric' | 'text' | 'date',
-      unit: string,
-      category: string
-    ) => ({
+    createDefinition: async (name, valueType, unit, category) => ({
       id: 1,
       name,
       value_type: valueType,
@@ -1082,7 +1073,8 @@ export const mockApi: WindowAPI = {
       affected_status: params.affectedStatus ?? 'unknown',
       individual_id: params.individualId ?? null
     }),
-    removeMember: async () => {}
+    removeMember: async () => {},
+    getForCase: async () => null
   },
 
   protein: {

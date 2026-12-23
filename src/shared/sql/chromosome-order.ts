@@ -13,9 +13,9 @@
  * `upper`, simple `CASE`). Both backends use expression indexes on this exact
  * expression, so the query side must emit it through this function and never
  * hand-write it:
- *   - SQLite: `idx_variants_case_chr_rank`, `idx_cvs_chr_rank`, `idx_cvs_carrier_chr_rank`
- *     (migration v33, `src/main/database/chr-rank-indexes.ts`)
- *   - PostgreSQL: the same three names (migration `0017_chr_rank_indexes.sql`)
+ *   - SQLite: `idx_variants_case_chr_rank` (migration v33), `idx_cvs_carrier_keyset`
+ *     (v37), `idx_cvs_chr_rank` (v62)
+ *   - PostgreSQL: the same names (migrations 0017, 0043)
  * Changing the expression means a new migration on both backends that rebuilds
  * those indexes; otherwise ORDER BY no longer matches them and falls back to a sort.
  */
@@ -175,15 +175,17 @@ export function buildVariantOrderTerms(
  * Full ORDER BY clause for a cohort query (summary table or live aggregate).
  *
  * - `sortKey === 'chr'`: natural chromosome order in `direction`, then
- *   pos/ref/alt ascending within each chromosome.
+ *   pos/ref/alt ascending within each chromosome;
  * - `consequence` (impact) / `clinvar`: the stored severity rank, then the
  *   text (severity-sort.ts), then the genomic tiebreaker;
  * - any other key: `sortColumn direction NULLS LAST`, then the natural
  *   genomic tiebreaker (rank, chr, pos, ref, alt).
+ * Every order ends with variant_type and genome_build, the rest of a row's
+ * identity: without them, rows that share an allele could swap between pages (#743).
  *
  * `sortColumn` must come from a caller-side whitelist; it is emitted raw.
- * The default cohort order (`carrier_count DESC`) is served by
- * `idx_cvs_carrier_chr_rank`, and the chromosome sort by `idx_cvs_chr_rank`.
+ * The chromosome sort is served by `idx_cvs_chr_rank`; the default cohort order
+ * (`carrier_count DESC`) has its own terms (cohort-keyset.ts).
  */
 export function cohortOrderByClause(
   sortKey: string,
@@ -193,7 +195,9 @@ export function cohortOrderByClause(
   dialect: SqlDialect = 'sqlite'
 ): string {
   const chr = qualify(alias, 'chr')
-  const withinChromosome = ['pos', 'ref', 'alt'].map((c) => `${qualify(alias, c)} ASC`)
+  const withinChromosome = ['pos', 'ref', 'alt', 'variant_type', 'genome_build'].map(
+    (c) => `${qualify(alias, c)} ASC`
+  )
   const terms =
     sortKey === 'chr'
       ? [...chromosomeOrderTerms(chr, direction, dialect), ...withinChromosome]

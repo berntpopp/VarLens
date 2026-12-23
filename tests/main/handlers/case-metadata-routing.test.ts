@@ -33,16 +33,16 @@ function setupHandlers() {
 }
 
 describe('case-metadata IPC storage session routing', () => {
-  it('routes case-metadata:getFullMetadata through the active read executor', async () => {
-    const expected = { metadata: { case_id: 1, affected_status: 'affected' } }
+  it('routes case-metadata:get through the active read executor', async () => {
+    const expected = { case_id: 1, affected_status: 'affected' }
     const { readExecute, registered } = setupHandlers()
     readExecute.mockResolvedValue(expected)
 
-    const result = await registered.get('case-metadata:getFullMetadata')!(undefined, 1)
+    const result = await registered.get('case-metadata:get')!(undefined, 1)
 
     expect(result).toBe(expected)
     expect(readExecute).toHaveBeenCalledWith({
-      type: 'case-metadata:getFullMetadata',
+      type: 'case-metadata:get',
       params: [1]
     })
   })
@@ -113,6 +113,37 @@ describe('case-metadata IPC storage session routing', () => {
     const rejected = await assign(undefined, 1, 'HP:0000252', 'Microcephaly', { excluded: 'yes' })
     expect(rejected).toMatchObject({ message: 'Invalid parameters' })
     expect(writeExecute).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['case-metadata:assignHpoTerm', ['x'.repeat(201), 'Seizure'], 'The HPO ID is too long.'],
+    [
+      'case-metadata:upsertExternalId',
+      ['x'.repeat(201), 'A1'],
+      'The type of the external ID is too long.'
+    ]
+  ])(
+    '%s refuses an identifier Postgres cannot index and says which',
+    async (channel, args, text) => {
+      const { registered, writeExecute } = setupHandlers()
+
+      const result = await registered.get(channel)!(undefined, 1, ...args)
+
+      expect(result).toMatchObject({
+        code: 'INVALID_PARAMETERS',
+        userMessage: `${text} It can have at most 200 characters.`
+      })
+      expect(writeExecute).not.toHaveBeenCalled()
+    }
+  )
+
+  it('still removes an over-long identifier that an earlier version stored', async () => {
+    const { registered, writeExecute } = setupHandlers()
+
+    await registered.get('case-metadata:removeHpoTerm')!(undefined, 1, 'x'.repeat(201))
+    await registered.get('case-metadata:deleteExternalId')!(undefined, 1, 'x'.repeat(201))
+
+    expect(writeExecute).toHaveBeenCalledTimes(2)
   })
 
   it('routes case-metadata:getFullMetadata through the active read executor', async () => {

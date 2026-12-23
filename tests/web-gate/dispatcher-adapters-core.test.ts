@@ -2,11 +2,8 @@ import { describe, expect, test, vi } from 'vitest'
 import fastify from 'fastify'
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod'
 
-import {
-  buildDispatcher,
-  OPERATION_METRIC_KEYS,
-  registerDispatcher
-} from '../../src/web/server/dispatcher'
+import { buildDispatcher, registerDispatcher } from '../../src/web/server/dispatcher'
+import { OPERATION_METRIC_KEYS } from '../../src/web/server/operation-metrics'
 import { makeDeps, withSession } from './helpers/dispatcher-adapters'
 import { UniqueConstraintError } from '../../src/main/database/errors'
 import { AppMetrics, registerRequestMetrics } from '../../src/web/server/metrics'
@@ -464,6 +461,30 @@ describe('web dispatcher adapters: variants, transcripts, and errors', () => {
     expect(response.statusCode).toBe(200)
     expect(metrics.metricsText()).toMatch(/operation="import",result="success"/)
     expect(metrics.metricsText()).not.toMatch(/operation="import",result="error"/)
+    await app.close()
+  })
+
+  test('does not count an import that was only accepted: it is counted when it ends', async () => {
+    const { deps } = makeDeps()
+    const metrics = new AppMetrics({ app: 'varlens', environment: 'dev' })
+    deps.metrics = metrics
+    const app = fastify()
+    app.setValidatorCompiler(validatorCompiler)
+    app.setSerializerCompiler(serializerCompiler)
+    withSession(app)
+    registerDispatcher(app, deps, {
+      'import:start': {
+        async handle() {
+          return { accepted: true, runId: 'run-1' }
+        }
+      }
+    })
+    await app.inject({
+      method: 'POST',
+      url: '/api/import/start',
+      payload: { args: ['web-upload:x/case.vcf', 'Case'] }
+    })
+    expect(metrics.metricsText()).not.toMatch(/operation="import"/)
     await app.close()
   })
 

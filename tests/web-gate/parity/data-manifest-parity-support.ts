@@ -10,7 +10,7 @@ import {
   waitForAppShell,
   type LaunchElectronAppResult
 } from '../../e2e/helpers/electron-app'
-import { startWebDriver, type WebDriver } from '../helpers/web-driver'
+import { importOnWeb, startWebDriver, type WebDriver } from '../helpers/web-driver'
 import { callElectronApi, unwrapIpcResultForParity } from './electron-harness'
 
 export const SHOULD_RUN =
@@ -159,6 +159,9 @@ async function webCall<T>(
   method: string,
   args: unknown[]
 ): Promise<T> {
+  if (domain === 'import' && (method === 'start' || method === 'startMultiFile')) {
+    return unwrapIpcResultForParity<T>(await importOnWeb(driver, method, args))
+  }
   const response = await driver.api(domain, method, ...args)
   expect(response.statusCode, response.body).toBe(200)
   if (response.body.trim() === '') return undefined as T

@@ -40,6 +40,7 @@ import { logService } from '../../services/LogService'
 import type { ShortlistRow, PerTypeTab } from '../../../../shared/types/shortlist'
 import { usePermissions } from '../../composables/usePermissions'
 import { useShortlistRankingDialog } from '../../composables/useShortlistRankingDialog'
+import { CHANGED_ELSEWHERE_COPY } from '../../config/uiCopyConfig'
 import { SHORTLIST_RANKING_EDITOR } from '../../config/shortlistRankingEditor'
 
 const { open: openRankingDialog } = useShortlistRankingDialog()
@@ -60,8 +61,16 @@ const emit = defineEmits<{
 const { api } = useApiService()
 
 const caseIdRef = toRef(props, 'caseId')
-const { shortlistPresets, selectedPresetId, result, loading, error, refresh, presetsLoading } =
-  useShortlistQuery(caseIdRef)
+const {
+  shortlistPresets,
+  selectedPresetId,
+  result,
+  loading,
+  error,
+  refresh,
+  isOutOfDate,
+  presetsLoading
+} = useShortlistQuery(caseIdRef)
 
 const annotations = useAnnotations()
 const annotationActions = { ...annotations, ...useAcmgUndo() }
@@ -152,7 +161,16 @@ function dismissError(): void {
         class="shortlist-panel__summary text-caption text-medium-emphasis"
         data-testid="shortlist-summary"
       >
-        <template v-if="result">
+        <!-- In place of the summary, next to Refresh: it must not move the rows. -->
+        <span
+          v-if="isOutOfDate"
+          role="status"
+          data-testid="shortlist-out-of-date"
+          :title="CHANGED_ELSEWHERE_COPY.rankingReason"
+        >
+          {{ CHANGED_ELSEWHERE_COPY.ranking }}
+        </span>
+        <template v-else-if="result">
           Top {{ result.rows.length }} of {{ result.totalCandidates }} matching candidates
           <IconButton
             label="How the shortlist is built"

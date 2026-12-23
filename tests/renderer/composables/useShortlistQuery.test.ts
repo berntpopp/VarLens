@@ -35,6 +35,11 @@ vi.mock('../../../src/renderer/src/composables/useFilterPresetStore', () => ({
   })
 }))
 
+const isWeb = vi.hoisted(() => ({ value: false }))
+vi.mock('../../../src/renderer/src/utils/runtime-mode', () => ({
+  isWebRuntime: () => isWeb.value
+}))
+
 // Import under test — AFTER vi.mock call so the mock resolves correctly.
 import { useShortlistQuery } from '../../../src/renderer/src/composables/useShortlistQuery'
 import { useSettingsStore } from '../../../src/renderer/src/stores/settingsStore'
@@ -54,16 +59,18 @@ function harness(caseId = 1) {
     elapsedMs: 15
   })
 
-  let annotationCb: AnnotationCallback | null = null
+  const annotationCbs: AnnotationCallback[] = []
   const unsubscribe = vi.fn()
   const onAnnotationChanged = vi.fn((cb: AnnotationCallback) => {
-    annotationCb = cb
+    annotationCbs.push(cb)
     return unsubscribe
   })
 
   // Minimal window.api surface for this test. Only the methods used by the
   // composable need to be present.
   ;(globalThis as unknown as { window: Record<string, unknown> }).window = {
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
     api: {
       variants: {
         shortlist: shortlistMock,
@@ -113,7 +120,7 @@ function harness(caseId = 1) {
     onAnnotationChanged,
     caseIdRef,
     triggerAnnotation: (ev: AnnotationChangeEvent): void => {
-      annotationCb?.(ev)
+      for (const cb of annotationCbs) cb(ev)
     }
   }
 }
@@ -227,6 +234,25 @@ describe('useShortlistQuery', () => {
     expect(h.shortlistMock).toHaveBeenCalledTimes(1)
   })
 
+  it('follows the sex of the case, which CNV scores depend on; changed elsewhere, it says so', async () => {
+    const h = harness()
+    app = h.app
+    await flushPromises()
+    await flushPromises()
+    h.shortlistMock.mockClear()
+    notifyPhenotypeChanged(1, 'sex', true)
+    notifyPhenotypeChanged(2, 'sex')
+    await flushPromises()
+    expect(h.shortlistMock).not.toHaveBeenCalled()
+    notifyPhenotypeChanged(1, 'sex', true)
+    await flushPromises()
+    expect(h.composable.isOutOfDate.value).toBe(true)
+    notifyPhenotypeChanged(1, 'sex')
+    await flushPromises()
+    expect(h.shortlistMock).toHaveBeenCalledTimes(1)
+    expect(h.composable.isOutOfDate.value).toBe(false)
+  })
+
   it('ignores annotation-change events for other cases', async () => {
     const h = harness(1)
     app = h.app
@@ -239,6 +265,58 @@ describe('useShortlistQuery', () => {
     await flushPromises()
 
     expect(h.shortlistMock).not.toHaveBeenCalled()
+  })
+
+  describe('annotations changed elsewhere (web)', () => {
+    const star = { caseId: 1, variantId: 1, kind: 'star', elsewhere: true } as const
+    const global = { chr: '1', pos: 1, ref: 'A', alt: 'T', genomeBuild: 'GRCh38' }
+    beforeEach(() => {
+      isWeb.value = true
+    })
+    afterEach(() => {
+      isWeb.value = false
+    })
+
+    async function ranking(config: {
+      baseFilters?: object
+      rankConfig?: object
+    }): Promise<ReturnType<typeof harness>> {
+      const h = harness()
+      app = h.app
+      const preset = mockVisiblePresets.value[0]
+      const { shortlist } = preset.filterJson as unknown as { shortlist: Record<string, object> }
+      Object.assign(shortlist.baseFilters, config.baseFilters)
+      Object.assign(shortlist.rankConfig, config.rankConfig)
+      await flushPromises()
+      await flushPromises()
+      h.shortlistMock.mockClear()
+      return h
+    }
+
+    it.each<[string, object, Partial<AnnotationChangeEvent>, boolean]>([
+      ['starred rows are pinned', { rankConfig: { pinStarredTop: true } }, {}, true],
+      ['it admits a class', { baseFilters: { acmgClassifications: ['Benign'] } }, {}, true],
+      ['it admits a tag', { baseFilters: { tagIds: [1] } }, { kind: 'tag' }, true],
+      ['annotations play no part', {}, {}, false],
+      ['tags do not rank', { rankConfig: { pinStarredTop: true } }, { kind: 'tag' }, false],
+      ['of another case', { rankConfig: { pinStarredTop: true } }, { caseId: 2 }, false],
+      [
+        'global, and those of the case are pinned',
+        { rankConfig: { pinStarredTop: true } },
+        { caseId: null, variantId: null, global },
+        false
+      ]
+    ])('the rows keep their places, and are marked if need be: %s', async (_n, config, ev, out) => {
+      const h = await ranking(config)
+      h.triggerAnnotation({ ...star, ...ev })
+      await flushPromises()
+      expect(h.shortlistMock).not.toHaveBeenCalled()
+      expect(h.composable.isOutOfDate.value).toBe(out)
+
+      await h.composable.refresh()
+      expect(h.shortlistMock).toHaveBeenCalledTimes(1)
+      expect(h.composable.isOutOfDate.value).toBe(false)
+    })
   })
 
   it('exposes loading state during fetch', async () => {

@@ -18,9 +18,11 @@ import {
   CaseSetCohortsSchema,
   CohortUpdateSchema,
   DataInfoUpsertSchema,
+  ExternalIdDeleteSchema,
   ExternalIdUpsertSchema,
   HpoTermAssignSchema,
   HpoTermFlagsSchema,
+  HpoTermRemoveSchema,
   MetadataUpsertSchema
 } from '../../shared/api/schemas/case-metadata'
 import { CaseMetricInvokeBodySchemas } from '../../shared/api/schemas/case-metrics'
@@ -64,6 +66,7 @@ export const AUTO_ROUTE_ARG_SCHEMAS: Readonly<Record<string, z.ZodType<unknown[]
       .min(1)
       .max(MAX_LIST)
   ]),
+  'case-metadata:get': oneId,
   'case-metadata:listCohorts': none,
   'case-metadata:getDataInfo': oneId,
   'case-metadata:listExternalIds': oneId,
@@ -75,6 +78,7 @@ export const AUTO_ROUTE_ARG_SCHEMAS: Readonly<Record<string, z.ZodType<unknown[]
   'case-metadata:updateCohort': z.tuple([id, CohortUpdateSchema]),
   'case-metadata:deleteCohort': oneId,
   'case-metadata:assignCohort': twoIds,
+  'case-metadata:removeCohort': twoIds,
   'case-metadata:setCohorts': z.tuple([id, CaseSetCohortsSchema.shape.cohortIds.max(MAX_LIST)]),
   'case-metadata:assignHpoTerm': z.tuple([
     id,
@@ -83,14 +87,14 @@ export const AUTO_ROUTE_ARG_SCHEMAS: Readonly<Record<string, z.ZodType<unknown[]
     // Absent or JSON `null`: no flags, so an existing term keeps its status.
     HpoTermFlagsSchema.nullish().transform((flags) => flags ?? undefined)
   ]),
-  'case-metadata:removeHpoTerm': z.tuple([id, HpoTermAssignSchema.shape.hpoId]),
+  'case-metadata:removeHpoTerm': z.tuple([id, HpoTermRemoveSchema.shape.hpoId]),
   'case-metadata:upsertDataInfo': z.tuple([id, DataInfoUpsertSchema]),
   'case-metadata:upsertExternalId': z.tuple([
     id,
     ExternalIdUpsertSchema.shape.idType,
     ExternalIdUpsertSchema.shape.idValue
   ]),
-  'case-metadata:deleteExternalId': z.tuple([id, ExternalIdUpsertSchema.shape.idType]),
+  'case-metadata:deleteExternalId': z.tuple([id, ExternalIdDeleteSchema.shape.idType]),
 
   'variants:typeCounts': oneId,
   'variants:typesPresent': z.tuple([TypesPresentPayloadSchema]),
@@ -175,6 +179,7 @@ export const AUTO_ROUTE_ARG_SCHEMAS: Readonly<Record<string, z.ZodType<unknown[]
 
   'analysis-groups:list': none,
   'analysis-groups:get': oneId,
+  'analysis-groups:getForCase': oneId,
   'analysis-groups:update': z.tuple([id, AnalysisGroupUpdateSchema]),
   'analysis-groups:delete': oneId,
   'analysis-groups:removeMember': twoIds

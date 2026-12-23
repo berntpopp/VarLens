@@ -275,6 +275,7 @@ export function createMockApi(): MockApi {
       runAssociation: vi.fn().mockResolvedValue({ results: [], warnings: [] }),
       cancelAssociation: vi.fn().mockResolvedValue(undefined),
       onAssociationProgress: vi.fn(() => vi.fn()), // Returns cleanup function
+      resumeAssociation: vi.fn().mockResolvedValue(null),
       onSummaryRebuilt: vi.fn(() => vi.fn()),
       getSummaryStatus: vi.fn().mockResolvedValue({ is_stale: false })
     },
@@ -309,12 +310,14 @@ export function createMockApi(): MockApi {
     },
 
     caseMetadata: {
+      get: vi.fn().mockResolvedValue(null),
       upsert: vi.fn().mockResolvedValue(undefined),
       getFullMetadata: vi.fn().mockResolvedValue(null),
       listCohorts: vi.fn().mockResolvedValue([]),
       createCohort: vi.fn().mockResolvedValue({ id: 1 }),
       deleteCohort: vi.fn().mockResolvedValue(undefined),
       assignCohort: vi.fn().mockResolvedValue(undefined),
+      removeCohort: vi.fn().mockResolvedValue(undefined),
       setCohorts: vi.fn().mockResolvedValue(undefined),
       assignHpoTerm: vi.fn().mockResolvedValue(undefined),
       removeHpoTerm: vi.fn().mockResolvedValue(undefined)
@@ -464,7 +467,8 @@ export function createMockApi(): MockApi {
       update: vi.fn().mockResolvedValue(undefined),
       delete: vi.fn().mockResolvedValue(undefined),
       addMember: vi.fn().mockResolvedValue(undefined),
-      removeMember: vi.fn().mockResolvedValue(undefined)
+      removeMember: vi.fn().mockResolvedValue(undefined),
+      getForCase: vi.fn().mockResolvedValue([])
     },
 
     perf: {

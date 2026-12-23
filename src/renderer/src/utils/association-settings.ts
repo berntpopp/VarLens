@@ -1,0 +1,69 @@
+/** Settings of a gene burden analysis: back into the form, and in words. */
+import type { BurdenSettings } from '../../../shared/types/association-api'
+import type { FilterState } from '../../../shared/types/filters'
+import { createFilterState } from '../../../shared/filters/filterDefaults'
+
+export const PRIMARY_TESTS = [
+  { label: "Fisher's exact", value: 'fisher' },
+  { label: 'Logistic burden', value: 'logistic_burden' }
+]
+export const WEIGHT_SCHEMES = [
+  { label: 'Uniform (equal)', value: 'uniform' },
+  { label: 'Beta(MAF; 1, 25)', value: 'beta_maf' },
+  { label: 'Beta(MAF) x CADD', value: 'beta_maf_cadd' }
+]
+
+/** The filters of an analysis as the form holds them; its gene list is a text of its own. */
+export function burdenFilterState(filters: BurdenSettings['filters']): FilterState {
+  return createFilterState({
+    maxGnomadAf: filters.gnomad_af_max ?? null,
+    minCadd: filters.cadd_min ?? null,
+    consequences: filters.consequences ?? [],
+    funcs: filters.funcs ?? [],
+    clinvars: filters.clinvars ?? [],
+    columnFilters: (filters.column_filters ?? {}) as FilterState['columnFilters']
+  })
+}
+
+const LISTED = 10
+function list(values: string[]): string {
+  const more = values.length - LISTED
+  return values.slice(0, LISTED).join(', ') + (more > 0 ? ` and ${more} more` : '')
+}
+const labelOf = (options: typeof PRIMARY_TESTS, value: string): string =>
+  options.find((option) => option.value === value)?.label ?? value
+
+/**
+ * Every setting an analysis used, also what the form cannot show: deleted cases, ClinVar.
+ * `storedCaseIds` is null while the cases of the database are not known.
+ */
+export function describeBurdenSettings(
+  config: BurdenSettings,
+  storedCaseIds: ReadonlySet<number> | null
+): string[] {
+  const group = (name: string, ids: number[]): string => {
+    const deleted = ids.filter((id) => storedCaseIds?.has(id) === false).map((id) => `#${id}`)
+    const note = deleted.length > 0 ? ` (no longer in the database: ${list(deleted)})` : ''
+    return `${name}: ${ids.length} ${ids.length === 1 ? 'case' : 'cases'}${note}`
+  }
+  const { filters } = config
+  const optional: Array<[string, string[] | undefined]> = [
+    ['Covariates', config.covariates],
+    ['Impact', filters.consequences],
+    ['Consequences', filters.funcs],
+    ['ClinVar', filters.clinvars],
+    ['Genes', filters.gene_list],
+    ['Column filters', Object.keys(filters.column_filters ?? {})]
+  ]
+  return [
+    group('Group A', config.groupA_ids),
+    group('Group B', config.groupB_ids),
+    `Primary test: ${labelOf(PRIMARY_TESTS, config.primary_test)}`,
+    `Weights: ${labelOf(WEIGHT_SCHEMES, config.weight_scheme)}`,
+    ...(filters.gnomad_af_max !== undefined ? [`Max gnomAD AF: ${filters.gnomad_af_max}`] : []),
+    ...(filters.cadd_min !== undefined ? [`Min CADD: ${filters.cadd_min}`] : []),
+    ...optional.flatMap(([name, values = []]) =>
+      values.length > 0 ? [`${name}: ${list(values)}`] : []
+    )
+  ]
+}

@@ -97,10 +97,10 @@ describe('typed web client', () => {
 
   it('sends shared user methods as RPC', async () => {
     const fetchMock = stubFetch([])
-    await api.caseMetadata.getFullMetadata(7)
+    await api.caseMetadata.get(7)
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
-    expect(url).toBe('/api/caseMetadata/getFullMetadata')
+    expect(url).toBe('/api/caseMetadata/get')
     expect(JSON.parse(String(init.body))).toEqual({ args: [7] })
   })
 

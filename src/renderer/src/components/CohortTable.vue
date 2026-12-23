@@ -73,7 +73,11 @@
       "
       @clear-filter="cohortFilterBarRef?.handleClearFilter($event)"
       @clear-filters="cohortFilterBarRef?.handleClearAll()"
-    />
+    >
+      <template #footer-notice>
+        <ChangedElsewhereNotice :out-of-date="isOutOfDate" @refresh="refetchCurrentPage" />
+      </template>
+    </CohortDataTable>
 
     <!-- Annotation Dialogs (Comment, ACMG Evidence) -->
     <AnnotationDialogs
@@ -81,7 +85,7 @@
       :case-id="null"
       annotation-scope="all"
       :annotation-actions="annotationActions"
-      @changed="handleAnnotationChanged"
+      @changed="annotationSaved"
     />
 
     <!-- Export Snackbar -->
@@ -104,7 +108,6 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted, onActivated, onDeactivated } from 'vue'
-// Composables
 import { useOffsetPagination } from '../composables/useOffsetPagination'
 import { useCohortData } from '../composables/useCohortData'
 import { useFilters } from '../composables/useFilters'
@@ -121,6 +124,7 @@ import { traceStart, traceEnd } from '../services/PerfTrace'
 import type { PerfBudgetKey } from '../../../shared/config/perf-budgets'
 import { useDebounce } from '../composables/useDebounce'
 import { useDeferredReload } from '../composables/useDeferredReload'
+import { familyRevision, familyRevisionKey } from '../composables/useAnalysisGroups'
 import { panelRevision, panelRevisionKey } from '../composables/usePanelRevision'
 import { recheckPanelsAfterRows } from '../queries/panels'
 // Sub-components
@@ -128,10 +132,10 @@ import CohortFilterBar from './cohort/CohortFilterBar.vue'
 import CohortDataTable from './cohort/CohortDataTable.vue'
 import CohortRebuildNotice from './cohort/CohortRebuildNotice.vue'
 import AnnotationDialogs from './AnnotationDialogs.vue'
+import ChangedElsewhereNotice from './table-state/ChangedElsewhereNotice.vue'
 import QueryErrorAlert from './table-state/QueryErrorAlert.vue'
-// Column composable
+import { useCohortAnnotationChanges } from './cohort/useCohortAnnotationChanges'
 import { useCohortColumns } from './cohort/useCohortColumns'
-// Types
 import type { CohortVariant } from '../../../shared/types/cohort'
 import type { CohortQueryParams } from '../composables/useCohortData'
 import type { ColumnFiltersParam } from '../../../shared/types/column-filters'
@@ -139,14 +143,7 @@ import { canonicalCohortFilterKey } from '../../../shared/filters/cohort-column-
 import { isIpcError, unwrapIpcResult } from '../../../shared/types/errors'
 import type { AcmgClassification } from '../../../shared/config/domain.config'
 import { getCurrentUnsupportedReason } from '../utils/backend-capabilities'
-import { isWebRuntime } from '../utils/runtime-mode'
 import { stripVueProxies } from '../utils/stripVueProxies'
-import {
-  activeMaxCarriers,
-  activeMaxGnomadAf,
-  activeMaxInternalAf,
-  activeMinCadd
-} from '../utils/filters'
 import { useCapabilityStore } from '../stores/capabilityStore'
 import type { CarrierTarget } from '../composables/useCarrierTarget'
 import { COHORT_CARRIER_LIMIT, type GeneCarriers } from '../config/proteinViewConfig'
@@ -176,7 +173,7 @@ const {
   activate,
   deactivate
 } = useCohortData()
-const { filters, searchTerm, selectedImpactPresets, clearAllFilters, clearFilter } = useFilters()
+const { filters, getIpcParams, clearAllFilters, clearFilter } = useFilters()
 const annotationActions = { ...useAnnotations(), ...useAcmgUndo() }
 const { isGlobalStarred, getGlobalAcmgClassification, getGlobalComment } = annotationActions
 const { prefs, resetToDefaults, toggleColumnVisibility, setColumnOrder } =
@@ -223,29 +220,7 @@ const buildCohortQueryParams = (): Omit<
   CohortQueryParams,
   'limit' | 'offset' | 'sort_by' | 'sort_order'
 > => ({
-  search_term: searchTerm.value || undefined,
-  gene_symbol: filters.value.geneSymbol || undefined,
-  consequences:
-    selectedImpactPresets.value.length + filters.value.consequences.length > 0
-      ? [...new Set([...selectedImpactPresets.value, ...filters.value.consequences])]
-      : undefined,
-  funcs: filters.value.funcs.length > 0 ? filters.value.funcs : undefined,
-  clinvars: filters.value.clinvars.length > 0 ? filters.value.clinvars : undefined,
-  gnomad_af_max: activeMaxGnomadAf(filters.value.maxGnomadAf) ?? undefined,
-  cadd_min: activeMinCadd(filters.value.minCadd) ?? undefined,
-  max_internal_af: activeMaxInternalAf(filters.value.maxInternalAf) ?? undefined,
-  carrier_count_min:
-    filters.value.minCarriers !== null && filters.value.minCarriers > 0
-      ? filters.value.minCarriers
-      : undefined,
-  carrier_count_max: activeMaxCarriers(filters.value.maxCarriers) ?? undefined,
-  starred_only: filters.value.starredOnly || undefined,
-  has_comment: filters.value.hasCommentOnly || undefined,
-  unreviewed_hot: filters.value.unreviewedHotOnly === true ? true : undefined,
-  acmg_classifications:
-    filters.value.acmgClassifications.length > 0
-      ? [...filters.value.acmgClassifications]
-      : undefined,
+  ...getIpcParams(),
   column_filters:
     cohortColumnFilters.value != null ||
     Object.keys(cohortFilterBarRef.value?.dslColumnFilters ?? {}).length > 0 ||
@@ -261,20 +236,8 @@ const buildCohortQueryParams = (): Omit<
             ])
           )
         }
-      : undefined,
-  active_panel_ids:
-    filters.value.activePanelIds.length > 0 ? [...filters.value.activePanelIds] : undefined,
-  panel_padding_bp:
-    filters.value.activePanelIds.length > 0 ? filters.value.panelPaddingBp : undefined
+      : undefined
 })
-
-const hasAnnotationBackedFilters = computed(
-  () =>
-    filters.value.starredOnly === true ||
-    filters.value.hasCommentOnly === true ||
-    filters.value.unreviewedHotOnly === true ||
-    filters.value.acmgClassifications.length > 0
-)
 
 const {
   page,
@@ -285,6 +248,7 @@ const {
   loading,
   error,
   loadCachedPage,
+  forgetOtherPages,
   refetchCurrentPage,
   refetchFromFirstPage,
   reloadIfFiltersChanged,
@@ -327,10 +291,12 @@ const {
       buildCohortQueryParams(),
       genomeBuild.value,
       selectedVariantType.value,
-      panelRevisionKey(filters.value.activePanelIds)
+      panelRevisionKey(filters.value.activePanelIds),
+      familyRevisionKey(filters.value.inheritanceModes)
     ])
   ),
   onDataChanged: dropPageCursors,
+  onListReplaced: () => markUpToDate(),
   onPageSettled: () => recheckPanelsAfterRows(filters.value.activePanelIds)
 })
 
@@ -339,6 +305,9 @@ const { requestReload } = useDeferredReload(isActive, refetchFromFirstPage)
 
 watch(panelRevision, () => {
   if (filters.value.activePanelIds.length > 0) void requestReload()
+})
+watch(familyRevision, () => {
+  if (familyRevisionKey(filters.value.inheritanceModes) > 0) void requestReload()
 })
 
 // Cases were added while the table is on screen (batch import): refetch the current
@@ -354,6 +323,15 @@ const annotationDialogsRef = ref<InstanceType<typeof AnnotationDialogs> | null>(
 const hasAcmgEvidence = (item: CohortVariant): boolean =>
   annotationDialogsRef.value?.hasAcmgEvidence(item) === true
 const cohortDataTableRef = ref<InstanceType<typeof CohortDataTable> | null>(null)
+
+const { isOutOfDate, markUpToDate, annotationSaved } = useCohortAnnotationChanges({
+  filters,
+  isActive,
+  isRowInUse: () => cohortDataTableRef.value?.isRowMenuOpen === true,
+  forgetOtherPages,
+  refetchCurrentPage,
+  requestReload
+})
 
 // Export state
 const exporting = ref(false)
@@ -481,11 +459,6 @@ const handleClearColumnFilters = (): void => {
 const handleRetry = async () => {
   error.value = null
   await refetchFromFirstPage()
-}
-
-const handleAnnotationChanged = (): void => {
-  if (!isWebRuntime() || !hasAnnotationBackedFilters.value) return
-  void requestReload()
 }
 
 // Delegate annotation events to AnnotationDialogs

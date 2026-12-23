@@ -43,12 +43,41 @@ describe('web dispatcher: auto-route argument schemas', () => {
     expect(Object.keys(AUTO_ROUTE_ARG_SCHEMAS).filter((key) => !served.has(key))).toEqual([])
   })
 
+  const tooLong = 'x'.repeat(201)
+
+  test.each<[string, unknown[], string]>([
+    ['case-metadata/assignHpoTerm', [1, tooLong, 'Seizure'], 'The HPO ID'],
+    ['case-metadata/upsertExternalId', [1, tooLong, 'A1'], 'The type of the external ID'],
+    ['panels/setGenes', [1, [{ hgncId: tooLong, symbol: 'BRCA1' }]], 'The HGNC ID of a gene']
+  ])('%s refuses an identifier Postgres cannot index and says which', async (path, args, name) => {
+    const { response, writeExecute } = await call(path, args)
+
+    expect(response.statusCode).toBe(400)
+    expect(response.json()).toMatchObject({
+      code: 'INVALID_PARAMETERS',
+      userMessage: `${name} is too long. It can have at most 200 characters.`
+    })
+    expect(writeExecute).not.toHaveBeenCalled()
+  })
+
   test.each<[string, unknown[]]>([
-    ['case-metadata/getFullMetadata', [{}]],
-    ['case-metadata/getFullMetadata', [-1]],
-    ['case-metadata/getFullMetadata', ['1']],
-    ['case-metadata/getFullMetadata', []],
-    ['case-metadata/getFullMetadata', [1, 2]],
+    ['case-metadata/removeHpoTerm', [1, tooLong]],
+    ['case-metadata/deleteExternalId', [1, tooLong]],
+    // Saved filter views are stored as an external ID value, which has no index.
+    ['case-metadata/upsertExternalId', [1, 'varlens.case-filter-snapshot', 'x'.repeat(5000)]]
+  ])('%s still accepts long text where nothing limits it', async (path, args) => {
+    const { response, writeExecute } = await call(path, args)
+
+    expect(response.statusCode).toBe(200)
+    expect(writeExecute).toHaveBeenCalledWith({ type: path.replace('/', ':'), params: args })
+  })
+
+  test.each<[string, unknown[]]>([
+    ['case-metadata/get', [{}]],
+    ['case-metadata/get', [-1]],
+    ['case-metadata/get', ['1']],
+    ['case-metadata/get', []],
+    ['case-metadata/get', [1, 2]],
     ['case-metadata/setCohorts', [1, Array.from({ length: 10_001 }, () => 1)]],
     ['variants/typeCounts', [1.5]],
     ['variants/geneSymbols', [1, 'BRCA', 100_000]],
@@ -98,6 +127,7 @@ describe('web dispatcher: auto-route argument schemas', () => {
     ['cases:availableBuilds', []],
     ['cases:buildReviews', []],
     ['cases:resolveBuildReviews', [[{ caseId: 7, build: 'GRCh37' }]]],
+    ['case-metadata:get', [7]],
     ['case-metadata:listCohorts', []],
     ['case-metadata:getDataInfo', [7]],
     ['case-metadata:listExternalIds', [7]],
@@ -109,6 +139,7 @@ describe('web dispatcher: auto-route argument schemas', () => {
     ['case-metadata:updateCohort', [3, { name: 'Epilepsy trios', description: null }]],
     ['case-metadata:deleteCohort', [3]],
     ['case-metadata:assignCohort', [7, 3]],
+    ['case-metadata:removeCohort', [7, 3]],
     ['case-metadata:setCohorts', [7, [3, 4]]],
     ['case-metadata:assignHpoTerm', [7, 'HP:0001250', 'Seizure']],
     ['case-metadata:assignHpoTerm', [7, 'HP:0000252', 'Microcephaly', { excluded: true }]],
@@ -193,6 +224,7 @@ describe('web dispatcher: auto-route argument schemas', () => {
     ],
     ['analysis-groups:list', []],
     ['analysis-groups:get', [6]],
+    ['analysis-groups:getForCase', [7]],
     ['analysis-groups:update', [6, { name: 'Family 12', description: null }]],
     ['analysis-groups:delete', [6]],
     ['analysis-groups:removeMember', [6, 7]]
@@ -211,12 +243,9 @@ describe('web dispatcher: auto-route argument schemas', () => {
   })
 
   test('valid arguments reach the executor as the task params', async () => {
-    const read = await call('case-metadata/getFullMetadata', [7])
+    const read = await call('case-metadata/get', [7])
     expect(read.response.statusCode).toBe(200)
-    expect(read.execute).toHaveBeenCalledWith({
-      type: 'case-metadata:getFullMetadata',
-      params: [7]
-    })
+    expect(read.execute).toHaveBeenCalledWith({ type: 'case-metadata:get', params: [7] })
 
     const write = await call('tags/create', ['Reviewed', '#00ff00'])
     expect(write.response.statusCode).toBe(200)

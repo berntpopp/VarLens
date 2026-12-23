@@ -160,7 +160,7 @@ import { AppStateKey, createAppState } from './composables/useAppState'
 import { useShellNavigation } from './composables/useShellNavigation'
 import { useShellLifecycle } from './composables/useShellLifecycle'
 import { useApiService } from './composables/useApiService'
-import { useAnnotationEvents } from './composables/useAnnotationEvents'
+import { useEventsElsewhere } from './composables/useCaseEvents'
 import { useImportStatusStore } from './stores/importStatusStore'
 import { isWebRuntime } from './utils/runtime-mode'
 import {
@@ -192,7 +192,7 @@ const ViewTransitionOverlay = defineAsyncComponent(
 )
 const router = useRouter()
 const { api } = useApiService()
-useAnnotationEvents()
+useEventsElsewhere()
 const permissions = usePermissions()
 const importStore = useImportStatusStore()
 

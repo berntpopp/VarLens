@@ -9,7 +9,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { DatabaseService } from '../../../src/main/database'
-import { AssociationDataBuilder } from '../../../src/main/database/AssociationDataBuilder'
+import { AssociationDataBuilder } from '../statistics/support/association-build'
 import { gtCallKeySql } from '../../../src/shared/sql/genotype-dosage'
 import { genotypeCallKey } from '../../../src/shared/utils/genotype'
 import { makeVariant } from '../../utils/make-variant'

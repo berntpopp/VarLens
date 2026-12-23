@@ -9,7 +9,7 @@
  * event name the desktop renderer subscribes to.
  */
 import type { PostgresAssociationDataBuilder } from '../../../main/storage/postgres/PostgresAssociationDataBuilder'
-import type { AssociationConfig, AssociationBuildResult } from '../../../main/statistics/types'
+import type { AssociationBatch, AssociationConfig } from '../../../main/statistics/types'
 import type { WebEventHub } from '../events'
 import { WEB_EVENT_ASSOCIATION_PROGRESS } from '../web-event-types'
 
@@ -25,7 +25,7 @@ export class AssociationBusyError extends Error {
 export interface AssociationRunContext {
   signal: AbortSignal
   onProgress: (progress: { completed: number; total: number }) => void
-  buildData: (config: AssociationConfig) => Promise<AssociationBuildResult>
+  readGenes: (config: AssociationConfig) => AsyncIterable<AssociationBatch>
 }
 
 export class WebAssociationRuns {
@@ -34,7 +34,7 @@ export class WebAssociationRuns {
 
   constructor(
     private readonly options: {
-      builder: Pick<PostgresAssociationDataBuilder, 'build'>
+      builder: Pick<PostgresAssociationDataBuilder, 'batches'>
       events: Pick<WebEventHub, 'publish'>
       maxConcurrent?: number
     }
@@ -42,8 +42,8 @@ export class WebAssociationRuns {
     this.maxConcurrent = options.maxConcurrent ?? DEFAULT_MAX_CONCURRENT_ASSOCIATION_RUNS
   }
 
-  /** Run `execute` as the user's single association run. */
-  async run<T>(userId: number, execute: (ctx: AssociationRunContext) => Promise<T>): Promise<T> {
+  /** Throws {@link AssociationBusyError} while the user may not start a run. */
+  assertFree(userId: number): void {
     if (this.active.has(userId)) {
       throw new AssociationBusyError('An association analysis is already running')
     }
@@ -52,6 +52,11 @@ export class WebAssociationRuns {
         'The server is already running the maximum number of association analyses. Try again shortly.'
       )
     }
+  }
+
+  /** Run `execute` as the user's single association run. */
+  async run<T>(userId: number, execute: (ctx: AssociationRunContext) => Promise<T>): Promise<T> {
+    this.assertFree(userId)
     const controller = new AbortController()
     this.active.set(userId, controller)
     try {
@@ -59,8 +64,8 @@ export class WebAssociationRuns {
         signal: controller.signal,
         onProgress: (progress) =>
           this.options.events.publish(userId, WEB_EVENT_ASSOCIATION_PROGRESS, progress),
-        buildData: (config) =>
-          this.options.builder.build(
+        readGenes: (config) =>
+          this.options.builder.batches(
             config.groupA_ids,
             config.groupB_ids,
             config.filters,

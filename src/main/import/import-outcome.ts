@@ -8,6 +8,7 @@
 import { ImportFileError } from '../ipc/errors'
 import { IMPORT_MESSAGES } from '../../shared/config/import.config'
 import type { LostNumber } from './numeric-value'
+import type { VcfMappedVariant } from './vcf/types'
 
 /** Distinct skip reasons a warning names, and how much of each. */
 const MAX_REASONS = 3
@@ -22,6 +23,8 @@ const otherSamples = new Set<string>()
 let referenceMismatches = 0
 let unclearNumbers = 0
 let unreadableNumbers = 0
+/** INFO fields whose values did not fit the alleles: how often, and where first. */
+const unevenFields = new Map<string, { count: number; first: string }>()
 /** Warnings of the files of a multi-file import that are done; null outside of one. */
 let fileWarnings: string[] | null = null
 /** Sample names come from the file: count no more than this. */
@@ -41,6 +44,7 @@ function resetCounts(): void {
   referenceMismatches = 0
   unclearNumbers = 0
   unreadableNumbers = 0
+  unevenFields.clear()
 }
 
 /** A data row of a VCF was read (whatever becomes of it). */
@@ -74,6 +78,18 @@ export function noteReferenceMismatch(): void {
 export function noteLostNumber(lost: LostNumber | undefined): void {
   if (lost === 'unclear') unclearNumbers += 1
   else if (lost === 'unreadable') unreadableNumbers += 1
+}
+
+/** What a stored VCF variant lost of its row. */
+export function noteImportedVariant(
+  variant: Pick<VcfMappedVariant, 'chr' | 'pos' | '_lostNumbers' | '_unevenFields'>
+): void {
+  variant._lostNumbers?.forEach(noteLostNumber)
+  for (const field of variant._unevenFields ?? []) {
+    const noted = unevenFields.get(field)
+    if (noted !== undefined) noted.count += 1
+    else unevenFields.set(field, { count: 1, first: `${variant.chr}:${variant.pos}` })
+  }
 }
 
 /** Note the samples of a VCF that was imported without choosing one: its first is read. */
@@ -125,6 +141,9 @@ function currentWarnings(variantCount: number): string[] {
   }
   if (referenceMismatches > 0) {
     warnings.push(IMPORT_MESSAGES.referenceMismatch(referenceMismatches))
+  }
+  for (const [field, { count, first }] of unevenFields) {
+    warnings.push(IMPORT_MESSAGES.unevenField(field, count, first))
   }
   if (unclearNumbers > 0) warnings.push(IMPORT_MESSAGES.unclearNumbers(unclearNumbers))
   if (unreadableNumbers > 0) warnings.push(IMPORT_MESSAGES.unreadableNumbers(unreadableNumbers))

@@ -80,3 +80,23 @@ export function createFilterState(overrides: Partial<FilterState> = {}): FilterS
     columnFilters: filterState.columnFilters
   }
 }
+
+/** The two views that filter variants. */
+export type FilterView = 'case' | 'cohort'
+
+/**
+ * What a view starts with, where that differs from FILTER_DEFAULTS. A cohort row
+ * stands for all its carriers, so its annotation filters read global annotations too.
+ */
+const VIEW_DEFAULTS: Record<FilterView, Partial<FilterState>> = {
+  case: {},
+  cohort: { annotationScope: 'all' }
+}
+
+/** {@link createFilterState} with the defaults of one view. */
+export function createViewFilterState(
+  view: FilterView,
+  overrides: Partial<FilterState> = {}
+): FilterState {
+  return createFilterState({ ...VIEW_DEFAULTS[view], ...overrides })
+}

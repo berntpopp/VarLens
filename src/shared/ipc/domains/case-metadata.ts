@@ -8,10 +8,12 @@ import type {
   CaseDataInfoUpdates,
   CaseExternalId
 } from '../../types/api'
+import type { CaseChangeEvent } from '../../types/case-events'
 import type { IpcResult } from '../../types/errors'
 import type { HpoTermFlags } from '../../types/hpo-profile'
 
 export interface CaseMetadataDomainContract {
+  get: (caseId: number) => Promise<IpcResult<CaseMetadata | null>>
   upsert: (caseId: number, updates: CaseMetadataUpdates) => Promise<IpcResult<CaseMetadata>>
   listCohorts: () => Promise<IpcResult<CohortGroup[]>>
   createCohort: (name: string, description?: string | null) => Promise<IpcResult<CohortGroup>>
@@ -21,6 +23,7 @@ export interface CaseMetadataDomainContract {
   ) => Promise<IpcResult<CohortGroup>>
   deleteCohort: (cohortId: number) => Promise<IpcResult<void>>
   assignCohort: (caseId: number, cohortId: number) => Promise<IpcResult<void>>
+  removeCohort: (caseId: number, cohortId: number) => Promise<IpcResult<void>>
   setCohorts: (caseId: number, cohortIds: number[]) => Promise<IpcResult<void>>
   assignHpoTerm: (
     caseId: number,
@@ -43,4 +46,6 @@ export interface CaseMetadataDomainContract {
   distinctPlatforms: () => Promise<IpcResult<string[]>>
   distinctExternalIdTypes: () => Promise<IpcResult<string[]>>
   getFullMetadata: (caseId: number) => Promise<IpcResult<FullCaseMetadata>>
+  /** Web: metadata, comments, metrics or data info were changed. Desktop never calls it. */
+  onChanged: (callback: (event: CaseChangeEvent) => void) => () => void
 }

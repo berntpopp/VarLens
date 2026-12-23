@@ -17,7 +17,10 @@ import { ref, isProxy } from 'vue'
 import ImportWizard from '../../../src/renderer/src/components/import/ImportWizard.vue'
 import ImportSourceSelector from '../../../src/renderer/src/components/import/ImportSourceSelector.vue'
 import BatchReviewPhase from '../../../src/renderer/src/components/batch-import/BatchReviewPhase.vue'
+import type { ImportWizardState } from '../../../src/renderer/src/composables/useImportWizardState'
 import { useImportStatusStore } from '../../../src/renderer/src/stores/importStatusStore'
+import { webUploadLink } from '../../../src/shared/utils/web-upload-link'
+import type { WebUploadStatus } from '../../../src/shared/types/web-upload'
 import { createMockApi, type MockApi } from '../../utils/mock-api'
 import { withFieldChoice } from '../../../src/renderer/src/utils/import-field-rows'
 import { stripVueProxies } from '../../../src/renderer/src/utils/stripVueProxies'
@@ -40,8 +43,7 @@ interface ImportWizardVm {
   cancelError: string
   summary: BatchResult
   isVcfImport: boolean
-  isZipImport: boolean
-  zipExtractionId: string
+  state: ImportWizardState
   vcfFilePath: string
   vcfSelectedSamples: string[]
   vcfCaseNames: Map<string, string>
@@ -384,13 +386,9 @@ describe('ImportWizard IPC safety', () => {
       window.api = createMockApi()
       const wrapper = mount(ImportWizard, { global: { plugins: [createPinia(), vuetify] } })
       const vm = wrapper.vm as unknown as ImportWizardVm
-      const send = (status: string, fileIndex: number, message?: string): void => {
+      const send = (status: WebUploadStatus, fileIndex: number, message?: string): void => {
         const detail = { status, fileName: 'f', fileIndex, totalFiles: 3, loadedBytes: 0 }
-        window.dispatchEvent(
-          new CustomEvent('varlens:web-upload', {
-            detail: { ...detail, totalBytes: null, percent: null, message }
-          })
-        )
+        webUploadLink.report({ ...detail, totalBytes: null, percent: null, message })
       }
 
       send('started', 0)
@@ -409,13 +407,9 @@ describe('ImportWizard IPC safety', () => {
       const pinia = createPinia()
       const wrapper = mount(ImportWizard, { global: { plugins: [pinia, vuetify] } })
       const store = useImportStatusStore(pinia)
-      const send = (status: string, fileIndex: number): void => {
+      const send = (status: WebUploadStatus, fileIndex: number): void => {
         const detail = { status, fileName: 'f', fileIndex, totalFiles: 2, loadedBytes: 0 }
-        window.dispatchEvent(
-          new CustomEvent('varlens:web-upload', {
-            detail: { ...detail, totalBytes: null, percent: 100 }
-          })
-        )
+        webUploadLink.report({ ...detail, totalBytes: null, percent: 100 })
       }
 
       send('started', 0)
@@ -618,8 +612,8 @@ describe('ImportWizard IPC safety', () => {
       const store = useImportStatusStore(pinia)
       const vm = wrapper.vm as unknown as ImportWizardVm
 
-      vm.isZipImport = true
-      vm.zipExtractionId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+      vm.state.isZipImport.value = true
+      vm.state.zipExtractionId.value = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
       await vm.startImport()
       await flushPromises()
       expect(mockApi.batchImport.cleanupZipTemp).toHaveBeenCalledWith(
@@ -627,8 +621,8 @@ describe('ImportWizard IPC safety', () => {
       )
       store.reset()
       vm.show()
-      vm.isZipImport = true
-      vm.zipExtractionId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+      vm.state.isZipImport.value = true
+      vm.state.zipExtractionId.value = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
       const currentRun = vm.startImport()
       await Promise.resolve()
       mockApi.batchImport.cleanupZipTemp.mockClear()

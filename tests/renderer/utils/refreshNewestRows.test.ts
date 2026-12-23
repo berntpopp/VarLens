@@ -165,4 +165,15 @@ describe('refreshNewestRows', () => {
     // Only as far as the loaded window reaches, plus the page that shows its end.
     expect(list.calls.length).toBeLessThanOrEqual(5)
   })
+
+  it('reads on until each changed row was read again', async () => {
+    const existing = descending(160, 1).map((id) => ({ id }))
+    const list = server(descending(160, 1))
+    const args = { existing, previousTotal: 160, pageSize: PAGE_SIZE, fetchPage: list.fetchPage }
+    await refreshNewestRows({ ...args, changed: new Set([75]) })
+    expect(list.calls).toEqual([0, 50])
+    list.calls.length = 0
+    await refreshNewestRows({ ...args, changed: 'all' })
+    expect(list.calls).toEqual([0, 50, 100, 150])
+  })
 })

@@ -1,6 +1,6 @@
 import { ref, type InjectionKey, type Ref } from 'vue'
 import type { FilterState } from '../../../../shared/types/filters'
-import { createFilterState } from '../../../../shared/filters/filterDefaults'
+import { createViewFilterState, type FilterView } from '../../../../shared/filters/filterDefaults'
 
 /**
  * How often a filter state was reset. A number field that holds unusable text
@@ -17,8 +17,8 @@ export function filterResetCount(filters: object): Ref<number> {
 }
 
 /** Every filter back to its default ("Clear all", another case or database). */
-export function resetFilterState(filters: Ref<FilterState>): void {
-  Object.assign(filters.value, createFilterState())
+export function resetFilterState(filters: Ref<FilterState>, view: FilterView = 'case'): void {
+  Object.assign(filters.value, createViewFilterState(view))
   filterResetCount(filters).value++
 }
 

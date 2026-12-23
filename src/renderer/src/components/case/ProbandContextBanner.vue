@@ -61,7 +61,7 @@
 
 <script setup lang="ts">
 import HpoTermText from '../HpoTermText.vue'
-import { computed, watch } from 'vue'
+import { computed } from 'vue'
 import {
   mdiGenderMale,
   mdiGenderFemale,
@@ -82,17 +82,8 @@ defineEmits<{
   edit: []
 }>()
 
-const { getMetadata, loadMetadata } = useCaseMetadata()
-
-watch(
-  () => props.caseId,
-  (id) => {
-    if (id) {
-      void loadMetadata(id)
-    }
-  },
-  { immediate: true }
-)
+const { getMetadata, showMetadata } = useCaseMetadata()
+showMetadata(() => props.caseId)
 
 const currentFullMeta = computed(() => (props.caseId ? getMetadata(props.caseId) : undefined))
 

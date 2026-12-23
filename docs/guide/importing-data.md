@@ -29,7 +29,7 @@ VarLens keeps **every annotation field** of an import by default, not only the c
 
 Common evidence fields get one **canonical key** whatever their source, so the same rule works for varvis exports and for VCFs from the annotation pipeline: `REVEL`, `METARNN`, `BAYESDEL`, `ALPHAMISSENSE`, `SPLICEAI_MAX` (the highest of the four SpliceAI scores), `PANGOLIN`, `GNOMAD_POPMAX_AF`, `GNOMAD_HOM`, `LOEUF`, `LOF_OE`, `MISSENSE_Z` and `CLINVAR_REVSTAT`. Field names that are not valid keys are adjusted (`AltAF-Index` → `AltAF_Index`).
 
-**Finding a case's fields.** Typing `info.` (or the start of a key) in the case view's filter bar lists the case's kept fields with their original source field, e.g. `info.REVEL` from `CSQ:REVEL_score`. The variant details panel shows each stored field under **Annotation fields** with its source, and the case's **Data Info** tab lists all kept fields. A key the open case does not have is flagged while you type: such a filter only matches `is:null`. Cases imported before VarLens recorded field sources show no list. `info.<KEY>` filters work in the case view only.
+**Finding a case's fields.** Typing `info.` (or the start of a key) in the case view's filter bar lists the case's kept fields with their original source field, e.g. `info.REVEL` from `CSQ:REVEL_score`. The variant details panel shows each stored field under **Annotation fields** with its source, and the case's **Data Info** tab lists all kept fields. A key the open case does not have is flagged while you type: such a filter only matches `is:null`. Cases imported before VarLens recorded field sources show no list. In the cohort view an `info.<KEY>` filter looks at [each carrier](../features/cohort-analysis.md#filters-on-what-a-carrier-has).
 
 **Choosing fields per import.** Step 2 of the import wizard lists the fields found in the file — for JSON with type, fill rate and sample values, for VCF including the CSQ/ANN subfields — and lets you keep, skip or rename each one. **Save as default** stores your choices.
 
@@ -75,6 +75,8 @@ For importing multiple files at once, click the **+** button in the sidebar and 
 
 A ZIP archive may hold the same files as a folder: `.vcf`, `.json` and `.gz` (which covers `.vcf.gz` and `.json.gz`). Other entries are ignored, and the wizard names them. Each file may be up to 128 MB unpacked, 512 MB in total; import larger files directly.
 
+**JSON files with several samples.** The wizard lists the samples of each such file. All are selected; clear the ones you do not want, and change the case names if needed (the default is the sample name). A file with one sample is named after the file, as before.
+
 **Overwriting an existing case.** The new file is imported completely before the old case is removed. A file that yields no variants (header only, no genotypes, wrong sample) never replaces a case: the import of that file fails, says why, and the old case stays as it is.
 
 An overwrite deletes the old case with everything recorded for it:
@@ -103,3 +105,4 @@ Every case is stored with the genome build (GRCh38 or GRCh37) its coordinates us
 - Large files (>100,000 variants) may take a few minutes to import
 - Import progress shows the current phase (reading, parsing, inserting) and variant count
 - You can cancel an import in progress without losing previously imported data
+- In the web version, an import runs on the server: it goes on when you reload or close the page. The background tasks list shows whether it is still running and how it ended

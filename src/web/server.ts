@@ -296,8 +296,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   // already hidden from readers; only the purge remains).
   runtime.resumeInterruptedWork()
 
-  // Fastify waits for every open request before onClose, so whatever holds one
-  // open (event streams, running imports and analyses) has to end here.
+  // Fastify waits for every open request before onClose, so the event streams
+  // have to end here. Running work is told to stop now; onClose waits for it.
   app.addHook('preClose', async () => {
     dispatcherDeps.association.cancelAll()
     runtime.stopWork()

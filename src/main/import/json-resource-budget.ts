@@ -42,6 +42,10 @@ export interface JsonRecordBudgetOptions {
    * drains the queue, one take per record.
    */
   trackRecordBytes?: boolean
+  /** The error for a second array at the selected path (JSON may repeat a key). */
+  onSecondArray?: () => Error
+  /** Asked at the end of a file that has no array at the selected path. */
+  onMissingArray?: () => Error | null
 }
 
 export class JsonRecordLimitError extends Error {
@@ -68,7 +72,7 @@ export class JsonRecordBudgetTransform extends Transform {
   private readonly completedRecordBytes: number[] | null
   private readonly limits: JsonRecordLimits
 
-  constructor(options: JsonRecordBudgetOptions = {}) {
+  constructor(private readonly options: JsonRecordBudgetOptions = {}) {
     super({ objectMode: true })
     this.limits = options.limits ?? RECORD_LIMITS
     this.completedRecordBytes = options.trackRecordBytes === true ? [] : null
@@ -95,6 +99,10 @@ export class JsonRecordBudgetTransform extends Transform {
     }
   }
 
+  override _flush(callback: TransformCallback): void {
+    callback(this.rootStarted ? null : (this.options.onMissingArray?.() ?? null))
+  }
+
   private inspectToken(token: JsonToken): void {
     if (!this.rootStarted) {
       if (token.name !== 'startArray') {
@@ -104,6 +112,10 @@ export class JsonRecordBudgetTransform extends Transform {
       this.depth = 1
       this.containers.push('array')
       return
+    }
+
+    if (this.depth === 0 && this.options.onSecondArray !== undefined) {
+      throw this.options.onSecondArray()
     }
 
     if (!this.inRecord && this.depth === 1 && token.name !== 'endArray') {

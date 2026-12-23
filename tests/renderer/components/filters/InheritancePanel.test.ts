@@ -17,14 +17,18 @@ const FAMILIES: Record<number, string[]> = {
 }
 let wrapper: VueWrapper
 
-async function mountPanel(analysisGroupId: number | null, modes: string[] = []) {
+async function mountPanel(
+  analysisGroupId: number | null,
+  modes: string[] = [],
+  view?: 'case' | 'cohort'
+) {
   const filters = ref({ analysisGroupId, inheritanceModes: modes, considerPhasing: false })
   const Host = defineComponent({
     setup() {
       provide(FilterDrawerBaseKey, { filters, isFilterGroupActive: () => false } as never)
       return () =>
         h(components.VExpansionPanels, { modelValue: ['inheritance'], multiple: true }, () =>
-          h(InheritancePanel)
+          h(InheritancePanel, { view })
         )
     }
   })
@@ -76,5 +80,39 @@ describe('InheritancePanel: de novo without both parents', () => {
     expect(filters.value.inheritanceModes).toEqual([])
     await flushPromises()
     expect(chip('DN').props('disabled')).toBe(true)
+  })
+})
+
+describe('InheritancePanel: the cohort view', () => {
+  const noFamilies = () => wrapper.find('[data-testid="cohort-no-families"]')
+
+  it('offers the segregation modes for any family', async () => {
+    window.api.analysisGroups.list = vi.fn(async () => [
+      { id: 1, name: 'Family 1', group_type: 'family' }
+    ]) as never
+    const filters = await mountPanel(null, [], 'cohort')
+    expect(noFamilies().exists()).toBe(false)
+    expect(wrapper.text()).toContain('Counts and frequencies stay those of all carriers.')
+    expect(chip('DN').props('disabled')).toBe(false)
+    await chip('DN').trigger('click')
+    expect(filters.value.inheritanceModes).toEqual(['de_novo'])
+    expect(chip('DN').attributes('aria-pressed')).toBe('true')
+  })
+
+  it('says when there is no family to judge', async () => {
+    await mountPanel(null, [], 'cohort')
+    expect(noFamilies().text()).toContain('No families are defined')
+  })
+
+  it('needs both parents in a selected family, and has no phasing switch', async () => {
+    await mountPanel(2, ['compound_het'], 'cohort')
+    expect(chip('DN').props('disabled')).toBe(true)
+    expect(wrapper.text()).not.toContain('Consider phased variants')
+  })
+
+  it('still asks for a family in the case view', async () => {
+    await mountPanel(null)
+    expect(chip('DN').props('disabled')).toBe(true)
+    expect(noFamilies().exists()).toBe(false)
   })
 })

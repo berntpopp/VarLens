@@ -16,7 +16,7 @@ const GroupIdSchema = z.number().int().positive()
  *
  * Channels: analysisGroups:list, analysisGroups:get, analysisGroups:create,
  *           analysisGroups:update, analysisGroups:delete, analysisGroups:addMember,
- *           analysisGroups:removeMember
+ *           analysisGroups:removeMember, analysisGroups:getForCase
  */
 export function registerAnalysisGroupHandlers({
   ipcMain,
@@ -179,4 +179,27 @@ export function registerAnalysisGroupHandlers({
       })
     }
   )
+
+  /**
+   * Get the analysis group for a given case
+   */
+  ipcMain.handle('analysisGroups:getForCase', async (_event, caseId: unknown) => {
+    return wrapHandler(async () => {
+      const validated = CaseIdSchema.safeParse(caseId)
+      if (!validated.success) {
+        mainLogger.error(
+          `Invalid analysisGroups:getForCase caseId: ${validated.error.message}`,
+          'analysisGroups'
+        )
+        throw new Error('Invalid case ID')
+      }
+      const session = getDbManager().getCurrentSession()
+      if (session.capabilities.backend === 'postgres') {
+        return await session
+          .getReadExecutor()
+          .execute({ type: 'analysis-groups:getForCase', params: [validated.data] })
+      }
+      return getDb().analysisGroups.getGroupForCase(validated.data)
+    })
+  })
 }

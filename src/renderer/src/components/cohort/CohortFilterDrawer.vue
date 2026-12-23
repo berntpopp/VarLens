@@ -12,7 +12,14 @@
       <VariantPropertySections />
 
       <FilterSectionHeader divider>Annotations</FilterSectionHeader>
-      <AnnotationPanel :acmg-options="ACMG_FILTER_OPTIONS" />
+      <TagsPanel :available-tags="availableTags" @remove="removeTagFilter" />
+      <AnnotationPanel :acmg-options="ACMG_FILTER_OPTIONS">
+        <div class="text-body-small text-medium-emphasis mb-1 mt-1">Annotation Scope</div>
+        <AnnotationScopeToggle v-model="filters.annotationScope" view="cohort" class="mb-3" />
+      </AnnotationPanel>
+
+      <FilterSectionHeader divider>Inheritance</FilterSectionHeader>
+      <InheritancePanel view="cohort" />
 
       <FilterSectionHeader divider>Population &amp; Scores</FilterSectionHeader>
       <FilterDrawerPanel
@@ -49,6 +56,7 @@
 <script setup lang="ts">
 import { computed, inject, provide, ref } from 'vue'
 import { mdiAlertCircle, mdiDatabase, mdiEarth } from '@mdi/js'
+import AnnotationScopeToggle from '../AnnotationScopeToggle.vue'
 import CaddField from '../filters/CaddField.vue'
 import CarrierFrequencyField from '../filters/CarrierFrequencyField.vue'
 import FilterDrawerShell from '../filters/FilterDrawerShell.vue'
@@ -57,8 +65,11 @@ import MaxCarriersField from '../filters/MaxCarriersField.vue'
 import AnnotationPanel from '../filters/drawer/AnnotationPanel.vue'
 import FilterDrawerPanel from '../filters/drawer/FilterDrawerPanel.vue'
 import FilterSectionHeader from '../filters/drawer/FilterSectionHeader.vue'
+import InheritancePanel from '../filters/drawer/InheritancePanel.vue'
 import StructuralVariantSection from '../filters/drawer/StructuralVariantSection.vue'
+import TagsPanel from '../filters/drawer/TagsPanel.vue'
 import VariantPropertySections from '../filters/drawer/VariantPropertySections.vue'
+import { useTags } from '../../composables/useTags'
 import { FilterDrawerBaseKey } from '../filters/drawer/drawerState'
 import { FilterResetCountKey, filterResetCount } from '../../utils/filters/filterReset'
 import { CARRIER_FREQUENCY_COPY } from '../../config/uiCopyConfig'
@@ -85,7 +96,9 @@ const allPanelValues = [
   'impact',
   'function',
   'clinvar',
+  'tags',
   'annotations',
+  'inheritance',
   'internal-frequency',
   'frequency',
   'cadd',
@@ -104,6 +117,12 @@ provide(FilterDrawerBaseKey, state)
 provide(FilterResetCountKey, filterResetCount(state.filters))
 
 const { filters, activeFilterCount, clearAllFilters, cohortCaseIds } = state
+
+const { getTags } = useTags()
+const availableTags = computed(() => getTags())
+const removeTagFilter = (tagId: number): void => {
+  filters.value.tagIds = filters.value.tagIds.filter((id) => id !== tagId)
+}
 
 // The full cohort; null until its case ids are loaded
 const scope = computed(() =>

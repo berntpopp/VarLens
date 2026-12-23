@@ -15,7 +15,7 @@
 import { ref, inject, watch, onScopeDispose } from 'vue'
 import type { Ref, InjectionKey } from 'vue'
 import { watchSummaryFreshness } from './useSummaryFreshness'
-import type { CohortVariant } from '../../../shared/types/cohort'
+import type { CohortCaseFilterParams, CohortVariant } from '../../../shared/types/cohort'
 import type { ColumnFilterMeta } from '../../../shared/types/column-filters'
 import type { ColumnFiltersParam } from '../../../shared/types/column-filters'
 import type { AvailableBuild } from '../../../shared/types/database'
@@ -29,7 +29,7 @@ import { isIpcError, unwrapIpcResult } from '../../../shared/types/errors'
 /**
  * Query parameters for cohort variant fetching
  */
-export interface CohortQueryParams {
+export interface CohortQueryParams extends CohortCaseFilterParams {
   /** Number of items per page */
   limit: number
   /** Offset for pagination: (page - 1) * limit */
@@ -57,14 +57,8 @@ export interface CohortQueryParams {
   /** Minimum carrier count */
   carrier_count_min?: number
   carrier_count_max?: number
-  /** Show only starred variants (global annotations) */
-  starred_only?: boolean
-  /** Show only variants with comments (global annotations) */
-  has_comment?: boolean
   /** Show only unreviewed hot variants */
   unreviewed_hot?: boolean
-  /** Filter by ACMG classifications (global annotations) */
-  acmg_classifications?: string[]
   /** Per-column typed filters from table header inputs */
   column_filters?: ColumnFiltersParam
   /** Active panel IDs for region-based filtering */
@@ -78,6 +72,22 @@ export interface CohortQueryParams {
   /** Whether the COUNT(*) query is needed; set to false to skip (used by pagination count cache) */
   _count_needed?: boolean
 }
+
+/** The filters on what one carrier has. Listed whole: a new one must be sent, or it is a type error. */
+const CASE_FILTER_KEYS = Object.keys({
+  tag_ids: true,
+  starred_only: true,
+  has_comment: true,
+  acmg_classifications: true,
+  annotation_scope: true,
+  inheritance_modes: true,
+  analysis_group_id: true,
+  consider_phasing: true,
+  de_novo_min_gq: true,
+  de_novo_min_dp: true,
+  de_novo_min_ab: true,
+  de_novo_max_parent_ab: true
+} satisfies Record<keyof CohortCaseFilterParams, true>) as Array<keyof CohortCaseFilterParams>
 
 /** Raw result from cohort variant query (before state update) */
 export interface CohortQueryResult {
@@ -316,17 +326,14 @@ export function useCohortData(): UseCohortDataReturn {
     if (params.carrier_count_max !== undefined) {
       ipcParams.carrier_count_max = params.carrier_count_max
     }
-    if (params.starred_only === true) {
-      ipcParams.starred_only = true
-    }
-    if (params.has_comment === true) {
-      ipcParams.has_comment = true
+    for (const key of CASE_FILTER_KEYS) {
+      const value = params[key]
+      if (value === undefined || value === false) continue
+      if (Array.isArray(value) && value.length === 0) continue
+      ipcParams[key] = stripVueProxies(value)
     }
     if (params.unreviewed_hot === true) {
       ipcParams.unreviewed_hot = true
-    }
-    if (params.acmg_classifications !== undefined && params.acmg_classifications.length > 0) {
-      ipcParams.acmg_classifications = [...params.acmg_classifications]
     }
     if (params.column_filters !== undefined) {
       // Deep-clone to strip Vue reactive proxies for IPC serialization
