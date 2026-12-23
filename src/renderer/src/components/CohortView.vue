@@ -88,6 +88,7 @@ import { useFilterUrlParam } from '../composables/useViewUrlBindings'
 import { useCohortBuildUrlParam } from '../composables/useCohortBuildUrlParam'
 import type { CarrierTarget } from '../composables/useCarrierTarget'
 import { providePanelResolutionStatus } from '../composables/usePanelResolutionStatus'
+import { useDeletedFilterValues } from '../composables/useDeletedFilterValues'
 import { usePanelFilterSync } from '../composables/usePanelFilterSync'
 import { AnnotationBuildKey } from '../composables/useAnnotations'
 
@@ -126,6 +127,7 @@ const { unavailableBuild, validateLinkedBuild } = useCohortBuildUrlParam({
 })
 useFilterUrlParam('cohort', filtersInstance.filters, filtersInstance.selectedImpactPresets)
 usePanelFilterSync(filtersInstance.filters)
+useDeletedFilterValues(filtersInstance.filters)
 useUrlParam({
   route: 'cohort',
   key: 'type',

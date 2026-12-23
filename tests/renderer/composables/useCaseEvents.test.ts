@@ -6,6 +6,16 @@ import { useCaseEvents } from '@renderer/composables/useCaseEvents'
 import { useCaseComments } from '@renderer/composables/useCaseComments'
 import { useCaseMetadata } from '@renderer/composables/useCaseMetadata'
 import { phenotypeChange } from '@renderer/composables/phenotypeChanges'
+import {
+  resetAnalysisGroupsState,
+  useAnalysisGroups
+} from '@renderer/composables/useAnalysisGroups'
+import {
+  resetActivePresets,
+  useFilterPresetStore
+} from '@renderer/composables/useFilterPresetStore'
+import { _resetPanelManagerState, usePanelManager } from '@renderer/composables/usePanelManager'
+import { caseDataInfoQuery } from '@renderer/queries/case-data-info'
 import { caseBuildsQuery } from '@renderer/queries/cases'
 import { EVENTS_RESYNC_DOM_EVENT } from '../../../src/shared/ipc/domains/jobs'
 import type { CaseChangeEvent } from '../../../src/shared/types/case-events'
@@ -187,6 +197,95 @@ describe('case metadata changed elsewhere', () => {
     await later()
     const { data } = host.result as { data: { value: Map<number, string> } }
     expect(data.value.get(2)).toBe('GRCh37')
+  })
+})
+
+describe('definitions that cases share, changed elsewhere', () => {
+  const named = (id: number, name: string) => ({ id, name }) as never
+
+  afterEach(() => {
+    _resetPanelManagerState()
+    resetAnalysisGroupsState()
+    resetActivePresets()
+  })
+
+  it('reads panels, families and presets again, one time for many changes', async () => {
+    api.panels.list = vi.fn(async () => [named(1, 'Cardio')])
+    api.analysisGroups.list = vi.fn(async () => [named(1, 'Trio')])
+    api.presets.list = vi.fn(async () => [named(1, 'Rare')])
+    host = withQueries(() => {
+      useCaseEvents()
+      const [panels, families, presets] = [
+        usePanelManager(),
+        useAnalysisGroups(),
+        useFilterPresetStore()
+      ]
+      void panels.loadPanels()
+      void families.loadGroups()
+      return () => [panels.panels.value, families.groups.value, presets.presets.value]
+    })
+    await later()
+    api.panels.list = vi.fn(async () => [named(1, 'Heart')])
+    api.analysisGroups.list = vi.fn(async () => [named(1, 'Quartet')])
+    api.presets.list = vi.fn(async () => [named(1, 'Very rare')])
+    for (const kind of ['panels', 'families', 'presets'] as const) {
+      for (const id of [1, 2, 3]) announce({ caseId: null, kind, id })
+    }
+    await later()
+    const shown = (host.result as () => Array<Array<{ name: string }>>)()
+    expect(shown.map((list) => list[0].name)).toEqual(['Heart', 'Quartet', 'Very rare'])
+    for (const { list } of [api.panels, api.analysisGroups, api.presets]) {
+      expect(list).toHaveBeenCalledOnce()
+    }
+  })
+
+  it('does not read a list that this tab never loaded', async () => {
+    host = withQueries(() => useCaseEvents())
+    for (const kind of ['panels', 'families', 'presets'] as const) announce({ caseId: null, kind })
+    await later()
+    for (const { list } of [api.panels, api.analysisGroups, api.presets]) {
+      expect(list).not.toHaveBeenCalled()
+    }
+  })
+
+  it.each(['gene-lists', 'region-files'] as const)(
+    'offers the new %s in an open case',
+    async (kind) => {
+      const none = vi.fn(async () => null) as never
+      Object.assign(api.caseMetadata, {
+        getDataInfo: none,
+        listExternalIds: none,
+        distinctPlatforms: none,
+        distinctExternalIdTypes: none
+      })
+      host = withQueries(() => {
+        useCaseEvents()
+        return useQuery(() => caseDataInfoQuery(1))
+      })
+      await later()
+      api.geneLists.list = vi.fn(async () => [named(4, 'New list')])
+      announce({ caseId: null, kind, id: 4 })
+      await later()
+      const { data } = host.result as { data: { value: { geneLists: unknown[] } } }
+      expect(data.value.geneLists).toEqual([{ id: 4, name: 'New list' }])
+    }
+  )
+
+  it('a preset that says something else now, or is gone, is no longer active', async () => {
+    const preset = (id: number, maxGnomadAf: number) =>
+      ({ id, name: `P${id}`, isVisible: true, filterJson: { maxGnomadAf } }) as never
+    api.presets.list = vi.fn(async () => [preset(1, 0.1), preset(2, 0.1), preset(3, 0.1)])
+    host = withQueries(() => {
+      useCaseEvents()
+      return useFilterPresetStore('case')
+    })
+    await later()
+    const { togglePreset, activePresetIds } = host.result as ReturnType<typeof useFilterPresetStore>
+    for (const id of [1, 2, 3]) togglePreset(id)
+    api.presets.list = vi.fn(async () => [preset(1, 0.1), preset(2, 0.5)])
+    announce({ caseId: null, kind: 'presets', id: 2 })
+    await later()
+    expect([...activePresetIds.value]).toEqual([1])
   })
 })
 

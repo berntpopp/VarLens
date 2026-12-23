@@ -18,6 +18,7 @@ import type { ComputedRef, InjectionKey, MaybeRefOrGetter } from 'vue'
 import { useQuery } from '@pinia/colada'
 import type { PanelResolutionRequest, PanelResolutionStatus } from '../../../shared/types/panels'
 import { panelResolutionQuery, refetchPanelResolution } from '../queries/panels'
+import { isWebRuntime } from '../utils/runtime-mode'
 import { usePanelManager } from './usePanelManager'
 import { bumpPanelRevision } from './usePanelRevision'
 
@@ -127,14 +128,15 @@ export function usePanelResolutionStatus(scope: PanelResolutionScope): PanelReso
   watch(panels, refetchPanelResolution)
 
   // Another answer for the same panels: their genes were changed elsewhere, so
-  // the tables must follow (`panelRevision`), or notice and rows disagree.
+  // the tables must follow (`panelRevision`), or notice and rows disagree. In web
+  // mode the change is announced, and the tables offer to refresh instead.
   let lastAnswer = { scope: '', answer: '' }
   watch(status, (now) => {
     if (now === null) return
     const next = { scope: JSON.stringify(toRequest(scope)), answer: JSON.stringify(now) }
     const changed = next.scope === lastAnswer.scope && next.answer !== lastAnswer.answer
     lastAnswer = next
-    if (changed) bumpPanelRevision()
+    if (changed && !isWebRuntime()) bumpPanelRevision()
   })
   // The usual cause is a panel deleted elsewhere (web), which has no genes
   // either: the fresh list lets `usePanelFilterSync` take it out of the filter.

@@ -14,7 +14,7 @@ import { familyRevisionKey } from '../../composables/useAnalysisGroups'
 import { panelRevisionKey } from '../../composables/usePanelRevision'
 import { recheckPanelsAfterRows } from '../../queries/panels'
 import { onTagsShown } from '../../queries/tag-use'
-import { useChangesElsewhere } from '../../composables/useChangesElsewhere'
+import { familiesRead, useChangesElsewhere } from '../../composables/useChangesElsewhere'
 import { useCohortSummaryStale } from '../../composables/useSummaryFreshness'
 import { isWebRuntime } from '../../utils/runtime-mode'
 import { stripVueProxies } from '../../utils/stripVueProxies'
@@ -198,6 +198,10 @@ export function useVariantData(options: UseVariantDataOptions) {
   const { isOutOfDate, markUpToDate, noteChange } = useChangesElsewhere({
     caseId: () => caseId.value,
     dependsOn: filtersRead,
+    filteredBy: () => ({
+      panels: filters.value.active_panel_ids ?? [],
+      families: familiesRead(filters.value.analysis_group_id, filters.value.inheritance_modes)
+    }),
     tags: {
       readsRowsItself: true,
       forgetOtherPages,
