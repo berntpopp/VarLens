@@ -10,6 +10,7 @@ import FilterToolbar from '../components/FilterToolbar.vue'
 import VariantTable from '../components/VariantTable.vue'
 import ShortlistPanel from '../components/shortlist/ShortlistPanel.vue'
 import ProbandContextBanner from '../components/case/ProbandContextBanner.vue'
+import type { VariantCounts } from '../components/variant-table/useVariantData'
 import { useAppState } from '../composables/useAppState'
 import type { VariantFilter, Variant } from '../../../shared/types/api'
 import { APP_CONFIG } from '../../../shared/config/app.config'
@@ -32,6 +33,7 @@ const {
   currentFilters,
   filteredCount,
   totalCount,
+  countState,
   hasSort,
   caseCount,
   filterToolbarRef,
@@ -331,9 +333,10 @@ function handleResetSort(): void {
   variantTableRef.value?.resetSort()
 }
 
-function handleCountsUpdate(counts: { filtered: number; total: number }): void {
+function handleCountsUpdate(counts: VariantCounts): void {
   filteredCount.value = counts.filtered
   totalCount.value = counts.total
+  countState.value = counts.state
 }
 
 function handleSortUpdate(sortActive: boolean): void {
@@ -448,6 +451,7 @@ defineExpose({
           :case-name="selectedCaseName"
           :filtered-count="filteredCount"
           :total-count="totalCount"
+          :count-state="countState"
           :has-sort="hasSort"
           :columns="variantTableRef?.columns"
           :column-active-filters="variantTableRef?.columnActiveFilters"

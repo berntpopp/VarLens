@@ -22,6 +22,8 @@ export interface VariantPageRequest {
 }
 
 export interface VariantPageResult {
+  /** `total_count` is the total although the request did not need it: reading the page told it. */
+  counted?: true
   next_cursor?: string
   paging?: 'keyset'
 }

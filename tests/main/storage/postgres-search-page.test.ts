@@ -120,7 +120,12 @@ describe.skipIf(!RUN)('pages of a search on a real PostgreSQL', () => {
       const first = await read({}, 0)
       expect(first.total_count).toBe(all.length)
       expect(first.positions).toEqual(all.slice(0, LIMIT))
-      expect((await read({}, 0, undefined, true)).positions).toEqual(all.slice(0, LIMIT))
+      // As the table asks: the rows without a count, then the count without rows.
+      const page = await read({}, 0, undefined, true)
+      expect(page.positions).toEqual(all.slice(0, LIMIT))
+      if (page.counted === true) expect(page.total_count).toBe(all.length)
+      const count = await repository.queryVariants({ case_id: caseId, search_query: search }, 0)
+      expect(count).toMatchObject({ data: [], total_count: all.length })
 
       let cursor = first.next_cursor
       for (const page of [1, 2, 3]) {
@@ -153,6 +158,27 @@ describe.skipIf(!RUN)('pages of a search on a real PostgreSQL', () => {
     const searches = sent.filter((text) => text.includes('LIKE') && text.includes('OFFSET'))
     expect(searches).toHaveLength(1)
     expect(searches[0]).toContain('LIMIT 2000)')
+  })
+
+  it('reads the page of a rare word and its total in one pass over the case', async () => {
+    await setStoredSize(ROWS)
+    sent.length = 0
+    const page = await new PostgresVariantReadRepository(recording, schema).queryVariants(
+      { case_id: caseId, search_query: 'SPREAD' },
+      20,
+      0,
+      undefined,
+      true
+    )
+    expect(page).toMatchObject({
+      counted: true,
+      total_count: POSITIONS.filter((pos) => geneAt(pos) === 'SPREAD').length
+    })
+    expect(page.data[0]).not.toHaveProperty('_total_count')
+    // The window, then the whole case.
+    const searches = sent.filter((text) => text.includes('LIKE') && text.includes('OFFSET'))
+    expect(searches).toHaveLength(2)
+    expect(searches[1]).toContain('WITH hits AS MATERIALIZED')
   })
 
   it.each(SEARCHES)('are the sorted matches of %s in the cohort', async (search, matches) => {

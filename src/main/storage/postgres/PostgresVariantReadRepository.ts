@@ -60,6 +60,9 @@ import { attachCasePhenotype, casePhenotypePageSql } from '../../../shared/sql/p
 import { indexedPrefixSql } from '../../../shared/sql/indexed-text'
 import {
   COUNT_WITH_IDS,
+  HIT_IDS,
+  HIT_TOTAL,
+  hitsSql,
   isLargeCase,
   listedIds,
   planSearchPage,
@@ -391,10 +394,11 @@ export class PostgresVariantReadRepository {
           })}`
         : ''
     dataParams.push(limit, seek !== null ? 0 : offset)
-    const readPage = async (rowsSql: string, ids: unknown[][] = []) => {
+    const readPage = async (rowsSql: string, ids: unknown[][] = [], hits = '') => {
+      const columns = hits === '' ? projections : [...projections, HIT_TOTAL]
       const result = await runNamedDynamic<Record<string, unknown>>(this.pool as Pool, {
         baseName: seek !== null ? 'variants:query_page_keyset' : 'variants:query_page',
-        text: `SELECT ${projections.join(', ')} ${rowsSql} ${orderBySql} LIMIT $${dataParams.length - 1} OFFSET $${dataParams.length}`,
+        text: `${hits}SELECT ${columns.join(', ')} ${rowsSql} ${orderBySql} LIMIT $${dataParams.length - 1} OFFSET $${dataParams.length}`,
         values: [...dataParams, ...ids],
         schema: this.schema
       })
@@ -436,15 +440,25 @@ export class PostgresVariantReadRepository {
     ) {
       windowRows = await readWindow(search.largeWindow)
     }
+    // Rare, as the window has shown: find the rows first, whatever the planner expects.
+    const findsAll =
+      windowRows === undefined && ids === undefined && search.firstWindow !== undefined
+    const countsItself = findsAll && skipCount === true && seek === null
     let byId = ''
     if (ids !== undefined) byId = `AND v.id = ANY($${dataParams.length + 1}::bigint[])`
-    else if (search.firstWindow !== undefined) {
-      // Rare, as the window has shown: find the rows first, whatever the planner expects.
-      byId = `AND v.id = ANY(ARRAY(SELECT v.id ${fromAndWhereSql} ${seekSql}))`
-    }
+    else if (countsItself) byId = `AND v.id = ANY(${HIT_IDS}::bigint[])`
+    else if (findsAll) byId = `AND v.id = ANY(ARRAY(SELECT v.id ${fromAndWhereSql} ${seekSql}))`
     const rows =
       windowRows ??
-      (await readPage(`${fromAndWhereSql} ${seekSql} ${byId}`, ids === undefined ? [] : [ids]))
+      (await readPage(
+        `${fromAndWhereSql} ${seekSql} ${byId}`,
+        ids === undefined ? [] : [ids],
+        countsItself ? hitsSql(fromAndWhereSql) : ''
+      ))
+    // No row at an offset: the matches, if any, are on the pages before.
+    const counted = countsItself && (rows.length > 0 || offset === 0)
+    if (counted) totalCount = toNumber(rows[0]?._total_count ?? 0)
+    for (const row of rows) delete row._total_count
 
     let unfilteredCount: number | undefined
     if (includeUnfilteredCount === true) {
@@ -511,6 +525,7 @@ export class PostgresVariantReadRepository {
     return {
       data,
       total_count: totalCount,
+      ...(counted ? { counted } : {}),
       ...(seek !== null ? { paging: 'keyset' as const } : {}),
       ...(nextCursor !== undefined ? { next_cursor: nextCursor } : {}),
       ...(unfilteredCount !== undefined ? { unfiltered_count: unfilteredCount } : {})

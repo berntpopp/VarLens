@@ -29,7 +29,12 @@ import {
 import { escapeLikePattern } from '../../database/search/search-clause-emitter'
 import { cohortOrderByClause } from '../../../shared/sql/chromosome-order'
 import { singleFrequencyDenominator } from '../../../shared/sql/carrier-frequency'
-import { CARRIER_ROW, cohortCarrierConditions } from '../../../shared/sql/cohort-carrier-filter-sql'
+import {
+  CARRIER_ROW,
+  cohortCarrierWhere,
+  type CarrierLookup,
+  type CohortCarrierWhere
+} from '../../../shared/sql/cohort-carrier-filter-sql'
 import {
   carrierInfoConditions,
   cohortUnreviewedHotClause
@@ -56,6 +61,8 @@ export interface SummaryQueryParts {
   keyset: boolean
   /** True when a WHERE predicate uses the frequency, so the count needs the build totals. */
   needsBuildTotals: boolean
+  /** What the carrier filters allow besides; see cohort-carrier-filter-sql.ts. */
+  carriers: Pick<CohortCarrierWhere, 'fromCarriers' | 'matches'>
 }
 
 /** `WHERE ...` clause (or empty string) for a summary-page query. */
@@ -115,10 +122,16 @@ export function buildSummaryPageSql(
   _totalCases: number,
   limitParamIndex: number,
   offsetParamIndex: number,
-  buildTotalsJoin: string
+  buildTotalsJoin: string,
+  withTotalCount = false
 ): string {
   return `SELECT
-      ${summarySelectList()},
+      ${summarySelectList()},${
+        withTotalCount
+          ? `
+      COUNT(*) OVER () AS _total_count,`
+          : ''
+      }
       cvs.variant_type AS _keyset_variant_type,
       cvs.genome_build AS _keyset_genome_build
     FROM ${qualifiedTable} cvs
@@ -288,7 +301,8 @@ function emptyParts(): SummaryQueryParts {
     orderBy: '',
     values: [],
     keyset: false,
-    needsBuildTotals: false
+    needsBuildTotals: false,
+    carriers: { fromCarriers: false, matches: null }
   }
 }
 
@@ -357,8 +371,9 @@ function addCarrierConditions(
   params: CohortSearchParams,
   schema: string | undefined,
   { whereParts, needsBuildTotals }: Pick<SummaryQueryParts, 'whereParts' | 'needsBuildTotals'>,
-  addParam: (value: unknown) => string
-): void {
+  addParam: (value: unknown) => string,
+  lookup: CarrierLookup
+): SummaryQueryParts['carriers'] {
   const table = (name: string): string =>
     schema === undefined ? name : `"${schema.replace(/"/g, '""')}"."${name}"`
   const { types, conditions } = extensionCarrierConditions(params, table, addParam)
@@ -368,8 +383,9 @@ function addCarrierConditions(
   if (types.length === 1) whereParts.push(`cvs.variant_type = '${types[0]}'`)
 
   const summaryConditions = [...whereParts]
-  whereParts.push(
-    ...cohortCarrierConditions(params, {
+  const found = cohortCarrierWhere(
+    params,
+    {
       dialect: 'postgres',
       table,
       bind: addParam,
@@ -378,14 +394,19 @@ function addCarrierConditions(
         from: `${table('cohort_variant_summary')} cvs ${needsBuildTotals ? summaryBuildTotalsJoin(table) : ''}`,
         conditions: summaryConditions
       })
-    })
+    },
+    lookup,
+    summaryConditions.length > 0
   )
+  whereParts.push(...found.conditions)
+  return found
 }
 
 export function buildSummaryQueryParts(
   params: CohortSearchParams,
   totalCases: number,
-  schema?: string
+  schema?: string,
+  lookup: CarrierLookup = 'summary'
 ): BuildSummaryResult {
   void totalCases // The frequency denominator is per genome build, joined in as `bt.total`.
 
@@ -537,7 +558,13 @@ export function buildSummaryQueryParts(
     whereParts.push(`cvs.carrier_count <= ${addParam(params.carrier_count_max)}::bigint`)
   }
 
-  addCarrierConditions(params, schema, { whereParts, needsBuildTotals }, addParam)
+  const carriers = addCarrierConditions(
+    params,
+    schema,
+    { whereParts, needsBuildTotals },
+    addParam,
+    lookup
+  )
 
   const sortKey =
     params.sort_by !== undefined && SUMMARY_SORT_COLUMNS[params.sort_by] !== undefined
@@ -560,7 +587,7 @@ export function buildSummaryQueryParts(
     : cohortOrderByClause(sortKey, sortColumn, direction, 'cvs', 'postgres')
 
   return {
-    parts: { joins: '', whereParts, orderBy, values, keyset, needsBuildTotals },
+    parts: { joins: '', whereParts, orderBy, values, keyset, needsBuildTotals, carriers },
     unavailable: false
   }
 }

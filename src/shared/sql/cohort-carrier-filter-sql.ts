@@ -143,16 +143,22 @@ function childSql(params: CohortSearchParams): string {
   return `(fam.role = 'proband' OR (fam.role = 'sibling' AND fam.affected_status = 'affected'))${group}`
 }
 
-/**
- * Conditions on the summary row that a match on a tag or an annotation meets.
- * They cost little and spare most rows the `EXISTS`.
- */
-function rowPrefilters(params: CohortSearchParams, ctx: CohortCarrierSqlContext): string[] {
+/** Conditions on the flags of the summary row that a match on an annotation meets. */
+function flagPrefilters(params: CohortSearchParams, ctx: CohortCarrierSqlContext): string[] {
   const conditions: string[] = []
   const flag = ctx.dialect === 'sqlite' ? '1' : 'true'
   if (params.starred_only === true) conditions.push(`cvs.has_star = ${flag}`)
   if (params.has_comment === true) conditions.push(`cvs.has_comment = ${flag}`)
   if ((params.acmg_classifications?.length ?? 0) > 0) conditions.push('cvs.acmg_best IS NOT NULL')
+  return conditions
+}
+
+/**
+ * Conditions on the summary row that a match on a tag or an annotation meets.
+ * They cost little and spare most rows the `EXISTS`.
+ */
+function rowPrefilters(params: CohortSearchParams, ctx: CohortCarrierSqlContext): string[] {
+  const conditions = flagPrefilters(params, ctx)
   if (hasTags(params)) {
     conditions.push(`(cvs.chr, cvs.pos) IN (
           SELECT tv.chr, tv.pos FROM ${ctx.table('variant_tags')} tt
@@ -179,7 +185,7 @@ function qualifyingRowsSql(
           ON fam.case_id = cv.case_id AND ${childSql(params)}`
     : ''
   const columns = QUALIFYING_ROW_COLUMNS.map((column) => `cv.${column}`)
-  if (perFamily) columns.push('fam.group_id')
+  if (perFamily) columns.push('fam.group_id', 'cv.variant_type', 'cc.genome_build')
   const summary = ctx.summaryRows()
   const summaryConditions = [...summary.conditions, ...rowPrefilters(params, ctx)]
   // Without a condition on the summary row, every carrier row has one: no need to join it.
@@ -249,10 +255,9 @@ function soloModeConditions(params: CohortSearchParams, ctx: CohortCarrierSqlCon
   return conditions
 }
 
-/** The family modes, judged for the membership `fam` of the carrier; one `EXISTS` per carrier. */
-function familyModeConditions(params: CohortSearchParams, ctx: CohortCarrierSqlContext): string[] {
-  const modes = params.inheritance_modes ?? []
-  const trio: TrioSqlContext = {
+/** The tables, with the case and the family of the rows `cv` and `fam`. */
+function trioContext(ctx: CohortCarrierSqlContext): TrioSqlContext {
+  return {
     variants: ctx.table('variants'),
     members: ctx.table('analysis_group_members'),
     cases: ctx.table('cases'),
@@ -260,21 +265,33 @@ function familyModeConditions(params: CohortSearchParams, ctx: CohortCarrierSqlC
     caseParam: 'cv.case_id',
     groupParam: 'fam.group_id'
   }
-  // SQLite keeps the order of a CROSS JOIN: the parents first, then one row of each.
-  const join = ctx.dialect === 'sqlite' ? 'CROSS JOIN' : 'JOIN'
-  const inFamily: string[] = []
-  if (modes.includes('de_novo')) {
-    inFamily.push(deNovoSql(trio, CARRIER_ROW, deNovoThresholds(params), join))
-  }
-  if (modes.includes('autosomal_recessive')) {
-    inFamily.push(autosomalRecessiveSql(trio, CARRIER_ROW))
-  }
-  if (modes.includes('autosomal_dominant')) {
-    inFamily.push(autosomalDominantSql(trio, CARRIER_ROW))
-  }
-  if (modes.includes('x_recessive')) inFamily.push(xRecessiveSql(trio, CARRIER_ROW))
-  if (modes.includes('x_dominant')) inFamily.push(xDominantSql(trio, CARRIER_ROW))
+}
 
+/** SQLite keeps the order of a CROSS JOIN: the parents first, then one row of each. */
+const familyJoin = (dialect: SqlDialect): 'JOIN' | 'CROSS JOIN' =>
+  dialect === 'sqlite' ? 'CROSS JOIN' : 'JOIN'
+
+/** The family modes but compound het: conditions on the carrier `cv` as member `fam`. */
+function singleRowModes(
+  params: CohortSearchParams,
+  ctx: CohortCarrierSqlContext
+): Array<{ mode: string; condition: string }> {
+  const trio = trioContext(ctx)
+  const conditionOf: Record<string, () => string> = {
+    de_novo: () => deNovoSql(trio, CARRIER_ROW, deNovoThresholds(params), familyJoin(ctx.dialect)),
+    autosomal_recessive: () => autosomalRecessiveSql(trio, CARRIER_ROW),
+    autosomal_dominant: () => autosomalDominantSql(trio, CARRIER_ROW),
+    x_recessive: () => xRecessiveSql(trio, CARRIER_ROW),
+    x_dominant: () => xDominantSql(trio, CARRIER_ROW)
+  }
+  return (params.inheritance_modes ?? [])
+    .filter((mode) => mode in conditionOf)
+    .map((mode) => ({ mode, condition: conditionOf[mode]() }))
+}
+
+/** The family modes, judged for the membership `fam` of the carrier; one `EXISTS` per carrier. */
+function familyModeConditions(params: CohortSearchParams, ctx: CohortCarrierSqlContext): string[] {
+  const inFamily = singleRowModes(params, ctx).map(({ condition }) => condition)
   const conditions: string[] = []
   if (inFamily.length > 0) {
     conditions.push(`EXISTS (
@@ -283,9 +300,9 @@ function familyModeConditions(params: CohortSearchParams, ctx: CohortCarrierSqlC
             AND (${inFamily.join('\n          OR ')})
         )`)
   }
-  if (modes.includes('compound_het')) {
+  if (params.inheritance_modes?.includes('compound_het') === true) {
     const rows = qualifyingRowsSql(params, ctx, true)
-    const ids = compoundHetPairIdsOfFamiliesSql(trio, rows, join)
+    const ids = compoundHetPairIdsOfFamiliesSql(trioContext(ctx), rows, familyJoin(ctx.dialect))
     conditions.push(inListSql(['id'], ids, ctx.dialect))
   }
   return conditions
@@ -348,4 +365,118 @@ export function cohortCarrierConditions(
   // The summary's own count answers most rows when nothing else is asked of the carrier.
   const hetAlone = onlyCarrierFilter && modes.includes('heterozygous')
   return [...before, hetAlone ? `(cvs.het_count > 0 OR ${exists})` : exists]
+}
+
+/** Columns that tell one summary row from another. */
+const SUMMARY_KEY = ['chr', 'pos', 'ref', 'alt', 'variant_type', 'genome_build'] as const
+
+/**
+ * Where a query with carrier filters starts: at the summary rows in their sort
+ * order (`summary`: a page stops when it is full), or at the matching carriers
+ * (`carriers`: all matches at once). Both find the same rows.
+ */
+export type CarrierLookup = 'summary' | 'carriers'
+
+/**
+ * Modes that few variants meet, or none (no family with a second affected member):
+ * walking the summary for a page of them could read all of it.
+ */
+const SPARSE_MODES = ['de_novo', 'autosomal_dominant', 'x_recessive', 'x_dominant']
+
+/** A page starts at the carriers only when the walk may find too few rows to fill it. */
+export function cohortPageLookup({ inheritance_modes }: CohortSearchParams): CarrierLookup {
+  const modes = inheritance_modes ?? []
+  const sparse = modes.length > 0 && modes.every((mode) => SPARSE_MODES.includes(mode))
+  return sparse ? 'carriers' : 'summary'
+}
+
+interface CohortMatch {
+  /** Conditions on the summary row, in addition. */
+  conditions: string[]
+  /** A query for the keys of the summary rows with a matching carrier, with duplicates. */
+  keys: string
+}
+
+/**
+ * The same rows as {@link cohortCarrierConditions}, found from the carriers. Null
+ * when neither a tag nor family modes alone say where to start.
+ *
+ * `cohortCarrierConditions` looks at one summary row after another: quick for a page
+ * when many rows match, but to count them it asks for the parents of every carrier,
+ * a million times over. Here the database reads the children's rows once for each
+ * mode and joins those of their parents.
+ */
+function cohortMatch(params: CohortSearchParams, ctx: CohortCarrierSqlContext): CohortMatch | null {
+  const modes = params.inheritance_modes ?? []
+  if (!modes.every(isTrioMode)) return null
+  // SQLite finds the carriers of a tag as fast from the summary rows.
+  if (modes.length === 0 && (!hasTags(params) || ctx.dialect === 'sqlite')) return null
+  const conditions = flagPrefilters(params, ctx)
+  const keys = SUMMARY_KEY.map((c) => `${c === 'genome_build' ? 'cc' : 'cv'}.${c}`).join(', ')
+  const rows = (family: string, conditions: string[]): string =>
+    `SELECT ${keys}
+        FROM ${family}${carrierJoinSql(ctx).from}
+        WHERE ${[carrierRowSql(CARRIER_ROW), ...conditions].join('\n          AND ')}`
+  if (modes.length === 0) return { conditions, keys: rows('', carrierConditions(params, ctx)) }
+  const members = ctx.table('analysis_group_members')
+  const selects = singleRowModes(params, ctx).map(({ mode, condition }) => {
+    // The children of families that can match, first: OFFSET 0 makes PostgreSQL find them
+    // on their own, instead of asking the same of each of their variants.
+    const needsAffected = mode === 'autosomal_dominant' || mode === 'x_dominant'
+    const children = `(SELECT fam.* FROM ${members} fam WHERE ${childSql(params)}${
+      needsAffected
+        ? ` AND EXISTS (SELECT 1 FROM ${members} agm WHERE agm.group_id = fam.group_id
+              AND agm.case_id <> fam.case_id AND agm.affected_status = 'affected')`
+        : ''
+    }${ctx.dialect === 'postgres' ? ' OFFSET 0' : ''}) fam CROSS JOIN `
+    return rows(children, [
+      'fam.case_id = cv.case_id',
+      ...carrierConditions(params, ctx),
+      condition
+    ])
+  })
+  if (modes.includes('compound_het')) {
+    const hetRows = qualifyingRowsSql(params, ctx, true)
+    const join = familyJoin(ctx.dialect)
+    selects.push(compoundHetPairIdsOfFamiliesSql(trioContext(ctx), hetRows, join, SUMMARY_KEY))
+  }
+  return { conditions, keys: selects.join('\n      UNION ALL\n      ') }
+}
+
+export interface CohortCarrierWhere {
+  conditions: string[]
+  /** All matches are at hand, whatever the page: they can be counted with it. */
+  fromCarriers: boolean
+  /**
+   * What to count instead of the summary rows, when no condition but these carrier
+   * filters applies: every carrier has a summary row, so there is none to look up.
+   */
+  matches: string | null
+}
+
+/**
+ * WHERE conditions on `cvs` for the carrier filters, found as `lookup` says where it
+ * can be. `filtered`: other conditions apply to `cvs` as well. Add them last.
+ */
+export function cohortCarrierWhere(
+  params: CohortSearchParams,
+  ctx: CohortCarrierSqlContext,
+  lookup: CarrierLookup,
+  filtered: boolean
+): CohortCarrierWhere {
+  const match = lookup === 'carriers' ? cohortMatch(params, ctx) : null
+  if (match === null) {
+    const conditions = cohortCarrierConditions(params, ctx)
+    return { conditions, fromCarriers: false, matches: null }
+  }
+  // DISTINCT keeps PostgreSQL from merging the two queries: expecting next to no match,
+  // it would look for one of each summary row in turn.
+  const keys = `SELECT DISTINCT * FROM (${match.keys}) k`
+  // The unary plus: see inListSql.
+  const row = SUMMARY_KEY.map((c) => `${ctx.dialect === 'sqlite' ? '+' : ''}cvs.${c}`).join(', ')
+  return {
+    conditions: [...match.conditions, `(${row}) IN (${keys})`],
+    fromCarriers: true,
+    matches: filtered || match.conditions.length > 0 ? null : `(${keys}) d`
+  }
 }

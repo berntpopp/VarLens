@@ -9,7 +9,9 @@
  * 2. Otherwise the count, which reads the whole case, also lists the rows it
  *    found when they are few, and the page is read by id.
  * 3. Without such a list, a large case is searched in a larger window before
- *    the planner gets the whole case.
+ *    the whole case.
+ * 4. A page read without a count (the tables ask for that separately) then finds
+ *    all matches in one pass, and delivers their number with its rows.
  */
 import type { Pool } from 'pg'
 
@@ -69,6 +71,12 @@ export function searchWindowSql(
 
 /** Select list of a count that also lists the rows when they are few. */
 export const COUNT_WITH_IDS = `COUNT(*)::int AS count, (array_agg(v.id))[1:${MAX_LISTED_IDS}] AS ids`
+
+/** Finds the matches of a whole case once, for {@link HIT_IDS} and {@link HIT_TOTAL}. */
+export const hitsSql = (fromAndWhereSql: string): string =>
+  `WITH hits AS MATERIALIZED (SELECT array_agg(v.id) AS ids ${fromAndWhereSql}) `
+export const HIT_IDS = '(SELECT ids FROM hits)'
+export const HIT_TOTAL = `cardinality(${HIT_IDS}) AS _total_count`
 
 /** Every matching id, or undefined when there are more than the count listed. */
 export function listedIds(

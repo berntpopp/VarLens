@@ -159,6 +159,8 @@ export interface CohortPaginatedResult {
   data: CohortVariant[]
   /** Total count of matching variants */
   total_count: number
+  /** `total_count` is the total although the request did not need it: reading the page told it. */
+  counted?: true
   /**
    * Optional same-load read warnings (Sprint A PR-3 C5). `staleSummary` is set
    * when the materialised cohort summary was served while a background rebuild

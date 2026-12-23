@@ -378,7 +378,8 @@ describe('useVariantData', () => {
       const { result, onCountsUpdate } = setup(1)
       await flushPromises()
 
-      // Manually trigger a loadCachedPage that returns data with a count
+      // A full page of rows, so that the total has to be counted
+      result.itemsPerPage.value = 1
       window.api.variants.query = vi.fn().mockResolvedValue({ data: [mockVariant], total_count: 7 })
 
       await result.loadCachedPage()

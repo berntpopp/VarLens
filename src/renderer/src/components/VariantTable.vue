@@ -16,6 +16,7 @@
       :items="renderRows"
       :item-value="rowKey"
       :items-length="totalCount"
+      :page-text="pageText"
       :loading="firstLoad"
       :items-per-page-options="pageSizeOptions"
       :aria-busy="ariaBusy"
@@ -295,7 +296,7 @@ import GenotypeCell from './variant-table/GenotypeCell.vue'
 import FamilyMemberCell from './variant-table/FamilyMemberCell.vue'
 import TranscriptCell from './variant-table/TranscriptCell.vue'
 import * as phenotype from './variant-table/usePhenotypeColumn'
-import { useVariantData } from './variant-table/useVariantData'
+import { useVariantData, type VariantCounts } from './variant-table/useVariantData'
 import { useApiService } from '../composables/useApiService'
 import { useBulkTriageSelection } from '../composables/useBulkTriageSelection'
 import { useDetailsLiveSync } from '../composables/useDetailsLiveSync'
@@ -337,7 +338,7 @@ const props = withDefaults(defineProps<Props>(), {
 })
 
 const emit = defineEmits<{
-  'update:counts': [counts: { filtered: number; total: number }]
+  'update:counts': [counts: VariantCounts]
   'update:hasSort': [hasSort: boolean]
   'row-click': [variant: Variant]
   deselect: []
@@ -383,6 +384,7 @@ const variantData = useVariantData({
 const {
   variants,
   totalCount,
+  countState,
   loading,
   loadError,
   summaryStale,
@@ -436,10 +438,8 @@ const { tableItemsPerPage, pageSizeOptions } = useAutoPageSize({
 })
 
 // Loading presentation: skeleton on first load only, dim + bar on refetch
-const { firstLoad, showStale, ariaBusy, liveMessage, resetFirstLoad } = useTableLoadingState({
-  loading,
-  totalCount
-})
+const { firstLoad, showStale, ariaBusy, liveMessage, pageText, resetFirstLoad } =
+  useTableLoadingState({ loading, totalCount, countState })
 watch(() => props.caseId, resetFirstLoad)
 
 // Column metadata map + filter modes (shared composable)

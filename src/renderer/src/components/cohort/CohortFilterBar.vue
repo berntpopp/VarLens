@@ -2,6 +2,7 @@
   <SlimFilterToolbar
     :filtered-count="totalCount ?? 0"
     :total-count="null"
+    :count-state="countState"
     :has-active-filters="mergedHasActiveFilters"
     :has-clearable-state="props.hasSort"
     :active-filter-count="activeFilterCount"
@@ -131,6 +132,7 @@
 <script setup lang="ts">
 import IconButton from '../common/IconButton.vue'
 import { ref, computed, toRef, watch, provide, onMounted } from 'vue'
+import type { CountState } from '../../composables/useOffsetPagination'
 import { useFilters } from '../../composables/useFilters'
 import { useFilterEmitScheduler } from '../../composables/useFilterEmitScheduler'
 import { useFilterPresetActions } from '../../composables/useFilterPresetActions'
@@ -171,6 +173,7 @@ import type { ExportFormat } from '../../../../shared/ipc/domains/export'
 
 interface Props {
   totalCount: number | null
+  countState?: CountState
   columns: Array<{ key: string; title: string }>
   visibleColumns: string[]
   exporting: boolean

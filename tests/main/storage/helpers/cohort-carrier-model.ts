@@ -176,6 +176,13 @@ const MODES = [
   'x_dominant'
 ]
 
+/** Search terms with the genes that they find; `NOT` finds a row without a gene, too. */
+const SEARCHES: Record<string, (gene: string | null) => boolean> = {
+  gene1: (gene) => gene === 'GENE1',
+  'GENE1 OR GENE2': (gene) => gene !== null,
+  'NOT GENE1': (gene) => gene !== 'GENE1'
+}
+
 export function randomFilter(seed: number): CohortSearchParams {
   const random = randomSource(seed)
   const filter: CohortSearchParams = {}
@@ -195,6 +202,7 @@ export function randomFilter(seed: number): CohortSearchParams {
     if (random.chance(0.2)) filter.de_novo_max_parent_ab = 0.05
   }
   if (random.chance(0.2)) filter.gnomad_af_max = 0.01
+  if (random.chance(0.2)) filter.search_term = random.pick(Object.keys(SEARCHES))
   if (random.chance(0.15)) filter.carrier_count_min = 2
   if (random.chance(0.15)) filter.genome_build = 'GRCh38'
   if (random.chance(0.15)) filter.max_internal_af = 0.5
@@ -242,6 +250,7 @@ export function matchingRows(cohort: ModelCohort, filter: CohortSearchParams): s
     const filtersSv = filter.column_filters?.['sv.support'] !== undefined
     return (
       (filter.gnomad_af_max === undefined || row.gnomad <= filter.gnomad_af_max) &&
+      (filter.search_term === undefined || SEARCHES[filter.search_term](row.gene)) &&
       (filter.carrier_count_min === undefined || count >= filter.carrier_count_min) &&
       (filter.genome_build === undefined || buildOf(row) === filter.genome_build) &&
       (filter.max_internal_af === undefined ||

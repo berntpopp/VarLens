@@ -15,7 +15,7 @@ import { POSTGRES_MIGRATIONS } from '../../../src/main/storage/postgres/migratio
 import { PostgresMigrationRunner } from '../../../src/main/storage/postgres/migrations/PostgresMigrationRunner'
 import { PostgresCohortRepository } from '../../../src/main/storage/postgres/PostgresCohortRepository'
 import { PostgresCohortSummaryRepository } from '../../../src/main/storage/postgres/PostgresCohortSummaryRepository'
-import type { CohortSearchParams } from '../../../src/shared/types/cohort'
+import type { CohortPaginatedResult, CohortSearchParams } from '../../../src/shared/types/cohort'
 import {
   matchingRows,
   randomCohort,
@@ -120,6 +120,24 @@ const keyOf = (row: object): string => {
   return [chr, pos, ref, alt, variant_type, genome_build].map(String).join(':')
 }
 
+/**
+ * Rows and count as the view asks for them: the page without a count, then the count
+ * without rows. A page that brings the total with it must bring the right one.
+ */
+async function readAsView(
+  filter: CohortSearchParams,
+  query: (params: CohortSearchParams) => CohortPaginatedResult | Promise<CohortPaginatedResult>
+): Promise<{ page: string[]; count: number }> {
+  const page = await query({ ...filter, limit: 1000, _count_needed: false })
+  const { data, total_count } = await query({ ...filter, limit: 0, _count_needed: true })
+  expect(data).toEqual([])
+  if (page.counted === true) expect(page.total_count, JSON.stringify(filter)).toBe(total_count)
+  const small = await query({ ...filter, limit: 2, _count_needed: false })
+  expect(small.data.map(keyOf), JSON.stringify(filter)).toEqual(page.data.slice(0, 2).map(keyOf))
+  if (small.counted === true) expect(small.total_count, JSON.stringify(filter)).toBe(total_count)
+  return { page: page.data.map(keyOf), count: total_count }
+}
+
 /** Compares every dataset and filter; returns how many filters matched a row. */
 async function compareWithModel(backend: Backend): Promise<number> {
   let matched = 0
@@ -133,8 +151,8 @@ async function compareWithModel(backend: Backend): Promise<number> {
       const label = `dataset ${seed}, filter ${index}: ${JSON.stringify(filter)}`
       expect(actual.page.sort(), label).toEqual(expected)
       expect(actual.count, label).toBe(expected.length)
-      // The export runs the same conditions; one filter per dataset is enough.
-      if (index === 0) expect((await backend.export(filter)).sort(), label).toEqual(expected)
+      // The export runs the same conditions; some filters per dataset are enough.
+      if (index < 3) expect((await backend.export(filter)).sort(), label).toEqual(expected)
       if (expected.length > 0) matched++
     }
   }
@@ -170,10 +188,7 @@ describe('cohort carrier filters equal their definition — SQLite', () => {
         })()
         db.cohortSummary.rebuild()
       },
-      read: async (filter) => {
-        const { data, total_count } = db.cohort.getCohortVariants({ ...filter, limit: 1000 })
-        return { page: data.map(keyOf), count: total_count }
-      },
+      read: (filter) => readAsView(filter, (params) => db.cohort.getCohortVariants(params)),
       export: async (filter) => [...db.cohort.iterateCohortVariants(filter, 1000)].map(keyOf)
     }
     expect(await compareWithModel(backend)).toBeGreaterThan(MIN_MATCHED)
@@ -224,10 +239,7 @@ describe.skipIf(!RUN)('cohort carrier filters equal their definition — Postgre
         await new PostgresCohortSummaryRepository().rebuild({ schema, client: client as never })
         await client.query('COMMIT')
       },
-      read: async (filter) => {
-        const { data, total_count } = await repo.queryVariants({ ...filter, limit: 1000 })
-        return { page: data.map(keyOf), count: total_count }
-      },
+      read: (filter) => readAsView(filter, (params) => repo.queryVariants(params)),
       export: async (filter) => {
         const keys: string[] = []
         for await (const row of repo.streamCohortRows(filter)) keys.push(keyOf(row))

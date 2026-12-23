@@ -38,6 +38,7 @@ const CohortDataTableStub = defineComponent({
     variants: { type: Array, default: () => [] },
     page: { type: Number, default: 1 },
     totalCount: { type: Number, default: 0 },
+    countState: { type: String, default: 'known' },
     sortBy: { type: Array, default: () => [] }
   },
   emits: ['update:options', 'update:page', 'update:sortBy'],
@@ -78,8 +79,13 @@ describe('CohortTable paging', () => {
   const listeners = new Set<(event: AnnotationChangeEvent) => void>()
   const caseListeners = new Set<(event: CaseChangeEvent) => void>()
 
+  /** Requests for rows. The total is asked for with a request of no rows, see `counts`. */
   function queries(): Query[] {
-    return getVariants.mock.calls.map((call) => call[0] as Query)
+    return getVariants.mock.calls.map((call) => call[0] as Query).filter((q) => q.limit !== 0)
+  }
+
+  function counts(): Query[] {
+    return getVariants.mock.calls.map((call) => call[0] as Query).filter((q) => q.limit === 0)
   }
 
   function table(): VueWrapper {
@@ -118,7 +124,7 @@ describe('CohortTable paging', () => {
       const offset = (params.offset as number | undefined) ?? 0
       const limit = params.limit as number
       return {
-        data: [row(`v${offset}`)],
+        data: limit === 0 ? [] : [row(`v${offset}`)],
         total_count: 1000,
         next_cursor: `cursor-after-${offset + limit}`
       }
@@ -134,6 +140,9 @@ describe('CohortTable paging', () => {
     }
     // Adjacent-page prefetch is exercised separately; keep the default flow deterministic.
     useSettingsStore(pinia).prefetchEnabled = false
+    // Every page is full with its one row, so that only a count tells the total.
+    useSettingsStore(pinia).autoFitPageSize = false
+    useSettingsStore(pinia).itemsPerPage = 1
 
     filtersCtx = createFilters()
     wrapper = mount(CohortTable, {
@@ -271,12 +280,38 @@ describe('CohortTable paging', () => {
     })
   })
 
-  it('reuses the cursor although only page 1 asks for the count', async () => {
+  it('counts once per filter set, and apart from the rows', async () => {
     await goToPage(2)
 
-    expect(queries()[0]._count_needed).toBe(true)
-    expect(queries()[1]).toMatchObject({ _count_needed: false })
+    expect(queries().map((query) => query._count_needed)).toEqual([false, false])
     expect(queries()[1]).toHaveProperty('cursor')
+    expect(counts()).toHaveLength(1)
+    expect(counts()[0]).toMatchObject({ _count_needed: true })
+    expect(counts()[0]).not.toHaveProperty('cursor')
+  })
+
+  it('shows the rows, and pages on, while the count runs and after it failed', async () => {
+    let failCount!: (error: Error) => void
+    getVariants.mockImplementation(async (params: Query) => {
+      if (params.limit === 0) return new Promise((_, reject) => (failCount = reject))
+      return { data: [row(`v${(params.offset as number | undefined) ?? 0}`)], total_count: 0 }
+    })
+    filtersCtx.filters.value.inheritanceModes = ['compound_het']
+    const bar = wrapper.findComponent({ name: 'CohortFilterBar' })
+    await bar.vm.$emit('filter-change')
+    await flushPromises()
+    expect(shownRows()).toEqual(['v0'])
+    expect(table().props('countState')).toBe('counting')
+
+    failCount(new Error('canceling statement due to statement timeout'))
+    await flushPromises()
+    expect(shownRows()).toEqual(['v0'])
+    expect(table().props('countState')).toBe('unavailable')
+    expect(bar.attributes('count-state') ?? bar.attributes('countstate')).toBe('unavailable')
+    expect(wrapper.find('.query-error-alert').exists()).toBe(false)
+
+    await goToPage(2)
+    expect(shownRows()).toEqual(['v1'])
   })
 
   it('does not send a cursor of another sort order', async () => {
@@ -315,7 +350,8 @@ describe('CohortTable paging', () => {
     await act()
     await flushPromises()
 
-    expect(queries().at(-1)).toMatchObject({ starred_only: true, _count_needed: true })
+    expect(queries().at(-1)).toMatchObject({ starred_only: true })
+    expect(counts().at(-1)).toMatchObject({ starred_only: true })
     expect(table().props('page')).toBe(1)
     expect(table().props('totalCount')).toBe(3)
     expect(shownRows()).toEqual(['v0'])
@@ -432,7 +468,7 @@ describe('CohortTable paging', () => {
     await (wrapper.vm as unknown as { refresh: () => Promise<void> }).refresh()
     releaseOld() // must neither be shown nor leave its cursor behind
     await flushPromises()
-    expect(queries().at(-1)).toMatchObject({ _count_needed: true })
+    expect(counts()).toHaveLength(2)
     expect(queries().at(-1)).not.toHaveProperty('offset') // page 1
     expect(shownRows()).toEqual(['v0'])
 
@@ -456,7 +492,8 @@ describe('CohortTable paging', () => {
     bumpPanelRevision()
     await flushPromises()
     expect(queries()).toHaveLength(3)
-    expect(queries()[2]).toMatchObject({ active_panel_ids: [7], _count_needed: true })
+    expect(queries()[2]).toMatchObject({ active_panel_ids: [7] })
+    expect(counts().at(-1)).toMatchObject({ active_panel_ids: [7] })
     expect(queries()[2]).not.toHaveProperty('cursor')
   })
 
@@ -476,7 +513,8 @@ describe('CohortTable paging', () => {
     bumpFamilyRevision()
     await flushPromises()
     expect(queries()).toHaveLength(2)
-    expect(queries()[1]).toMatchObject({ inheritance_modes: ['de_novo'], _count_needed: true })
+    expect(queries()[1]).toMatchObject({ inheritance_modes: ['de_novo'] })
+    expect(counts()).toHaveLength(2)
   })
 
   describe('annotations changed elsewhere (web)', () => {

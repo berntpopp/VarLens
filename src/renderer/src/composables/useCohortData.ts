@@ -93,6 +93,8 @@ const CASE_FILTER_KEYS = Object.keys({
 export interface CohortQueryResult {
   data: CohortVariant[]
   total_count: number
+  /** See CohortPaginatedResult. */
+  counted?: true
 }
 
 export interface UseCohortDataReturn {
@@ -440,7 +442,11 @@ export function useCohortData(): UseCohortDataReturn {
       if (pageCursors.size >= MAX_PAGE_CURSORS) pageCursors.clear()
       pageCursors.set(`${cursorScope}@${offset + params.limit}`, nextCursor)
     }
-    return { data: result.data ?? [], total_count: result.total_count ?? 0 }
+    return {
+      data: result.data ?? [],
+      total_count: result.total_count ?? 0,
+      ...(result.counted === true ? { counted: true } : {})
+    }
   }
 
   /**

@@ -13,6 +13,7 @@ import { invalidateServerData } from '../queries/invalidation'
 import { clearAnnotationCache } from './annotation-cache'
 import { _resetPanelManagerState } from './usePanelManager'
 import { resetAnalysisGroupsState } from './useAnalysisGroups'
+import type { CountState } from './useOffsetPagination'
 import { resetActivePresets } from './useFilterPresetStore'
 import { clearPhenotypeExplanations } from '../components/variant-table/usePhenotypeColumn'
 import { useAuthStore } from '../stores/authStore'
@@ -54,6 +55,7 @@ export interface AppStateReturn {
   currentFilters: Ref<Omit<VariantFilter, 'case_id'>>
   filteredCount: Ref<number>
   totalCount: Ref<number>
+  countState: Ref<CountState>
   hasSort: Ref<boolean>
   /** Exact variant the cohort view navigated to (see useCarrierTarget). */
   carrierTarget: Ref<CarrierTarget | null>
@@ -180,6 +182,7 @@ export function createAppState(): AppStateReturn {
   const currentFilters = ref<Omit<VariantFilter, 'case_id'>>({})
   const filteredCount = ref(0)
   const totalCount = ref(0)
+  const countState = ref<CountState>('known')
   const hasSort = ref(false)
   const carrierTarget = ref<CarrierTarget | null>(null)
 
@@ -300,6 +303,7 @@ export function createAppState(): AppStateReturn {
       resetCaseFilters()
       filteredCount.value = 0
       totalCount.value = 0
+      countState.value = 'known'
     })
   }
 
@@ -370,6 +374,7 @@ export function createAppState(): AppStateReturn {
     currentFilters,
     filteredCount,
     totalCount,
+    countState,
     hasSort,
     carrierTarget,
 

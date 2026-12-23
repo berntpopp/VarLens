@@ -244,7 +244,7 @@ describe.skipIf(!isWebBuilt || !HAS_PG)('web export downloads (PostgreSQL)', () 
       { kind: 'variants', caseId: 0, caseName: 'x', filters: {} },
       { kind: 'variants', caseId, filters: {} },
       { kind: 'variants', caseId, caseName: 'x', filters: { gnomad_af_max: 7 } },
-      { kind: 'cohort', params: { limit: 0 } }
+      { kind: 'cohort', params: { limit: -1 } }
     ]
     for (const request of invalid) {
       const res = await driver.api('export', 'prepareDownload', request)

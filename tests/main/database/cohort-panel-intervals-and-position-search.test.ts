@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { DatabaseService, type Variant } from '../../../src/main/database'
-import { COHORT_PANEL_INTERVAL_CONDITION } from '../../../src/main/database/cohort'
+import { COHORT_PANEL_INTERVAL_CONDITION } from '../../../src/main/database/cohort-panel-interval-sql'
 import { intervalsForAllSpellings } from '../../../src/shared/utils/contig'
 
 const variant = (chr: string, pos: number, extra: object = {}): Omit<Variant, 'id' | 'case_id'> =>

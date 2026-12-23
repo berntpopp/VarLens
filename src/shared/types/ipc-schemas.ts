@@ -83,7 +83,7 @@ export const ColumnFilterSchema = z.object({
  */
 export const CohortSearchParamsSchema = z.object({
   // Pagination (optional per actual type)
-  limit: z.number().int().positive().max(10000).optional(),
+  limit: z.number().int().nonnegative().max(10000).optional(), // 0: only the count
   // Offset-based pagination
   offset: z
     .number()
@@ -299,9 +299,9 @@ export type ValidatedSortItem = z.infer<typeof SortItemSchema>
 export const CaseIdSchema = z.number().int().positive()
 
 /**
- * Schema for pagination limit
+ * Schema for pagination limit; 0 asks for no rows, only for their count
  */
-export const LimitSchema = z.number().int().positive().max(1000)
+export const LimitSchema = z.number().int().nonnegative().max(1000)
 
 /**
  * Payload for variants:columnMeta IPC channel.

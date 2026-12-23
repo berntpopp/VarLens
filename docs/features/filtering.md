@@ -18,6 +18,8 @@ The toolbar above the variant table provides instant-access filters:
 
 The **result count** chip shows how many variants pass your filters (e.g., `12 / 245`). It pulses briefly when the count changes.
 
+The rows appear first and the count follows: until then the chip shows **Counting…**. If the count fails or takes too long, it shows **Count not available**; the rows, paging and export still work.
+
 ### Active Filter Bar
 
 When filters are active, a bar appears below the toolbar showing each filter as a removable chip:
