@@ -9,10 +9,14 @@ import type {
 import { emptyBatchResult } from '../components/import/batch-status'
 import { useImportStatusStore } from '../stores/importStatusStore'
 import { useSettingsStore } from '../stores/settingsStore'
+import { unwrapIpcResult } from '../../../shared/types/errors'
+import { useApiService } from './useApiService'
+import { useBatchSampleChoices } from './useBatchSampleChoices'
 
 export type ImportWizardState = ReturnType<typeof useImportWizardState>
 
 export function useImportWizardState() {
+  const { api } = useApiService()
   const settings = useSettingsStore()
   const importStore = useImportStatusStore()
 
@@ -43,10 +47,21 @@ export function useImportWizardState() {
   const reviewFiles = ref<DuplicateCheckItem[]>([])
   const batchFallbackBuild = ref<string | null>(null)
   const duplicateCount = ref(0)
-  const fileCount = computed(() => reviewFiles.value.length)
   const duplicateStrategy = ref<DuplicateChoice>('skip')
   const stripText = ref('')
-  const hasEmptyCaseNames = computed(() => reviewFiles.value.some((f) => f.caseName.trim() === ''))
+  const sampleChoices = useBatchSampleChoices({
+    reviewFiles,
+    selectedFilePaths,
+    stripText,
+    listCaseNames: async () => {
+      const cases = await api!.cases.list()
+      return unwrapIpcResult(cases).map((item) => item.name)
+    }
+  })
+  const fileCount = sampleChoices.caseCount
+  const hasEmptyCaseNames = computed(() =>
+    reviewFiles.value.some((f) => f.samples === undefined && f.caseName.trim() === '')
+  )
 
   const currentIndex = ref(0)
   const totalFiles = ref(0)
@@ -130,6 +145,7 @@ export function useImportWizardState() {
     duplicateStrategy,
     stripText,
     hasEmptyCaseNames,
+    sampleChoices,
     currentIndex,
     totalFiles,
     currentFileName,

@@ -87,8 +87,9 @@ export function normalizeImportVcfOptions(vcfOptions: unknown): ImportVcfOptions
   return vcfOptions !== null && typeof vcfOptions === 'object'
     ? {
         selectedSample:
+          // Blank means no choice: the first sample.
           typeof (vcfOptions as { selectedSample?: unknown }).selectedSample === 'string'
-            ? (vcfOptions as { selectedSample: string }).selectedSample
+            ? (vcfOptions as { selectedSample: string }).selectedSample || undefined
             : undefined,
         genomeBuild: GenomeBuildIdSchema.safeParse(
           (vcfOptions as { genomeBuild?: unknown }).genomeBuild

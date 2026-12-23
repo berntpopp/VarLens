@@ -149,6 +149,7 @@ export function useImportWizardRun({
     }
 
     const fileCount = state.fileCount.value
+    const { filePaths, samples } = state.sampleChoices.request()
     step.value = 3
     totalFiles.value = fileCount
     currentIndex.value = 0
@@ -162,12 +163,12 @@ export function useImportWizardRun({
     try {
       const result = unwrapIpcResult(
         await api!.batchImport.start(
-          [...state.selectedFilePaths.value],
+          filePaths,
           state.duplicateStrategy.value,
           state.stripText.value || undefined,
           runId,
           state.batchFallbackBuild.value ?? undefined,
-          { fieldProfile: stripVueProxies(state.fieldProfile.value) }
+          { fieldProfile: stripVueProxies(state.fieldProfile.value), samples }
         )
       )
       if (!isActiveBatchRun(generation, runId)) return

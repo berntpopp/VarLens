@@ -14,7 +14,8 @@
     />
 
     <v-alert v-if="duplicateCount > 0" type="warning" variant="tonal" class="mb-3">
-      {{ duplicateCount }} of {{ fileCount }} files already exist as cases.
+      {{ duplicateCount }} of {{ fileCount }}
+      {{ sampleRows.length > 0 ? 'cases already exist' : 'files already exist as cases' }}.
     </v-alert>
 
     <div v-if="duplicateCount > 0">
@@ -72,11 +73,26 @@
     />
 
     <div class="text-body-small text-medium-emphasis mb-2">
-      {{ fileCount }} file{{ fileCount !== 1 ? 's' : '' }} to import:
+      {{ fileCount }} {{ sampleRows.length > 0 ? 'case' : 'file'
+      }}{{ fileCount !== 1 ? 's' : '' }} to import:
     </div>
-    <v-list density="compact" class="pa-0" max-height="300" style="overflow-y: auto">
+    <BatchSampleList
+      v-for="file in filesWithSamples"
+      :key="file.filePath"
+      :file-name="file.fileName"
+      :rows="sampleRows.filter((row) => row.filePath === file.filePath)"
+      @select="(key, selected) => $emit('select-sample', key, selected)"
+      @rename="(key, caseName) => $emit('rename-sample', key, caseName)"
+    />
+    <v-list
+      v-if="wholeFiles.length > 0"
+      density="compact"
+      class="pa-0"
+      max-height="300"
+      style="overflow-y: auto"
+    >
       <v-list-item
-        v-for="(file, i) in reviewFiles"
+        v-for="(file, i) in wholeFiles"
         :key="i"
         :class="file.isDuplicate ? 'text-warning' : ''"
       >
@@ -118,23 +134,32 @@ import { mdiAlertCircleOutline, mdiNewBox, mdiTextSearchVariant } from '@mdi/js'
 import { BUILD_COPY, GENOME_BUILDS } from '../../../../shared/config/genome-builds.config'
 import { IMPORT_MESSAGES } from '../../../../shared/config/import.config'
 import type { BuildDetection } from '../../../../shared/genome/genome-build'
+import type { BatchSampleRow } from '../../composables/useBatchSampleChoices'
 import GenomeBuildField from '../import/GenomeBuildField.vue'
+import BatchSampleList from './BatchSampleList.vue'
 
-const props = defineProps<{
-  reviewFiles: Array<Pick<DuplicateCheckItem, 'caseName' | 'fileName' | 'isDuplicate' | 'build'>>
-  fileCount: number
-  duplicateCount: number
-  duplicateStrategy: DuplicateChoice
-  stripText: string
-  hasEmptyCaseNames: boolean
-  /** The build for files whose header decides none (always JSON). */
-  fallbackBuild: string | null
-}>()
+const props = withDefaults(
+  defineProps<{
+    reviewFiles: DuplicateCheckItem[]
+    fileCount: number
+    duplicateCount: number
+    duplicateStrategy: DuplicateChoice
+    stripText: string
+    hasEmptyCaseNames: boolean
+    /** The build for files whose header decides none (always JSON). */
+    fallbackBuild: string | null
+    /** The samples of the JSON files that hold several. */
+    sampleRows?: BatchSampleRow[]
+  }>(),
+  { sampleRows: () => [] }
+)
 
 defineEmits<{
   'update:duplicateStrategy': [value: DuplicateChoice]
   'update:stripText': [value: string | null]
   'update:fallbackBuild': [value: string]
+  'select-sample': [key: string, selected: boolean]
+  'rename-sample': [key: string, caseName: string]
 }>()
 
 const NO_DETECTION: BuildDetection = {
@@ -144,6 +169,9 @@ const NO_DETECTION: BuildDetection = {
   excluded: []
 }
 const fallbackField = ref<InstanceType<typeof GenomeBuildField> | null>(null)
+
+const wholeFiles = computed(() => props.reviewFiles.filter((f) => f.samples === undefined))
+const filesWithSamples = computed(() => props.reviewFiles.filter((f) => f.samples !== undefined))
 
 // In a batch the tally is the confirmation: each VCF that decides its build keeps it.
 const decided = computed(() =>

@@ -28,7 +28,7 @@ export interface UpdaterAPI {
 }
 
 import type { ImportDataReport, ZipExtraction } from './import'
-import type { ImportFieldProfile } from '../config/import-fields.config'
+import type { BatchImportStartOptions, DuplicateCheckResult, DuplicateChoice } from './batch-import'
 import type { CapabilityDocument } from '../ipc/capability-document'
 
 // Import database and import types for reuse
@@ -63,7 +63,6 @@ import type {
   RegionFile
 } from './database'
 import type { ProgressUpdate, ImportResult } from './import'
-import type { BuildConfidence } from '../genome/genome-build'
 import type {
   CohortVariant,
   CohortVariantIdentity,
@@ -370,26 +369,12 @@ export interface BatchFileCompleteEvent extends BatchFileComplete {
   runId: string
 }
 
-export type DuplicateChoice = 'skip' | 'overwrite'
-
-export interface DuplicateCheckItem {
-  filePath: string
-  fileName: string
-  caseName: string
-  isDuplicate: boolean
-  /** The header's genome build (when requested): `none` for JSON and unreadable files. */
-  build?: { suggested: string | null; confidence: BuildConfidence }
-}
-
-export interface DuplicateCheckResult {
-  files: DuplicateCheckItem[]
-  duplicateCount: number
-}
+export type * from './batch-import'
 
 export interface BatchImportAPI {
   selectFiles: () => Promise<IpcResult<string[]>>
   selectFolder: () => Promise<IpcResult<string[]>>
-  /** `detectBuilds` also reads each VCF header for its genome build (first call only). */
+  /** `detectBuilds` also reads VCF headers for the build, JSON files for their samples. */
   checkDuplicates: (
     filePaths: string[],
     stripText?: string,
@@ -402,7 +387,7 @@ export interface BatchImportAPI {
     stripText: string | undefined,
     runId: string,
     fallbackGenomeBuild?: string,
-    options?: { fieldProfile?: ImportFieldProfile }
+    options?: BatchImportStartOptions
   ) => Promise<IpcResult<BatchResult>>
   cancel: () => Promise<IpcResult<void>>
   onProgress: (callback: (progress: BatchProgressEvent) => void) => () => void

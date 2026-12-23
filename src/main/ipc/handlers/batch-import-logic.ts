@@ -5,14 +5,13 @@
  * and never touch IPC/Electron APIs directly. This makes them testable
  * without mocking Electron internals.
  */
-import type { ImportFieldProfile } from '../../../shared/config/import-fields.config'
 import { basename } from 'path'
 import { randomUUID } from 'node:crypto'
 import { errorForLog } from '../error-for-log'
 import { ConflictError, ImportFileError } from '../errors'
 import { mainLogger } from '../../services/MainLogger'
 import { jobRunner } from '../../services/jobs/runner'
-import { checkDuplicates } from '../../import/batch-utils'
+import { checkDuplicates, expandSampleChoices } from '../../import/batch-utils'
 import { TempDirectoryManager } from '../../import'
 import {
   extractZipOffThread,
@@ -23,6 +22,7 @@ import { ImportWorkerClient } from '../../workers/import-worker-client'
 import { importDataReport } from '../../import/unranked-clinvar'
 import type { ImportDataReport, ZipExtraction } from '../../../shared/types/import'
 import { API_CONFIG } from '../../../shared/config'
+import type { BatchImportStartOptions } from '../../../shared/types/batch-import'
 import type { FileImportRequest } from '../../../shared/types/import-worker'
 import type { DatabaseService } from '../../database/DatabaseService'
 import type { BatchFileComplete, BatchProgress, DuplicateChoice } from '../../../shared/types/api'
@@ -138,8 +138,12 @@ export async function startBatchImport(
   stripText: string | undefined,
   callbacks: BatchImportCallbacks,
   fallbackGenomeBuild?: string,
-  fieldProfile?: ImportFieldProfile
+  { fieldProfile, samples }: BatchImportStartOptions = {}
 ): Promise<BatchImportResult> {
+  const entries = expandSampleChoices(
+    filePaths.map((inputPath) => ({ inputPath, fileName: basename(inputPath) || 'unknown' })),
+    samples
+  )
   let db: DatabaseService | undefined
   let fileEvents: BatchFileEventReporter | undefined
   const stale = createCohortStaleAnnouncer(callbacks.onCohortStale)
@@ -147,16 +151,28 @@ export async function startBatchImport(
     db = getDb()
 
     // Build FileImportRequest array with duplicate info
-    const checkResult = checkDuplicates(db, filePaths, stripText)
-
-    const files = checkResult.files.map((f) => ({
-      filePath: f.filePath,
-      caseName: f.caseName,
-      isDuplicate: f.isDuplicate,
-      duplicateStrategy,
-      fallbackGenomeBuild,
-      fieldProfile
-    }))
+    const wholeFiles = entries.flatMap((e) => (e.sample === undefined ? [e.inputPath] : []))
+    const checked = new Map(
+      checkDuplicates(db, wholeFiles, stripText).files.map((file) => [file.filePath, file])
+    )
+    const existing = db.cases.getExistingCaseNames(
+      entries.flatMap(({ caseName }) => (caseName === undefined ? [] : [caseName]))
+    )
+    const files = entries.map(({ inputPath, fileName, sample, caseName }): FileImportRequest => {
+      const target =
+        caseName === undefined
+          ? checked.get(inputPath)!
+          : { caseName, isDuplicate: existing.has(caseName) }
+      return {
+        filePath: inputPath,
+        caseName: target.caseName,
+        isDuplicate: target.isDuplicate,
+        duplicateStrategy,
+        fallbackGenomeBuild,
+        fieldProfile,
+        ...(sample === undefined ? {} : { displayName: fileName, vcfSelectedSamples: [sample] })
+      }
+    })
 
     const database = db
     const events = new BatchFileEventReporter(files, (event) => {
@@ -188,9 +204,9 @@ export async function startBatchImport(
       await settleCohortSummaryAfterImport(db, callbacks.onCohortStale, undefined, stale)
     }
     // Files done before the worker died stay imported: only the others failed.
-    const details = filePaths.map((filePath, index) => ({
-      filePath,
-      fileName: basename(filePath) || 'unknown',
+    const details = entries.map(({ inputPath, fileName }, index) => ({
+      filePath: inputPath,
+      fileName,
       ...(fileEvents?.outcomes[index] ?? {
         status: 'failed' as const,
         error: formatBatchImportError(error)

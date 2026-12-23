@@ -3,6 +3,7 @@ import { parser } from 'stream-json'
 import { compose, type Readable } from 'node:stream'
 import { ImportFileError } from '../ipc/errors'
 import { createJsonArrayStream, jsonVariantPaths } from './json-array-stream'
+import { canHoldSeveralSamples } from './json-samples'
 import type { FileFormat, FormatInfo } from './types'
 import { createCappedLineStream, createDecompressedStream } from './stream-utils'
 
@@ -65,8 +66,16 @@ async function isVcfFile(filePath: string): Promise<boolean> {
  * - Columnar: first top-level key is the case ID
  * - Object: has 'metadata' and 'samples' keys, extracts first sample ID
  * - Simple: has 'variants' key at top level
+ *
+ * @param sample the sample to import from a JSON file with several (default: the first)
  */
-export async function detectFormat(filePath: string): Promise<FormatInfo> {
+export async function detectFormat(filePath: string, sample?: string): Promise<FormatInfo> {
+  const detected = await detectFileFormat(filePath)
+  if (sample === undefined || !canHoldSeveralSamples(detected)) return detected
+  return { ...detected, caseKey: sample, sampleChosen: true }
+}
+
+async function detectFileFormat(filePath: string): Promise<FormatInfo> {
   // Check for VCF first (before JSON detection)
   const ext = filePath.toLowerCase()
   if (ext.endsWith('.vcf') || ext.endsWith('.vcf.gz')) {

@@ -94,15 +94,18 @@
           v-model:duplicate-strategy="duplicateStrategy"
           :review-files="reviewFiles"
           :file-count="fileCount"
-          :duplicate-count="duplicateCount"
+          :duplicate-count="hasSamples ? sampleDuplicateCount : duplicateCount"
           :has-empty-case-names="hasEmptyCaseNames"
+          :sample-rows="sampleRows"
+          @select-sample="selectSample"
+          @rename-sample="renameSample"
         />
         <JsonFieldProfileStep
           v-if="selectedFilePaths.length > 0 && !/\.vcf(\.gz)?$/i.test(selectedFilePaths[0])"
           :key="selectedFilePaths[0]"
           v-model="fieldProfile"
           :file-path="selectedFilePaths[0]"
-          :file-count="fileCount"
+          :file-count="reviewFiles.length"
         />
       </v-card-text>
 
@@ -152,13 +155,13 @@
           color="primary"
           variant="flat"
           size="small"
-          :disabled="hasEmptyCaseNames || fileCount === 0 || importStore.isActive"
+          :disabled="hasEmptyCaseNames || hasNameErrors || fileCount === 0 || importStore.isActive"
           @click="batchReview?.validate() && startImport()"
         >
           {{
             importStore.isActive
               ? 'Import in progress...'
-              : `Import ${fileCount} ${fileCount === 1 ? 'file' : 'files'}`
+              : `Import ${fileCount} ${hasSamples ? 'case' : 'file'}${fileCount === 1 ? '' : 's'}`
           }}
         </v-btn>
         <v-btn v-if="step === 4" color="primary" variant="flat" size="small" @click="handleClose">
@@ -207,6 +210,9 @@ const { selectedFilePaths, zipPasswordNeeded, zipPassword } = state
 const { showZipPassword, zipError, zipUnlocking, sourceSelectionPending } = state
 const { reviewFiles, batchFallbackBuild, duplicateCount, fileCount } = state
 const { duplicateStrategy, stripText, hasEmptyCaseNames } = state
+const { rows: sampleRows, hasSamples, hasNameErrors } = state.sampleChoices
+const { duplicateCount: sampleDuplicateCount } = state.sampleChoices
+const { select: selectSample, rename: renameSample } = state.sampleChoices
 const { currentIndex, totalFiles, currentFileName, overallPercent } = state
 const { variantCount, liveProgress } = state
 

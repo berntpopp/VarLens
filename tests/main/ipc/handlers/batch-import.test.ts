@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, parse, resolve } from 'node:path'
 import { ErrorCode, isIpcError } from '../../../../src/shared/types/errors'
 
@@ -166,6 +168,29 @@ describe('batch-import IPC handlers', () => {
       )
       expect(withBuilds).toEqual({
         files: [{ ...item, build: { suggested: 'GRCh38', confidence: 'definitive' } }],
+        duplicateCount: 0
+      })
+    })
+
+    it('reports the samples of a JSON file with several', async () => {
+      const ipcMain = makeIpcMain()
+      registerBatchImportHandlers(makeDeps(ipcMain) as never)
+      const filePath = join(mkdtempSync(join(tmpdir(), 'varlens-batch-samples-')), 'family.json')
+      writeFileSync(filePath, '{"metadata":{},"samples":{"S1":{"variants":[]},"S2":{}}}')
+      addAllowedImportPath(filePath)
+      const item = { filePath, fileName: 'family.json', caseName: 'family', isDuplicate: false }
+      vi.mocked(checkDuplicateFiles).mockReturnValue({ files: [item], duplicateCount: 0 })
+
+      expect(
+        await invokeHandler(ipcMain, 'batch-import:checkDuplicates', [filePath], undefined, true)
+      ).toEqual({
+        files: [
+          {
+            ...item,
+            build: { suggested: null, confidence: 'none' },
+            samples: [{ name: 'S1' }, { name: 'S2' }]
+          }
+        ],
         duplicateCount: 0
       })
     })

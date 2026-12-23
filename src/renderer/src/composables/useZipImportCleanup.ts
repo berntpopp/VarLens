@@ -159,7 +159,7 @@ export function useZipImportCleanup({
     const generation = beginDuplicateRequest()
     try {
       const result = unwrapIpcResult(
-        // Only this first call reads each header for its build; rechecks keep it.
+        // Only this first call reads the files (build, samples); rechecks keep that.
         await checkDuplicatesRequest(filePaths, state.stripText.value || undefined, true)
       )
       if (generation !== duplicateRequestGeneration) return
@@ -184,10 +184,11 @@ export function useZipImportCleanup({
         try {
           const result = unwrapIpcResult(await checkDuplicatesRequest(filePaths, stripText))
           if (generation !== duplicateRequestGeneration) return
-          const builds = new Map(state.reviewFiles.value.map((f) => [f.filePath, f.build]))
+          const known = new Map(state.reviewFiles.value.map((f) => [f.filePath, f]))
           state.reviewFiles.value = result.files.map((f) => ({
             ...f,
-            build: builds.get(f.filePath)
+            build: known.get(f.filePath)?.build,
+            samples: known.get(f.filePath)?.samples
           }))
           state.duplicateCount.value = result.duplicateCount
         } catch (error) {

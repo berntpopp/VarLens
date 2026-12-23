@@ -101,7 +101,7 @@ process.on('unhandledRejection', (reason) => {
 
 export interface RunImportDeps {
   createClient: (config: ClientConfig) => Client
-  detectFormat: (filePath: string) => Promise<FormatInfo>
+  detectFormat: (filePath: string, sample?: string) => Promise<FormatInfo>
   createMapperPipeline: (
     filePath: string,
     formatInfo: FormatInfo,
@@ -266,7 +266,7 @@ export async function runImport(
       // caseKey/wrapped to select the correct mapper pipeline. Detection runs OUTSIDE
       // any transaction (it's a file-format sniffer; no DB work required), which lets
       // us decide whether to wrap the import in the VCF bracket transactions.
-      const formatInfo = await deps.detectFormat(filePath)
+      const formatInfo = await deps.detectFormat(filePath, start.vcfOptions?.selectedSample)
 
       if (formatInfo.format === 'vcf') {
         // Phase 16.1: search_document is a STORED generated column on the
