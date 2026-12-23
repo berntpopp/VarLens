@@ -26,8 +26,9 @@ import {
 } from './operation-policy'
 
 const POLL = 'High-frequency status poll; ids and counters only, no clinical data.'
-const BATCH_POLL =
-  'Status poll of the caller’s own batch import; the start of the batch is the audited write.'
+const IMPORT_POLL =
+  'Status poll of the caller’s own import; the import itself is the audited write.'
+const IMPORT_AUDIT = 'api_write with the case id and the outcome, when the import ends'
 const SELF_SESSION = 'Reads only the caller’s own session identity.'
 const CAPABILITY = 'Backend capability/health probe; no clinical data.'
 const EGRESS_AUDIT = 'api_read reference lookup (egress audit, allowed or blocked)'
@@ -161,8 +162,9 @@ export const DISPATCHER_SECURITY_MAP: Readonly<Record<string, OperationPolicy>> 
   'export:prepareDownload': read('analyst'),
 
   // ── import ──────────────────────────────────────────────────────────────
-  'import:start': write(),
-  'import:startMultiFile': write(),
+  'import:start': writeAuditedByHandler(IMPORT_AUDIT, 'analyst'),
+  'import:startMultiFile': writeAuditedByHandler(IMPORT_AUDIT, 'analyst'),
+  'import:status': readExempt(IMPORT_POLL, 'analyst'),
   'import:cancel': write(),
   'import:vcfPreview': read('analyst'),
   'import:jsonPreview': read('analyst'),
@@ -176,7 +178,7 @@ export const DISPATCHER_SECURITY_MAP: Readonly<Record<string, OperationPolicy>> 
   'batch-import:inspectZip': read('analyst'),
   'batch-import:checkDuplicates': read('analyst'),
   // Polled every 15 s for the whole batch; owner-checked in the run registry.
-  'batch-import:status': readExempt(BATCH_POLL, 'analyst'),
+  'batch-import:status': readExempt(IMPORT_POLL, 'analyst'),
 
   // ── jobs ────────────────────────────────────────────────────────────────
   'jobs:get': readExempt(POLL),

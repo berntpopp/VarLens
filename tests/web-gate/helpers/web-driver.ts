@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -5,6 +6,7 @@ import { join } from 'path'
 import { Pool } from 'pg'
 import type { FastifyInstance } from 'fastify'
 
+import { startImportRun } from '../../../src/web/client/import-run'
 import type { buildApp as buildAppType, BuildAppOptions } from '../../../src/web/server'
 
 const BOOTSTRAP_PASSWORD = 'web-gate-bootstrap-password-2026'
@@ -175,4 +177,27 @@ export async function startWebDriver(
     await close()
     throw error
   }
+}
+
+/**
+ * `window.api.import.start` or `startMultiFile` as the web client does it: the
+ * call is answered at once, the result (or the error envelope) is polled for.
+ */
+export function importOnWeb(
+  driver: Pick<WebDriver, 'api'>,
+  method: 'start' | 'startMultiFile',
+  args: unknown[]
+): Promise<unknown> {
+  const runId = randomUUID()
+  const optional = method === 'start' ? 3 : 4
+  const withRunId = [...Array.from({ length: optional }, (_, i) => args[i]), runId]
+  return startImportRun(
+    { domain: 'import', method, args: withRunId, runId },
+    {
+      invoke: async (...[domain, action, callArgs]) =>
+        (await driver.api(domain, action, ...callArgs)).json(),
+      subscribe: () => () => undefined,
+      pollMs: 50
+    }
+  )
 }

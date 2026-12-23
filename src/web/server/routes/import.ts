@@ -3,13 +3,11 @@ import { isAbsolute } from 'node:path'
 import type { FastifyBaseLogger, FastifyReply, FastifyRequest } from 'fastify'
 
 import {
-  assertNoActiveImport,
   cancelImport,
   getVcfMultiPreview,
   getVcfPreview,
   startImport,
   startMultiFileImport,
-  type ImportCallbacks,
   type MultiFileImportFileResult
 } from '../../../main/ipc/handlers/import-logic'
 import {
@@ -26,13 +24,12 @@ import {
 import { getJsonFieldPreview } from '../../../main/import/json-preview'
 import type { MultiFileImportSpec } from '../../../shared/types/api'
 import { logThrownError, toThrownWebError } from '../dispatcher-errors'
-import type { WebEventHub } from '../events'
-import { WEB_EVENT_COHORT_SUMMARY_REBUILT, WEB_EVENT_IMPORT_PROGRESS } from '../web-event-types'
+import { importRuns } from '../import-runs'
+import { acceptImport, runStatusHandler } from './accept-import'
 import { serverPathImportDisabled, serverPathImportDisabledResponse } from './server-path-import'
 import { jobViewerOf } from './jobs'
 import type { OverrideHandler } from './types'
 import {
-  holdWebUploads,
   isWebUploadRef,
   replaceWebUploadPathWithRef,
   resolveWebUploadPath,
@@ -89,8 +86,8 @@ export function buildImportOverrides(): Record<string, OverrideHandler> {
     },
 
     'import:start': {
-      async handle(args, request, reply, { session, events }) {
-        const [filePath, caseName, vcfOptions] = args
+      async handle(args, request, reply, deps) {
+        const [filePath, caseName, vcfOptions, runId] = args
         if (invalidFieldProfile(vcfOptions)) {
           reply.code(400)
           return { error: 'invalid-field-profile', message: 'vcfOptions.fieldProfile is invalid' }
@@ -107,27 +104,32 @@ export function buildImportOverrides(): Record<string, OverrideHandler> {
         const file = requireImportFile(filePath, request, reply)
         if ('refusal' in file) return file.refusal
 
-        assertNoActiveImport()
-
-        return await runImport(
-          events,
-          [file.ref],
-          () =>
-            startImport(
-              file.path,
-              validatedCaseName.data,
-              normalizeImportVcfOptions(vcfOptions),
-              () => session,
-              progressCallbacks(events, request)
-            ),
-          () => true
+        return acceptImport(
+          {
+            key: 'import:start',
+            runId,
+            uploads: [file.ref],
+            run: (callbacks) =>
+              startImport(
+                file.path,
+                validatedCaseName.data,
+                normalizeImportVcfOptions(vcfOptions),
+                () => deps.session,
+                callbacks
+              ),
+            outcomeOf: ({ caseId }) => (caseId === 0 ? 'cancelled' : 'completed'),
+            toAnswer: (result) => result
+          },
+          request,
+          reply,
+          deps
         )
       }
     },
 
     'import:startMultiFile': {
-      async handle(args, request, reply, { session, events }) {
-        const [caseName, files, vcfOptions, filters] = args
+      async handle(args, request, reply, deps) {
+        const [caseName, files, vcfOptions, filters, runId] = args
         if (invalidFieldProfile(vcfOptions)) {
           reply.code(400)
           return { error: 'invalid-field-profile', message: 'vcfOptions.fieldProfile is invalid' }
@@ -194,33 +196,48 @@ export function buildImportOverrides(): Record<string, OverrideHandler> {
           }
         }
 
-        assertNoActiveImport()
-
-        const result = await runImport(
-          events,
-          [...pathToRef.values(), (filters as { bedFile?: unknown } | null | undefined)?.bedFile],
-          () =>
-            startMultiFileImport(
-              validatedCaseName.data,
-              normalizedFiles,
-              normalizeImportVcfOptions(vcfOptions),
-              () => session,
-              () => {
-                throw new Error('SQLite database is not available in web mode')
-              },
-              progressCallbacks(events, request),
-              normalizedFilters
-            ),
-          (imported) => imported.files.every((file) => file.error === undefined)
+        return acceptImport(
+          {
+            key: 'import:startMultiFile',
+            runId,
+            uploads: [
+              ...pathToRef.values(),
+              (filters as { bedFile?: unknown } | null | undefined)?.bedFile
+            ],
+            run: (callbacks) =>
+              startMultiFileImport(
+                validatedCaseName.data,
+                normalizedFiles,
+                normalizeImportVcfOptions(vcfOptions),
+                () => deps.session,
+                () => {
+                  throw new Error('SQLite database is not available in web mode')
+                },
+                callbacks,
+                normalizedFilters
+              ),
+            outcomeOf: ({ caseId, files: imported }) => {
+              const complete = imported.every((file) => file.error === undefined)
+              if (caseId !== 0) return complete ? 'completed' : 'partial'
+              // No case: every file failed, or the import was cancelled before the last.
+              return imported.length === normalizedFiles.length ? 'failed' : 'cancelled'
+            },
+            toAnswer: (result) => ({
+              ...result,
+              files: result.files.map((file) =>
+                replaceWebUploadPathWithRef(withoutRawError(file, request.log), pathToRef)
+              )
+            })
+          },
+          request,
+          reply,
+          deps
         )
-        return {
-          ...result,
-          files: result.files.map((file) =>
-            replaceWebUploadPathWithRef(withoutRawError(file, request.log), pathToRef)
-          )
-        }
       }
     },
+
+    // Web only: where a run stands, for a client that reconnected or missed the event.
+    'import:status': runStatusHandler(importRuns),
 
     'import:cancel': {
       async handle(_args, request, _reply, { jobs }) {
@@ -276,38 +293,6 @@ function withoutRawError(
   const answer = toThrownWebError(error)
   logThrownError(log, error, answer, 'import: file')
   return { ...file, error: answer.body.userMessage }
-}
-
-function progressCallbacks(events: WebEventHub, request: FastifyRequest): ImportCallbacks {
-  const userId = request.session.user?.id
-  return {
-    onProgress: (progress) => {
-      if (userId !== undefined) events.publish(userId, WEB_EVENT_IMPORT_PROGRESS, progress)
-    }
-  }
-}
-
-/**
- * Run an import with its uploads held, and everybody told that the cohort
- * summary is stale until it ends. The uploads are dropped once `isComplete`.
- */
-async function runImport<T>(
-  events: WebEventHub,
-  uploads: unknown[],
-  run: () => Promise<T>,
-  isComplete: (result: T) => boolean
-): Promise<T> {
-  events.publish(undefined, WEB_EVENT_COHORT_SUMMARY_REBUILT, { is_stale: true })
-  const releaseUploads = holdWebUploads(uploads)
-  let complete = false
-  try {
-    const result = await run()
-    complete = isComplete(result)
-    return result
-  } finally {
-    releaseUploads(complete)
-    events.publish(undefined, WEB_EVENT_COHORT_SUMMARY_REBUILT, { is_stale: false })
-  }
 }
 
 function resolveImportPath(value: string, userId: number | undefined): ImportFile | null {

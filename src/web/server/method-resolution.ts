@@ -22,6 +22,12 @@ export type WebMethodResolution = 'override' | 'read-task' | 'write-task'
  */
 export const SERVER_ONLY_DISPATCHER_KEYS: Readonly<Record<string, string>> = {
   'database:health': 'operator health probe for the hosted workspace',
+  'import:start':
+    'web half of import.start (adapter): accepts the import and answers with its run id',
+  'import:startMultiFile':
+    'web half of import.startMultiFile (adapter): accepts the import and answers with its run id',
+  'import:status':
+    'web half of import.start (adapter): result of a run for a client that reconnected',
   'batch-import:start':
     'web half of batchImport.start (adapter): accepts the batch and answers with its job id',
   'batch-import:status':

@@ -244,8 +244,13 @@ export async function startWeb(): Promise<AppBackend> {
     return new Response(body, { status: statusCode })
   })
   const { createApi } = await import('../../src/web/client/api')
+  const { startBatchImportRun, startImportRun } = await import('../../src/web/client/import-run')
+  const { httpInvoke } = await import('../../src/web/client/transport')
   const api = createApi()
   unwrapIpcResult(await api.system.getCapabilities())
+
+  // Without an event stream the client follows an import by polling.
+  const runDeps = { invoke: httpInvoke, subscribe: () => () => undefined, pollMs: 50 }
 
   const upload = async (filePath: string): Promise<string> => {
     const response = await driver.app.inject({
@@ -272,22 +277,18 @@ export async function startWeb(): Promise<AppBackend> {
 
   return {
     api,
-    importFile: async (filePath, caseName) =>
-      unwrapIpcResult(
-        await api.import.start(await upload(filePath), caseName, { genomeBuild: 'GRCh38' })
-      ) as never,
+    importFile: async (filePath, caseName) => {
+      const runId = randomUUID()
+      const args = [await upload(filePath), caseName, { genomeBuild: 'GRCh38' }, runId]
+      return unwrapIpcResult(
+        await startImportRun({ domain: 'import', method: 'start', args, runId }, runDeps)
+      ) as never
+    },
     batchImport: async (filePaths, strategy) => {
-      const { startBatchImportRun } = await import('../../src/web/client/batch-import-run')
-      const { httpInvoke } = await import('../../src/web/client/transport')
       const refs: string[] = []
       for (const filePath of filePaths) refs.push(await upload(filePath))
-      // Without an event stream the client follows the run by polling.
       return unwrapIpcResult(
-        await startBatchImportRun([refs, strategy, undefined, randomUUID(), 'GRCh38'], {
-          invoke: httpInvoke,
-          subscribe: () => () => undefined,
-          pollMs: 50
-        })
+        await startBatchImportRun([refs, strategy, undefined, randomUUID(), 'GRCh38'], runDeps)
       )
     },
     exportCase: (caseId, filters) =>
