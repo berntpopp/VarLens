@@ -44,15 +44,8 @@
       "reason": "existing large renderer component; must not grow before component split"
     },
     {
-      "path": "src/renderer/src/components/import/ImportWizard.vue",
-      "lines": 825,
-      "threshold": 600,
-      "category": "source",
-      "reason": "existing large renderer component; must not grow before component split. Baseline synced after already-merged web changes; this audit-contract branch does not add new ImportWizard responsibility."
-    },
-    {
       "path": "src/renderer/src/components/import/VcfImportDialog.vue",
-      "lines": 824,
+      "lines": 822,
       "threshold": 600,
       "category": "source",
       "reason": "existing large renderer component; must not grow before component split"

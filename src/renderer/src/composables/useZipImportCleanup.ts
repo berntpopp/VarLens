@@ -101,14 +101,13 @@ export function useZipImportCleanup({
     state.duplicateCount.value = 0
   }
 
-  // Web: the upload client (src/web/client/uploads.ts) deletes these staged
-  // files, which otherwise count against the user's cap for 24 h. Nothing
-  // listens on desktop. From step 3 on an import owns them.
+  // Web: the staged files are deleted; otherwise they count against the user's
+  // cap for 24 h. A no-op on desktop. From step 3 on an import owns them.
   function discardStagedSelection(): void {
     if (state.step.value >= 3) return
     const refs = [state.zipPath.value, ...state.selectedFilePaths.value].filter((r) => r !== '')
     if (refs.length === 0) return
-    window.dispatchEvent(new CustomEvent('varlens:web-upload-discard', { detail: { refs } }))
+    importStore.discardUploads(refs)
   }
 
   function abandonZipImport(context: string): void {
