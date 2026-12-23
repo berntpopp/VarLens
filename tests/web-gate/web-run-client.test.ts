@@ -1,6 +1,6 @@
 /**
  * Web client side of the imports that run without a request
- * (src/web/client/import-run.ts): `window.api.batchImport.start` and
+ * (src/web/client/web-run.ts): `window.api.batchImport.start` and
  * `import.start` still resolve with the result although the HTTP call that
  * starts the import returns at once.
  */
@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { EVENTS_RESYNC_DOM_EVENT } from '../../src/shared/ipc/domains/jobs'
 import { ErrorCode } from '../../src/shared/types/errors'
-import { newRunId, startBatchImportRun, startImportRun } from '../../src/web/client/import-run'
+import { newRunId, startBatchImportRun, startRun } from '../../src/web/client/web-run'
 
 const RESULT = { succeeded: 2, failed: 0, skipped: 0, cancelled: false, details: [] }
 const ARGS: [string[], 'skip', undefined, string] = [['web-upload:a'], 'skip', undefined, 'run-1']
@@ -27,7 +27,7 @@ function harness(statuses: unknown[] = []): {
     answerStart = resolve
   })
   const invoke = vi.fn(async (_domain: string, method: string) => {
-    if (method === 'start') return started
+    if (!/status/i.test(method)) return started
     return statuses.length > 1 ? statuses.shift() : statuses[0]
   })
   return {
@@ -228,10 +228,10 @@ describe('startBatchImportRun', () => {
   })
 })
 
-describe('startImportRun', () => {
+describe('startRun', () => {
   const IMPORTED = { caseId: 7, variantCount: 2, skipped: 0, errors: [], elapsed: 3 }
   const CALL = {
-    domain: 'import' as const,
+    kind: 'import' as const,
     method: 'start',
     args: ['web-upload:a', 'Case A', undefined, 'run-1'],
     runId: 'run-1'
@@ -248,7 +248,7 @@ describe('startImportRun', () => {
 
   test('follows an import of one case by the events and the status of its own domain', async () => {
     const h = harness([{ state: 'completed', result: IMPORTED }])
-    const byEvent = startImportRun(CALL, h)
+    const byEvent = startRun(CALL, h)
     h.accept()
     await vi.advanceTimersByTimeAsync(0)
     expect(h.invoke).toHaveBeenCalledWith('import', 'start', CALL.args)
@@ -257,7 +257,7 @@ describe('startImportRun', () => {
     await expect(byEvent).resolves.toEqual(IMPORTED)
     expect(h.listenerCount()).toBe(0)
 
-    const byStatus = startImportRun(CALL, h)
+    const byStatus = startRun(CALL, h)
     await vi.advanceTimersByTimeAsync(0)
     window.dispatchEvent(new Event(EVENTS_RESYNC_DOM_EVENT))
     await expect(byStatus).resolves.toEqual(IMPORTED)
@@ -266,7 +266,7 @@ describe('startImportRun', () => {
 
   test('the first outcome counts, whatever arrives after it', async () => {
     const h = harness()
-    const pending = startImportRun(CALL, h)
+    const pending = startRun(CALL, h)
     const settled = vi.fn()
     void pending.then(settled)
     h.accept()
@@ -279,13 +279,13 @@ describe('startImportRun', () => {
   })
 
   describe('when the answer to the start call is lost', () => {
-    function lostAnswer(status: () => unknown): ReturnType<typeof startImportRun> {
+    function lostAnswer(status: () => unknown): ReturnType<typeof startRun> {
       const h = harness()
       h.invoke.mockImplementation(async (_domain: string, method: string) => {
         if (method === 'start') throw new Error('web rpc import.start: 504 Gateway Timeout')
         return status()
       })
-      return startImportRun(CALL, { ...h, pollMs: 1000 })
+      return startRun(CALL, { ...h, pollMs: 1000 })
     }
 
     test('the import that was started all the same is followed', async () => {
@@ -315,5 +315,44 @@ describe('startImportRun', () => {
       getRandomValues: (bytes: Uint8Array) => bytes.map((_, index) => index)
     })
     expect(newRunId()).toBe('000102030405060708090a0b0c0d0e0f')
+  })
+
+  test('a kind with large results is told by event and then reads the result', async () => {
+    const analysis = { results: [{ gene_symbol: 'GENE1' }], warnings: [] }
+    const h = harness()
+    const answers: Array<(status: unknown) => void> = []
+    h.invoke.mockImplementation(async (_domain: string, method: string) =>
+      method === 'associationStatus'
+        ? new Promise((resolve) => answers.push(resolve))
+        : { accepted: true, runId: 'run-1' }
+    )
+    const pending = startRun(
+      { kind: 'association', method: 'runAssociation', args: [{}, 'run-1'], runId: 'run-1' },
+      h
+    )
+    await vi.advanceTimersByTimeAsync(0)
+
+    // The analysis ends while an earlier question is still being answered.
+    window.dispatchEvent(new Event(EVENTS_RESYNC_DOM_EVENT))
+    h.emit('cohort:associationComplete', { runId: 'run-1' })
+    expect(h.invoke).toHaveBeenLastCalledWith('cohort', 'associationStatus', ['run-1'])
+    answers[0]({ state: 'running' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(answers).toHaveLength(2)
+    answers[1]({ state: 'completed', result: analysis })
+    await expect(pending).resolves.toEqual(analysis)
+    expect(h.listenerCount()).toBe(0)
+  })
+
+  test.each([
+    ['case-delete', 'deleteBatch', /no longer knows this deletion.*Check the case list/],
+    ['association', 'runAssociation', /no longer has the result.*Run the analysis again/]
+  ] as const)('a lost %s run is explained in its own words', async (kind, method, text) => {
+    const h = harness([{ state: 'unknown' }])
+    const pending = startRun({ kind, method, args: [[1], 'run-1'], runId: 'run-1' }, h)
+    h.accept()
+    await vi.advanceTimersByTimeAsync(0)
+    window.dispatchEvent(new Event(EVENTS_RESYNC_DOM_EVENT))
+    await expect(pending).resolves.toMatchObject({ userMessage: expect.stringMatching(text) })
   })
 })

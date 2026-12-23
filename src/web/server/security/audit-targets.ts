@@ -101,7 +101,6 @@ export const AUDIT_TARGETS: Readonly<Record<string, TargetOf | string>> = Object
   'batch-import:cancel': NO_OBJECT,
   'batch-import:extractZip': NO_OBJECT,
   'batch-import:cleanupZipTemp': NO_OBJECT,
-  'cohort:runAssociation': NO_OBJECT,
   'cohort:cancelAssociation': NO_OBJECT,
   'jobs:cancel': NO_OBJECT,
 

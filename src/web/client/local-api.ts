@@ -6,16 +6,16 @@
  * table covers exactly the manifest's adapter methods.
  */
 import type { WindowAPI } from '../../shared/types/api'
-import { isIpcError } from '../../shared/types/errors'
+import { isIpcError, type IpcResult } from '../../shared/types/errors'
 import {
   exportCohortDownload,
   exportPanelBedDownload,
   exportVariantsDownload
 } from './export-download'
-import { newRunId, startBatchImportRun, startImportRun } from './import-run'
 import { subscribeWebEvent } from './sse'
 import { httpInvoke } from './transport'
 import { pickAndUploadFiles, uploadImportFiles } from './uploads'
+import { newRunId, startBatchImportRun, startRun } from './web-run'
 
 declare const __APP_VERSION__: string
 
@@ -57,12 +57,12 @@ const importApi: Partial<WindowAPI['import']> = {
   start: (filePath, caseName, vcfOptions) => {
     const runId = newRunId()
     const args = [filePath, caseName, vcfOptions, runId]
-    return startImportRun({ domain: 'import', method: 'start', args, runId }, RUN_DEPS)
+    return startRun({ kind: 'import', method: 'start', args, runId }, RUN_DEPS)
   },
   startMultiFile: (caseName, files, vcfOptions, filters) => {
     const runId = newRunId()
     const args = [caseName, files, vcfOptions, filters, runId]
-    return startImportRun({ domain: 'import', method: 'startMultiFile', args, runId }, RUN_DEPS)
+    return startRun({ kind: 'import', method: 'startMultiFile', args, runId }, RUN_DEPS)
   },
   onProgress: (callback) => subscribeWebEvent('import:progress', callback),
   selectFile: () => pickOne(IMPORT_ACCEPT),
@@ -94,17 +94,40 @@ const batchImportApi: Partial<WindowAPI['batchImport']> = {
   }
 }
 
+/** The answer of the desktop calls: how many cases were deleted. */
+async function deleteCases(method: string, target: unknown[]): Promise<IpcResult<number>> {
+  const runId = newRunId()
+  const ended = await startRun<{ deleted: number }>(
+    { kind: 'case-delete', method, args: [...target, runId], runId },
+    RUN_DEPS
+  )
+  return isIpcError(ended) ? ended : ended.deleted
+}
+
 // ---------------------------------------------------------------------------
 // Runtime services with a browser equivalent
 // ---------------------------------------------------------------------------
 
 export const LOCAL_API: LocalApi = {
+  cases: {
+    delete: async (caseId) => {
+      const deleted = await deleteCases('delete', [caseId])
+      return isIpcError(deleted) ? deleted : undefined
+    },
+    deleteBatch: (caseIds) => deleteCases('deleteBatch', [caseIds]),
+    deleteAll: () => deleteCases('deleteAll', [])
+  },
   variants: {
     onAnnotationChanged: (callback) => subscribeWebEvent('variants:annotationChanged', callback)
   },
   import: importApi,
   batchImport: batchImportApi,
   cohort: {
+    runAssociation: (config) => {
+      const runId = newRunId()
+      const args = [config, runId]
+      return startRun({ kind: 'association', method: 'runAssociation', args, runId }, RUN_DEPS)
+    },
     onSummaryRebuilt: (callback) => subscribeWebEvent('cohort:summaryRebuilt', callback),
     onAssociationProgress: (callback) => subscribeWebEvent('cohort:geneBurdenProgress', callback)
   },

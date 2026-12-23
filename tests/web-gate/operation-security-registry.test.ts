@@ -100,6 +100,8 @@ describe('operation security registry', () => {
       'cases:deleteAll',
       'cases:deleteBatch',
       'cases:startDelete',
+      // Audited when the analysis ends, with its outcome.
+      'cohort:runAssociation',
       // Outbound reference lookups write their own egress audit row (P-C).
       'gnomad:getClinVarVariants',
       'gnomad:getVariants',

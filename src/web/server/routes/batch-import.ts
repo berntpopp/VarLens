@@ -22,8 +22,8 @@ import {
 import type { ZipExtraction } from '../../../shared/types/import'
 import { GenomeBuildIdSchema } from '../../../shared/ipc/domains/import-schemas'
 import { addDetectedBuilds } from '../../../main/import/batch-utils'
-import { batchImportRuns, type ImportAccepted } from '../import-runs'
-import { recordImportAudit } from '../audit'
+import { recordRunAudit } from '../audit'
+import { batchImportRuns, type RunAccepted } from '../web-runs'
 import { logThrownError, toThrownWebError } from '../dispatcher-errors'
 import {
   WEB_EVENT_BATCH_IMPORT_COMPLETE,
@@ -32,7 +32,7 @@ import {
   WEB_EVENT_BATCH_IMPORT_PROGRESS,
   WEB_EVENT_COHORT_SUMMARY_REBUILT
 } from '../web-event-types'
-import { runStatusHandler } from './accept-import'
+import { runStatusHandler } from './accept-run'
 import { serverPathImportDisabled, serverPathImportDisabledResponse } from './server-path-import'
 import { jobViewerOf } from './jobs'
 import type { DispatcherDeps, OverrideHandler } from './types'
@@ -168,7 +168,7 @@ export function buildBatchImportOverrides(): Record<string, OverrideHandler> {
             })
           }
         )
-        const accepted: ImportAccepted = {
+        const accepted: RunAccepted = {
           accepted: true,
           jobId: job.jobId,
           runId: validRunId
@@ -407,7 +407,7 @@ function webBatchCallbacks(
     onFileComplete: (event) =>
       events.publish(userId, WEB_EVENT_BATCH_IMPORT_FILE_COMPLETE, { ...event, runId }),
     onImported: ({ caseId, replacedCaseId }) =>
-      recordImportAudit(deps, log, {
+      recordRunAudit(deps, log, {
         key: 'batch-import:start',
         target: { case_id: caseId, replaced_case_id: replacedCaseId }
       }),

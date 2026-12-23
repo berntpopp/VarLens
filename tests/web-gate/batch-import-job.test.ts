@@ -16,10 +16,10 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { jobRunner } from '../../src/main/services/jobs/runner'
-import { ImportRuns, SETTLED_RUN_TTL_MS } from '../../src/web/server/import-runs'
 import { buildDispatcher } from '../../src/web/server/dispatcher'
 import { DISPATCHER_SECURITY_MAP } from '../../src/web/server/security/operation-security-map'
 import { stageExistingFileUpload } from '../../src/web/server/routes/upload-staging'
+import { WebRuns } from '../../src/web/server/web-runs'
 import { makeDeps } from './helpers/dispatcher-adapters'
 
 interface Deferred<T> {
@@ -276,12 +276,18 @@ describe('batch-import:status security policy', () => {
   })
 })
 
-describe('ImportRuns', () => {
+describe('WebRuns', () => {
   const result = { succeeded: 1, failed: 0, skipped: 0, cancelled: false, details: [] }
   const owner = { userId: 7, isAdmin: false }
+  const TTL_MS = 60_000
+  const runsAt = (now: () => number, limits = { maxRuns: 200, maxRunsPerUser: 200 }) =>
+    new WebRuns<typeof result>(
+      { ttlMs: TTL_MS, ...limits, events: { complete: 'c', failed: 'f', withResult: true } },
+      now
+    )
 
   test('a run id belongs to its user: another user can neither see nor collide with it', () => {
-    const runs = new ImportRuns(() => 0)
+    const runs = runsAt(() => 0)
     runs.start('shared-id', 7, 'job-alice')
 
     // Not "in use" for anybody else, so a refusal cannot be used to probe ids.
@@ -302,12 +308,12 @@ describe('ImportRuns', () => {
 
   test('forgets a settled run after its retention time, never a running one', () => {
     let now = 1_000
-    const runs = new ImportRuns(() => now)
+    const runs = runsAt(() => now)
     runs.start('running', 7, 'job-a')
     runs.start('done', 7, 'job-b')
     runs.complete('done', 7, result)
 
-    now += SETTLED_RUN_TTL_MS - 1
+    now += TTL_MS - 1
     expect(runs.status('done', owner).state).toBe('completed')
     now += 2
     expect(runs.status('done', owner)).toEqual({ state: 'unknown' })
@@ -317,7 +323,7 @@ describe('ImportRuns', () => {
 
   test('bounds the number of settled runs it keeps', () => {
     let now = 0
-    const runs = new ImportRuns(() => now)
+    const runs = runsAt(() => now)
     for (let index = 0; index < 250; index++) {
       runs.start(`run-${index}`, 7, `job-${index}`)
       now += 1
@@ -325,5 +331,36 @@ describe('ImportRuns', () => {
     }
     expect(runs.status('run-0', owner)).toEqual({ state: 'unknown' })
     expect(runs.status('run-249', owner).state).toBe('completed')
+  })
+
+  test('bounds what one user keeps without taking anything from another', () => {
+    let now = 0
+    const runs = runsAt(() => now, { maxRuns: 10, maxRunsPerUser: 2 })
+    const done = (runId: string, userId: number): void => {
+      now += 1
+      runs.start(runId, userId)
+      runs.complete(runId, userId, result)
+    }
+    done('other', 8)
+    for (const runId of ['a', 'b', 'c']) done(runId, 7)
+    const states = ['a', 'b', 'c'].map((runId) => runs.status(runId, owner).state)
+    expect(states).toEqual(['unknown', 'completed', 'completed'])
+    expect(runs.status('other', { userId: 8, isAdmin: false }).state).toBe('completed')
+  })
+
+  test('lets go of a result when its time is over, also if nobody asks again', () => {
+    vi.useFakeTimers()
+    try {
+      const runs = runsAt(Date.now)
+      runs.start('done', 7)
+      runs.complete('done', 7, result)
+      const kept = (runs as unknown as { runs: Map<string, unknown> }).runs
+      vi.advanceTimersByTime(TTL_MS)
+      expect(kept.size).toBe(1)
+      vi.advanceTimersByTime(2)
+      expect(kept.size).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
