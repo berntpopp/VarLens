@@ -82,7 +82,7 @@ import {
   DispatcherParamsSchema
 } from '../../shared/api/schemas/dispatcher'
 import type { AppMetrics, OperationMetricName } from './metrics'
-import { announcingAnnotationChange } from './annotation-events'
+import { announcingChange } from './annotation-events'
 
 /**
  * Methods reachable to a session that still has
@@ -428,7 +428,7 @@ export function registerDispatcher(
           } satisfies SerializableError
         }
 
-        const invoke = announcingAnnotationChange(key, args, request, reply, deps.events, resolved)
+        const invoke = announcingChange(key, args, request, reply, deps.events, resolved)
         // One wrapper for every method: role check from the security map,
         // request context (actor) for the handler, then the audit rule.
         const result = await secure(key, request, reply, deps, args, invoke, invokeAsIpcResult)

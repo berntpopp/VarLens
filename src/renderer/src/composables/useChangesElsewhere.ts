@@ -38,6 +38,8 @@ export interface ChangesElsewhere {
   isOutOfDate: Ref<boolean>
   /** Call when the list is loaded anew. */
   markUpToDate: () => void
+  /** Its cells changed elsewhere; `isListAffected`: its rows or their order, too. */
+  noteChange: (isListAffected: boolean) => void
 }
 
 const changesTags = ({ kind, global }: AnnotationChangeEvent): boolean =>
@@ -75,5 +77,14 @@ export function useChangesElsewhere(list: AnnotatedList): ChangesElsewhere {
     clearTimeout(timer)
   })
 
-  return { isOutOfDate, markUpToDate: () => (isOutOfDate.value = false) }
+  return {
+    isOutOfDate,
+    markUpToDate: () => (isOutOfDate.value = false),
+    noteChange: (isListAffected) => {
+      if (isListAffected) isOutOfDate.value = true
+      tags?.forgetOtherPages()
+      isReloadDue = true
+      reloadIfDue()
+    }
+  }
 }

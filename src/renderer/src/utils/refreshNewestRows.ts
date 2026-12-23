@@ -35,8 +35,10 @@ export async function refreshNewestRows<T extends { id: number }>(args: {
   previousTotal: number
   pageSize: number
   fetchPage: (offset: number) => Promise<Page<T>>
+  /** Rows that changed: goes on until each of them was re-read, up to the end of the window. */
+  changed?: ReadonlySet<number> | 'all'
 }): Promise<{ rows: T[]; total: number }> {
-  const { existing, previousTotal, pageSize, fetchPage } = args
+  const { existing, previousTotal, pageSize, fetchPage, changed = new Set<number>() } = args
   const position = new Map(existing.map((row, index) => [row.id, index]))
   const first = await fetchPage(0)
   const total = first.total_count
@@ -66,6 +68,8 @@ export async function refreshNewestRows<T extends { id: number }>(args: {
     return knownCount > knownBefore
   }
   take(first.data)
+  const hasReadChanged = (): boolean =>
+    changed !== 'all' && [...changed].every((id) => fetchedIds.has(id))
 
   let offset = first.data.length
   /** Every loaded row that still exists has been re-read. */
@@ -74,7 +78,7 @@ export async function refreshNewestRows<T extends { id: number }>(args: {
   const lastOffset = existing.length + Math.max(0, grownBy) + pageSize
   for (let page = 1; page < MAX_PAGES && !coveredLoadedWindow; page++) {
     const missingCount = deepestKnown + 1 - knownCount
-    if (deepestKnown >= 0 && addedCount - missingCount === grownBy) break
+    if (deepestKnown >= 0 && addedCount - missingCount === grownBy && hasReadChanged()) break
     const reachedLoadedRows = deepestKnown >= 0
     const next = await fetchPage(offset)
     const anyKnown = take(next.data)

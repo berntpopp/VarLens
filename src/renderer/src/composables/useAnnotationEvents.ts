@@ -28,21 +28,27 @@ const rowsOf = ({ caseId, variantId, global }: AnnotationChangeEvent): ChangedRo
 }
 
 /** Subscribes to the changes made elsewhere; events that were missed count as one of anything. */
-export function onChangedElsewhere(
-  api: ReturnType<typeof useApiService>['api'],
-  listener: (event: AnnotationChangeEvent) => void
+export function onElsewhere<T extends { elsewhere?: boolean }>(
+  subscribe: ((callback: (event: T) => void) => () => void) | undefined,
+  anything: T,
+  listener: (event: T) => void
 ): () => void {
   if (!isWebRuntime()) return () => {}
-  const unsubscribe = api?.variants.onAnnotationChanged((event) => {
+  const unsubscribe = subscribe?.((event) => {
     if (event.elsewhere === true) listener(event)
   })
-  const missed = (): void => listener(ANY_ANNOTATION_CHANGED)
+  const missed = (): void => listener(anything)
   window.addEventListener(EVENTS_RESYNC_DOM_EVENT, missed)
   return () => {
     unsubscribe?.()
     window.removeEventListener(EVENTS_RESYNC_DOM_EVENT, missed)
   }
 }
+
+export const onChangedElsewhere = (
+  api: ReturnType<typeof useApiService>['api'],
+  listener: (event: AnnotationChangeEvent) => void
+): (() => void) => onElsewhere(api?.variants.onAnnotationChanged, ANY_ANNOTATION_CHANGED, listener)
 
 export function useAnnotationEvents(): void {
   const { api } = useApiService()

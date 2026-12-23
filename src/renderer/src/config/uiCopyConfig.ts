@@ -14,9 +14,9 @@ export const FILTER_TOOLBAR_COPY = {
 
 /** Annotations a list is filtered or ordered by were changed by another user or tab. */
 export const CHANGED_ELSEWHERE_COPY = {
-  list: 'Annotations were changed elsewhere. This list may be out of date.',
+  list: 'Data was changed elsewhere. This list may be out of date.',
   ranking: 'This ranking may be out of date.',
-  rankingReason: 'Annotations were changed elsewhere. Refresh to rank again.',
+  rankingReason: 'Data was changed elsewhere. Refresh to rank again.',
   refresh: 'Refresh'
 } as const
 

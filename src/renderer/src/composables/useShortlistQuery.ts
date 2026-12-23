@@ -180,14 +180,17 @@ export function useShortlistQuery(caseId: Ref<number>) {
     void fetch()
   })
 
-  // hpo_resnik inputs changed: HPO data installed, or this case's HPO terms edited
-  // (the latter only matters when the selected ranking reads hpo_resnik).
+  // Score inputs changed: HPO data installed, or this case's sex (CNV and STR scores) or
+  // HPO terms edited (the latter only matters when the selected ranking reads hpo_resnik).
   watch(phenotypeChange, (change) => {
-    if (change === null) return
-    if (change.caseId === null) return void fetch()
-    const preset = shortlistPresets.value.find((p) => p.id === selectedPresetId.value)
-    const ruleset = preset ? shortlistConfigOf(preset)?.rankConfig?.ruleset : undefined
-    if (change.caseId === caseId.value && rulesetUsesHpoResnik(ruleset)) void fetch()
+    if (change === null || (change.caseId ?? caseId.value) !== caseId.value) return
+    if (change.caseId !== null && change.input === 'hpo') {
+      const preset = shortlistPresets.value.find((p) => p.id === selectedPresetId.value)
+      const ruleset = preset ? shortlistConfigOf(preset)?.rankConfig?.ruleset : undefined
+      if (!rulesetUsesHpoResnik(ruleset)) return
+    }
+    if (change.elsewhere) isOutOfDate.value = true
+    else void fetch()
   })
 
   // Auto-select the default ranking (Settings → Shortlist ranking), else the

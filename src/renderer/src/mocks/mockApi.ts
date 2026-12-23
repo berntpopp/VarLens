@@ -822,7 +822,8 @@ export const mockApi: WindowAPI = {
     deleteExternalId: async () => {},
     distinctHpoTerms: async () => [],
     distinctPlatforms: async () => [],
-    distinctExternalIdTypes: async () => []
+    distinctExternalIdTypes: async () => [],
+    onChanged: () => () => {}
   },
 
   caseComments: {
@@ -848,12 +849,7 @@ export const mockApi: WindowAPI = {
 
   caseMetrics: {
     listDefinitions: async () => [],
-    createDefinition: async (
-      name: string,
-      valueType: 'numeric' | 'text' | 'date',
-      unit: string,
-      category: string
-    ) => ({
+    createDefinition: async (name, valueType, unit, category) => ({
       id: 1,
       name,
       value_type: valueType,

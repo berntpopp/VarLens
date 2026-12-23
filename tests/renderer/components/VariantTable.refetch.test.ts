@@ -17,6 +17,7 @@ import { mountPanelNotice } from '../helpers/panel-status'
 import VariantTable from '../../../src/renderer/src/components/VariantTable.vue'
 import { AppStateKey, type AppStateReturn } from '../../../src/renderer/src/composables/useAppState'
 import { bumpPanelRevision } from '../../../src/renderer/src/composables/usePanelRevision'
+import { notifyPhenotypeChanged } from '../../../src/renderer/src/composables/phenotypeChanges'
 import ChangedElsewhereNotice from '../../../src/renderer/src/components/table-state/ChangedElsewhereNotice.vue'
 import type { AnnotationChangeEvent } from '../../../src/shared/types/annotation-events'
 import { useSettingsStore } from '../../../src/renderer/src/stores/settingsStore'
@@ -261,6 +262,26 @@ describe('VariantTable refetching', () => {
       }
       await announce({ variantId: null, kind: 'tag' })
       await expectRefetched()
+    })
+
+    it('phenotype scores are loaded again; a list that depends on them stays and says so', async () => {
+      await mountTable({})
+      await visitTwoPages()
+      notifyPhenotypeChanged(2, 'hpo', true)
+      await flushPromises()
+      expect(query).not.toHaveBeenCalled()
+      notifyPhenotypeChanged(1, 'hpo', true)
+      await expectRefetched()
+      expect(notice().props('outOfDate')).toBe(false)
+    })
+
+    it('a list filtered by inheritance depends on the sex', async () => {
+      await mountTable({ inheritance_modes: ['x_linked'] })
+      await visitTwoPages()
+      notifyPhenotypeChanged(1, 'sex', true)
+      await flushPromises()
+      expect(query).not.toHaveBeenCalled()
+      expect(notice().props('outOfDate')).toBe(true)
     })
 
     it('a tag on another page is there when that page is opened again', async () => {

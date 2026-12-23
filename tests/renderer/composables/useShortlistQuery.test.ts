@@ -234,6 +234,25 @@ describe('useShortlistQuery', () => {
     expect(h.shortlistMock).toHaveBeenCalledTimes(1)
   })
 
+  it('follows the sex of the case, which CNV scores depend on; changed elsewhere, it says so', async () => {
+    const h = harness()
+    app = h.app
+    await flushPromises()
+    await flushPromises()
+    h.shortlistMock.mockClear()
+    notifyPhenotypeChanged(1, 'sex', true)
+    notifyPhenotypeChanged(2, 'sex')
+    await flushPromises()
+    expect(h.shortlistMock).not.toHaveBeenCalled()
+    notifyPhenotypeChanged(1, 'sex', true)
+    await flushPromises()
+    expect(h.composable.isOutOfDate.value).toBe(true)
+    notifyPhenotypeChanged(1, 'sex')
+    await flushPromises()
+    expect(h.shortlistMock).toHaveBeenCalledTimes(1)
+    expect(h.composable.isOutOfDate.value).toBe(false)
+  })
+
   it('ignores annotation-change events for other cases', async () => {
     const h = harness(1)
     app = h.app

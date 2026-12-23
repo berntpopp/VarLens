@@ -12,6 +12,7 @@ import * as directives from 'vuetify/directives'
 
 import CaseList from '../../../src/renderer/src/components/CaseList.vue'
 import { AppStateKey, createAppState } from '../../../src/renderer/src/composables/useAppState'
+import type { CaseChangeEvent } from '../../../src/shared/types/case-events'
 import { createMockApi, type MockApi } from '../../utils/mock-api'
 import { createQueryPinia } from '../helpers/with-queries'
 
@@ -36,6 +37,7 @@ const exposing = (exposed: Record<string, unknown>) =>
 describe('CaseList multi-selection', () => {
   let api: MockApi
   let rows: ReturnType<typeof caseRow>[]
+  let listeners: Set<(event: CaseChangeEvent) => void>
   let wrapper: VueWrapper<InstanceType<typeof CaseList>>
   const showBatch = vi.fn()
   const show = vi.fn()
@@ -54,6 +56,12 @@ describe('CaseList multi-selection', () => {
     api.cases.deleteBatch = vi.fn(async (ids: number[]) => ids.length)
     api.caseMetadata.distinctHpoTerms = vi.fn(async () => [])
     api.caseMetadata.listCohorts = vi.fn(async () => [])
+    ;(window as { __VARLENS_WEB__?: boolean }).__VARLENS_WEB__ = true
+    listeners = new Set()
+    api.caseMetadata.onChanged = vi.fn((listener) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    })
     wrapper = mount(CaseList, {
       global: {
         plugins: [createVuetify({ components, directives }), pinia],
@@ -81,6 +89,7 @@ describe('CaseList multi-selection', () => {
 
   afterEach(() => {
     wrapper.unmount()
+    delete (window as { __VARLENS_WEB__?: boolean }).__VARLENS_WEB__
   })
 
   const contextMenu = () => wrapper.findComponent({ name: 'CaseContextMenu' })
@@ -135,6 +144,28 @@ describe('CaseList multi-selection', () => {
     await vi.waitFor(() => expect(wrapper.text()).toContain('Gamma'), { timeout: 3000 })
     expect(wrapper.text()).not.toMatch(/Alpha|Beta/)
     expect(wrapper.emitted('cases-loaded')?.at(-1)).toEqual([1])
+  })
+
+  describe('what others change about cases (web)', () => {
+    const changed = async (event: object): Promise<void> => {
+      for (const listener of listeners) listener({ elsewhere: true, ...event } as never)
+      await new Promise((resolve) => setTimeout(resolve, 700))
+      await flushPromises()
+    }
+
+    it('reads a changed case again and keeps the selection', async () => {
+      rows = [{ ...caseRow(1, 'Alpha'), affected_status: 'affected' } as never, caseRow(2, 'Beta')]
+      await changed({ caseId: 1, kind: 'metadata' })
+      expect(selectedCount()).toBe(1)
+      const loaded = (wrapper.vm as unknown as { cases: { affected_status: unknown }[] }).cases
+      expect(loaded[0].affected_status).toBe('affected')
+    })
+
+    it('asks nothing for a kind of change that the list does not show', async () => {
+      vi.mocked(api.cases.query).mockClear()
+      await changed({ caseId: 1, kind: 'comments' })
+      expect(api.cases.query).not.toHaveBeenCalled()
+    })
   })
 
   it('deletes nothing when the list was replaced while the user was asked', async () => {

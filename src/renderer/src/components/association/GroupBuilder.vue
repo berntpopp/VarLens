@@ -87,7 +87,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 
 /** Height of a compact checkbox row. */
 const CASE_ROW_HEIGHT = 40
@@ -120,6 +120,14 @@ const selectedCohort = ref<number | null>(null)
 const statusFilter = ref('Any')
 const sexFilter = ref('Any')
 const loading = ref(false)
+
+// Its group was deleted: no longer a filter.
+watch(
+  () => props.cohortGroups,
+  (groups) => {
+    if (!groups.some((g) => g.id === selectedCohort.value)) selectedCohort.value = null
+  }
+)
 
 const selectedIds = computed(() => props.modelValue)
 const selectedSet = computed(() => new Set(props.modelValue))

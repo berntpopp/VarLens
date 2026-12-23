@@ -6,6 +6,7 @@
  * table covers exactly the manifest's adapter methods.
  */
 import type { AnnotationChangeEvent, WindowAPI } from '../../shared/types/api'
+import type { CaseChangeEvent } from '../../shared/types/case-events'
 import { isIpcError } from '../../shared/types/errors'
 import { startBatchImportRun } from './batch-import-run'
 import {
@@ -89,13 +90,22 @@ const batchImportApi: Partial<WindowAPI['batchImport']> = {
 // Runtime services with a browser equivalent
 // ---------------------------------------------------------------------------
 
+/** Subscribes to changes of shared rows, and tells this tab's own from the others'. */
+const subscribeChanges = <T extends { elsewhere?: boolean }>(
+  type: string,
+  callback: (event: T) => void
+): (() => void) =>
+  subscribeWebEvent<T & { origin?: string }>(type, ({ origin, ...event }) =>
+    callback({ ...(event as unknown as T), elsewhere: origin !== CLIENT_ID })
+  )
+
 export const LOCAL_API: LocalApi = {
   variants: {
     onAnnotationChanged: (callback) =>
-      subscribeWebEvent<AnnotationChangeEvent & { origin?: string }>(
-        'variants:annotationChanged',
-        ({ origin, ...event }) => callback({ ...event, elsewhere: origin !== CLIENT_ID })
-      )
+      subscribeChanges<AnnotationChangeEvent>('variants:annotationChanged', callback)
+  },
+  caseMetadata: {
+    onChanged: (callback) => subscribeChanges<CaseChangeEvent>('case-metadata:changed', callback)
   },
   import: importApi,
   batchImport: batchImportApi,

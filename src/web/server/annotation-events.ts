@@ -1,6 +1,7 @@
 /**
- * Announces changed annotations and tags to every signed-in user: cases are
- * shared, and every role may read them.
+ * Announces changed annotations and tags, and what was changed about a case
+ * (`case-events.ts`), to every signed-in user: cases are shared, and every role
+ * may read them.
  *
  * The event only says where to look (`AnnotationChangeEvent`): never a comment,
  * a class or a name. A bulk change is one event, however many rows it has.
@@ -13,8 +14,10 @@ import {
   WEB_CLIENT_ID_HEADER,
   type AnnotationChangeEvent
 } from '../../shared/types/annotation-events'
+import { ANY_CASE_CHANGED } from '../../shared/types/case-events'
+import { CASE_CHANGES } from './case-events'
 import type { WebEventHub } from './events'
-import { WEB_EVENT_VARIANTS_ANNOTATION_CHANGED } from './web-event-types'
+import { WEB_EVENT_CASE_CHANGED, WEB_EVENT_VARIANTS_ANNOTATION_CHANGED } from './web-event-types'
 
 type Updates = Record<string, unknown>
 type Where = (args: never) => AnnotationChangeEvent
@@ -91,7 +94,7 @@ function clientIdOf(request: FastifyRequest): string | undefined {
  * Runs the method and announces what it changed. This happens as soon as the
  * change is stored, so also when the audit entry that follows it fails.
  */
-export function announcingAnnotationChange(
+export function announcingChange(
   key: string,
   args: unknown[],
   request: FastifyRequest,
@@ -99,17 +102,25 @@ export function announcingAnnotationChange(
   events: Pick<WebEventHub, 'publishHint'>,
   invoke: () => Promise<unknown>
 ): () => Promise<unknown> {
-  const where = CHANGES[key]
-  if (where === undefined) return invoke
+  const annotations = CHANGES[key]
+  const cases = CASE_CHANGES[key]
+  if (annotations === undefined && cases === undefined) return invoke
   return async () => {
     const result = await invoke()
     if (reply.statusCode < 400) {
-      const origin = clientIdOf(request)
-      events.publishHint(
-        WEB_EVENT_VARIANTS_ANNOTATION_CHANGED,
-        { ...where(args as never), ...(origin === undefined ? {} : { origin }) },
-        ANY_ANNOTATION_CHANGED
-      )
+      const clientId = clientIdOf(request)
+      const origin = clientId === undefined ? {} : { origin: clientId }
+      if (annotations !== undefined) {
+        events.publishHint(
+          WEB_EVENT_VARIANTS_ANNOTATION_CHANGED,
+          { ...annotations(args as never), ...origin },
+          ANY_ANNOTATION_CHANGED
+        )
+      }
+      if (cases !== undefined) {
+        const change = cases(args as never, result)
+        events.publishHint(WEB_EVENT_CASE_CHANGED, { ...change, ...origin }, ANY_CASE_CHANGED)
+      }
     }
     return result
   }

@@ -5,6 +5,7 @@ import { useOffsetPagination } from '../../composables/useOffsetPagination'
 import { useAnnotations } from '../../composables/useAnnotations'
 import { logService } from '../../services/LogService'
 import { useColumnFilters } from '../../composables/useColumnFilters'
+import { phenotypeChange } from '../../composables/phenotypeChanges'
 import { useDebounce } from '../../composables/useDebounce'
 import { useDeferredReload } from '../../composables/useDeferredReload'
 import { useApiService } from '../../composables/useApiService'
@@ -19,6 +20,7 @@ import { stripVueProxies } from '../../utils/stripVueProxies'
 import { traceStart, traceEnd } from '../../services/PerfTrace'
 import type { PerfBudgetKey } from '../../../../shared/config/perf-budgets'
 import { unwrapIpcResult } from '../../../../shared/types/errors'
+import { PHENOTYPE_SCORE_KEY } from '../../../../shared/sql/phenotype-score-sql'
 
 interface UseVariantDataOptions {
   caseId: Ref<number>
@@ -192,7 +194,7 @@ export function useVariantData(options: UseVariantDataOptions) {
     if (global !== undefined && f.annotation_scope !== 'all') return false
     return f.starred_only === true || (f.acmg_classifications?.length ?? 0) > 0
   }
-  const { isOutOfDate, markUpToDate } = useChangesElsewhere({
+  const { isOutOfDate, markUpToDate, noteChange } = useChangesElsewhere({
     caseId: () => caseId.value,
     dependsOn: filtersRead,
     tags: {
@@ -202,6 +204,17 @@ export function useVariantData(options: UseVariantDataOptions) {
       canReload: () => active.value && !isRowInUse(),
       intervalMs: TAGS_RELOAD_MS
     }
+  })
+
+  // Phenotype scores are cells of the loaded pages.
+  watch(phenotypeChange, (change) => {
+    if (change?.elsewhere !== true || (change.caseId ?? caseId.value) !== caseId.value) return
+    const { column_filters: columns, inheritance_modes: modes } = buildQueryFilters()
+    noteChange(
+      sortBy.value.some(({ key }) => key === PHENOTYPE_SCORE_KEY) ||
+        columns?.[PHENOTYPE_SCORE_KEY] !== undefined ||
+        (change.input === 'sex' && (modes?.length ?? 0) > 0)
+    )
   })
 
   /** Saved in this tab, in the table or in the details panel: a filter on it loads the list again. */

@@ -1,7 +1,8 @@
 /**
- * A comment being edited. The stored comment may change meanwhile (another tab
- * or user): untouched text is then not saved, and changed text only once the
- * user has seen the comment it replaces. Until then both stay available.
+ * A comment, or another field that is stored as text, being edited. The stored
+ * comment may change meanwhile (another tab or user): untouched text is then
+ * not saved, and changed text only once the user has seen the comment it
+ * replaces. Until then both stay available.
  */
 import { computed, ref, shallowRef } from 'vue'
 import type { WindowAPI } from '../../../shared/types/api'
@@ -29,6 +30,12 @@ export async function requireSeenComment(
 ): Promise<void> {
   const stored: AnnotationRow | null = await readStoredAgain(api, row, NOT_READ)
   if (!seen.has(normalizedComment(stored?.[field]))) throw new NotSentError(CHANGED)
+}
+
+/** The same for another field: `stored` is what was read just now. */
+export function requireSeenValue(what: string, stored: string | null, seen: SeenComments): void {
+  if (seen.has(normalizedComment(stored))) return
+  throw new NotSentError(`The stored ${what} changed meanwhile, so yours was not saved.`)
 }
 
 export function useCommentDraft(stored: () => string | null) {

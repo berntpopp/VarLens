@@ -8,6 +8,7 @@ import type {
   CaseDataInfoUpdates,
   CaseExternalId
 } from '../../types/api'
+import type { CaseChangeEvent } from '../../types/case-events'
 import type { IpcResult } from '../../types/errors'
 import type { HpoTermFlags } from '../../types/hpo-profile'
 
@@ -48,4 +49,6 @@ export interface CaseMetadataDomainContract {
   distinctPlatforms: () => Promise<IpcResult<string[]>>
   distinctExternalIdTypes: () => Promise<IpcResult<string[]>>
   getFullMetadata: (caseId: number) => Promise<IpcResult<FullCaseMetadata>>
+  /** Web: metadata, comments, metrics or data info were changed. Desktop never calls it. */
+  onChanged: (callback: (event: CaseChangeEvent) => void) => () => void
 }
