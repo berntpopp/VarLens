@@ -58,6 +58,13 @@ import type { VariantPageRequest, VariantPageResult } from '../../../shared/type
 import { attachCaseTagIds, caseTagIdsSql } from '../../../shared/sql/variant-tag-ids-sql'
 import { attachCasePhenotype, casePhenotypePageSql } from '../../../shared/sql/phenotype-score-sql'
 import { indexedPrefixSql } from '../../../shared/sql/indexed-text'
+import {
+  COUNT_WITH_IDS,
+  isLargeCase,
+  listedIds,
+  planSearchPage,
+  searchWindowSql
+} from './postgres-search-page'
 import { attachFamilyCalls, familyCallsPageSql } from '../../../shared/sql/family-calls-sql'
 import {
   attachCaseCompHetPhase,
@@ -105,6 +112,8 @@ export function normalizeVariantRow(row: Record<string, unknown>): Variant {
 
 export interface PostgresVariantQueryParts {
   fromAndWhereSql: string
+  /** The same over `source`, some rows of the case, instead of all of them. */
+  fromSourceSql: (source: string) => string
   orderBySql: string
   orderTerms: PostgresOrderTerm[]
   params: unknown[]
@@ -201,7 +210,7 @@ export function buildPostgresVariantQueryParts(
   if (searchQuery !== '') {
     addWhere(
       booleanSearchSql(searchQuery, (term) =>
-        emitCaseSearchTermSql(term, schemaName, addParam, searchIndex)
+        emitCaseSearchTermSql(term, schemaName, caseIdParam, addParam, searchIndex)
       )
     )
   }
@@ -259,15 +268,17 @@ export function buildPostgresVariantQueryParts(
   if (filter.variant_type === 'str') projections.push(...STR_PROJECTIONS)
 
   addPostgresColumnFilters(filter, addParam, addWhere, ranks)
-  const fromAndWhereSql = (): string => `FROM ${schemaName}."variants" v
+  const fromSourceSql = (source: string): string => `FROM ${source} v
       ${joins.join('\n')}
       WHERE ${whereParts.join('\n        AND ')}`
+  const fromAndWhereSql = (): string => fromSourceSql(`${schemaName}."variants"`)
   // Last: candidate compound het counts the rows every other filter keeps (#579).
   addPostgresClinicalVariantFilters(filter, { schemaName, addParam, addWhere, fromAndWhereSql })
 
   const orderTerms = buildPostgresVariantOrderTerms(sortBy, POSTGRES_BASE_SORT_COLUMNS, ranks)
   return {
     fromAndWhereSql: fromAndWhereSql(),
+    fromSourceSql,
     orderBySql: orderTermsToSql(orderTerms),
     orderTerms,
     params,
@@ -358,23 +369,12 @@ export class PostgresVariantReadRepository {
   ): Promise<PaginatedResult<Variant> & { unfiltered_count?: number } & VariantPageResult> {
     const filter = await this.panelIntervals.resolveCaseFilter(requestedFilter)
     const totals = await carrierTotalsSql(this.pool, this.schema)
-    const search = filter.search_query ?? ''
+    const query = filter.search_query ?? ''
     const searchIndex =
-      search.trim() !== '' &&
-      (await searchIndexPays(this.pool, this.schemaName, filter.case_id, search))
-    const { fromAndWhereSql, orderBySql, orderTerms, params, projections } =
+      query.trim() !== '' &&
+      (await searchIndexPays(this.pool, this.schemaName, filter.case_id, query))
+    const { fromAndWhereSql, fromSourceSql, orderBySql, orderTerms, params, projections } =
       buildPostgresVariantQueryParts(filter, this.schemaName, sortBy, totals, searchIndex)
-
-    let totalCount = 0
-    if (skipCount !== true) {
-      const countResult = await runNamedDynamic<{ count: unknown }>(this.pool as Pool, {
-        baseName: 'variants:query_count',
-        text: `SELECT COUNT(*)::int AS count ${fromAndWhereSql}`,
-        values: params,
-        schema: this.schema
-      })
-      totalCount = toNumber((countResult.rows[0] as { count?: unknown } | undefined)?.count)
-    }
 
     const plan = planKeyset(orderTerms)
     const scope = plan !== null ? keysetScope(plan, filter) : ''
@@ -391,12 +391,60 @@ export class PostgresVariantReadRepository {
           })}`
         : ''
     dataParams.push(limit, seek !== null ? 0 : offset)
-    const dataResult = await runNamedDynamic<Record<string, unknown>>(this.pool as Pool, {
-      baseName: seek !== null ? 'variants:query_page_keyset' : 'variants:query_page',
-      text: `SELECT ${projections.join(', ')} ${fromAndWhereSql} ${seekSql} ${orderBySql} LIMIT $${dataParams.length - 1} OFFSET $${dataParams.length}`,
-      values: dataParams,
-      schema: this.schema
-    })
+    const readPage = async (rowsSql: string, ids: unknown[][] = []) => {
+      const result = await runNamedDynamic<Record<string, unknown>>(this.pool as Pool, {
+        baseName: seek !== null ? 'variants:query_page_keyset' : 'variants:query_page',
+        text: `SELECT ${projections.join(', ')} ${rowsSql} ${orderBySql} LIMIT $${dataParams.length - 1} OFFSET $${dataParams.length}`,
+        values: [...dataParams, ...ids],
+        schema: this.schema
+      })
+      return result.rows
+    }
+
+    const readWindow = async (size: number) => {
+      const source = searchWindowSql(`${this.schemaName}."variants"`, seekSql, orderBySql, size)
+      const found = await readPage(fromSourceSql(source))
+      return found.length === limit ? found : undefined
+    }
+
+    const search = planSearchPage(filter, plan !== null, limit, seek !== null ? 0 : offset)
+    let windowRows =
+      search.firstWindow !== undefined ? await readWindow(search.firstWindow) : undefined
+
+    let totalCount = 0
+    let ids: unknown[] | undefined
+    if (skipCount !== true) {
+      const listsIds = search.isSearch && windowRows === undefined
+      const countResult = await runNamedDynamic<{ count: unknown; ids?: unknown }>(
+        this.pool as Pool,
+        {
+          baseName: 'variants:query_count',
+          text: `SELECT ${listsIds ? COUNT_WITH_IDS : 'COUNT(*)::int AS count'} ${fromAndWhereSql}`,
+          values: params,
+          schema: this.schema
+        }
+      )
+      totalCount = toNumber(countResult.rows[0]?.count)
+      if (listsIds) ids = listedIds(countResult.rows[0])
+    }
+
+    if (
+      windowRows === undefined &&
+      ids === undefined &&
+      search.largeWindow !== undefined &&
+      (await isLargeCase(this.pool, this.schemaName, filter.case_id))
+    ) {
+      windowRows = await readWindow(search.largeWindow)
+    }
+    let byId = ''
+    if (ids !== undefined) byId = `AND v.id = ANY($${dataParams.length + 1}::bigint[])`
+    else if (search.firstWindow !== undefined) {
+      // Rare, as the window has shown: find the rows first, whatever the planner expects.
+      byId = `AND v.id = ANY(ARRAY(SELECT v.id ${fromAndWhereSql} ${seekSql}))`
+    }
+    const rows =
+      windowRows ??
+      (await readPage(`${fromAndWhereSql} ${seekSql} ${byId}`, ids === undefined ? [] : [ids]))
 
     let unfilteredCount: number | undefined
     if (includeUnfilteredCount === true) {
@@ -407,7 +455,6 @@ export class PostgresVariantReadRepository {
       unfilteredCount = toNumber((result.rows[0] as { count?: unknown } | undefined)?.count)
     }
 
-    const rows = dataResult.rows as Array<Record<string, unknown>>
     const lastRow = rows[rows.length - 1]
     const nextCursor =
       page !== undefined && plan !== null && lastRow !== undefined && rows.length === limit

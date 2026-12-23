@@ -1,9 +1,10 @@
 /**
- * Boolean search tokenizer and parser.
+ * The search box of the case and the cohort view, on SQLite and PostgreSQL:
+ * text -> tokens -> AST -> SQL. What one term matches is up to the caller.
  *
- * Tokenizes search input into terms and operators (AND/OR/NOT),
- * then parses into a precedence-correct AST: NOT > AND > OR.
- * Supports parentheses for explicit grouping.
+ * A term is a word, or several words in quotes (a phrase). Words side by side
+ * must all be found and stay together under an operator: `NOT missense variant`
+ * is `NOT (missense AND variant)`. Precedence: NOT > AND > OR, parentheses group.
  *
  * Operators are case-sensitive uppercase only — "anderson" is a term, not "AND".
  */
@@ -52,30 +53,99 @@ export function unquoteTerm(term: string): string {
   return bare === '' ? term : bare
 }
 
-export function tokenize(input: string): Token[] {
-  const trimmed = input.trim()
-  if (trimmed === '') return []
+/**
+ * End of the quoted text that starts at `start`, or -1 if its quote stays open.
+ * A closing quote ends a word: `"3'UTR"` and `'3'UTR'` hold their apostrophe.
+ */
+function quotedEnd(input: string, start: number): number {
+  const closing = DOUBLE_QUOTES.includes(input[start]) ? DOUBLE_QUOTES : SINGLE_QUOTES
+  for (let i = start + 1; i < input.length; i++) {
+    if (closing.includes(input[i]) && /^(?:$|[\s()])/.test(input.charAt(i + 1))) return i + 1
+  }
+  return -1
+}
 
+/** End of the word at `start`. A parenthesis inside it belongs to it: `p.(Val600Glu)`. */
+function wordEnd(input: string, start: number): number {
+  let open = 0
+  for (let i = start; i < input.length; i++) {
+    const char = input[i]
+    if (/\s/.test(char)) return i
+    if (char === '(' && OPERATORS.has(input.slice(start, i))) return i
+    if (char === '(') open++
+    if (char === ')' && open-- === 0) return i
+  }
+  return input.length
+}
+
+/**
+ * The words a text index sees in `term`, on both backends: runs of letters and
+ * digits, as SQLite's `unicode61` splits them (`HLA-A` is `HLA` and `A`).
+ */
+export function searchWords(term: string): string[] {
+  return term.match(/[\p{L}\p{N}\p{Co}][\p{L}\p{N}\p{Co}\p{M}]*/gu) ?? []
+}
+
+export function tokenize(text: string): Token[] {
+  // PostgreSQL text cannot hold a NUL, and SQLite ends a query at one.
+  const input = text.split('\0').join('')
   const tokens: Token[] = []
-  const parts = trimmed.match(/\(|\)|[^\s()]+/g) ?? []
-
-  for (const part of parts) {
-    if (part === '(') {
-      tokens.push({ type: 'LPAREN' })
-    } else if (part === ')') {
-      tokens.push({ type: 'RPAREN' })
-    } else if (OPERATORS.has(part)) {
-      tokens.push({ type: part as 'AND' | 'OR' | 'NOT' })
+  const unclosed = new Set<boolean>()
+  let pos = 0
+  while (pos < input.length) {
+    const char = input[pos]
+    if (/\s/.test(char)) {
+      pos++
+    } else if (char === '(' || char === ')') {
+      tokens.push({ type: char === '(' ? 'LPAREN' : 'RPAREN' })
+      pos++
     } else {
-      tokens.push({ type: 'TERM', value: unquoteTerm(part) })
+      let end = -1
+      const isDouble = DOUBLE_QUOTES.includes(char)
+      if ((isDouble || SINGLE_QUOTES.includes(char)) && !unclosed.has(isDouble)) {
+        end = quotedEnd(input, pos)
+        // No quote closes from here on: do not look again from every later one.
+        if (end === -1) unclosed.add(isDouble)
+      }
+      if (end === -1) end = wordEnd(input, pos)
+      const part = input.slice(pos, end)
+      tokens.push(
+        OPERATORS.has(part)
+          ? { type: part as 'AND' | 'OR' | 'NOT' }
+          : { type: 'TERM', value: unquoteTerm(part) }
+      )
+      pos = end
     }
   }
-
   return tokens
 }
 
 // ── Recursive descent parser ──
-// Precedence (lowest to highest): OR < AND < NOT < TERM/PAREN
+// Precedence (lowest to highest): OR < AND < NOT < words side by side < TERM/PAREN
+
+/** Balanced, because SQLite limits the depth of an expression (a pasted gene list). */
+function allOf(nodes: AstNode[]): AstNode {
+  if (nodes.length === 1) return nodes[0]
+  const half = nodes.length >> 1
+  return { type: 'and', left: allOf(nodes.slice(0, half)), right: allOf(nodes.slice(half)) }
+}
+
+/**
+ * One term; `NM_007294.4(BRCA1):c.5266dupC` is a transcript, a gene and a
+ * change, which are stored in columns of their own.
+ */
+function termNode(value: string): AstNode {
+  const [, reference, change] = /^([^\s:]+):([cp]\..+)$/.exec(value) ?? []
+  if (reference === undefined) return { type: 'term', value }
+  const parts = [...reference.split(/[()]/).filter((part) => part !== ''), change]
+  return allOf(parts.map((part) => ({ type: 'term', value: part })))
+}
+
+/** Terms side by side. Punctuation between words (`BRCA1 / TP53`) is not a word. */
+function adjacentTerms(nodes: AstNode[]): AstNode {
+  const words = nodes.filter((node) => node.type !== 'term' || searchWords(node.value).length > 0)
+  return allOf(words.length > 0 ? words : nodes.slice(0, 1))
+}
 
 export function parse(tokens: Token[]): AstNode {
   if (tokens.length === 0) throw new Error('Empty search expression')
@@ -104,11 +174,11 @@ export function parse(tokens: Token[]): AstNode {
     return left
   }
 
-  // AND: medium precedence
+  // AND: medium precedence; `a NOT b` is `a AND NOT b`
   function parseAnd(): AstNode {
     let left = parseNot()
-    while (peek()?.type === 'AND') {
-      advance() // consume AND
+    while (peek()?.type === 'AND' || peek()?.type === 'NOT') {
+      if (peek()?.type === 'AND') advance()
       const right = parseNot()
       left = { type: 'and', left, right }
     }
@@ -122,7 +192,9 @@ export function parse(tokens: Token[]): AstNode {
       const operand = parseNot() // NOT is right-associative
       return { type: 'not', operand }
     }
-    return parsePrimary()
+    const nodes = [parsePrimary()]
+    while (peek()?.type === 'TERM' || peek()?.type === 'LPAREN') nodes.push(parsePrimary())
+    return adjacentTerms(nodes)
   }
 
   // Primary: term or parenthesized expression
@@ -142,7 +214,7 @@ export function parse(tokens: Token[]): AstNode {
 
     if (token.type === 'TERM') {
       advance()
-      return { type: 'term', value: token.value }
+      return termNode(token.value)
     }
 
     throw new Error(`Unexpected token: ${token.type}`)
@@ -183,22 +255,32 @@ export function emitBooleanSql(ast: AstNode, emitTerm: (term: string) => string)
 }
 
 /**
- * SQL for the cohort search box, the same on SQLite and PostgreSQL. Without an
- * uppercase AND / OR / NOT the whole text is one term; so is an expression that
- * does not parse (`onMalformed` is told why).
+ * The expression a search box holds. Text that is no valid expression (an
+ * operator without its term, an unbalanced parenthesis) is read as plain
+ * words, operators included; `onMalformed` is told why.
  */
+export function parseSearch(query: string, onMalformed?: (error: unknown) => void): AstNode {
+  const tokens = tokenize(query)
+  try {
+    return parse(tokens)
+  } catch (error) {
+    onMalformed?.(error)
+    const words = tokens.flatMap((token) =>
+      token.type === 'TERM'
+        ? [termNode(token.value)]
+        : OPERATORS.has(token.type)
+          ? [{ type: 'term' as const, value: token.type }]
+          : []
+    )
+    return words.length > 0 ? adjacentTerms(words) : { type: 'term', value: query.trim() }
+  }
+}
+
+/** SQL of a search box; `emitTerm` renders one term. */
 export function booleanSearchSql(
   query: string,
   emitTerm: (term: string) => string,
   onMalformed?: (error: unknown) => void
 ): string {
-  if (!/\b(AND|OR|NOT)\b/.test(query)) return emitTerm(unquoteTerm(query.trim()))
-  let ast: AstNode
-  try {
-    ast = parse(tokenize(query))
-  } catch (error) {
-    onMalformed?.(error)
-    return emitTerm(unquoteTerm(query.trim()))
-  }
-  return emitBooleanSql(ast, emitTerm)
+  return emitBooleanSql(parseSearch(query, onMalformed), emitTerm)
 }

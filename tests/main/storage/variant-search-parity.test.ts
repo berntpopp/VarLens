@@ -69,16 +69,12 @@ describe('variant search parity', () => {
     const sqliteResults = sqlite.variants.searchVariants(caseId, 'stop', 20)
 
     const pool = {
-      // Default: the page's tag lookup (#125).
-      query: vi
-        .fn()
-        .mockResolvedValue({ rows: [] })
-        .mockResolvedValueOnce({
-          rows: sqliteResults.map((variant) => ({
-            ...variant,
-            internal_af: null
-          }))
-        })
+      query: vi.fn(async (query: string | { text: string }) => ({
+        rows:
+          typeof query !== 'string' && query.text.includes(' OFFSET $')
+            ? sqliteResults.map((variant) => ({ ...variant, internal_af: null }))
+            : []
+      }))
     }
     const postgres = new PostgresVariantReadRepository(pool as never, 'public')
     const postgresResults = await postgres.searchVariants(caseId, 'stop', 20)
@@ -88,8 +84,7 @@ describe('variant search parity', () => {
       sqliteResults.map((variant) => variant.consequence)
     )
     const sql = (pool.query.mock.calls[0][0] as { text: string }).text
-    expect(sql).toContain('search_document @@')
-    expect(sql).not.toContain('gene_symbol ILIKE')
+    expect(sql).toContain("COALESCE(v.func, '')")
   })
 })
 

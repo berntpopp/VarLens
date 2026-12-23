@@ -209,6 +209,30 @@ describe.each(APP_BACKENDS)('texts longer than an index entry: %s', (_name, star
     unwrapIpcResult(await app.api.cases.delete(caseId))
   }, 60_000)
 
+  it('a gene list larger than a full-text entry', async () => {
+    // Just below the 1 MB that the importers take for one record. With their
+    // positions these words need more than the 1 MB that a tsvector holds.
+    const many = Array.from({ length: 90_000 }, (_, i) => `GENE${i}`)
+    const variants = [many.join('&'), 'GSHORT', null].map((gene_symbol, i) => ({
+      ...{ chr: 'chr1', pos: (i + 1) * 1000, ref: 'N', alt: '<DEL>', gt_num: '0/1' },
+      gene_symbol
+    }))
+    const file = write('many.json', JSON.stringify({ samples: { S1: { variants } } }))
+    const { caseId, variantCount } = await app.importFile(file, 'many genes')
+    expect(variantCount).toBe(3)
+
+    const last = many[many.length - 1]
+    for (const gene of [many[0], last]) {
+      expect(await found(caseId, { gene_symbol: gene })).toEqual([1000])
+      expect(await found(caseId, { search_query: gene })).toEqual([1000])
+      expect((await cohort({ gene_symbol: gene })).map((v) => v.pos)).toEqual([1000])
+      expect((await cohort({ search_term: gene })).map((v) => v.pos)).toEqual([1000])
+    }
+    expect(await found(caseId, { search_query: `NOT ${last}` })).toEqual([2000, 3000])
+    unwrapIpcResult(await app.api.cases.delete(caseId))
+    expect(await cohort()).toEqual([])
+  }, 60_000)
+
   it('refuses a case name no index could hold', async () => {
     const file = write('name.vcf', SV_VCF)
     await expect(app.importFile(file, 'n'.repeat(256))).rejects.toThrow()
