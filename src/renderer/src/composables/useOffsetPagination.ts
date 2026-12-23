@@ -71,6 +71,8 @@ export interface UseOffsetPaginationOptions<T> {
    * keyset cursors.
    */
   onDataChanged?: () => void
+  /** Called when another list is asked for, or the same one after a data change. */
+  onListReplaced?: () => void
   /** Called when the requested page is on screen, or its request has failed. */
   onPageSettled?: () => void
 }
@@ -161,6 +163,7 @@ export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
   if (options.filterKey) {
     watch(options.filterKey, () => {
       pageCache.clear()
+      options.onListReplaced?.()
     })
   }
 
@@ -307,7 +310,11 @@ export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
     resetCount()
     inFlight = null // never join a query that started before the change
     options.onDataChanged?.()
+    options.onListReplaced?.()
   }
+
+  /** Rows of other pages changed: ask for those again when they are opened. */
+  const forgetOtherPages = (): void => pageCache.clear()
 
   /**
    * Refetch the page the user is on after the underlying data changed (for
@@ -375,6 +382,7 @@ export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
     prevSortSerialized = ''
     cachedTotalCount = null
     pageCache.clear()
+    options.onListReplaced?.()
   }
 
   return {
@@ -393,6 +401,7 @@ export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
     // Methods
     loadCachedPage,
     reloadForFilterChange,
+    forgetOtherPages,
     refetchCurrentPage,
     refetchFromFirstPage,
     reloadIfFiltersChanged,

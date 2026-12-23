@@ -182,6 +182,18 @@ export async function upsertGlobalAnnotationViaSession(
     .execute({ type: 'annotations:upsertGlobalWithAudit', params: [coords, updates] })
 }
 
+/** Upsert a per-case annotation via a StorageSession write executor. */
+export async function upsertPerCaseAnnotationViaSession(
+  caseId: number,
+  variantId: number,
+  updates: PerCaseAnnotationUpdates,
+  getSession: () => StorageSession
+): Promise<unknown> {
+  return getSession()
+    .getWriteExecutor()
+    .execute({ type: 'annotations:upsertPerCaseWithAudit', params: [caseId, variantId, updates] })
+}
+
 /**
  * Upsert a per-case annotation via a StorageSession write executor, then
  * invoke the caller-supplied `onChange` callback with the change event.
@@ -195,15 +207,28 @@ export async function upsertPerCaseAnnotationWithEvent(
   getSession: () => StorageSession,
   onChange: (e: AnnotationChangeEvent) => void
 ): Promise<unknown> {
-  const result = await getSession()
-    .getWriteExecutor()
-    .execute({ type: 'annotations:upsertPerCaseWithAudit', params: [caseId, variantId, updates] })
+  const result = await upsertPerCaseAnnotationViaSession(caseId, variantId, updates, getSession)
   onChange({ caseId, variantId, kind: detectAnnotationChangeKind(updates) })
   return result
 }
 
 export interface BatchPerCaseAnnotationUpdates extends PerCaseAnnotationUpdates {
   tag_id?: number
+}
+
+/** Batch upsert per-case annotations via a StorageSession write executor. */
+export async function batchUpsertPerCaseAnnotationViaSession(
+  caseId: number,
+  variantIds: number[],
+  updates: BatchPerCaseAnnotationUpdates,
+  getSession: () => StorageSession
+): Promise<{ updatedCount: number }> {
+  return (await getSession()
+    .getWriteExecutor()
+    .execute({
+      type: 'annotations:batchUpsertPerCaseWithAudit',
+      params: [caseId, variantIds, updates]
+    })) as { updatedCount: number }
 }
 
 /**
@@ -217,12 +242,12 @@ export async function batchUpsertPerCaseAnnotationWithEvent(
   getSession: () => StorageSession,
   onChange: (e: AnnotationChangeEvent) => void
 ): Promise<{ updatedCount: number }> {
-  const result = (await getSession()
-    .getWriteExecutor()
-    .execute({
-      type: 'annotations:batchUpsertPerCaseWithAudit',
-      params: [caseId, variantIds, updates]
-    })) as { updatedCount: number }
+  const result = await batchUpsertPerCaseAnnotationViaSession(
+    caseId,
+    variantIds,
+    updates,
+    getSession
+  )
   onChange({ caseId, variantId: variantIds[0], kind: detectAnnotationChangeKind(updates) })
   return result
 }

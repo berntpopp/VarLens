@@ -59,6 +59,7 @@ export function makeDeps(): {
     events: {
       publish,
       publishToUserAndAdmins: vi.fn(),
+      publishHint: vi.fn(),
       closeSession: vi.fn(),
       reopenSession: vi.fn(),
       closeUser: vi.fn()

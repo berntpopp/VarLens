@@ -9,8 +9,10 @@ import {
   OVERRIDE_REASON_REQUIRED
 } from '../../../src/shared/acmg/acmg-evidence'
 import {
+  announceOutdated,
   annotationsChanged,
   nextClockTime,
+  outdateRows,
   storeRead,
   type AnnotationRow,
   type AnnotationRowRef,
@@ -37,6 +39,12 @@ export const refusal = (message: string): object => ({
   message,
   userMessage: message
 })
+
+/** Another session changed rows of this case (null: of any), and the views have been told. */
+export function outdateCase(caseId: number | null): void {
+  outdateRows(caseId === null ? null : { caseId, variantId: null })
+  announceOutdated()
+}
 
 const locusOf = (v: VariantCoords): string => `${v.chr}:${v.pos}:${v.ref}:${v.alt}`
 /** The server knows the build of a case, whatever the client knows. */

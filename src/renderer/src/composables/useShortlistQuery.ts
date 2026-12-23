@@ -39,8 +39,27 @@ import { rulesetUsesHpoResnik } from '../../../shared/dsl/evaluate'
 import { logService } from '../services/LogService'
 import { unwrapIpcResult } from '../../../shared/types/errors'
 import { formatError } from '../utils/ipc-result'
-import type { ShortlistResult } from '../../../shared/types/shortlist'
+import type { ShortlistConfig, ShortlistResult } from '../../../shared/types/shortlist'
 import type { AnnotationChangeEvent } from '../../../shared/types/api'
+import { useChangesElsewhere } from './useChangesElsewhere'
+
+/** Such a change can add, remove or reorder rows of this ranking. */
+function rankingReads(
+  config: ShortlistConfig | null,
+  { kind, global }: AnnotationChangeEvent
+): boolean {
+  if (config === null) return false
+  const isTag = kind === 'tag' || kind === 'tag-list'
+  const gates = [config.baseFilters, ...Object.values(config.perTypeOverrides ?? {})]
+  if (!isTag && global === undefined && config.rankConfig.pinStarredTop === true) return true
+  return gates.some((gate) => {
+    if ((isTag || kind === 'any') && (gate.tagIds?.length ?? 0) > 0) return true
+    if (isTag) return false
+    if (gate.hasCommentOnly === true) return true
+    if (global !== undefined && gate.annotationScope !== 'all') return false
+    return gate.starredOnly === true || (gate.acmgClassifications?.length ?? 0) > 0
+  })
+}
 
 export function useShortlistQuery(caseId: Ref<number>) {
   const presetStore = useFilterPresetStore()
@@ -81,6 +100,16 @@ export function useShortlistQuery(caseId: Ref<number>) {
   let nextRequestId = 0
   let activeRequestId = 0
 
+  // Changed elsewhere: the ranking stays until it is refreshed. Changed here:
+  // the subscription further down.
+  const { isOutOfDate, markUpToDate } = useChangesElsewhere({
+    caseId: () => caseId.value,
+    dependsOn: (event) => {
+      const preset = shortlistPresets.value.find((p) => p.id === selectedPresetId.value)
+      return preset !== undefined && rankingReads(shortlistConfigOf(preset), event)
+    }
+  })
+
   /**
    * Run the shortlist query for the current `selectedPresetId` + `caseId`.
    * Without a selected preset there is no result.
@@ -102,6 +131,7 @@ export function useShortlistQuery(caseId: Ref<number>) {
 
     loading.value = true
     error.value = null
+    markUpToDate()
     try {
       const envelope = unwrapIpcResult(
         await api.variants.shortlist({
@@ -188,7 +218,8 @@ export function useShortlistQuery(caseId: Ref<number>) {
   const unsubscribeAnnotations: () => void =
     api !== undefined
       ? api.variants.onAnnotationChanged((ev: AnnotationChangeEvent) => {
-          if (ev.caseId === caseId.value) {
+          // Tags neither rank nor pin.
+          if (ev.elsewhere !== true && ev.caseId === caseId.value && ev.kind !== 'tag') {
             void fetch()
           }
         })
@@ -212,6 +243,7 @@ export function useShortlistQuery(caseId: Ref<number>) {
     loading,
     error,
     refresh,
+    isOutOfDate,
     presetsLoading
   }
 }

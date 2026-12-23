@@ -9,7 +9,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { defineComponent, h, nextTick } from 'vue'
+import { defineComponent, h, nextTick, ref } from 'vue'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia, type Pinia } from 'pinia'
 import { createVuetify } from 'vuetify'
@@ -18,6 +18,8 @@ import * as directives from 'vuetify/directives'
 import { createMockApi } from '../../utils/mock-api'
 import { installCapabilities } from '../helpers/capabilities'
 import { mountPanelNotice } from '../helpers/panel-status'
+import ChangedElsewhereNotice from '../../../src/renderer/src/components/table-state/ChangedElsewhereNotice.vue'
+import type { AnnotationChangeEvent } from '../../../src/shared/types/annotation-events'
 import CohortTable from '../../../src/renderer/src/components/CohortTable.vue'
 import { FiltersKey, createFilters } from '../../../src/renderer/src/composables/useFilters'
 import { bumpPanelRevision } from '../../../src/renderer/src/composables/usePanelRevision'
@@ -38,15 +40,22 @@ const CohortDataTableStub = defineComponent({
     sortBy: { type: Array, default: () => [] }
   },
   emits: ['update:options', 'update:page', 'update:sortBy'],
-  setup(props, { expose }) {
+  setup(props, { expose, slots }) {
     expose({
+      isRowMenuOpen,
       columnActiveFilters: [],
       clearAllColumnFilters: () => {},
       clearColumnFilter: () => {}
     })
-    return () => h('div', { class: 'rows' }, JSON.stringify(props.variants))
+    return () =>
+      h('div', [
+        h('div', { class: 'rows' }, JSON.stringify(props.variants)),
+        slots['footer-notice']?.()
+      ])
   }
 })
+/** The user has the class or tag menu of a row open. */
+const isRowMenuOpen = ref(false)
 
 type Query = Record<string, unknown>
 
@@ -65,6 +74,7 @@ describe('CohortTable paging', () => {
   let pinia: Pinia
   let getVariants: ReturnType<typeof vi.fn>
   let filtersCtx: ReturnType<typeof createFilters>
+  const listeners = new Set<(event: AnnotationChangeEvent) => void>()
 
   function queries(): Query[] {
     return getVariants.mock.calls.map((call) => call[0] as Query)
@@ -112,6 +122,10 @@ describe('CohortTable paging', () => {
       }
     })
     window.api.cohort.getVariants = getVariants as never
+    window.api.variants.onAnnotationChanged = (listener) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    }
     // Adjacent-page prefetch is exercised separately; keep the default flow deterministic.
     useSettingsStore(pinia).prefetchEnabled = false
 
@@ -457,5 +471,93 @@ describe('CohortTable paging', () => {
     expect(queries()[1]).not.toHaveProperty('offset') // page 1
     expect(shownRows()).toEqual(['v0'])
     notice.unmount()
+  })
+
+  describe('annotations changed elsewhere (web)', () => {
+    const notice = () => wrapper.findComponent(ChangedElsewhereNotice)
+    const announce = async (event: Partial<AnnotationChangeEvent>): Promise<void> => {
+      const whole = { caseId: 1, variantId: 1, kind: 'star', elsewhere: true, ...event } as const
+      for (const listener of listeners) listener(whole)
+      await vi.advanceTimersByTimeAsync(20_000)
+    }
+    async function filterBy(change: Partial<typeof filtersCtx.filters.value>): Promise<void> {
+      Object.assign(filtersCtx.filters.value, change)
+      await wrapper.findComponent({ name: 'CohortFilterBar' }).vm.$emit('filter-change')
+      await flushPromises()
+      getVariants.mockClear()
+    }
+
+    // The runtime is looked up when a table starts, so it is mounted again as the web app.
+    beforeEach(async () => {
+      wrapper.unmount()
+      ;(window as { __VARLENS_WEB__?: boolean }).__VARLENS_WEB__ = true
+      wrapper = mount(CohortTable, {
+        global: {
+          plugins: [vuetify, pinia],
+          provide: { [FiltersKey as symbol]: filtersCtx },
+          stubs: {
+            CohortDataTable: CohortDataTableStub,
+            CohortFilterBar: true,
+            AnnotationDialogs: true
+          }
+        }
+      })
+      await flushPromises()
+      await table().vm.$emit('update:options')
+      await flushPromises()
+      getVariants.mockClear()
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+      isRowMenuOpen.value = false
+      delete (window as { __VARLENS_WEB__?: boolean }).__VARLENS_WEB__
+    })
+
+    it('a list filtered by them keeps its rows and says so', async () => {
+      await filterBy({ starredOnly: true })
+      await announce({})
+      expect(queries()).toHaveLength(0)
+      expect(notice().props('outOfDate')).toBe(true)
+
+      notice().vm.$emit('refresh')
+      await flushPromises()
+      expect(queries()).toHaveLength(1)
+      expect(notice().props('outOfDate')).toBe(false)
+    })
+
+    it('another filter makes the notice go', async () => {
+      await filterBy({ starredOnly: true })
+      await announce({})
+      await filterBy({ starredOnly: false })
+      expect(notice().props('outOfDate')).toBe(false)
+    })
+
+    it('a class or star needs no other rows without such a filter', async () => {
+      await announce({ kind: 'acmg' })
+      expect(queries()).toHaveLength(0)
+      expect(notice().props('outOfDate')).toBe(false)
+    })
+
+    // Which rows a tag concerns only the server can tell.
+    it('any number of tag changes loads the page once', async () => {
+      for (let i = 0; i < 50; i++) {
+        for (const listener of listeners) {
+          listener({ caseId: i, variantId: i, kind: 'tag', elsewhere: true })
+        }
+      }
+      expect(queries()).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(queries()).toHaveLength(1)
+    })
+
+    it('the rows are not exchanged under an open menu', async () => {
+      isRowMenuOpen.value = true
+      await announce({ kind: 'tag' })
+      expect(queries()).toHaveLength(0)
+      isRowMenuOpen.value = false
+      await flushPromises()
+      expect(queries()).toHaveLength(1)
+    })
   })
 })

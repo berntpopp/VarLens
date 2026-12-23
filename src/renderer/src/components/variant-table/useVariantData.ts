@@ -1,5 +1,5 @@
-import { ref, shallowRef, computed, watch, markRaw, toRaw, type Ref } from 'vue'
-import type { Variant, VariantFilter } from '../../../../shared/types/api'
+import { ref, shallowRef, computed, watch, markRaw, onScopeDispose, toRaw, type Ref } from 'vue'
+import type { AnnotationChangeEvent, Variant, VariantFilter } from '../../../../shared/types/api'
 import type { ColumnFilterMeta } from '../../../../shared/types/column-filters'
 import { useOffsetPagination } from '../../composables/useOffsetPagination'
 import { useAnnotations } from '../../composables/useAnnotations'
@@ -11,7 +11,10 @@ import { useApiService } from '../../composables/useApiService'
 import { activeMaxInternalAf } from '../../utils/filters/thresholds'
 import { panelRevisionKey } from '../../composables/usePanelRevision'
 import { recheckPanelsAfterRows } from '../../queries/panels'
+import { onTagsShown } from '../../queries/tag-use'
+import { useChangesElsewhere } from '../../composables/useChangesElsewhere'
 import { useCohortSummaryStale } from '../../composables/useSummaryFreshness'
+import { isWebRuntime } from '../../utils/runtime-mode'
 import { stripVueProxies } from '../../utils/stripVueProxies'
 import { traceStart, traceEnd } from '../../services/PerfTrace'
 import type { PerfBudgetKey } from '../../../../shared/config/perf-budgets'
@@ -25,7 +28,12 @@ interface UseVariantDataOptions {
   columnMeta?: Ref<ColumnFilterMeta[]>
   onCountsUpdate: (counts: { filtered: number; total: number }) => void
   onSortUpdate: (hasSort: boolean) => void
+  /** A menu is open on a row: the rows are not loaded anew just now. */
+  isRowInUse?: () => boolean
 }
+
+/** A bulk change of tags elsewhere reloads the page, at most this often. */
+const TAGS_RELOAD_MS = 2000
 
 export function useVariantData(options: UseVariantDataOptions) {
   const {
@@ -34,7 +42,8 @@ export function useVariantData(options: UseVariantDataOptions) {
     active = ref(true),
     columnMeta: externalColumnMeta,
     onCountsUpdate,
-    onSortUpdate
+    onSortUpdate,
+    isRowInUse = () => false
   } = options
   const { api } = useApiService()
 
@@ -110,6 +119,7 @@ export function useVariantData(options: UseVariantDataOptions) {
     error: loadError,
     loadCachedPage: loadCachedPage,
     reloadForFilterChange,
+    forgetOtherPages,
     refetchCurrentPage,
     refetchFromFirstPage,
     resetSort,
@@ -167,8 +177,53 @@ export function useVariantData(options: UseVariantDataOptions) {
       cursorGeneration++
       pageCursors.clear()
     },
+    onListReplaced: () => markUpToDate(),
     onPageSettled: () => recheckPanelsAfterRows(filters.value.active_panel_ids)
   })
+
+  /** The filters read what changed: rows may come or go (class, star, comment, tag). */
+  function filtersRead({ kind, global }: AnnotationChangeEvent): boolean {
+    const f = filters.value
+    const isTag = kind === 'tag' || kind === 'tag-list'
+    if ((isTag || kind === 'any') && (f.tag_ids?.length ?? 0) > 0) return true
+    if (isTag) return false
+    // Comments count in both scopes; stars and classes only in the "All" scope.
+    if (f.has_comment === true) return true
+    if (global !== undefined && f.annotation_scope !== 'all') return false
+    return f.starred_only === true || (f.acmg_classifications?.length ?? 0) > 0
+  }
+  const { isOutOfDate, markUpToDate } = useChangesElsewhere({
+    caseId: () => caseId.value,
+    dependsOn: filtersRead,
+    tags: {
+      readsRowsItself: true,
+      forgetOtherPages,
+      reloadPage: () => refetchCurrentPage(),
+      canReload: () => active.value && !isRowInUse(),
+      intervalMs: TAGS_RELOAD_MS
+    }
+  })
+
+  /** Saved in this tab, in the table or in the details panel: a filter on it loads the list again. */
+  function annotationSaved(): void {
+    if (!isWebRuntime()) return
+    if (filtersRead({ caseId: caseId.value, variantId: null, kind: 'star' })) {
+      void refetchCurrentPage()
+    }
+  }
+  const unsubscribe = isWebRuntime()
+    ? api?.variants.onAnnotationChanged?.((event) => {
+        const isOwn = event.elsewhere !== true && event.caseId === caseId.value
+        if (isOwn && event.kind !== 'tag') annotationSaved()
+      })
+    : undefined
+  onScopeDispose(() => unsubscribe?.())
+
+  // A page on its way may have been read before the change: then its rows count as shown.
+  onTagsShown(
+    (ofCase, variantId) =>
+      ofCase === caseId.value && (loading.value || variants.value.some((v) => v.id === variantId))
+  )
 
   // Use external columnMeta if provided (from useFilterState), otherwise internal ref
   const columnMeta = externalColumnMeta ?? shallowRef<ColumnFilterMeta[]>([])
@@ -317,6 +372,10 @@ export function useVariantData(options: UseVariantDataOptions) {
     columnMeta,
     /** The query filters on summary figures that are being rebuilt. */
     summaryStale,
+    /** The query filters on annotations that were changed elsewhere since. */
+    isOutOfDate,
+    /** Call after a save in the table. */
+    annotationSaved,
 
     // Methods
     loadCachedPage,

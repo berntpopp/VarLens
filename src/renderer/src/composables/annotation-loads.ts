@@ -76,11 +76,15 @@ function rowsOf({ caseId, build }: AnnotationLoadScope, v: LoadVariant): Annotat
   ]
 }
 
+/** Table rows whose star was compared: from then on the cache is the newer one. */
+const compared = new WeakSet<LoadVariant>()
+
 /** The table's own star differs: another view or user changed the row since it was loaded. */
 function isOutdated({ caseId }: AnnotationLoadScope, v: LoadVariant): boolean {
   if (caseId === null || v.id === undefined || v.is_starred === undefined) return false
   const row = caseRow(caseId, v.id, v)
-  if (!isAnnotationKnown(row) || hasUnansweredWrite(row)) return false
+  if (compared.has(v) || !isAnnotationKnown(row) || hasUnansweredWrite(row)) return false
+  compared.add(v)
   return (readCaseAnnotation(caseId, v.id)?.starred === 1) !== v.is_starred
 }
 

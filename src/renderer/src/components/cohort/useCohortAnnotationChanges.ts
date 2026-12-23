@@ -1,0 +1,56 @@
+/**
+ * The cohort list when annotations change: saved here, a filter on them loads
+ * the list again; changed elsewhere, the list stays (`useChangesElsewhere`).
+ */
+import { computed, type Ref } from 'vue'
+import { useChangesElsewhere } from '../../composables/useChangesElsewhere'
+import type { FilterState } from '../../../../shared/types/filters'
+import { isWebRuntime } from '../../utils/runtime-mode'
+
+/**
+ * Every tag set in any case can concern a row here, and only the server can
+ * tell which: the page is loaded again, for all of them together.
+ */
+const TAGS_RELOAD_MS = 10_000
+
+export function useCohortAnnotationChanges(options: {
+  filters: Ref<FilterState>
+  isActive: Ref<boolean>
+  isRowInUse: () => boolean
+  forgetOtherPages: () => void
+  refetchCurrentPage: () => Promise<void>
+  /** Reloads now or once the view is shown. */
+  requestReload: () => Promise<void>
+}) {
+  const { filters } = options
+  const isFiltered = computed(
+    () =>
+      filters.value.starredOnly === true ||
+      filters.value.hasCommentOnly === true ||
+      filters.value.unreviewedHotOnly === true ||
+      filters.value.acmgClassifications.length > 0
+  )
+  const { isOutOfDate, markUpToDate } = useChangesElsewhere({
+    caseId: () => null,
+    dependsOn: ({ kind }) =>
+      kind === 'tag'
+        ? filters.value.unreviewedHotOnly === true
+        : kind !== 'tag-list' && isFiltered.value,
+    tags: {
+      readsRowsItself: false,
+      forgetOtherPages: options.forgetOtherPages,
+      reloadPage: options.refetchCurrentPage,
+      canReload: () => options.isActive.value && !options.isRowInUse(),
+      intervalMs: TAGS_RELOAD_MS
+    }
+  })
+
+  return {
+    isOutOfDate,
+    markUpToDate,
+    /** Call after a save in this table. */
+    annotationSaved: (): void => {
+      if (isWebRuntime() && isFiltered.value) void options.requestReload()
+    }
+  }
+}

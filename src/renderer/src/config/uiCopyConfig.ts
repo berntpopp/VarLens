@@ -12,6 +12,14 @@ export const FILTER_TOOLBAR_COPY = {
   filters: 'Filters'
 } as const
 
+/** Annotations a list is filtered or ordered by were changed by another user or tab. */
+export const CHANGED_ELSEWHERE_COPY = {
+  list: 'Annotations were changed elsewhere. This list may be out of date.',
+  ranking: 'This ranking may be out of date.',
+  rankingReason: 'Annotations were changed elsewhere. Refresh to rank again.',
+  refresh: 'Refresh'
+} as const
+
 /** Table empty state (case + cohort, #568): names each active filter so it can be removed. */
 export const FILTER_EMPTY_STATE_COPY = {
   title: 'No variants match your filters',

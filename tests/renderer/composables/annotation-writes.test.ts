@@ -13,8 +13,12 @@ import { ANNOTATION_WRITE_TIMEOUT_MS as WRITE_TIMEOUT_MS } from '../../../src/sh
 import { AppStateKey, createAppState } from '@renderer/composables/useAppState'
 import { logService } from '@renderer/services/LogService'
 import { useDatabaseStore } from '@renderer/stores/databaseStore'
-import { outdateCase } from '@renderer/composables/annotation-cache'
-import { AnnotationDatabase, type OpenRequest, type Row } from '../helpers/annotation-database'
+import {
+  AnnotationDatabase,
+  outdateCase,
+  type OpenRequest,
+  type Row
+} from '../helpers/annotation-database'
 
 const L = { chr: 'chr1', pos: 100, ref: 'A', alt: 'G' }
 const AT = ['chr1', 100, 'A', 'G'] as const

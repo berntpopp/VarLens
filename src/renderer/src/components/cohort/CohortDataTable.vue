@@ -1,6 +1,5 @@
 <template>
   <div ref="tableContainerRef" class="table-container">
-    <!-- Top scrollbar (synced with table) -->
     <div ref="topScrollbarRef" class="top-scrollbar-container">
       <div ref="topScrollbarInnerRef" class="top-scrollbar-inner"></div>
     </div>
@@ -202,6 +201,7 @@
           @clear-all="emit('clear-filters')"
         />
       </template>
+      <template #[`footer.prepend`]><slot name="footer-notice" /></template>
     </v-data-table-server>
     <AcmgQuickMenu :state="acmgQuickMenu" />
     <TagQuickMenu :state="tagQuickMenu" />
@@ -351,7 +351,6 @@ const { tableItemsPerPage, pageSizeOptions } = useAutoPageSize({
 
 const acmgQuickMenu = provideAcmgQuickMenu() // one shared ACMG menu, not one per row
 const tagQuickMenu = provideTagQuickMenu() // read-only: the carriers' tags (#125)
-// Template refs (used in template via ref="...")
 // @ts-expect-error - These refs ARE used in template bindings
 const { topScrollbarRef, topScrollbarInnerRef, initScrollSync } = useTableScroll()
 const { getRowProps } = useTableRowProps<CohortVariant>({
@@ -606,6 +605,7 @@ const columnActiveFilters = computed<ActiveFilter[]>(() => {
 
 // Expose column filter state for the parent
 defineExpose({
+  isRowMenuOpen: computed(() => acmgQuickMenu.open.value || tagQuickMenu.open.value),
   columnActiveFilters,
   clearColumnFilter,
   clearAllColumnFilters,

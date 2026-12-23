@@ -5,7 +5,7 @@
  * compile error; tests/shared/ipc/web-client-coverage.test.ts checks that this
  * table covers exactly the manifest's adapter methods.
  */
-import type { WindowAPI } from '../../shared/types/api'
+import type { AnnotationChangeEvent, WindowAPI } from '../../shared/types/api'
 import { isIpcError } from '../../shared/types/errors'
 import { startBatchImportRun } from './batch-import-run'
 import {
@@ -14,7 +14,7 @@ import {
   exportVariantsDownload
 } from './export-download'
 import { subscribeWebEvent } from './sse'
-import { httpInvoke } from './transport'
+import { CLIENT_ID, httpInvoke } from './transport'
 import { pickAndUploadFiles, uploadImportFiles } from './uploads'
 
 declare const __APP_VERSION__: string
@@ -91,7 +91,11 @@ const batchImportApi: Partial<WindowAPI['batchImport']> = {
 
 export const LOCAL_API: LocalApi = {
   variants: {
-    onAnnotationChanged: (callback) => subscribeWebEvent('variants:annotationChanged', callback)
+    onAnnotationChanged: (callback) =>
+      subscribeWebEvent<AnnotationChangeEvent & { origin?: string }>(
+        'variants:annotationChanged',
+        ({ origin, ...event }) => callback({ ...event, elsewhere: origin !== CLIENT_ID })
+      )
   },
   import: importApi,
   batchImport: batchImportApi,

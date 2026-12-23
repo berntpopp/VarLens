@@ -17,6 +17,8 @@ import { mountPanelNotice } from '../helpers/panel-status'
 import VariantTable from '../../../src/renderer/src/components/VariantTable.vue'
 import { AppStateKey, type AppStateReturn } from '../../../src/renderer/src/composables/useAppState'
 import { bumpPanelRevision } from '../../../src/renderer/src/composables/usePanelRevision'
+import ChangedElsewhereNotice from '../../../src/renderer/src/components/table-state/ChangedElsewhereNotice.vue'
+import type { AnnotationChangeEvent } from '../../../src/shared/types/annotation-events'
 import { useSettingsStore } from '../../../src/renderer/src/stores/settingsStore'
 
 const vuetify = createVuetify({ components, directives })
@@ -25,8 +27,20 @@ const ServerTableStub = defineComponent({
   name: 'VDataTableServer',
   props: { items: { type: Array, default: () => [] }, page: { type: Number, default: 1 } },
   emits: ['update:options', 'update:page'],
-  setup: (props) => () => h('div', { class: 'rows' }, JSON.stringify(props.items))
+  setup: (props, { slots }) => {
+    return () =>
+      h('div', [
+        h('div', { class: 'rows' }, JSON.stringify(props.items)),
+        slots['footer.prepend']?.()
+      ])
+  }
 })
+
+const GLOBAL: Partial<AnnotationChangeEvent> = {
+  caseId: null,
+  variantId: null,
+  global: { chr: '1', pos: 1, ref: 'A', alt: 'T', genomeBuild: 'GRCh38' }
+}
 
 const AnnotationDialogsStub = defineComponent({
   name: 'AnnotationDialogs',
@@ -111,6 +125,7 @@ describe('VariantTable refetching', () => {
     const api = createMockApi()
     window.api = api as unknown as typeof window.api
     window.api.variants.query = query as never
+    window.api.variants.onAnnotationChanged = () => () => {}
   })
 
   afterEach(() => {
@@ -155,6 +170,107 @@ describe('VariantTable refetching', () => {
     wrapper.findComponent(AnnotationDialogsStub).vm.$emit('changed')
 
     await expectRefetched()
+  })
+
+  describe('annotations changed elsewhere (web)', () => {
+    const listeners = new Set<(event: AnnotationChangeEvent) => void>()
+    const notice = () => wrapper.findComponent(ChangedElsewhereNotice)
+    const announce = async (event: Partial<AnnotationChangeEvent>): Promise<void> => {
+      const whole = { caseId: 1, variantId: 1, kind: 'star', elsewhere: true, ...event } as const
+      for (const listener of listeners) listener(whole)
+      await vi.advanceTimersByTimeAsync(5000)
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      ;(window as { __VARLENS_WEB__?: boolean }).__VARLENS_WEB__ = true
+      window.api.variants.onAnnotationChanged = (listener) => {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      }
+    })
+    afterEach(() => vi.useRealTimers())
+
+    it.each<[string, Record<string, unknown>, Partial<AnnotationChangeEvent>]>([
+      ['star', { starred_only: true }, {}],
+      ['class', { acmg_classifications: ['Benign'] }, { kind: 'acmg' }],
+      ['comment', { has_comment: true }, { kind: 'comment' }],
+      ['tag', { tag_ids: [3] }, { kind: 'tag' }],
+      ['bulk change', { starred_only: true }, { variantId: null }],
+      ['bulk tag', { tag_ids: [3] }, { variantId: null, kind: 'tag' }],
+      ['global star in the All scope', { starred_only: true, annotation_scope: 'all' }, GLOBAL],
+      ['global comment', { has_comment: true }, { ...GLOBAL, kind: 'comment' }],
+      ['anything', { tag_ids: [3] }, { caseId: null, variantId: null, kind: 'any' }]
+    ])('a list filtered by it keeps its rows and says so: %s', async (_name, filters, event) => {
+      await mountTable(filters)
+      await visitTwoPages()
+      expect(notice().props('outOfDate')).toBe(false)
+
+      await announce(event)
+      expect(query).not.toHaveBeenCalled()
+      expect(rows()).toEqual(['before'])
+      expect(notice().props('outOfDate')).toBe(true)
+
+      notice().vm.$emit('refresh')
+      await expectRefetched()
+      expect(notice().props('outOfDate')).toBe(false)
+    })
+
+    it.each<[string, Record<string, unknown>, Partial<AnnotationChangeEvent>]>([
+      ['no such filter', { gene_symbol: 'TTN' }, {}],
+      ['another case', { starred_only: true }, { caseId: 2 }],
+      ['a tag, filtered by star', { starred_only: true }, { kind: 'tag' }],
+      ['a star, filtered by tag', { tag_ids: [3] }, {}],
+      ['a global star, filtered by those of the case', { starred_only: true }, GLOBAL]
+    ])('nothing is said nor loaded without need: %s', async (_name, filters, event) => {
+      await mountTable(filters)
+      query.mockClear()
+      await announce(event)
+      expect(query).not.toHaveBeenCalled()
+      expect(notice().props('outOfDate')).toBe(false)
+    })
+
+    it('another filter or case makes the notice go', async () => {
+      await mountTable({ starred_only: true })
+      await announce({})
+      await wrapper.setProps({ filters: { starred_only: true, gene_symbol: 'TTN' } } as never)
+      await flushPromises()
+      expect(notice().props('outOfDate')).toBe(false)
+      await announce({})
+      expect(notice().props('outOfDate')).toBe(true)
+      await wrapper.setProps({ caseId: 2 } as never)
+      await flushPromises()
+      expect(notice().props('outOfDate')).toBe(false)
+    })
+
+    it('a change saved in this tab still loads the filtered list', async () => {
+      await mountTable({ starred_only: true })
+      await visitTwoPages()
+      await announce({ elsewhere: false })
+      await expectRefetched()
+      expect(notice().props('outOfDate')).toBe(false)
+    })
+
+    it('a bulk change of tags loads the page once, and tags of other pages with it', async () => {
+      await mountTable({})
+      await visitTwoPages()
+      for (let i = 0; i < 20; i++) {
+        for (const listener of listeners) {
+          listener({ caseId: 1, variantId: null, kind: 'tag', elsewhere: true })
+        }
+      }
+      await announce({ variantId: null, kind: 'tag' })
+      await expectRefetched()
+    })
+
+    it('a tag on another page is there when that page is opened again', async () => {
+      await mountTable({})
+      await visitTwoPages()
+      await announce({ variantId: 999, kind: 'tag' })
+      expect(query).not.toHaveBeenCalled()
+      await goToPage(2)
+      expect(rows()).toEqual(['after'])
+    })
   })
 
   it('edited genes of an active panel query again', async () => {
