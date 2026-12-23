@@ -160,7 +160,8 @@ export const useSettingsStore = defineStore('settings', () => {
   const reopenLastDatabase = ref(persisted.reopenLastDatabase)
   const lastDatabasePath = ref<string | null>(persisted.lastDatabasePath)
 
-  const database = useDatabaseStore()
+  // Typed here because the two stores use each other, and TypeScript infers neither then.
+  const database: { readonly currentPath: string | null } = useDatabaseStore()
   function setDefaultShortlistPreset(path: string, id: number | null): void {
     const ids = { ...defaultShortlistPresetIds.value }
     if (id === null) delete ids[path]
