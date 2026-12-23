@@ -1,5 +1,5 @@
 <template>
-  <v-dialog v-model="open" max-width="760" :persistent="busy" @update:model-value="onToggle">
+  <v-dialog :model-value="open" max-width="760" :persistent="busy" @update:model-value="onToggle">
     <template #activator="{ props: activatorProps }">
       <v-btn
         v-bind="activatorProps"
@@ -17,7 +17,7 @@
       <v-card-title class="d-flex align-center">
         <span class="text-h6">{{ editing ? editTitle : 'Families / analysis groups' }}</span>
         <v-spacer />
-        <v-btn aria-label="Close" icon size="small" variant="text" @click="open = false">
+        <v-btn aria-label="Close" icon size="small" variant="text" @click="onToggle(false)">
           <v-icon :icon="mdiClose" />
         </v-btn>
       </v-card-title>
@@ -113,6 +113,7 @@
 import { computed, ref } from 'vue'
 import { mdiAccountGroup, mdiClose, mdiDelete, mdiPencil, mdiPlus } from '@mdi/js'
 import { useApiService } from '../../composables/useApiService'
+import { useDialogClose } from '../../composables/useDialogClose'
 import { bumpFamilyRevision, useAnalysisGroups } from '../../composables/useAnalysisGroups'
 import { unwrapIpcResult } from '../../../../shared/types/errors'
 import type { AnalysisGroup } from '../../../../shared/types/api'
@@ -127,6 +128,7 @@ const { api } = useApiService()
 const { groups, loadGroups } = useAnalysisGroups()
 
 const open = ref(false)
+const mayClose = useDialogClose()
 const busy = ref(false)
 const error = ref<string | null>(null)
 const cases = ref<CaseOption[]>([])
@@ -159,6 +161,8 @@ async function run(action: () => Promise<void>, what: string): Promise<void> {
 }
 
 async function onToggle(isOpen: boolean): Promise<void> {
+  if (!isOpen && !mayClose()) return
+  open.value = isOpen
   if (!isOpen) return
   editing.value = null
   await run(async () => {

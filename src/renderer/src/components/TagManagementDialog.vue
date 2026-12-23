@@ -1,11 +1,11 @@
 <template>
-  <v-dialog v-model="isOpen" max-width="700" scrollable>
+  <v-dialog :model-value="isOpen" max-width="700" scrollable @update:model-value="close">
     <v-card min-height="400">
       <v-card-title class="d-flex align-center">
         <v-icon :icon="mdiTagMultiple" class="mr-2" />
         Custom Tags
         <v-spacer />
-        <v-btn aria-label="Close" icon variant="text" size="small" @click="isOpen = false">
+        <v-btn aria-label="Close" icon variant="text" size="small" @click="close">
           <v-icon :icon="mdiClose" />
         </v-btn>
       </v-card-title>
@@ -99,7 +99,7 @@
 
       <v-card-actions>
         <v-spacer />
-        <v-btn color="primary" variant="flat" @click="isOpen = false">Close</v-btn>
+        <v-btn color="primary" variant="flat" @click="close">Close</v-btn>
       </v-card-actions>
     </v-card>
 
@@ -139,6 +139,7 @@ import type { Tag } from '../../../shared/types/database-entities'
 import { mdiAlert, mdiClose, mdiDelete, mdiPencil, mdiPlus, mdiTagMultiple } from '@mdi/js'
 import { logService } from '../services/LogService'
 import { formatError } from '../utils/ipc-result'
+import { useDialogClose } from '../composables/useDialogClose'
 import { useSaveErrorSnack } from '../composables/useSaveErrorSnack'
 
 const { loadTags, getTags, createTag, updateTag, deleteTag, getTagUsageCount } = useTags()
@@ -157,6 +158,16 @@ const editForm = ref({
   color: TAG_COLORS[0]
 })
 const isSaving = ref(false)
+const mayClose = useDialogClose({
+  isSaving: () => isSaving.value,
+  isDirty: () =>
+    editingTag.value !== null &&
+    (editForm.value.name !== (editingTag.value.name ?? '') ||
+      editForm.value.color !== (editingTag.value.color ?? TAG_COLORS[0]))
+})
+const close = (): void => {
+  if (mayClose()) isOpen.value = false
+}
 
 // Delete confirmation
 const deleteDialog = ref(false)

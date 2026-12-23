@@ -151,8 +151,8 @@ import {
   mdiPencil,
   mdiTagMultiple
 } from '@mdi/js'
-import { logService } from '../../services/LogService'
-import { formatError } from '../../utils/ipc-result'
+import { useOpenForm } from '../../composables/useDialogClose'
+import { useSaveErrorSnack } from '../../composables/useSaveErrorSnack'
 
 const props = defineProps<{
   tags: OverviewTag[]
@@ -165,6 +165,7 @@ const emit = defineEmits<{
 
 // Writes go through useTags so every view showing tags is refreshed.
 const { updateTag, deleteTag } = useTags()
+const reportSaveError = useSaveErrorSnack('tags')
 
 const expanded = ref(true)
 
@@ -172,6 +173,13 @@ const expanded = ref(true)
 const editingTag = ref<OverviewTag | null>(null)
 const tagEditForm = ref({ name: '', color: '' })
 const tagSaving = ref(false)
+useOpenForm({
+  isSaving: () => tagSaving.value,
+  isDirty: () =>
+    editingTag.value !== null &&
+    (tagEditForm.value.name !== editingTag.value.name ||
+      tagEditForm.value.color !== editingTag.value.color)
+})
 
 // Tag delete state
 const tagDeleteDialog = ref(false)
@@ -227,7 +235,7 @@ async function saveTagEdit(): Promise<void> {
     cancelTagEdit()
     emit('refresh')
   } catch (err) {
-    logService.error('Failed to update tag: ' + formatError(err), 'tags')
+    reportSaveError('save the tag', err)
   } finally {
     tagSaving.value = false
   }
@@ -254,7 +262,7 @@ async function executeDeleteTag(): Promise<void> {
 
     emit('refresh')
   } catch (err) {
-    logService.error('Failed to delete tag: ' + formatError(err), 'tags')
+    reportSaveError('delete the tag', err)
   } finally {
     tagDeleting.value = false
     tagDeleteDialog.value = false

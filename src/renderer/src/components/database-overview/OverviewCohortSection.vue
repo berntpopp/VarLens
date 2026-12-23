@@ -169,6 +169,7 @@ import { ref, computed, reactive, watch } from 'vue'
 import type { OverviewCohortGroup } from '../../../../shared/types/database-overview'
 import { useApiService } from '../../composables/useApiService'
 import { requireSeenValue, useCommentDraft } from '../../composables/useCommentDraft'
+import { useOpenForm } from '../../composables/useDialogClose'
 import CommentConflictNotice from '../CommentConflictNotice.vue'
 import {
   mdiAccountMultiple,
@@ -211,6 +212,12 @@ for (const draft of [nameDraft, descriptionDraft]) {
   watch(storedGroup, () => draft.isUntouched.value && draft.open())
 }
 const cohortSaving = ref(false)
+useOpenForm({
+  isSaving: () => cohortSaving.value,
+  isDirty: () =>
+    editingCohort.value !== null &&
+    !(nameDraft.isUntouched.value && descriptionDraft.isUntouched.value)
+})
 
 // Cohort delete state
 const cohortDeleteDialog = ref(false)

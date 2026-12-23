@@ -1,17 +1,17 @@
 <template>
-  <v-dialog v-model="isOpen" max-width="800" scrollable aria-label="Database Overview">
+  <v-dialog
+    :model-value="isOpen"
+    max-width="800"
+    scrollable
+    aria-label="Database Overview"
+    @update:model-value="close"
+  >
     <v-card>
       <v-card-title class="d-flex align-center">
         <v-icon class="mr-2" :icon="mdiChartBoxOutline" />
         Database Overview
         <v-spacer />
-        <v-btn
-          aria-label="Close"
-          :icon="mdiClose"
-          variant="text"
-          size="small"
-          @click="isOpen = false"
-        />
+        <v-btn aria-label="Close" :icon="mdiClose" variant="text" size="small" @click="close" />
       </v-card-title>
       <v-divider />
       <v-card-text>
@@ -20,9 +20,12 @@
         <template v-else-if="overview">
           <OverviewStatsGrid :summary="overview.summary" :summary-stale="summaryStale" />
 
-          <OverviewCohortSection :cohort-groups="overview.cohortGroups" @refresh="loadOverview()" />
+          <OverviewCohortSection
+            :cohort-groups="overview.cohortGroups"
+            @refresh="loadOverview({ quiet: true })"
+          />
 
-          <OverviewTagsSection :tags="overview.tags" @refresh="loadOverview()" />
+          <OverviewTagsSection :tags="overview.tags" @refresh="loadOverview({ quiet: true })" />
 
           <OverviewPhenotypesSection :phenotypes="overview.topPhenotypes" />
         </template>
@@ -42,6 +45,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { DatabaseOverview } from '../../../shared/types/database-overview'
 import { useApiService } from '../composables/useApiService'
 import { isOneOf, useCaseChanges } from '../composables/useCaseEvents'
+import { useDialogClose } from '../composables/useDialogClose'
 import { watchSummaryFreshness } from '../composables/useSummaryFreshness'
 import OverviewStatsGrid from './database-overview/OverviewStatsGrid.vue'
 import OverviewCohortSection from './database-overview/OverviewCohortSection.vue'
@@ -58,6 +62,10 @@ const { api } = useApiService()
 const OVERVIEW_GATHER_MS = 2000
 
 const isOpen = ref(false)
+const mayClose = useDialogClose()
+function close(): void {
+  if (mayClose()) isOpen.value = false
+}
 const loading = ref(false)
 const error = ref<string | null>(null)
 const overview = ref<DatabaseOverview | null>(null)

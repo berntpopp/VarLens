@@ -14,14 +14,16 @@
  *   ourselves, with backoff, and ask listeners to re-poll: nothing is replayed to
  *   it. The user is told that live updates are off until a stream has held.
  * - `session:revoked` (logout, expiry, deactivation, password reset) is final: the
- *   page is loaded again (`sessionEnded`). A session that ended while there was no
- *   stream shows in a refused one, for which the browser gives no reason: we ask.
+ *   page is loaded again (`sessionEnded`). A session that ended, or passed to another
+ *   user, while there was no stream shows in a refused one, for which the browser gives
+ *   no reason: we ask.
  */
 import {
   EVENTS_HEARTBEAT,
   EVENTS_INTERRUPTED_DOM_EVENT,
   EVENTS_RESYNC_DOM_EVENT
 } from '../../shared/ipc/domains/jobs'
+import { pageUserQuery } from './page-user'
 import { sessionEnded } from './session-ended'
 import { API_BASE, httpInvoke } from './transport'
 
@@ -90,7 +92,7 @@ function heard(): void {
 function connect(): void {
   disconnect()
   expectHeartbeat()
-  const opened = new EventSource(`${API_BASE}/events`, { withCredentials: true })
+  const opened = new EventSource(`${API_BASE}/events${pageUserQuery()}`, { withCredentials: true })
   source = opened
   opened.addEventListener(EVENTS_HEARTBEAT, heard)
   opened.addEventListener('events:resync', requestResync)

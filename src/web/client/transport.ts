@@ -7,8 +7,12 @@ import {
   ANNOTATION_NOT_ANSWERED,
   annotationWriteTimeoutMs
 } from '../../shared/config/annotation-writes.config'
+import { EVENTS_RESYNC_DOM_EVENT } from '../../shared/ipc/domains/jobs'
 import { WEB_CLIENT_ID_HEADER } from '../../shared/types/annotation-events'
 import { ErrorCode, isIpcError } from '../../shared/types/errors'
+import { PAGE_USER_HEADER } from '../../shared/types/page-user'
+import { formRequestLimit, type RequestLimit } from './form-requests'
+import { noteSignedInUser, pageUserHeaders } from './page-user'
 import { sessionEnded } from './session-ended'
 
 // Vite's `base` config materialises here at build time. The browser
@@ -25,9 +29,8 @@ interface InvokeBody {
   args: unknown[]
 }
 
-/** Only annotation writes: a later one of the same row must not be overtaken. */
-function timeoutMsOf(domain: string, method: string, args: unknown[]): number | null {
-  if (domain !== 'annotations') return null
+/** Annotation writes: a later one of the same row must not be overtaken. */
+function annotationWriteLimit(method: string, args: unknown[]): number | null {
   if (method === 'upsertPerCase' || method === 'upsertGlobal') return annotationWriteTimeoutMs()
   // Tags have no later write to protect and are not read again: their answer is waited for.
   const isTagOnly = Object.keys((args[2] ?? {}) as object).every((field) => field === 'tag_id')
@@ -36,18 +39,27 @@ function timeoutMsOf(domain: string, method: string, args: unknown[]): number | 
     : null
 }
 
+/** Every other request may take as long as it needs. */
+function limitOf(domain: string, method: string, args: unknown[]): RequestLimit | null {
+  if (domain !== 'annotations') return formRequestLimit(domain, method)
+  const ms = annotationWriteLimit(method, args)
+  // The renderer reads the rows again itself (`annotation-writes.ts`).
+  return ms === null ? null : { ms, message: ANNOTATION_NOT_ANSWERED, isWrite: false }
+}
+
 export async function httpInvoke(
   domain: string,
   method: string,
   args: unknown[]
 ): Promise<unknown> {
-  const ms = timeoutMsOf(domain, method, args)
-  if (ms === null) return post(domain, method, args)
+  const limit = limitOf(domain, method, args)
+  if (limit === null) return post(domain, method, args)
   const request = new AbortController()
-  const timer = setTimeout(
-    () => request.abort(new DOMException(ANNOTATION_NOT_ANSWERED, 'TimeoutError')),
-    ms
-  )
+  const timer = setTimeout(() => {
+    request.abort(new DOMException(limit.message, 'TimeoutError'))
+    // What is shown is read again: the change may be stored all the same.
+    if (limit.isWrite) globalThis.window?.dispatchEvent?.(new CustomEvent(EVENTS_RESYNC_DOM_EVENT))
+  }, limit.ms)
   try {
     return await post(domain, method, args, request.signal)
   } finally {
@@ -65,10 +77,15 @@ async function post(
   const res = await fetch(`${API_BASE}/${domain}/${method}`, {
     method: 'POST',
     credentials: 'include',
-    headers: { 'content-type': 'application/json', [WEB_CLIENT_ID_HEADER]: CLIENT_ID },
+    headers: {
+      'content-type': 'application/json',
+      [WEB_CLIENT_ID_HEADER]: CLIENT_ID,
+      ...pageUserHeaders()
+    },
     body: JSON.stringify(body),
     signal
   })
+  noteSignedInUser(res.headers.get(PAGE_USER_HEADER))
   // Server returns JSON for both success and application errors
   // (SerializableError). Non-2xx with non-JSON body is a transport
   // failure — surface it.

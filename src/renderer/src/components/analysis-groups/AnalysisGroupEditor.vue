@@ -82,9 +82,10 @@ import { mdiClose, mdiPlus } from '@mdi/js'
 import CommentConflictNotice from '../CommentConflictNotice.vue'
 import { useApiService } from '../../composables/useApiService'
 import { useRecordDraft } from '../../composables/useRecordDraft'
+import { useOpenForm } from '../../composables/useDialogClose'
 import { useUnsavedText } from '../../composables/useTypedText'
 import { unwrapIpcResult } from '../../../../shared/types/errors'
-import { formatError } from '../../utils/ipc-result'
+import { describeFailure } from '../../utils/ipc-result'
 import {
   AFFECTED_STATUSES,
   cloneDraft,
@@ -126,10 +127,12 @@ const record = useRecordDraft<GroupDraft>({
   entered: () => JSON.stringify(draft.value)
 })
 if (props.original !== null) void record.open(props.original)
-useUnsavedText(root, () => {
+const unsavedText = (): string | null => {
   const text = textOf(draft.value)
   return text === textOf(props.original ?? props.initial) ? null : text
-})
+}
+useUnsavedText(root, unsavedText)
+useOpenForm({ isSaving: () => saving.value, isDirty: () => unsavedText() !== null })
 
 function describeMember({ caseId, role, affectedStatus, individualId }: MemberDraft): string {
   const name = props.cases.find((c) => c.id === caseId)?.name ?? `case ${caseId}`
@@ -165,7 +168,7 @@ async function save(): Promise<void> {
     await record.requireSeen()
     emit('saved', await saveGroupDraft(api, draft.value, record.stored.value))
   } catch (err) {
-    error.value = `Could not save group: ${formatError(err)}`
+    error.value = describeFailure('Could not save group', err)
   } finally {
     saving.value = false
   }

@@ -1,15 +1,15 @@
 <template>
-  <v-dialog v-model="open" max-width="700px" scrollable aria-label="Case Metadata">
+  <v-dialog
+    :model-value="open"
+    max-width="700px"
+    scrollable
+    aria-label="Case Metadata"
+    @update:model-value="close"
+  >
     <v-card>
       <v-card-title class="d-flex align-center justify-space-between">
         <span>{{ caseName }}</span>
-        <v-btn
-          aria-label="Close"
-          :icon="mdiClose"
-          variant="text"
-          size="small"
-          @click="open = false"
-        />
+        <v-btn aria-label="Close" :icon="mdiClose" variant="text" size="small" @click="close" />
       </v-card-title>
 
       <v-divider />
@@ -132,6 +132,7 @@ import CaseCommentsTab from './CaseCommentsTab.vue'
 import CaseMetricsTab from './CaseMetricsTab.vue'
 import CaseDataInfoTab from './CaseDataInfoTab.vue'
 import { useCaseComments } from '../composables/useCaseComments'
+import { useDialogClose } from '../composables/useDialogClose'
 import { useCaseMetrics } from '../composables/useCaseMetrics'
 import { isWebRuntime } from '../utils/runtime-mode'
 import {
@@ -156,6 +157,10 @@ const emit = defineEmits<{
 }>()
 
 const open = ref(false)
+const mayClose = useDialogClose()
+function close(): void {
+  if (mayClose()) open.value = false
+}
 type MetadataTab = 'overview' | 'comments' | 'metrics' | 'data'
 const metadataTabs = new Set<MetadataTab>(['overview', 'comments', 'metrics', 'data'])
 const activeTab = ref<MetadataTab | MetadataTab[]>('overview')
@@ -193,7 +198,9 @@ const show = (): void => {
 }
 
 function setActiveTab(tab: unknown): void {
-  if (typeof tab === 'string' && metadataTabs.has(tab as MetadataTab)) {
+  if (tab === currentTab.value) return
+  // The tab that is left is removed, with what was typed in it.
+  if (typeof tab === 'string' && metadataTabs.has(tab as MetadataTab) && mayClose()) {
     activeTab.value = tab as MetadataTab
   }
 }

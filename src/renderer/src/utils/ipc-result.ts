@@ -16,3 +16,12 @@ export function formatError(error: unknown, fallback = 'An unexpected error occu
   const message = formatErrorMessage(error, fallback)
   return message === '[object Object]' || message.trim() === '' ? fallback : message
 }
+
+/** The web client gave a request up; whether it was carried out is not known. */
+export const isNotAnswered = (error: unknown): boolean =>
+  error instanceof DOMException && error.name === 'TimeoutError'
+
+/** `what` failed, e.g. "The panel was not saved"; left out when that is not known. */
+export function describeFailure(what: string, error: unknown): string {
+  return isNotAnswered(error) ? formatError(error) : `${what}: ${formatError(error)}`
+}

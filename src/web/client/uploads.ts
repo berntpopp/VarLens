@@ -6,7 +6,9 @@
  * used in place of paths. Upload progress goes to the renderer's import status
  * store through `webUploadLink`.
  */
+import { noteSignedInUser, pageUserHeaders } from './page-user'
 import { API_BASE } from './transport'
+import { PAGE_USER_HEADER } from '../../shared/types/page-user'
 import { webUploadLink } from '../../shared/utils/web-upload-link'
 import { skippedUploadsSummary, UPLOAD_CONFIG } from '../../shared/config/upload.config'
 
@@ -88,6 +90,7 @@ async function uploadImportFileWithProgress(
 
     xhr.onload = () => {
       activeUpload = null
+      noteSignedInUser(xhr.getResponseHeader(PAGE_USER_HEADER))
       const text = xhr.responseText
       if (xhr.status < 200 || xhr.status >= 300) {
         const { message, code } = refusalMessage(
@@ -175,6 +178,7 @@ async function uploadImportFileWithProgress(
     xhr.withCredentials = true
     xhr.setRequestHeader('content-type', 'application/octet-stream')
     xhr.setRequestHeader('x-varlens-file-name', file.name)
+    for (const [name, value] of Object.entries(pageUserHeaders())) xhr.setRequestHeader(name, value)
     xhr.send(file)
   })
 }
@@ -185,7 +189,8 @@ async function discardUploads(refs: readonly string[]): Promise<void> {
     if (!ref.startsWith('web-upload:')) continue
     await fetch(`${API_BASE}/import/upload?ref=${encodeURIComponent(ref)}`, {
       method: 'DELETE',
-      credentials: 'include'
+      credentials: 'include',
+      headers: pageUserHeaders()
     }).catch(() => undefined)
   }
 }

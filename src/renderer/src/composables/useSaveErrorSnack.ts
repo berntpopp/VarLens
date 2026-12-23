@@ -8,12 +8,12 @@
 import { inject } from 'vue'
 import { AppStateKey } from './useAppState'
 import { logService } from '../services/LogService'
-import { formatError } from '../utils/ipc-result'
+import { describeFailure } from '../utils/ipc-result'
 
 export function useSaveErrorSnack(source: string): (action: string, error: unknown) => void {
   const appState = inject(AppStateKey, null)
   return (action, error) => {
-    const message = `Could not ${action}: ${formatError(error)}`
+    const message = describeFailure(`Could not ${action}`, error)
     logService.warn(message, source)
     appState?.showSnack(message, 'error')
   }

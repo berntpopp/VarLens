@@ -20,6 +20,7 @@ function stubFetch(body: unknown = null): ReturnType<typeof vi.fn> {
     ok: true,
     status: 200,
     statusText: 'OK',
+    headers: new Headers(),
     text: async () => JSON.stringify(body)
   }))
   vi.stubGlobal('fetch', fetchMock)

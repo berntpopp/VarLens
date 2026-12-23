@@ -79,6 +79,7 @@ function mockFetch(response: {
     ok: response.ok,
     status: response.status,
     statusText: response.statusText,
+    headers: new Headers(),
     text: async () => response.body
   }))
   vi.stubGlobal('fetch', fetchMock)
@@ -170,6 +171,10 @@ class MockXMLHttpRequest {
     this.headers.set(name, value)
   }
 
+  getResponseHeader(): string | null {
+    return null
+  }
+
   send(body: unknown): void {
     this.body = body
     const file = body as File
@@ -228,12 +233,14 @@ function mockJsonResponse(body: unknown): {
   ok: boolean
   status: number
   statusText: string
+  headers: Headers
   text: () => Promise<string>
 } {
   return {
     ok: true,
     status: 200,
     statusText: 'OK',
+    headers: new Headers(),
     text: async () => JSON.stringify(body)
   }
 }
@@ -704,7 +711,7 @@ describe('web client api', () => {
       await expect(upload).rejects.toThrow()
       expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
         `/api/import/upload?ref=${encodeURIComponent('web-upload:id-a/a.vcf')}`,
-        { method: 'DELETE', credentials: 'include' }
+        { method: 'DELETE', credentials: 'include', headers: {} }
       )
     }
   )
@@ -721,7 +728,7 @@ describe('web client api', () => {
 
     expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
       `/api/import/upload?ref=${encodeURIComponent(ref)}`,
-      { method: 'DELETE', credentials: 'include' }
+      { method: 'DELETE', credentials: 'include', headers: {} }
     )
   })
 
