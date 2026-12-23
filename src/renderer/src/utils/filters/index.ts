@@ -27,6 +27,7 @@ export {
   type FilterNames,
   formatAfPercent,
   hasAnnotationFilters,
+  inheritanceModesLabel,
   summarizeCadd,
   summarizeGnomadAf,
   summarizeInternalFilters

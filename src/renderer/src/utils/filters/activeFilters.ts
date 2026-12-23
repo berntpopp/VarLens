@@ -115,6 +115,13 @@ export interface FilterNames {
   family?: (id: number) => string | undefined
 }
 
+/** The modes as the drawers of both views name them. */
+export function inheritanceModesLabel(modes: readonly string[]): string {
+  return modes
+    .map((m) => INHERITANCE_MODE_META[m as keyof typeof INHERITANCE_MODE_META]?.abbr ?? m)
+    .join(', ')
+}
+
 /** The family the segregation modes are judged in; '' when no such mode is selected. */
 function familyLabel(filters: FilterState, names: FilterNames): string {
   if (!filters.inheritanceModes.some(isTrioMode)) return ''
@@ -224,11 +231,7 @@ export function buildActiveFiltersList(
 
   // Inheritance modes
   if (filters.inheritanceModes.length > 0) {
-    const labels = filters.inheritanceModes.map((m) => {
-      const meta = INHERITANCE_MODE_META[m as keyof typeof INHERITANCE_MODE_META]
-      return meta?.abbr ?? m
-    })
-    const value = labels.join(', ') + familyLabel(filters, names)
+    const value = inheritanceModesLabel(filters.inheritanceModes) + familyLabel(filters, names)
     list.push({ id: 'inheritance', label: 'Inheritance', value })
   }
 

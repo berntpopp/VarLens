@@ -191,6 +191,16 @@ describe('useFilterComputed', () => {
       expect(freqFilter!.value).toBe('1.00%')
     })
 
+    it('names inheritance modes as the drawer and the cohort chip do', () => {
+      const [result, appInstance] = withSetup(() => {
+        const filters = ref(makeFilters({ inheritanceModes: ['de_novo', 'compound_het'] }))
+        return useFilterComputed(makeOptions(filters))
+      })
+      app = appInstance
+      const chip = result.activeFiltersList.value.find((f) => f.id === 'inheritance')
+      expect(chip?.value).toBe('DN, CH')
+    })
+
     it('includes tag filter with names from available tags', () => {
       const mockTags: Tag[] = [
         { id: 1, name: 'Review', color: '#ff0000', created_at: 0, updated_at: 0 },

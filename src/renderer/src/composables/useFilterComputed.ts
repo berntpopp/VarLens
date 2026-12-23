@@ -16,6 +16,7 @@ import {
   activeMinCadd,
   clearFilter as clearFilterFields,
   formatAfPercent,
+  inheritanceModesLabel,
   isFilterGroupActive as isGroupActive,
   maxCarriersLabel,
   type FilterId
@@ -208,7 +209,7 @@ export function useFilterComputed(options: UseFilterComputedOptions): UseFilterC
       list.push({
         id: 'inheritance',
         label: 'Inheritance',
-        value: filters.value.inheritanceModes.join(', ')
+        value: inheritanceModesLabel(filters.value.inheritanceModes)
       })
     }
 
