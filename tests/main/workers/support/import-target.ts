@@ -16,7 +16,11 @@ import { Client, Pool } from 'pg'
 
 import { initializeSchema } from '../../../../src/main/database/schema'
 import { runMigrations } from '../../../../src/main/database/migrations'
-import { runSessionBatchImport } from '../../../../src/main/ipc/handlers/batch-import-session'
+import { expandSampleChoices } from '../../../../src/main/import/batch-utils'
+import {
+  runSessionBatchImport,
+  type SessionBatchFile
+} from '../../../../src/main/ipc/handlers/batch-import-session'
 import { POSTGRES_MIGRATIONS } from '../../../../src/main/storage/postgres/migrations/definitions'
 import { PostgresMigrationRunner } from '../../../../src/main/storage/postgres/migrations/PostgresMigrationRunner'
 import { PostgresImportExecutor } from '../../../../src/main/storage/postgres/PostgresImportExecutor'
@@ -38,7 +42,9 @@ export interface ImportTarget {
   /** Import files (name → content) as one batch; a case is named after its file. */
   batch: (
     files: Record<string, string | Buffer>,
-    duplicateStrategy?: 'skip' | 'overwrite'
+    duplicateStrategy?: 'skip' | 'overwrite',
+    /** Samples to import, by file name (default: each file as a whole). */
+    samples?: Array<{ file: string; sample: string; caseName: string }>
   ) => Promise<BatchResult['details']>
   /** Query with unqualified table names. */
   query: (sql: string) => Promise<Row[]>
@@ -52,16 +58,18 @@ export async function openSqliteImportTarget(): Promise<ImportTarget> {
   initializeSchema(db)
   runMigrations(db)
   return {
-    batch: async (files, duplicateStrategy = 'skip') => {
+    batch: async (files, duplicateStrategy = 'skip', samples = []) => {
       const messages: WorkerMessage[] = []
       await runImportSession(
         {
           type: 'start',
           dbPath,
           throttleMs: 0,
-          files: writeFiles(dir, files).map((filePath) => ({
-            filePath,
-            caseName: deriveCaseName(basename(filePath)),
+          files: batchEntries(dir, files, samples).map((entry) => ({
+            filePath: entry.inputPath,
+            displayName: entry.fileName,
+            ...(entry.sample === undefined ? {} : { vcfSelectedSamples: [entry.sample] }),
+            caseName: entry.caseName ?? deriveCaseName(entry.fileName),
             isDuplicate: false,
             duplicateStrategy,
             fallbackGenomeBuild: 'GRCh38'
@@ -106,13 +114,9 @@ export async function openPostgresImportTarget(): Promise<ImportTarget> {
   const reader = new Client({ connectionString: PG_URL, options: `-c search_path=${schema}` })
   await reader.connect()
   return {
-    batch: async (files, duplicateStrategy = 'skip') => {
+    batch: async (files, duplicateStrategy = 'skip', samples = []) => {
       const result = await runSessionBatchImport({
-        files: writeFiles(dir, files).map((path) => ({
-          inputPath: path,
-          storedPath: path,
-          fileName: basename(path)
-        })),
+        files: batchEntries(dir, files, samples),
         duplicateStrategy,
         fallbackGenomeBuild: 'GRCh38',
         session: {
@@ -135,6 +139,21 @@ export async function openPostgresImportTarget(): Promise<ImportTarget> {
       rmSync(dir, { recursive: true, force: true })
     }
   }
+}
+
+function batchEntries(
+  dir: string,
+  files: Record<string, string | Buffer>,
+  samples: Array<{ file: string; sample: string; caseName: string }>
+): Array<SessionBatchFile> {
+  return expandSampleChoices(
+    writeFiles(dir, files).map((path) => ({
+      inputPath: path,
+      storedPath: path,
+      fileName: basename(path)
+    })),
+    samples.map(({ file, ...choice }) => ({ ...choice, filePath: join(dir, file) }))
+  )
 }
 
 function writeFiles(dir: string, files: Record<string, string | Buffer>): string[] {

@@ -115,11 +115,11 @@ describe('CaseMetadataCard — handleCreateCohort', () => {
     expect(wrapper.emitted('changed')).toBeTruthy()
   })
 
-  it('does not emit changed when a resolved setCohorts error is propagated', async () => {
-    window.api.caseMetadata.setCohorts = vi.fn().mockResolvedValue(fakeSerializableError)
+  it('does not emit changed when a resolved cohort error is propagated', async () => {
+    window.api.caseMetadata.removeCohort = vi.fn().mockResolvedValue(fakeSerializableError)
     window.api.caseMetadata.getFullMetadata = vi.fn().mockResolvedValue({
       metadata: null,
-      cohorts: [],
+      cohorts: [{ id: 1, name: 'Epilepsy', description: null, created_at: 0 }],
       hpoTerms: [],
       comments: [],
       metrics: [],
@@ -199,8 +199,7 @@ describe('CaseMetadataCard — typing a cohort name', () => {
         groups.push(created)
         return created
       }),
-      assignCohort: vi.fn(async (_case: number, id: number) => void links.add(id)),
-      setCohorts: vi.fn(async (_case: number, ids: number[]) => void (links = new Set(ids)))
+      assignCohort: vi.fn(async (_case: number, id: number) => void links.add(id))
     })
   })
   afterEach(() => {
@@ -240,22 +239,27 @@ describe('CaseMetadataCard — typing a cohort name', () => {
 })
 
 describe('CaseMetadataCard: age and date of birth', () => {
-  const upsert = vi.fn(async (caseId: number, patch: object) => ({
-    ...stored(caseId),
-    ...patch
-  }))
+  /** Stored by case id, over the values that every case has. */
+  let changes: Map<number, object>
+  const upsert = vi.fn(async (caseId: number, patch: object) => {
+    changes.set(caseId, { ...changes.get(caseId), ...patch })
+    return stored(caseId)
+  })
   const stored = (caseId: number) => ({
     case_id: caseId,
     affected_status: 'affected',
     sex: 'female',
     age: 30,
-    date_of_birth: '1990-05-01'
+    date_of_birth: '1990-05-01',
+    ...changes.get(caseId)
   })
 
   beforeEach(() => {
     window.api = createMockApi()
     vi.clearAllMocks()
+    changes = new Map()
     window.api.caseMetadata.upsert = upsert as never
+    window.api.caseMetadata.get = vi.fn(async (caseId: number) => stored(caseId)) as never
     window.api.caseMetadata.getFullMetadata = vi.fn(async (caseId: number) => ({
       metadata: stored(caseId),
       cohorts: [],
@@ -323,5 +327,77 @@ describe('CaseMetadataCard: age and date of birth', () => {
     expect(upsert.mock.calls).toEqual([[1, { date_of_birth: '1991-06-02' }]])
     expect(wrapper.text()).not.toContain('Enter a full date.')
     wrapper.unmount()
+  })
+
+  describe('changed by another user while it is typed', () => {
+    const conflict = (wrapper: { find: (s: string) => { exists(): boolean; text(): string } }) =>
+      wrapper.find('[data-testid="comment-conflict"]')
+    async function storeElsewhere(patch: object): Promise<void> {
+      changes.set(1, patch)
+      useCaseMetadata().readChangedMetadata(1)
+      await flushPromises()
+    }
+    async function choose(wrapper: Awaited<ReturnType<typeof card>>['wrapper'], label: string) {
+      const button = wrapper.findAll('button').find((b) => b.text() === label)
+      await button!.trigger('click')
+      await flushPromises()
+    }
+
+    it('an idle field shows the new value', async () => {
+      const { wrapper, age, dob } = await card()
+      await storeElsewhere({ age: 35, date_of_birth: '1985-01-02' })
+      expect(age().element.value).toBe('35')
+      expect(dob().element.value).toBe('1985-01-02')
+      wrapper.unmount()
+    })
+
+    it('a typed age stays, is not saved over the new one, and the user decides', async () => {
+      const { wrapper, age } = await card()
+      await age().trigger('focusin')
+      await age().setValue('31')
+      await storeElsewhere({ age: 35 })
+      expect(age().element.value).toBe('31')
+      await age().trigger('blur')
+      await age().trigger('focusout')
+      await flushPromises()
+      expect(upsert).not.toHaveBeenCalled()
+      expect(age().element.value).toBe('31')
+      expect(conflict(wrapper).text()).toContain('The stored age changed meanwhile.')
+      expect(conflict(wrapper).text()).toContain('35')
+
+      await choose(wrapper, 'Replace with my value')
+      expect(upsert.mock.calls).toEqual([[1, { age: 31 }]])
+      expect(conflict(wrapper).exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('a typed date of birth can give way to the stored one', async () => {
+      const { wrapper, dob } = await card()
+      await dob().trigger('focusin')
+      await dob().setValue('1991-06-02')
+      await storeElsewhere({ date_of_birth: '1985-01-02' })
+      expect(dob().element.value).toBe('1991-06-02')
+      await dob().trigger('blur')
+      await dob().trigger('focusout')
+      await flushPromises()
+      await choose(wrapper, 'Keep the stored value')
+      expect(upsert).not.toHaveBeenCalled()
+      expect(dob().element.value).toBe('1985-01-02')
+      expect(conflict(wrapper).exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('a change that is not shown yet is not replaced either', async () => {
+      const { wrapper, age } = await card()
+      await age().trigger('focusin')
+      await age().setValue('31')
+      changes.set(1, { age: 35 })
+      await age().trigger('blur')
+      await age().trigger('focusout')
+      await flushPromises()
+      expect(upsert).not.toHaveBeenCalled()
+      expect(conflict(wrapper).text()).toContain('35')
+      wrapper.unmount()
+    })
   })
 })

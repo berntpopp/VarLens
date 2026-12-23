@@ -1,4 +1,5 @@
 export const WEB_EVENT_VARIANTS_ANNOTATION_CHANGED = 'variants:annotationChanged'
+export const WEB_EVENT_CASE_CHANGED = 'case-metadata:changed'
 export const WEB_EVENT_COHORT_SUMMARY_REBUILT = 'cohort:summaryRebuilt'
 export const WEB_EVENT_IMPORT_PROGRESS = 'import:progress'
 /** Web only: the result of an accepted import, with its `runId`. */

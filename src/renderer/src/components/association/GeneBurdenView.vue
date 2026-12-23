@@ -2,6 +2,7 @@
   <div class="gene-burden-view pa-3">
     <!-- Config panel -->
     <AssociationConfigPanel
+      ref="configPanel"
       :all-cases="cases"
       :cohort-groups="cohortGroups"
       :consequence-terms="consequenceTerms"
@@ -13,6 +14,20 @@
 
     <v-alert v-if="unavailableReason" type="info" variant="tonal" density="compact" class="mb-3">
       {{ unavailableReason }}
+    </v-alert>
+
+    <!-- The form may be edited since: these are the settings behind the progress and the result. -->
+    <v-alert
+      v-if="earlierSettings"
+      type="info"
+      variant="tonal"
+      density="compact"
+      class="mb-3"
+      data-testid="earlier-analysis"
+    >
+      This analysis was started before this page was opened, or in another tab. It uses these
+      settings:
+      <div class="text-caption">{{ earlierSettings.join(' · ') }}</div>
     </v-alert>
 
     <!-- Progress bar -->
@@ -104,14 +119,28 @@
 </template>
 
 <script setup lang="ts">
-import { ref, shallowRef, computed, onMounted, onBeforeUnmount } from 'vue'
+import {
+  ref,
+  shallowRef,
+  computed,
+  inject,
+  onActivated,
+  onBeforeUnmount,
+  onDeactivated,
+  onMounted,
+  watch,
+  type Ref
+} from 'vue'
 import AssociationConfigPanel from './AssociationConfigPanel.vue'
 import AssociationResultsTable from './AssociationResultsTable.vue'
 import VolcanoPlot from './VolcanoPlot.vue'
 import ManhattanPlot from './ManhattanPlot.vue'
 import { useAssociation } from '../../composables/useAssociation'
+import { isOneOf, useCaseChanges } from '../../composables/useCaseEvents'
+import { useStoredCasesChanged } from '../../composables/useStoredCasesChanged'
 import { unwrapIpcResult } from '../../../../shared/types/errors'
 import { formatError } from '../../utils/ipc-result'
+import { describeBurdenSettings } from '../../utils/association-settings'
 import { isTestedGene, type AssociationResultRow } from '../../utils/association-results'
 import { ASSOCIATION_UNTESTED_SUMMARY_TEXT } from '../../../../shared/config/domain.config'
 
@@ -138,6 +167,7 @@ interface AssociationResultsData {
 
 const {
   runAssociation: apiRunAssociation,
+  resumeAssociation,
   cancelAssociation: apiCancelAssociation,
   onAssociationProgress,
   loadCasesWithMetadata,
@@ -155,6 +185,9 @@ const showWarnings = ref(false)
 const activeTab = ref('table')
 const progressCompleted = ref(0)
 const progressTotal = ref(0)
+const configPanel = ref<InstanceType<typeof AssociationConfigPanel> | null>(null)
+/** Settings of the shown analysis when this page did not start it. */
+const earlierSettings = ref<string[] | null>(null)
 
 const progressPercent = computed(() =>
   progressTotal.value > 0 ? (progressCompleted.value / progressTotal.value) * 100 : 0
@@ -177,6 +210,9 @@ const correctedCount = computed(
 
 let cleanupProgress: (() => void) | null = null
 
+/** Number of the analysis on screen; an older one no longer changes anything. */
+let shownRun = 0
+
 async function loadCases(): Promise<void> {
   try {
     const [data, terms] = await Promise.all([loadCasesWithMetadata(), loadConsequenceTerms()])
@@ -188,43 +224,100 @@ async function loadCases(): Promise<void> {
   }
 }
 
-async function runAnalysis(config: unknown): Promise<void> {
+function beginRun(progress = { completed: 0, total: 0 }): number {
+  stopProgress()
   error.value = null
   results.value = null
+  earlierSettings.value = null
   isRunning.value = true
-  progressCompleted.value = 0
-  progressTotal.value = 0
-
-  // Listen for progress
-  cleanupProgress = onAssociationProgress((progress: { completed: number; total: number }) => {
-    progressCompleted.value = progress.completed
-    progressTotal.value = progress.total
+  progressCompleted.value = progress.completed
+  progressTotal.value = progress.total
+  cleanupProgress = onAssociationProgress((current) => {
+    progressCompleted.value = current.completed
+    progressTotal.value = current.total
   })
+  return ++shownRun
+}
 
-  try {
-    results.value = unwrapIpcResult(await apiRunAssociation(config)) as AssociationResultsData
-  } catch (err) {
-    error.value = `Analysis failed: ${formatError(err, 'unknown error')}`
-  } finally {
+function stopProgress(): void {
+  cleanupProgress?.()
+  cleanupProgress = null
+}
+
+/** `runNumber` is asked when the outcome is there: an earlier run gets its number once found. */
+async function showOutcome(outcome: Promise<unknown>, runNumber: () => number): Promise<void> {
+  const show = (change: () => void): void => {
+    if (runNumber() !== shownRun) return
+    change()
     isRunning.value = false
-    if (cleanupProgress !== null) {
-      cleanupProgress()
-      cleanupProgress = null
-    }
+    stopProgress()
   }
+  try {
+    const result = unwrapIpcResult(await outcome) as AssociationResultsData | null
+    show(() => (results.value = result))
+  } catch (err) {
+    show(() => (error.value = `Analysis failed: ${formatError(err, 'unknown error')}`))
+  }
+}
+
+async function runAnalysis(config: unknown): Promise<void> {
+  const run = beginRun()
+  await showOutcome(apiRunAssociation(config), () => run)
+}
+
+/** Shows the analysis that was running, or had just finished, when this page was opened. */
+async function resumeAnalysis(): Promise<void> {
+  const before = shownRun
+  let run = before
+  const outcome = resumeAssociation(({ config, progress }) => {
+    // Too late: the user has started one here, or left.
+    if (shownRun !== before) return
+    const loadError = error.value
+    run = beginRun(progress)
+    error.value = loadError
+    earlierSettings.value = describeBurdenSettings(
+      config,
+      loadError === null ? new Set(cases.value.map((c) => c.id)) : null
+    )
+    configPanel.value?.restore(config)
+  })
+  await showOutcome(outcome, () => run)
 }
 
 function cancelAnalysis(): void {
   apiCancelAssociation()
 }
 
-onMounted(loadCases)
+onMounted(async () => {
+  // The groups of an earlier analysis can only be shown among the loaded cases.
+  await loadCases()
+  await resumeAnalysis()
+})
 
-onBeforeUnmount(() => {
-  if (cleanupProgress) {
-    cleanupProgress()
-    cleanupProgress = null
+// The cases to choose from, with their groups, status and sex, follow what others
+// change, while they are on screen. The cases already chosen stay chosen.
+const isVariantsTab = inject<Ref<boolean>>('cohortVariantsTabActive', ref(false))
+const isActivated = ref(true)
+onActivated(() => (isActivated.value = true))
+onDeactivated(() => (isActivated.value = false))
+const isShown = computed(() => isActivated.value && !isVariantsTab.value)
+const areCasesOutdated = ref(false)
+watch([isShown, areCasesOutdated], () => {
+  if (!isShown.value || !areCasesOutdated.value) return
+  areCasesOutdated.value = false
+  void loadCases()
+})
+useCaseChanges((changes) => {
+  if (changes.some((change) => isOneOf(change, 'metadata', 'sex', 'cohorts', 'cohort-list'))) {
+    areCasesOutdated.value = true
   }
+})
+useStoredCasesChanged(() => (areCasesOutdated.value = true))
+
+// Leaving does not cancel: the analysis can be found again, and may be shown in another tab.
+onBeforeUnmount(() => {
+  shownRun++
+  stopProgress()
 })
 
 const refresh = async (): Promise<void> => {

@@ -21,8 +21,9 @@ import {
 } from '../../../shared/ipc/domains/batch-import-schemas'
 import type { ZipExtraction } from '../../../shared/types/import'
 import { GenomeBuildIdSchema } from '../../../shared/ipc/domains/import-schemas'
-import { addDetectedBuilds } from '../../../main/import/batch-utils'
+import { expandSampleChoices, inspectBatchFiles } from '../../../main/import/batch-utils'
 import { recordRunAudit } from '../audit'
+import { announceStoredCase } from '../case-events'
 import { recordOperationMetrics } from '../operation-metrics'
 import { batchImportRuns, type RunAccepted } from '../web-runs'
 import { logThrownError, toThrownWebError } from '../dispatcher-errors'
@@ -85,7 +86,7 @@ export function buildBatchImportOverrides(): Record<string, OverrideHandler> {
         if (detectBuilds !== true) return report
         return {
           ...report,
-          files: await addDetectedBuilds(
+          files: await inspectBatchFiles(
             report.files,
             resolution.files.map((file) => file.storedPath)
           )
@@ -140,7 +141,7 @@ export function buildBatchImportOverrides(): Record<string, OverrideHandler> {
         // enqueue (an import is already running) still throws synchronously
         // and is answered as an error.
         const job = enqueueSessionBatchImport({
-          files: resolution.files,
+          files: expandSampleChoices(resolution.files, parsedOptions.data?.samples),
           duplicateStrategy,
           stripText: typeof stripText === 'string' ? stripText : undefined,
           fallbackGenomeBuild: parsedFallback.data,
@@ -149,7 +150,7 @@ export function buildBatchImportOverrides(): Record<string, OverrideHandler> {
           session,
           callbacks: webBatchCallbacks(deps, request.log, userId, validRunId)
         })
-        batchImportRuns.start(validRunId, userId, job.jobId)
+        batchImportRuns.start(validRunId, userId, { jobId: job.jobId })
         const releaseUploads = holdWebUploads(resolution.files.map((file) => file.inputPath))
         const countRun = (statusCode: number, result: unknown): void =>
           recordOperationMetrics({
@@ -416,11 +417,13 @@ function webBatchCallbacks(
       events.publish(userId, WEB_EVENT_BATCH_IMPORT_PROGRESS, { ...progress, runId }),
     onFileComplete: (event) =>
       events.publish(userId, WEB_EVENT_BATCH_IMPORT_FILE_COMPLETE, { ...event, runId }),
-    onImported: ({ caseId, replacedCaseId }) =>
-      recordRunAudit(deps, log, {
+    onImported: ({ caseId, replacedCaseId }) => {
+      announceStoredCase(events, caseId)
+      return recordRunAudit(deps, log, {
         key: 'batch-import:start',
         target: { case_id: caseId, replaced_case_id: replacedCaseId }
-      }),
+      })
+    },
     describeFailure: (error) => {
       const answer = toThrownWebError(error)
       logThrownError(log, error, answer, 'batch import: file')

@@ -22,6 +22,10 @@ import { isNonEmptyArray } from './row-values'
 import { HGVS_TOKEN, hgvsSearchSql } from './postgres-variant-column-filters'
 import { translateBareColumnFilter } from '../../database/variant-filter/column-filters'
 import { booleanSearchSql } from '../../../shared/utils/boolean-search'
+import {
+  COHORT_SEARCH_COLUMNS,
+  cohortTermPattern
+} from '../../database/search/cohort-search-emitter'
 import { escapeLikePattern } from '../../database/search/search-clause-emitter'
 import { cohortOrderByClause } from '../../../shared/sql/chromosome-order'
 import { singleFrequencyDenominator } from '../../../shared/sql/carrier-frequency'
@@ -346,9 +350,17 @@ function summaryTermSql(term: string, addParam: (value: unknown) => string): str
     return `(cvs.chr IN (${names}) AND cvs.pos = ${addParam(Number(genomicMatch[2]))})`
   }
   if (HGVS_TOKEN.test(term)) return hgvsSearchSql('cvs', term, addParam)
-  const like = (column: string): string =>
-    `cvs.${column} ILIKE ${addParam(`%${escapeLikePattern(term)}%`)} ESCAPE '\\'`
-  return `(${like('gene_symbol')} OR ${like('consequence')} OR ${like('omim_mim_number')})`
+  // ASCII without a space: one comparison of all columns takes half the time of
+  // five. It folds ASCII only, like SQLite. Anything else could match across the
+  // line break between two columns, or needs the case rules of the database.
+  if (/^[!-~]+$/.test(term)) {
+    const columns = COHORT_SEARCH_COLUMNS.map((column) => `COALESCE(cvs.${column}, '')`)
+    const pattern = addParam(cohortTermPattern(term).toLowerCase())
+    return `(lower((${columns.join(` || E'\\n' || `)}) COLLATE "C") LIKE ${pattern})`
+  }
+  const pattern = addParam(cohortTermPattern(term))
+  const like = COHORT_SEARCH_COLUMNS.map((column) => `cvs.${column} ILIKE ${pattern} ESCAPE '\\'`)
+  return `(${like.join(' OR ')})`
 }
 
 /**

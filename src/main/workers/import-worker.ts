@@ -90,7 +90,7 @@ export async function runImportSession(
         results: {
           succeeded: 0,
           failed: 0,
-          skipped: msg.files.length,
+          skipped: 0,
           cancelled: true,
           details: msg.files.map(cancelledResult)
         }
@@ -135,7 +135,7 @@ export async function runImportSession(
         filePath: string
         fileName: string
         caseName: string
-        status: 'success' | 'failed' | 'skipped'
+        status: 'success' | 'failed' | 'skipped' | 'cancelled'
         variantCount?: number
         error?: string
         errorCode?: string
@@ -149,16 +149,13 @@ export async function runImportSession(
 
     for (let fileIndex = 0; fileIndex < totalFiles; fileIndex++) {
       if (isCancelled()) {
-        for (let j = fileIndex; j < totalFiles; j++) {
-          results.push(cancelledResult(msg.files[j]))
-          skipped++
-        }
+        results.push(...msg.files.slice(fileIndex).map(cancelledResult))
         break
       }
 
       const file = msg.files[fileIndex]
       resetImportDataReport()
-      const fileName = basename(file.filePath)
+      const fileName = file.displayName ?? basename(file.filePath)
       const startTime = Date.now()
       const skipTracker = new ImportSkipTracker()
       const onProgress = (count: number): void => {
@@ -184,10 +181,7 @@ export async function runImportSession(
           console.warn(`[import-worker] Record skipped in file ${fileIndex + 1}:`, reason)
         }
       }
-      const skipCancelled = (): void => {
-        results.push(cancelledResult(file))
-        skipped++
-      }
+      const skipCancelled = (): void => void results.push(cancelledResult(file))
       /** Tell the main process the file is in: only then does it count as imported. */
       const reportImported = (caseId: number, variantCount: number): void => {
         checkpointBetweenFiles(workerDb)
@@ -277,7 +271,7 @@ export async function runImportSession(
           }
         }
 
-        const formatInfo = await detectFormat(file.filePath)
+        const formatInfo = await detectFormat(file.filePath, file.vcfSelectedSamples?.[0])
         // Before any case is created: a file without a usable build fails here.
         const genomeBuild = await resolveImportGenomeBuild({
           filePath: file.filePath,
@@ -357,7 +351,8 @@ export async function runImportSession(
           const isPublished = await write(() => {
             stmts.finishBulkInsert(caseId, variantCount)
             try {
-              stmts.insertDataInfo.run(caseId, fileName, formatInfo.format, fields.dictionary())
+              const source = basename(file.filePath)
+              stmts.insertDataInfo.run(caseId, source, formatInfo.format, fields.dictionary())
             } catch (e) {
               console.warn(
                 '[import-worker] Failed to insert data_info provenance:',
@@ -554,15 +549,13 @@ function cancelledResult(file: FileImportRequest): {
   filePath: string
   fileName: string
   caseName: string
-  status: 'skipped'
-  error: string
+  status: 'cancelled'
 } {
   return {
     filePath: file.filePath,
-    fileName: basename(file.filePath),
+    fileName: file.displayName ?? basename(file.filePath),
     caseName: file.caseName,
-    status: 'skipped',
-    error: 'Cancelled by user'
+    status: 'cancelled'
   }
 }
 

@@ -194,6 +194,48 @@ describe('startBatchImport — Sprint A D3 (iii) / Gate 12', () => {
     })
   })
 
+  it('imports each chosen sample of a JSON file as a case of its own', async () => {
+    const db = makeDb({ existingNames: new Set(['Child']) })
+    const samples = [
+      { filePath: '/data/a.json', sample: 'S1', caseName: 'Mother' },
+      { filePath: '/data/a.json', sample: 'S2', caseName: 'Child' }
+    ]
+    const promise = startBatchImport(
+      () => db,
+      ['/data/a.json', '/data/b.json'],
+      'overwrite',
+      undefined,
+      {},
+      'GRCh38',
+      { samples }
+    )
+    await new Promise((r) => queueMicrotask(r as () => void))
+    const [client] = FakeImportWorkerClient.instances
+    client.emit(COMPLETE_MSG)
+    await promise
+    const picked = { filePath: '/data/a.json', fallbackGenomeBuild: 'GRCh38' }
+    expect(client.captured?.files).toEqual([
+      expect.objectContaining({
+        ...picked,
+        displayName: 'a.json (S1)',
+        vcfSelectedSamples: ['S1'],
+        caseName: 'Mother',
+        isDuplicate: false
+      }),
+      expect.objectContaining({
+        ...picked,
+        displayName: 'a.json (S2)',
+        vcfSelectedSamples: ['S2'],
+        caseName: 'Child',
+        isDuplicate: true
+      }),
+      expect.objectContaining({ filePath: '/data/b.json', caseName: 'b' })
+    ])
+    for (const key of ['vcfSelectedSamples', 'displayName']) {
+      expect(client.captured?.files[2]).not.toHaveProperty(key)
+    }
+  })
+
   it('(b) conflict: a second concurrent batch surfaces "A batch import is already in progress"', async () => {
     const db = makeDb()
     const first = startBatchImport(() => db, ['/data/a.json'], 'skip', undefined, {})
@@ -520,15 +562,14 @@ describe('startBatchImport — Sprint A D3 (iii) / Gate 12', () => {
       filePath: `/data/${name}.json`,
       fileName: `${name}.json`,
       caseName: name,
-      status: 'skipped' as const,
-      error: 'Cancelled by user'
+      status: 'cancelled' as const
     })
     w.emit({
       type: 'complete',
       results: {
         succeeded: 1,
         failed: 0,
-        skipped: 2,
+        skipped: 0,
         cancelled: true,
         details: [
           {
@@ -543,9 +584,15 @@ describe('startBatchImport — Sprint A D3 (iii) / Gate 12', () => {
         ]
       }
     })
-    await promise
+    const result = await promise
 
     expect(files).toEqual([{ index: 0, status: 'success' }])
+    // The summary names them all the same.
+    expect(result.details.map((d) => [d.caseName, d.status])).toEqual([
+      ['a', 'success'],
+      ['b', 'cancelled'],
+      ['c', 'cancelled']
+    ])
   })
 
   it('(d) onComplete: emits the final batch result to callbacks.onComplete', async () => {

@@ -22,6 +22,8 @@ interface RunToAccept<R> {
   runs: WebRuns<R>
   /** Chosen by the client, so that it can ask for the run even if this answer is lost. */
   runId: unknown
+  /** What the user is told about the run besides its state, see WebRuns.latest. */
+  details?: object
   /** Looks something up before the start; what it returns is the answer (a refusal). */
   check?: () => Promise<unknown>
   /** Throws at once when the operation is refused; a later rejection is the run's failure. */
@@ -29,7 +31,7 @@ interface RunToAccept<R> {
 }
 
 export async function acceptRun<R extends object>(
-  { key, runs, runId: rawRunId, check, start }: RunToAccept<R>,
+  { key, runs, runId: rawRunId, details, check, start }: RunToAccept<R>,
   request: FastifyRequest,
   reply: FastifyReply,
   { events, metrics }: DispatcherDeps
@@ -51,7 +53,7 @@ export async function acceptRun<R extends object>(
   }
 
   const work = start(userId)
-  runs.start(runId, userId)
+  runs.start(runId, userId, { details })
   const { complete, failed, withResult } = runs.options.events
   const settle = (end: RunEnd<R>): void => {
     if ('failure' in end) {
@@ -75,12 +77,13 @@ export async function acceptRun<R extends object>(
   return accepted
 }
 
-/** Where a run stands. Owner-checked inside the registry. */
+/** Where a run stands, or without a run id the user's latest. Owner-checked inside the registry. */
 export function runStatusHandler<R>(runs: WebRuns<R>): OverrideHandler {
   return {
     handle(args, request, reply) {
-      const parsedRunId = BatchImportRunIdSchema.safeParse(args[0])
       const user = request.session.user
+      if (args.length === 0 && user !== undefined) return runs.latest(user.id)
+      const parsedRunId = BatchImportRunIdSchema.safeParse(args[0])
       if (!parsedRunId.success || user === undefined) {
         reply.code(400)
         return { error: 'invalid-run-id', message: 'runId is invalid' }

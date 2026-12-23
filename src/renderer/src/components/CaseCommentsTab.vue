@@ -61,11 +61,11 @@
 
     <!-- Comments list -->
     <template v-else>
-      <div v-if="comments.length === 0" class="text-center text-medium-emphasis py-4">
+      <div v-if="shownComments.length === 0" class="text-center text-medium-emphasis py-4">
         No comments yet
       </div>
 
-      <v-card v-for="comment in comments" :key="comment.id" variant="outlined" class="mb-2">
+      <v-card v-for="comment in shownComments" :key="comment.id" variant="outlined" class="mb-2">
         <v-card-text class="pa-3">
           <!-- Header -->
           <div class="d-flex align-center justify-space-between mb-1">
@@ -103,7 +103,7 @@
           </div>
 
           <!-- Content (view or edit mode) -->
-          <template v-if="editingId === comment.id">
+          <template v-if="edited?.id === comment.id">
             <v-textarea
               v-model="editContent"
               density="compact"
@@ -113,14 +113,20 @@
               auto-grow
               class="mt-2"
             />
-            <div class="d-flex justify-end ga-2 mt-2">
+            <CommentConflictNotice
+              v-if="isConflict"
+              :stored="stored?.content ?? null"
+              @replace="replaceStored"
+              @keep="cancelEdit"
+            />
+            <div v-else class="d-flex justify-end ga-2 mt-2">
               <v-btn size="x-small" variant="text" @click="cancelEdit">Cancel</v-btn>
               <v-btn
                 size="x-small"
                 color="primary"
                 :disabled="!editContent.trim()"
                 :loading="isSaving"
-                @click="handleUpdate(comment.id)"
+                @click="handleUpdate"
               >
                 Save
               </v-btn>
@@ -136,13 +142,15 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
+import CommentConflictNotice from './CommentConflictNotice.vue'
 import {
   useCaseComments,
   COMMENT_CATEGORIES,
   COMMENT_CATEGORY_ICONS,
   COMMENT_CATEGORY_COLORS
 } from '../composables/useCaseComments'
+import { useCommentDraft } from '../composables/useCommentDraft'
 import type { CaseComment, CommentCategory } from '../../../shared/types/api'
 import { mdiDeleteOutline, mdiPencilOutline } from '@mdi/js'
 import { useSaveErrorSnack } from '../composables/useSaveErrorSnack'
@@ -166,9 +174,25 @@ const newContent = ref('')
 const isCreating = ref(false)
 
 // Edit state
-const editingId = ref<number | null>(null)
-const editContent = ref('')
+/** The comment being edited, as it was when its editor opened. */
+const edited = shallowRef<CaseComment | null>(null)
+const stored = computed(() => comments.value.find((comment) => comment.id === edited.value?.id))
+const {
+  text: editContent,
+  seen,
+  isConflict,
+  open,
+  markSeen
+} = useCommentDraft(() => stored.value?.content ?? null)
 const isSaving = ref(false)
+
+/** The edited comment stays, with the typed text, when somebody deletes it. */
+const shownComments = computed(() => {
+  const gone = stored.value === undefined ? edited.value : null
+  if (gone === null) return comments.value
+  const older = comments.value.filter((comment) => comment.created_at < gone.created_at)
+  return [...comments.value.filter((comment) => !older.includes(comment)), gone, ...older]
+})
 
 async function handleCreate(): Promise<void> {
   if (!newContent.value.trim()) return
@@ -184,22 +208,32 @@ async function handleCreate(): Promise<void> {
 }
 
 function startEdit(comment: CaseComment): void {
-  editingId.value = comment.id
-  editContent.value = comment.content
+  edited.value = comment
+  open(comment.content)
 }
 
 function cancelEdit(): void {
-  editingId.value = null
-  editContent.value = ''
+  edited.value = null
+  open('')
 }
 
-async function handleUpdate(commentId: number): Promise<void> {
-  if (!editContent.value.trim()) return
+watch(() => props.caseId, cancelEdit)
+
+function replaceStored(): void {
+  markSeen(stored.value?.content ?? null)
+  void handleUpdate()
+}
+
+async function handleUpdate(): Promise<void> {
+  const comment = edited.value
+  const content = editContent.value.trim()
+  if (comment === null || content === '') return
   isSaving.value = true
   try {
-    await updateComment(commentId, editContent.value.trim())
-    editingId.value = null
-    editContent.value = ''
+    // Deleted meanwhile, and the user wants the typed text all the same.
+    if (stored.value === undefined) await createComment(comment.category, content)
+    else await updateComment(comment.id, content, seen.value)
+    if (edited.value === comment) cancelEdit()
   } catch (error) {
     reportSaveError('save the comment', error)
   } finally {

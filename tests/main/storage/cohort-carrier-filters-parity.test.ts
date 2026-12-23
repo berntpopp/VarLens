@@ -132,6 +132,9 @@ async function readAsView(
   const { data, total_count } = await query({ ...filter, limit: 0, _count_needed: true })
   expect(data).toEqual([])
   if (page.counted === true) expect(page.total_count, JSON.stringify(filter)).toBe(total_count)
+  const small = await query({ ...filter, limit: 2, _count_needed: false })
+  expect(small.data.map(keyOf), JSON.stringify(filter)).toEqual(page.data.slice(0, 2).map(keyOf))
+  if (small.counted === true) expect(small.total_count, JSON.stringify(filter)).toBe(total_count)
   return { page: page.data.map(keyOf), count: total_count }
 }
 

@@ -65,6 +65,7 @@ const VcfImportDialog = defineAsyncComponent(() => import('./import/VcfImportDia
 // while mounted, so it mounts on first open only.
 const LogViewer = defineAsyncComponent(() => import('./LogViewer.vue'))
 const CaseMetadataModal = defineAsyncComponent(() => import('./CaseMetadataModal.vue'))
+import type { BatchImportOutcome } from '../../../shared/types/batch-import'
 import { useAppState } from '../composables/useAppState'
 import { useMountOnFirstOpen } from '../composables/useMountOnFirstOpen'
 import { bumpPanelRevision } from '../composables/usePanelRevision'
@@ -82,7 +83,7 @@ const {
 
 const emit = defineEmits<{
   'import-complete': [result: { caseId: number; variantCount: number; caseName: string }]
-  'batch-import-complete': [result: { totalImported: number }]
+  'batch-import-complete': [result: BatchImportOutcome]
   'metadata-changed': []
 }>()
 
@@ -166,8 +167,22 @@ const handleImportComplete = (result: {
   )
 }
 
-const handleBatchImportComplete = (result: { totalImported: number }): void => {
+const handleBatchImportComplete = (result: BatchImportOutcome): void => {
   emit('batch-import-complete', result)
+  if (result.notImported !== undefined) {
+    const { totalImported, notImported, unseen } = result
+    snackbarRef.value?.show(
+      `Import cancelled. Imported: ${totalImported}, not imported: ${notImported}`,
+      'success',
+      unseen === true
+        ? {
+            timeout: -1,
+            action: { text: 'Details', callback: () => importWizardRef.value?.show() }
+          }
+        : undefined
+    )
+    return
+  }
   const message =
     result.totalImported === 1
       ? 'Batch import complete: 1 case imported'

@@ -19,9 +19,11 @@ import {
   CohortNameSchema,
   CohortUpdateSchema,
   DataInfoUpsertSchema,
+  ExternalIdDeleteSchema,
   ExternalIdUpsertSchema,
   HpoTermAssignSchema,
   HpoTermFlagsSchema,
+  HpoTermRemoveSchema,
   MetadataUpsertSchema
 } from '../../shared/api/schemas/case-metadata'
 import { CaseMetricInvokeBodySchemas } from '../../shared/api/schemas/case-metrics'
@@ -90,14 +92,14 @@ export const AUTO_ROUTE_ARG_SCHEMAS: Readonly<Record<string, z.ZodType<unknown[]
     // Absent or JSON `null`: no flags, so an existing term keeps its status.
     HpoTermFlagsSchema.nullish().transform((flags) => flags ?? undefined)
   ]),
-  'case-metadata:removeHpoTerm': z.tuple([id, HpoTermAssignSchema.shape.hpoId]),
+  'case-metadata:removeHpoTerm': z.tuple([id, HpoTermRemoveSchema.shape.hpoId]),
   'case-metadata:upsertDataInfo': z.tuple([id, DataInfoUpsertSchema]),
   'case-metadata:upsertExternalId': z.tuple([
     id,
     ExternalIdUpsertSchema.shape.idType,
     ExternalIdUpsertSchema.shape.idValue
   ]),
-  'case-metadata:deleteExternalId': z.tuple([id, ExternalIdUpsertSchema.shape.idType]),
+  'case-metadata:deleteExternalId': z.tuple([id, ExternalIdDeleteSchema.shape.idType]),
 
   'variants:typeCounts': oneId,
   'variants:typesPresent': z.tuple([TypesPresentPayloadSchema]),

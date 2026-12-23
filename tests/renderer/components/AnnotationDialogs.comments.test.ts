@@ -18,12 +18,11 @@ import {
   AnnotationBuildKey,
   useAnnotations
 } from '@renderer/composables/useAnnotations'
-import { outdateCase } from '@renderer/composables/annotation-cache'
 import { useAcmgUndo } from '@renderer/composables/useAcmgUndo'
 import { AppStateKey, createAppState } from '@renderer/composables/useAppState'
 import type { AnnotationScope } from '../../../src/shared/types/annotations'
 import { installCapabilities } from '../helpers/capabilities'
-import { AnnotationDatabase } from '../helpers/annotation-database'
+import { AnnotationDatabase, outdateCase } from '../helpers/annotation-database'
 
 const VARIANT = { id: 42, chr: '1', pos: 5, ref: 'A', alt: 'G' }
 let db: AnnotationDatabase

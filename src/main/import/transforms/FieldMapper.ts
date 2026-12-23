@@ -28,6 +28,7 @@ import {
 import { IMPORT_MESSAGES } from '../../../shared/config/import.config'
 import { hpoMatchText } from './hpo-match'
 import { CONTIG_NAME_TOO_LONG, MAX_CONTIG_NAME_CHARS } from '../../../shared/utils/contig'
+import { sequenceEnd } from '../../../shared/genome/sequence-end'
 import { leftAlignAlleles } from '../../../shared/utils/trim-alleles'
 import type { ContigReferenceLookup } from '../vcf/FastaIndexedReader'
 
@@ -256,6 +257,7 @@ export class FieldMapper extends Transform {
         )
       )
       mapped.variant_type ??= mapped.ref.length === 1 && mapped.alt.length === 1 ? 'snv' : 'indel'
+      mapped.end_pos ??= sequenceEnd(mapped.pos, mapped.ref, mapped.alt)
       const output: MappedVariantWithTranscripts = mapped
       if (transcripts.length > 0) {
         output._transcripts = transcripts

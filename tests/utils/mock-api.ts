@@ -264,6 +264,7 @@ export function createMockApi(): MockApi {
       cleanupZipTemp: vi.fn().mockResolvedValue(undefined),
       onProgress: vi.fn(() => vi.fn()), // Returns cleanup function
       onComplete: vi.fn(() => vi.fn()), // Returns cleanup function
+      onFileComplete: vi.fn(() => vi.fn()),
       onFileComplete: vi.fn(() => vi.fn()) // Returns cleanup function
     },
 
@@ -275,6 +276,7 @@ export function createMockApi(): MockApi {
       runAssociation: vi.fn().mockResolvedValue({ results: [], warnings: [] }),
       cancelAssociation: vi.fn().mockResolvedValue(undefined),
       onAssociationProgress: vi.fn(() => vi.fn()), // Returns cleanup function
+      resumeAssociation: vi.fn().mockResolvedValue(null),
       onSummaryRebuilt: vi.fn(() => vi.fn()),
       getSummaryStatus: vi.fn().mockResolvedValue({ is_stale: false })
     },

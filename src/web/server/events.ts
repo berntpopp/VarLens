@@ -15,9 +15,14 @@
  * - A stream that ends without `session:revoked` invites the browser to come
  *   back: after the user's own password change (`reopenSession`, the new cookie
  *   is checked on reconnect) and at server shutdown (`closeAll`).
- * - Audience: an event goes to one user, or to one user plus every admin
- *   (job snapshots: admins see all jobs). Admin status is re-read on
- *   revalidation, so a demoted admin stops receiving other users' jobs.
+ * - Audience: an event goes to one user, to one user plus every admin (job
+ *   snapshots: admins see all jobs), or to everyone signed in. Admin status is
+ *   re-read on revalidation, so a demoted admin stops receiving other users'
+ *   jobs.
+ * - Hints to everyone that shared rows changed (`publishHint`) can come in any
+ *   number, so they have a ring of their own: they never push another event out
+ *   of the replay. When hints themselves are lost, one of each type that covers
+ *   all of that type takes their place, and nobody needs a resync.
  */
 import { randomBytes } from 'node:crypto'
 
@@ -59,10 +64,20 @@ export const EVENT_SESSION_REVOKED = 'session:revoked'
 export const MAX_EVENT_BUFFER_BYTES = 1024 * 1024
 const DEFAULT_RING_SIZE = 1000
 
+/** The latest events of one kind, and where the ones before them ended. */
+interface EventRing {
+  events: StoredEvent[]
+  /** Sequence number of the newest event that is no longer kept. */
+  lostUpTo: number
+}
+
 export class WebEventHub {
   readonly bootId = randomBytes(6).toString('hex')
   private seq = 0
-  private readonly ring: StoredEvent[] = []
+  private readonly ring: EventRing = { events: [], lostUpTo: 0 }
+  private readonly hints: EventRing = { events: [], lostUpTo: 0 }
+  /** For each type of hint, the payload that covers every hint of that type. */
+  private readonly coveringHints = new Map<string, unknown>()
   private readonly subscriptions = new Set<Subscription>()
 
   constructor(private readonly ringSize = DEFAULT_RING_SIZE) {}
@@ -85,12 +100,28 @@ export class WebEventHub {
 
   /** Event for one user, or broadcast to all if userId is undefined. */
   publish(userId: number | undefined, type: string, payload: unknown): void {
-    this.emit({ userId, admins: false, type, payload, broadcast: userId === undefined })
+    this.emit(this.ring, {
+      userId,
+      admins: false,
+      type,
+      payload,
+      broadcast: userId === undefined
+    })
+  }
+
+  /**
+   * Tells everyone signed in that shared rows changed. `coveringAll` stands in
+   * for hints of this type that a reconnecting stream missed and that are no
+   * longer kept.
+   */
+  publishHint(type: string, payload: unknown, coveringAll: unknown): void {
+    this.coveringHints.set(type, coveringAll)
+    this.emit(this.hints, { userId: undefined, admins: false, type, payload, broadcast: true })
   }
 
   /** Event for one user (if any) and every admin. */
   publishToUserAndAdmins(userId: number | undefined, type: string, payload: unknown): void {
-    this.emit({ userId, admins: true, type, payload })
+    this.emit(this.ring, { userId, admins: true, type, payload })
   }
 
   /**
@@ -103,10 +134,22 @@ export class WebEventHub {
     if (boot !== this.bootId || !Number.isInteger(seq) || seq < 0 || seq > this.seq) {
       return undefined
     }
-    const oldest = this.ring[0]?.seq ?? this.seq + 1
-    if (seq < oldest - 1) return undefined
-    return this.ring
-      .filter((event) => event.seq > seq && visibleTo(event, viewer))
+    if (seq < this.ring.lostUpTo) return undefined
+    const { lostUpTo } = this.hints
+    const lostHints =
+      seq < lostUpTo
+        ? [...this.coveringHints].map(([type, payload]) => ({
+            type,
+            payload,
+            seq: lostUpTo,
+            id: `${this.bootId}.${lostUpTo}`
+          }))
+        : []
+    const kept = [...this.ring.events, ...this.hints.events].filter(
+      (event) => event.seq > seq && visibleTo(event, viewer)
+    )
+    return [...lostHints, ...kept]
+      .sort((a, b) => a.seq - b.seq)
       .map(({ id, type, payload }) => ({ id, type, payload }))
   }
 
@@ -152,11 +195,11 @@ export class WebEventHub {
     }
   }
 
-  private emit(event: Omit<StoredEvent, 'id' | 'seq'>): void {
+  private emit(ring: EventRing, event: Omit<StoredEvent, 'id' | 'seq'>): void {
     this.seq += 1
     const stored: StoredEvent = { ...event, seq: this.seq, id: `${this.bootId}.${this.seq}` }
-    this.ring.push(stored)
-    if (this.ring.length > this.ringSize) this.ring.shift()
+    ring.events.push(stored)
+    if (ring.events.length > this.ringSize) ring.lostUpTo = ring.events.shift()!.seq
     const wire: WebEvent = { id: stored.id, type: stored.type, payload: stored.payload }
     for (const subscription of this.subscriptions) {
       if (visibleTo(stored, subscription.viewer)) subscription.listener(wire)

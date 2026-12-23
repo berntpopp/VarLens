@@ -19,6 +19,7 @@ import { AuditBuffer, resolveAuditBufferSettings } from './audit-buffer'
 import type { WebEventHub } from './events'
 import { PostgresCaseDeleteJobs } from './jobs/case-delete-jobs'
 import { WebJobRegistry } from './jobs/web-job-registry'
+import { announceStoredCase } from './case-events'
 import { WEB_EVENT_COHORT_SUMMARY_REBUILT } from './web-event-types'
 import { allRunsEnded } from './web-runs'
 
@@ -87,17 +88,18 @@ export function createWebRuntimeServices(options: {
     runner,
     logger: options.logger,
     batchSize: resolveCaseDeleteBatchSize(env),
+    onCaseHidden: (caseId) => announceStoredCase(options.events, caseId),
     onJobChanged: (job) => {
       // `jobs:changed` itself is pushed by the registry (owner + admins).
       // Cases are shared: every open cohort view refreshes, as after an import.
       if (job.status === 'running' && !staleAnnounced.has(job.id)) {
         staleAnnounced.add(job.id)
         options.events.publish(undefined, WEB_EVENT_COHORT_SUMMARY_REBUILT, { is_stale: true })
-      } else if (job.status === 'completed' || job.status === 'cancelled') {
+      } else if (['completed', 'cancelled', 'failed'].includes(job.status)) {
+        // Also when it failed: some of its cases may be gone, and each of those
+        // took its share out of the summary in the same transaction.
         staleAnnounced.delete(job.id)
         options.events.publish(undefined, WEB_EVENT_COHORT_SUMMARY_REBUILT, { is_stale: false })
-      } else if (job.status === 'failed') {
-        staleAnnounced.delete(job.id)
       }
     }
   })

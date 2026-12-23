@@ -185,6 +185,8 @@ import {
 } from '@mdi/js'
 import { usePermissions } from '../composables/usePermissions'
 import { useStoredCasesChanged } from '../composables/useStoredCasesChanged'
+import { useCaseFilterOptions } from '../composables/useCaseFilterOptions'
+import { useChangedCaseRows } from '../composables/useChangedCaseRows'
 import { formatFullDate, formatRelativeDate } from '../utils/relativeDate'
 const { canWrite } = usePermissions()
 
@@ -238,23 +240,7 @@ function caseSex(caseItem: CaseWithCohorts): CaseSex {
 const dialogRef = ref<InstanceType<typeof DeleteCaseDialog> | null>(null)
 const snackbarRef = ref<InstanceType<typeof AppSnackbar> | null>(null)
 
-// Available HPO terms for filter autocomplete
-const availableHpoTerms = ref<Array<{ hpo_id: string; label: string }>>([])
-
-// Load distinct HPO terms assigned across all cases
-async function loadHpoTerms(): Promise<void> {
-  if (!api) return
-  try {
-    const terms = unwrapIpcResult(await api.caseMetadata.distinctHpoTerms())
-    availableHpoTerms.value = terms.map((t) => ({
-      hpo_id: t.hpo_id,
-      label: `${t.hpo_label} (${t.hpo_id})`
-    }))
-  } catch (e) {
-    logService.warn('Failed to load HPO terms: ' + formatError(e), 'case-list')
-    availableHpoTerms.value = []
-  }
-}
+const { availableHpoTerms, loadHpoTerms } = useCaseFilterOptions(selectedCohortIds)
 
 // Whether any filter is active (for empty-state messaging)
 const hasActiveFilters = computed(
@@ -545,15 +531,18 @@ const softRefreshCases = async (): Promise<void> => {
   refreshAfterLoad = loading.value
   if (!api || loading.value) return
   const generation = scrollKey.value
+  const changed = takeChangedRows()
   try {
     const result = await refreshNewestRows({
       existing: cases.value,
       previousTotal: totalCaseCount.value,
       pageSize: PAGE_SIZE,
-      fetchPage: fetchCasePage
+      fetchPage: fetchCasePage,
+      changed
     })
     if (generation !== scrollKey.value) return
     if (loading.value) {
+      noteChangedRows(changed)
       refreshAfterLoad = true
       return
     }
@@ -563,6 +552,7 @@ const softRefreshCases = async (): Promise<void> => {
     currentOffset.value = cases.value.length
     totalCaseCount.value = result.total
   } catch (e) {
+    noteChangedRows(changed)
     logService.warn('Failed to refresh cases: ' + formatError(e), 'case-list')
   }
 }
@@ -575,6 +565,10 @@ const selectCase = (caseId: number | null): boolean => {
 }
 
 useStoredCasesChanged(() => void softRefreshCases())
+const { takeChangedRows, noteChangedRows } = useChangedCaseRows({
+  isListed: (id) => hasActiveFilters.value || cases.value.some((c) => c.id === id),
+  refresh: softRefreshCases
+})
 
 defineExpose({ refreshCases, softRefreshCases, selectCase, cases })
 

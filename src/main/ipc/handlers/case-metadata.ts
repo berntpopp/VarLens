@@ -1,4 +1,5 @@
 import { wrapHandler } from '../errorHandler'
+import { InvalidParametersError } from '../errors'
 import type { HandlerDependencies } from '../types'
 import { CaseIdSchema } from '../../../shared/types/ipc-schemas'
 import {
@@ -15,6 +16,7 @@ import {
   ExternalIdUpsertSchema,
   ExternalIdDeleteSchema
 } from '../../../shared/api/schemas/case-metadata'
+import { identifierProblem } from '../../../shared/api/schemas/identifier'
 import { mainLogger } from '../../services/MainLogger'
 import {
   getMetadata,
@@ -282,7 +284,7 @@ export function registerCaseMetadataHandlers({ ipcMain, getDbManager }: HandlerD
             `Invalid case-metadata:assignHpoTerm params: ${validated.error.message}`,
             'case-metadata'
           )
-          throw new Error('Invalid parameters')
+          throw new InvalidParametersError('Invalid parameters', identifierProblem(validated.error))
         }
 
         return assignHpoTerm(
@@ -384,7 +386,7 @@ export function registerCaseMetadataHandlers({ ipcMain, getDbManager }: HandlerD
             `Invalid case-metadata:upsertExternalId params: ${validated.error.message}`,
             'case-metadata'
           )
-          throw new Error('Invalid parameters')
+          throw new InvalidParametersError('Invalid parameters', identifierProblem(validated.error))
         }
 
         return upsertExternalId(

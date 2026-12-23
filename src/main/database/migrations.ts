@@ -26,12 +26,14 @@ import { migrateAnnotationBuildKey } from './annotation-build-key-migration'
 import { migrateAlleleTrim } from './allele-trim-migration'
 import { migrateNumericText } from './numeric-text-migration'
 import { dropRedundantIndexes } from './redundant-index-migration'
+import { migrateVariantTermsFts } from './fts-trigger-management'
 import { acmgLabelCaseSql, acmgRankCaseSql } from '../../shared/config/severity.config'
+import { migrateSequenceEnds } from './sequence-end-migration'
 import { RECOUNT_UNIQUE_VARIANTS_SQL } from '../../shared/sql/cohort-summary-rebuild'
 import { DEFAULT_TAGS } from '../../shared/config/default-tags.config'
 
 /** Schema version a fully migrated SQLite database reports in PRAGMA user_version. */
-export const LATEST_SQLITE_SCHEMA_VERSION = 62
+export const LATEST_SQLITE_SCHEMA_VERSION = 64
 
 /**
  * Run schema migrations based on PRAGMA user_version
@@ -97,6 +99,8 @@ export const LATEST_SQLITE_SCHEMA_VERSION = 62
  * - 59: case_phenotype_scores / case_phenotype_state, stored phenotype column (#600; mirrors PG 0042)
  * - 60: drop six indexes that are prefixes of others (redundant-index-migration.ts)
  * - 61: missing numbers of JSON imports stored as text become NULL (numeric-text-migration.ts)
+ * - 63: end_pos of variants with several reference bases (#744; mirrors PG 0044)
+ * - 64: variant_terms_fts, the search index of consequence terms and transcripts
  *
  * @param db - better-sqlite3-multiple-ciphers Database instance
  */
@@ -2234,6 +2238,18 @@ export function runMigrations(db: Database.Database): void {
       migrateCohortChrOrderIndex(db)
       db.exec('PRAGMA user_version = 62')
     })()
+  }
+
+  // v63 (#744, mirrors PG 0044): deletions get the end an import stores now.
+  if (currentVersion < 63) {
+    migrateSequenceEnds(db)
+    db.exec('PRAGMA user_version = 63')
+  }
+
+  // v64: a search index of consequence terms and transcripts, as PostgreSQL has.
+  if (currentVersion < 64) {
+    migrateVariantTermsFts(db)
+    db.exec('PRAGMA user_version = 64')
   }
 
   // Not a version: derived summary keys that drifted on real data are restored on every open.

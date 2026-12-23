@@ -140,15 +140,19 @@
             hide-details
             inline
           >
-            <v-radio label="Fisher's exact" value="fisher" />
-            <v-radio label="Logistic burden" value="logistic_burden" />
+            <v-radio
+              v-for="test in PRIMARY_TESTS"
+              :key="test.value"
+              :label="test.label"
+              :value="test.value"
+            />
           </v-radio-group>
         </v-col>
         <v-col cols="4">
           <v-select
             v-model="weightScheme"
             label="Weight scheme"
-            :items="weightOptions"
+            :items="WEIGHT_SCHEMES"
             item-title="label"
             item-value="value"
             density="compact"
@@ -212,12 +216,14 @@ import GnomadAfField from '../filters/GnomadAfField.vue'
 import InvalidNumberFields from '../filters/InvalidNumberFields.vue'
 import { useNumberForm } from '../../composables/useNumberForm'
 import { parseGeneList } from '../../utils/association-filters'
+import { burdenFilterState, PRIMARY_TESTS, WEIGHT_SCHEMES } from '../../utils/association-settings'
 import { buildIpcParams, IMPACT_PRESETS } from '../../utils/filters'
 import { consequenceGroups } from '../../config/filterGroups'
 import { mdiChevronDown, mdiChevronUp, mdiDna, mdiFilterVariant, mdiPlay } from '@mdi/js'
 import { createFilterState } from '../../../../shared/filters/filterDefaults'
 import type { FilterIpcParams, FilterState } from '../../../../shared/types/filters'
 import type { ColumnFiltersParam } from '../../../../shared/types/column-filters'
+import type { BurdenSettings } from '../../../../shared/types/association-api'
 
 interface CaseInfo {
   id: number
@@ -232,7 +238,7 @@ interface CohortGroup {
   name: string
 }
 
-defineProps<{
+const props = defineProps<{
   allCases: CaseInfo[]
   cohortGroups: CohortGroup[]
   /** Consequence terms to offer besides those of the filter groups. */
@@ -277,12 +283,6 @@ const primaryTest = ref('fisher')
 const weightScheme = ref('uniform')
 const selectedCovariates = ref<string[]>([])
 const geneListText = ref('')
-
-const weightOptions = [
-  { label: 'Uniform (equal)', value: 'uniform' },
-  { label: 'Beta(MAF; 1, 25)', value: 'beta_maf' },
-  { label: 'Beta(MAF) x CADD', value: 'beta_maf_cadd' }
-]
 
 const covariateOptions = ['sex', 'age']
 
@@ -356,6 +356,18 @@ function handleRun(): void {
   })
 }
 
+/** Shows the settings of an earlier analysis. Cases deleted since then cannot be selected. */
+function restore(config: BurdenSettings): void {
+  const stored = new Set(props.allCases.map((c) => c.id))
+  groupAIds.value = config.groupA_ids.filter((id) => stored.has(id))
+  groupBIds.value = config.groupB_ids.filter((id) => stored.has(id))
+  primaryTest.value = config.primary_test
+  weightScheme.value = config.weight_scheme
+  selectedCovariates.value = [...config.covariates]
+  filters.value = burdenFilterState(config.filters)
+  geneListText.value = (config.filters.gene_list ?? []).join('\n')
+}
+
 // Expose internals for tests (see tests/renderer/components/association/*).
 //
 // WARNING for future test authors: writing directly to `filters.value.*`
@@ -363,6 +375,7 @@ function handleRun(): void {
 // limits of the fields (DecimalField.vue), so `filters` can hold a value no
 // user can enter. For user-flow-like tests, type into the actual inputs.
 defineExpose({
+  restore,
   groupAIds,
   groupBIds,
   filters,

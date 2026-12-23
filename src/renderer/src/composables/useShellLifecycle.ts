@@ -140,11 +140,7 @@ export function useShellLifecycle({
       }
       importStore.importComplete({
         ...batchResult,
-        details: batchResult.details.map((d) => ({
-          ...d,
-          caseName: d.caseName ?? d.fileName,
-          status: d.status === 'success' ? 'success' : d.status === 'failed' ? 'failed' : 'skipped'
-        }))
+        details: batchResult.details.map((d) => ({ ...d, caseName: d.caseName ?? d.fileName }))
       })
       // Consume ownership here, after accepting the event. ImportWizard uses
       // its own run ID, so listener order cannot suppress its terminal update.

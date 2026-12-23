@@ -79,6 +79,8 @@ export interface UseOffsetPaginationOptions<T> {
    * keyset cursors.
    */
   onDataChanged?: () => void
+  /** Called when another list is asked for, or the same one after a data change. */
+  onListReplaced?: () => void
   /** Called when the requested page is on screen, or its request has failed. */
   onPageSettled?: () => void
 }
@@ -172,6 +174,7 @@ export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
   if (options.filterKey) {
     watch(options.filterKey, () => {
       pageCache.clear()
+      options.onListReplaced?.()
     })
   }
 
@@ -191,9 +194,12 @@ export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
   // Bumped when the rows to count change: only the count of the current ones counts.
   let countGeneration = 0
   let countRequested = false
+  // The data changed, not the filters: the old total stays on screen until it is counted again.
+  let keepsOldTotal = false
 
   const setTotal = (total: number): void => {
     cachedTotalCount = total
+    keepsOldTotal = false
     totalCount.value = total
     resultCount.value = total
     countState.value = 'known'
@@ -240,11 +246,11 @@ export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
     }
     // One row more than seen so far keeps the next page within reach. An empty page
     // is behind the last one: without a total, step back to the page before it.
-    const seen = countRequested ? totalCount.value : 0
+    const seen = countRequested || keepsOldTotal ? totalCount.value : 0
     if (rowCount > 0) totalCount.value = Math.max(seen, offset + rowCount + 1)
     else if (countState.value === 'unavailable') totalCount.value = offset
     if (!countRequested) {
-      countState.value = 'counting'
+      if (!keepsOldTotal) countState.value = 'counting'
       void requestCount()
     }
   }
@@ -343,6 +349,7 @@ export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
     cachedTotalCount = null
     countGeneration++
     countRequested = false
+    keepsOldTotal = false
   }
 
   /**
@@ -359,10 +366,16 @@ export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
   /** The data changed: nothing asked before this point may be shown or cached. */
   const dropPreChangeResults = (): void => {
     pageCache.clear()
+    const hadTotal = cachedTotalCount !== null || keepsOldTotal
     resetCount()
+    keepsOldTotal = hadTotal
     inFlight = null // never join a query that started before the change
     options.onDataChanged?.()
+    options.onListReplaced?.()
   }
+
+  /** Rows of other pages changed: ask for those again when they are opened. */
+  const forgetOtherPages = (): void => pageCache.clear()
 
   /**
    * Refetch the page the user is on after the underlying data changed (for
@@ -430,6 +443,7 @@ export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
     prevSortSerialized = ''
     resetCount()
     pageCache.clear()
+    options.onListReplaced?.()
   }
 
   return {
@@ -450,6 +464,7 @@ export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
     // Methods
     loadCachedPage,
     reloadForFilterChange,
+    forgetOtherPages,
     refetchCurrentPage,
     refetchFromFirstPage,
     reloadIfFiltersChanged,

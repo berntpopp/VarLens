@@ -12,7 +12,7 @@ import {
   getCohortGeneBurdenViaSession,
   getCohortSummaryStatusViaSession
 } from '../../../main/ipc/handlers/cohort-logic'
-import type { AssociationResults } from '../../../main/statistics/types'
+import type { AssociationConfig, AssociationResults } from '../../../main/statistics/types'
 import { ErrorCode } from '../../../shared/types/errors'
 import { AssociationConfigSchema } from '../../../shared/types/ipc-schemas'
 import {
@@ -29,9 +29,17 @@ import type { DispatcherDeps, OverrideHandler } from './types'
 
 const ASSOCIATION_KEY = 'cohort:runAssociation'
 
+/** What a page that did not start the run needs to show it. */
+interface AssociationRunDetails {
+  config: AssociationConfig
+  progress: { completed: number; total: number }
+  cancelled: boolean
+}
+
 /** Like every audited call, an analysis has no result without its audit row. */
 async function auditedAssociation(
   work: Promise<AssociationResults>,
+  details: AssociationRunDetails,
   { log }: FastifyRequest,
   deps: DispatcherDeps
 ): Promise<RunEnd<AssociationResults>> {
@@ -45,7 +53,7 @@ async function auditedAssociation(
   const problem = await recordRunAudit(
     deps,
     log,
-    { key: ASSOCIATION_KEY },
+    { key: ASSOCIATION_KEY, ...(details.cancelled ? { outcome: 'cancelled' } : {}) },
     'The analysis finished, but its audit entry could not be written. Tell your administrator.'
   )
   if (problem === undefined) return { result }
@@ -99,21 +107,32 @@ export function buildCohortOverrides(): Record<string, OverrideHandler> {
         if (!parsed.success) {
           return badRequest(reply, 'invalid-association-config', 'Invalid association parameters')
         }
+        const details: AssociationRunDetails = {
+          config: parsed.data,
+          progress: { completed: 0, total: 0 },
+          cancelled: false
+        }
         // A refusal answers this call; what goes wrong later is the outcome of the run.
         const start = (): Promise<RunEnd<AssociationResults>> => {
           assertDisjointGroups(parsed.data)
           runs.assertFree(userId)
-          const work = runs.run(userId, (ctx) =>
-            runAssociationInProcess(parsed.data, ctx.readGenes, {
-              signal: ctx.signal,
-              onProgress: ctx.onProgress
+          const work = runs.run(userId, async ({ signal, readGenes, onProgress }) => {
+            const result = await runAssociationInProcess(parsed.data, readGenes, {
+              signal,
+              onProgress: (progress) => {
+                details.progress = progress
+                onProgress(progress)
+              }
             })
-          )
-          return auditedAssociation(work, request, deps)
+            // Read before anything else can cancel: an aborted run has no results.
+            details.cancelled = signal.aborted
+            return result
+          })
+          return auditedAssociation(work, details, request, deps)
         }
         try {
           return await acceptRun(
-            { key: ASSOCIATION_KEY, runs: associationRuns, runId: args[1], start },
+            { key: ASSOCIATION_KEY, runs: associationRuns, runId: args[1], details, start },
             request,
             reply,
             deps
@@ -131,7 +150,8 @@ export function buildCohortOverrides(): Record<string, OverrideHandler> {
       }
     },
 
-    // Web only: where an analysis stands, and its result (one row per gene).
+    // Web only: where an analysis stands, and its result (one row per gene). Without a run id:
+    // the settings of the user's latest one, for a page that did not start it.
     'cohort:associationStatus': runStatusHandler(associationRuns),
 
     // Cancels only the caller's own run; resolves like desktop (void).

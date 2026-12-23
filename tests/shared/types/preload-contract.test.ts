@@ -456,7 +456,11 @@ describe('Preload contract alignment', () => {
 
     expect(apiSource).toContain('export type CasesAPI = CasesDomainContract')
     expect(apiSource).toContain('getSummary: () => Promise<IpcResult<CohortSummary>>')
-    expect(apiSource).toContain('runAssociation: (config: unknown) => Promise<IpcResult<unknown>>')
+    // CohortAPI takes the gene burden methods from a file of their own.
+    expect(apiSource).toContain('export interface CohortAPI extends AssociationAPI {')
+    expect(readFileSync(resolve(ROOT, 'src/shared/types/association-api.ts'), 'utf-8')).toContain(
+      'runAssociation: (config: unknown) => Promise<IpcResult<unknown>>'
+    )
     expect(apiSource).toContain('checkForUpdate: () => Promise<IpcResult<void>>')
     expect(apiSource).toContain('downloadUpdate: () => Promise<IpcResult<void>>')
     expect(apiSource).toContain('installUpdate: () => Promise<IpcResult<void>>')

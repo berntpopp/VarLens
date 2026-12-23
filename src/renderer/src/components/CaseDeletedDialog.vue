@@ -8,10 +8,10 @@
           it open, so it was closed. Changes to it that you had not saved could not be kept.
         </p>
         <template v-if="typedText !== ''">
-          <p class="mt-4 mb-2">You had typed this text. Copy it if you still need it:</p>
+          <p class="mt-4 mb-2">This was not saved. Copy it if you still need it:</p>
           <v-textarea
             :model-value="typedText"
-            aria-label="Text you had typed"
+            aria-label="What was not saved"
             variant="outlined"
             density="compact"
             rows="3"

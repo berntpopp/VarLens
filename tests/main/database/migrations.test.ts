@@ -1014,7 +1014,9 @@ describe('Schema Migrations', () => {
         .all() as Array<{ name: string }>
       const names = new Set(indexes.map((i) => i.name))
       expect(names.has('idx_variants_type_case')).toBe(true)
-      expect(names.has('idx_variants_end_pos')).toBe(true)
+      // v63: nothing read it, and it would hold every deletion.
+      expect(names.has('idx_variants_end_pos')).toBe(false)
+      expect(names.has('idx_cvs_long_span')).toBe(true)
       expect(names.has('idx_cnv_copy_number')).toBe(true)
       expect(names.has('idx_str_repeat_id')).toBe(true)
       expect(names.has('idx_cvs_type_build')).toBe(true)

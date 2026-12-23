@@ -1115,17 +1115,20 @@ describe.skipIf(!RUN)('cohort backend-parity — Sprint A C7 / Gate 9', () => {
       'Z%': [6000],
       'Z\\Q': [7000],
       z_q: [4000],
-      // Without an uppercase operator the whole box is one literal term.
+      // Words side by side must all be found, in any column; quotes keep them together.
       'ZZA1 ZZB2': [],
       'ZZ locus': [8000],
       // Quotes are not part of the term, as in the case view.
       '"ZZ locus"': [8000],
-      'ZZA1 c.68_69del': [],
+      'ZZA1 c.68_69del': [1000],
+      'ZZ NOT ZZA1 c.68_69del': [2000, 3000, 8000],
+      '"locus ZZ"': [],
+      'ZZ AND NOT "ZZ locus"': [1000, 2000, 3000],
       'ZZA1 OR ZZB2': [1000, 2000, 3000],
       'ZZA1 AND c.68_69del': [1000],
       'ZZA1 AND NOT c.5266': [1000],
       '(ZZA1 OR ZZB2) AND NOT c.68_69del': [2000, 3000],
-      // Does not parse: one literal term again.
+      // Does not parse: plain words, `OR` included.
       'ZZA1 OR': []
     })
   }, 120_000)

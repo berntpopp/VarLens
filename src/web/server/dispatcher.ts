@@ -34,6 +34,7 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod'
 
 import type { StorageReadTask } from '../../main/storage/read-executor'
 import type { StorageWriteTask } from '../../main/storage/write-executor'
+import { identifierProblem } from '../../shared/api/schemas/identifier'
 import { ErrorCode, type SerializableError } from '../../shared/types/errors'
 import {
   applyJsonResponseHeaders,
@@ -81,6 +82,7 @@ import {
   DispatcherInvokeBodySchema,
   DispatcherParamsSchema
 } from '../../shared/api/schemas/dispatcher'
+import { announcingChange } from './annotation-events'
 import { recordOperationMetrics } from './operation-metrics'
 
 /**
@@ -240,7 +242,7 @@ function resolveInvocation(
       return {
         code: ErrorCode.INVALID_PARAMETERS,
         message: `invalid arguments for ${key}`,
-        userMessage: 'Invalid request.'
+        userMessage: identifierProblem(parsed.error) ?? 'Invalid request.'
       } satisfies SerializableError
     }
     if (isReadTaskType(key)) {
@@ -324,8 +326,8 @@ export function registerDispatcher(
           } satisfies SerializableError
         }
 
-        const invoke = resolveInvocation(key, args, request, reply, deps, override)
-        if (invoke === undefined) {
+        const resolved = resolveInvocation(key, args, request, reply, deps, override)
+        if (resolved === undefined) {
           reply.code(404)
           return {
             code: ErrorCode.NOT_FOUND,
@@ -335,6 +337,7 @@ export function registerDispatcher(
           } satisfies SerializableError
         }
 
+        const invoke = announcingChange(key, args, request, reply, deps.events, resolved)
         // One wrapper for every method: role check from the security map,
         // request context (actor) for the handler, then the audit rule.
         const result = await secure(key, request, reply, deps, args, invoke, invokeAsIpcResult)

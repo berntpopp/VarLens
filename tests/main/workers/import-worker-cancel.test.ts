@@ -121,10 +121,10 @@ describe('import session cancellation via the injected isCancelled', () => {
     expect(messages.some((message) => message.type === 'file-complete')).toBe(false)
     const complete = messages.find((message) => message.type === 'complete')
     if (complete?.type !== 'complete') throw new Error('no complete message')
-    expect(complete.results).toMatchObject({ succeeded: 0, failed: 0, skipped: 2, cancelled: true })
+    expect(complete.results).toMatchObject({ succeeded: 0, failed: 0, skipped: 0, cancelled: true })
     expect(complete.results.details.map((detail) => [detail.caseName, detail.status])).toEqual([
-      ['cancelled-case', 'skipped'],
-      ['never-started', 'skipped']
+      ['cancelled-case', 'cancelled'],
+      ['never-started', 'cancelled']
     ])
   })
 })

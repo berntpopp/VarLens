@@ -133,6 +133,83 @@ describe('failed saves are shown', () => {
     expect(button('Save').disabled).toBe(false)
   })
 
+  const conflict = () => document.body.querySelector('[data-testid="comment-conflict"]')
+
+  it('metric: asks before it replaces a value that somebody else stored meanwhile', async () => {
+    const definition = {
+      id: 3,
+      name: 'Height',
+      category: 'Body',
+      value_type: 'numeric',
+      unit: 'cm'
+    }
+    api.caseMetrics.listDefinitions = vi.fn(async () => [definition])
+    api.caseMetrics.listForCase = vi.fn(async () => [])
+    api.caseMetrics.upsert = vi.fn(async () => ({}))
+    await open(CaseMetricsTab, { caseId: 1 })
+    ;(wrapper.vm as unknown as { selectedDefinition: unknown }).selectedDefinition = definition
+    await flushPromises()
+    await type('Value (cm)', '175')
+    const theirs = { metric_id: 3, name: 'Height', metric_category: 'Body' }
+    api.caseMetrics.listForCase = vi.fn(async () => [{ ...theirs, numeric_value: 160 }])
+    await click('Save')
+    expect(api.caseMetrics.upsert).not.toHaveBeenCalled()
+    expect(field('Value (cm)').value).toBe('175')
+    expect(conflict()?.textContent).toContain('160')
+
+    await click('Replace with my value')
+    expect(api.caseMetrics.upsert).toHaveBeenCalledWith(1, 3, { numeric_value: 175 })
+    expect(conflict()).toBeNull()
+  })
+
+  it('comment: asks before it replaces a text that somebody else stored meanwhile', async () => {
+    let content = 'old'
+    api.caseComments.list = vi.fn(async () => [
+      { id: 4, case_id: 1, category: 'Treatment', content, created_at: 0, updated_at: null }
+    ])
+    api.caseComments.update = vi.fn(async (_id: number, text: string) => {
+      content = text
+      return {}
+    })
+    await open(CaseCommentsTab, { caseId: 1 })
+    await click('Edit comment')
+    const editor = () =>
+      [...document.body.querySelectorAll('textarea:not([aria-hidden])')].at(
+        -1
+      ) as HTMLTextAreaElement
+    editor().value = 'mine'
+    editor().dispatchEvent(new Event('input', { bubbles: true }))
+    await flushPromises()
+    content = 'theirs'
+    await click('Save')
+    expect(api.caseComments.update).not.toHaveBeenCalled()
+    expect(editor().value).toBe('mine')
+    expect(conflict()?.textContent).toContain('theirs')
+
+    await click('Replace with my text')
+    expect(content).toBe('mine')
+    expect(conflict()).toBeNull()
+  })
+
+  it('comment: one that somebody else deleted stays with the typed text', async () => {
+    let rows = [
+      { id: 4, case_id: 1, category: 'Treatment', content: 'old', created_at: 0, updated_at: null }
+    ]
+    api.caseComments.list = vi.fn(async () => rows)
+    api.caseComments.create = vi.fn(async () => ({}))
+    await open(CaseCommentsTab, { caseId: 1 })
+    await click('Edit comment')
+    const editor = [...document.body.querySelectorAll('textarea:not([aria-hidden])')].at(
+      -1
+    ) as HTMLTextAreaElement
+    editor.value = 'mine'
+    editor.dispatchEvent(new Event('input', { bubbles: true }))
+    rows = []
+    await click('Save')
+    await click('Replace with my text')
+    expect(api.caseComments.create).toHaveBeenCalledWith(1, 'Treatment', 'mine')
+  })
+
   it('data info and external ID', async () => {
     api.caseMetadata.getDataInfo = vi.fn(async () => null)
     api.caseMetadata.listExternalIds = vi.fn(async () => [])

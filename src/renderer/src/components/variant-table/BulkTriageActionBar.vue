@@ -52,6 +52,9 @@
           </v-btn>
         </template>
         <v-list density="compact">
+          <v-list-subheader v-if="classifiedHint()" data-testid="bulk-acmg-classified">
+            {{ classifiedHint() }}
+          </v-list-subheader>
           <v-list-item
             v-for="acmg in acmgOptions"
             :key="acmg.value"
@@ -133,9 +136,11 @@ import {
 } from '../../../../shared/config/domain.config'
 import type { Tag } from '../../../../shared/types/database-entities'
 
-defineProps<{
+const props = defineProps<{
   selectedCount: number
   isExecuting?: boolean
+  /** Selected rows with a class; asked for when the ACMG menu opens. */
+  countClassified?: () => { count: number; isComplete: boolean }
 }>()
 
 const emit = defineEmits<{
@@ -154,6 +159,13 @@ if (getActivePinia()) {
 }
 const tags = computed<Tag[]>(() => tagComposable?.getTags() ?? [])
 
+function classifiedHint(): string | null {
+  const { count, isComplete } = props.countClassified?.() ?? { count: 0, isComplete: true }
+  if (isComplete && count === 0) return null
+  if (count === 0) return 'Some selected variants may have a class'
+  return `${isComplete ? '' : 'At least '}${count} selected already ${count === 1 ? 'has' : 'have'} a class`
+}
+
 const acmgOptions = ACMG_CLASSIFICATIONS.map((value) => ({
   value,
   title: value,
@@ -168,6 +180,10 @@ const acmgOptions = ACMG_CLASSIFICATIONS.map((value) => ({
   bottom: 1.5rem;
   left: 50%;
   transform: translateX(-50%);
+  /* Narrow window: a second line, not a bar that ends outside of it. */
+  width: max-content;
+  max-width: calc(100% - 1rem);
+  flex-wrap: wrap;
   z-index: 100;
   background-color: rgb(var(--v-theme-surface));
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));

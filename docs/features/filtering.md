@@ -35,7 +35,7 @@ Click **Filters** or press `Ctrl+Shift+F` to open the drawer. Filters are groupe
 
 ### Variant Properties
 
-- **Search** — Gene symbol, impact, OMIM number, HGVS (`c.` / `p.`) and coordinates ([what it covers](#plain-text-search))
+- **Search** — Gene symbol, impact, consequence terms, transcript, OMIM number, HGVS (`c.` / `p.`) and coordinates ([what it covers](#plain-text-search))
 - **Gene** — Autocomplete by gene symbol
 - **Impact** — Toggle HIGH / MODERATE / LOW impact chips, or pick any stored level (such as MODIFIER) in the list below them. Both choices apply together.
 - **Consequence** — Grouped multi-select (Truncating, Missense, Splice, etc.). A variant with several terms (`missense_variant&splice_region_variant`) matches each of them. Terms of the open data that belong to no group are listed under **Other**. If the data has more than 50 different values, **Other** lists the known VEP and SnpEff terms instead.
@@ -188,17 +188,29 @@ Type `@` followed by a preset name to apply a saved preset directly from the sea
 
 ### Plain Text Search
 
-If your input doesn't contain a filter expression, it is searched as text in the gene symbol, impact (HIGH, MODERATE, …), OMIM number, HGVS notation and position, and for structural variants and repeats also in the event, mate and repeat names and the disease:
+If your input doesn't contain a filter expression, it is searched as text. The case view and the cohort view search the gene symbol, impact (HIGH, MODERATE, …), consequence terms, transcript, OMIM number, HGVS notation and position. The case view also searches the event and mate names of structural variants, and the names, units and disease of repeats. Upper and lower case are the same.
 
 - `BRCA1` — search by gene symbol
-- `BRCA1 AND HIGH` — boolean operators (`AND`, `OR`, `NOT`)
-- `NOT TTN` — everything except TTN; variants without a gene annotation stay in the result
-- `"BRCA1"` — quotes around a word change nothing, typographic ones (`„BRCA1“`, `«BRCA1»`) included
+- `missense` or `splice_region_variant` — consequence terms
+- `NM_007294.4` — a transcript
 - `c.5123C>T` — HGVS cDNA notation
 - `p.Ala1708Glu` — HGVS protein notation
+- `NM_007294.4(BRCA1):c.5123C>T` — transcript, gene and change together
 - `chr17:43045712` — a position
 
-For consequence terms (`missense_variant`) and transcripts use the **Consequence** filter or a column filter such as `transcript:~:NM_007294`: in a local database the text search does not cover them.
+Combine words with `AND`, `OR` and `NOT` in capitals, and with parentheses:
+
+- `BRCA1 AND HIGH` — both must be found
+- `BRCA1 missense` — the same: words side by side must all be found, in any of the searched fields
+- `"splice region"` — a phrase in quotes: these words one after the other in one field. Typographic quotes (`„splice region“`, `«splice region»`) work too, and quotes around a single word change nothing
+- `NOT TTN` — everything except TTN; variants without a gene annotation stay in the result
+- `NOT "missense variant"` — everything without this phrase
+- `NOT missense variant` — everything that does not have both words
+- `HIGH AND NOT (TTN OR "splice region")` — `NOT` before a group
+
+`NOT` binds tighter than `AND`, and `AND` tighter than `OR`. Text that is no complete expression, such as `BRCA1 AND`, is searched as plain words.
+
+The two views differ in where a word may start. The case view finds the beginning of a word: `BRCA` finds BRCA1, and `RCA1` does not. The cohort view finds the text anywhere: `RCA1` finds BRCA1 there.
 
 ## Empty State
 

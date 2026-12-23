@@ -12,6 +12,8 @@ import * as directives from 'vuetify/directives'
 
 import CaseList from '../../../src/renderer/src/components/CaseList.vue'
 import { AppStateKey, createAppState } from '../../../src/renderer/src/composables/useAppState'
+import { useCaseMetadata } from '../../../src/renderer/src/composables/useCaseMetadata'
+import type { CaseChangeEvent } from '../../../src/shared/types/case-events'
 import { createMockApi, type MockApi } from '../../utils/mock-api'
 import { createQueryPinia } from '../helpers/with-queries'
 
@@ -36,6 +38,7 @@ const exposing = (exposed: Record<string, unknown>) =>
 describe('CaseList multi-selection', () => {
   let api: MockApi
   let rows: ReturnType<typeof caseRow>[]
+  let listeners: Set<(event: CaseChangeEvent) => void>
   let wrapper: VueWrapper<InstanceType<typeof CaseList>>
   const showBatch = vi.fn()
   const show = vi.fn()
@@ -54,6 +57,12 @@ describe('CaseList multi-selection', () => {
     api.cases.deleteBatch = vi.fn(async (ids: number[]) => ids.length)
     api.caseMetadata.distinctHpoTerms = vi.fn(async () => [])
     api.caseMetadata.listCohorts = vi.fn(async () => [])
+    ;(window as { __VARLENS_WEB__?: boolean }).__VARLENS_WEB__ = true
+    listeners = new Set()
+    api.caseMetadata.onChanged = vi.fn((listener) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    })
     wrapper = mount(CaseList, {
       global: {
         plugins: [createVuetify({ components, directives }), pinia],
@@ -81,6 +90,7 @@ describe('CaseList multi-selection', () => {
 
   afterEach(() => {
     wrapper.unmount()
+    delete (window as { __VARLENS_WEB__?: boolean }).__VARLENS_WEB__
   })
 
   const contextMenu = () => wrapper.findComponent({ name: 'CaseContextMenu' })
@@ -135,6 +145,88 @@ describe('CaseList multi-selection', () => {
     await vi.waitFor(() => expect(wrapper.text()).toContain('Gamma'), { timeout: 3000 })
     expect(wrapper.text()).not.toMatch(/Alpha|Beta/)
     expect(wrapper.emitted('cases-loaded')?.at(-1)).toEqual([1])
+  })
+
+  describe('what others change about cases (web)', () => {
+    const changed = async (event: object): Promise<void> => {
+      for (const listener of listeners) listener({ elsewhere: true, ...event } as never)
+      await new Promise((resolve) => setTimeout(resolve, 700))
+      await flushPromises()
+    }
+
+    it('reads a changed case again and keeps the selection', async () => {
+      rows = [{ ...caseRow(1, 'Alpha'), affected_status: 'affected' } as never, caseRow(2, 'Beta')]
+      await changed({ caseId: 1, kind: 'metadata' })
+      expect(selectedCount()).toBe(1)
+      const loaded = (wrapper.vm as unknown as { cases: { affected_status: unknown }[] }).cases
+      expect(loaded[0].affected_status).toBe('affected')
+    })
+
+    it('lists a case that somebody else imports with many others at once', async () => {
+      rows = [caseRow(1, 'Alpha'), caseRow(2, 'Beta'), caseRow(3, 'Gamma')]
+      await changed({ caseId: 3, kind: 'stored' })
+      expect(wrapper.text()).toContain('Gamma')
+      expect(selectedCount()).toBe(1)
+    })
+
+    describe('filtered by a group', () => {
+      const inGroup = new Map<number, number[]>()
+      const shownNames = () =>
+        wrapper.findAll('.v-list-item').filter((el) => /Alpha|Beta/.test(el.text())).length
+      const groups = (...ids: number[]) =>
+        vi.mocked(api.caseMetadata.listCohorts).mockResolvedValue(
+          ids.map((id) => ({
+            id,
+            name: `Group ${id}`,
+            description: null,
+            created_at: 0
+          })) as never
+        )
+
+      beforeEach(async () => {
+        inGroup.clear()
+        inGroup.set(1, [7])
+        api.cases.query = vi.fn(async ({ cohort_ids = [] }: { cohort_ids?: number[] }) => {
+          const data = rows.filter(
+            ({ id }) =>
+              cohort_ids.length === 0 ||
+              cohort_ids.some((group) => inGroup.get(id)?.includes(group))
+          )
+          return { data, total_count: data.length }
+        }) as never
+        groups(7)
+        await changed({ caseId: null, kind: 'cohort-list' })
+        ;(wrapper.vm as unknown as { selectedCohortIds: number[] }).selectedCohortIds = [7]
+        await vi.waitFor(() => expect(shownNames()).toBe(1))
+      })
+
+      it('follows a case that somebody else adds to it or takes out of it', async () => {
+        inGroup.set(2, [7])
+        await changed({ caseId: 2, kind: 'cohorts' })
+        expect(shownNames()).toBe(2)
+        inGroup.set(1, [])
+        await changed({ caseId: 1, kind: 'cohorts' })
+        expect(shownNames()).toBe(1)
+        expect(wrapper.text()).not.toContain('Alpha')
+      })
+
+      it('shows all cases again when somebody else deletes the group', async () => {
+        inGroup.clear()
+        groups()
+        await useCaseMetadata().loadCohortGroups()
+        await changed({ caseId: null, kind: 'cohort-list' })
+        expect(
+          (wrapper.vm as unknown as { selectedCohortIds: number[] }).selectedCohortIds
+        ).toEqual([])
+        expect(shownNames()).toBe(2)
+      })
+    })
+
+    it('asks nothing for a kind of change that the list does not show', async () => {
+      vi.mocked(api.cases.query).mockClear()
+      await changed({ caseId: 1, kind: 'comments' })
+      expect(api.cases.query).not.toHaveBeenCalled()
+    })
   })
 
   it('deletes nothing when the list was replaced while the user was asked', async () => {

@@ -84,12 +84,18 @@ beforeEach(() => {
   localStorage.clear()
   presets = ref([legacy, builtInEvidence, mine, preset(9, 'A filter', {} as ShortlistConfig)])
   presets.value[3] = { ...presets.value[3], kind: 'filter', filterJson: {} }
+  const list = async () => presets.value
+  window.api = { presets: { list } } as unknown as typeof window.api
+  const store = (saved: FilterPreset): FilterPreset => {
+    presets.value = [...presets.value.filter((p) => p.id !== saved.id), saved]
+    return saved
+  }
   savePreset
     .mockReset()
-    .mockImplementation(async (p) => ({ ...preset(10, p.name, p.filterJson.shortlist) }))
+    .mockImplementation(async (p) => store(preset(10, p.name, p.filterJson.shortlist)))
   updatePreset
     .mockReset()
-    .mockImplementation(async (id, p) => ({ ...preset(id, p.name, p.filterJson.shortlist) }))
+    .mockImplementation(async (id, p) => store(preset(id, p.name, p.filterJson.shortlist)))
   deletePreset.mockReset().mockImplementation(async (id: number) => {
     presets.value = presets.value.filter((p) => p.id !== id)
   })
@@ -292,6 +298,30 @@ describe('useShortlistRankingEditor — persistence', () => {
       10,
       expect.objectContaining({ name: 'My evidence ranking' })
     )
+  })
+
+  it('does not save over a ranking that somebody else saved meanwhile', async () => {
+    const e = await editor(3)
+    e.draft.value!.name = 'My change'
+    const theirs = { ...mine, description: 'Theirs' }
+    presets.value = presets.value.map((p) => (p.id === 3 ? theirs : p))
+    await expect(e.save()).rejects.toThrow('changed meanwhile')
+    expect(updatePreset).not.toHaveBeenCalled()
+    expect(e.draft.value?.name).toBe('My change')
+    expect(e.record.conflict.value).toContain('Theirs')
+
+    e.record.markSeen()
+    await e.save()
+    expect(updatePreset).toHaveBeenCalledOnce()
+    expect(e.record.conflict.value).toBeNull()
+
+    e.draft.value!.name = 'Again'
+    const later = { ...theirs, description: 'Later' }
+    presets.value = presets.value.map((p) => (p.id === 3 ? later : p))
+    await expect(e.save()).rejects.toThrow('changed meanwhile')
+    e.record.keepStored()
+    expect(e.draft.value).toMatchObject({ name: 'My lab', description: 'Later' })
+    expect(e.dirty.value).toBe(false)
   })
 
   it('deletes user rankings only and clears a default that pointed at it', async () => {

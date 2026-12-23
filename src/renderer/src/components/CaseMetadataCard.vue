@@ -36,31 +36,16 @@
 
         <!-- Age row. One per case: leaving the fields saves, and it must be the case they were
              edited for, even when another case is already open. -->
-        <div v-for="id in [caseId]" :key="id" class="d-flex align-start mb-3">
-          <span class="text-body-medium text-muted mr-2 mt-2" style="min-width: 60px">Age</span>
-          <DecimalField
-            :model-value="currentAge"
-            lazy
-            :min="0"
-            style="max-width: 120px"
-            placeholder="Years"
-            aria-label="Age in years"
-            @update:model-value="handleAgeChange(id, $event)"
-          />
-          <span class="text-body-medium text-muted mx-2 mt-2">DOB</span>
-          <v-text-field
-            :model-value="currentDob"
-            type="date"
-            aria-label="Date of birth"
-            density="compact"
-            variant="outlined"
-            hide-details="auto"
-            :error-messages="dobError"
-            style="max-width: 170px"
-            @blur="handleDobCommit(id, $event)"
-            @keydown.enter="handleDobCommit(id, $event)"
-          />
-        </div>
+        <AgeAndBirthDate
+          v-for="id in [caseId]"
+          :key="id"
+          :age="currentAge"
+          :date-of-birth="currentDob"
+          :save-age="(age, seen) => runMutation('update age', () => updateAge(id, age, seen))"
+          :save-date-of-birth="
+            (date, seen) => runMutation('update date of birth', () => updateDob(id, date, seen))
+          "
+        />
 
         <!-- Cohorts row -->
         <div class="d-flex align-start mb-3">
@@ -97,8 +82,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import DecimalField from './filters/DecimalField.vue'
+import { computed, watch } from 'vue'
+import AgeAndBirthDate from './case/AgeAndBirthDate.vue'
 import StatusSelector from './StatusSelector.vue'
 import CohortCombobox from './CohortCombobox.vue'
 import HpoTermSelector from './HpoTermSelector.vue'
@@ -120,7 +105,7 @@ const emit = defineEmits<{
 }>()
 
 const {
-  loadMetadata,
+  showMetadata,
   loadCohortGroups,
   getMetadata,
   isLoading,
@@ -155,17 +140,10 @@ const currentCohorts = computed(() => metadata.value?.cohorts ?? [])
 const currentHpoTerms = computed(() => metadata.value?.hpoTerms ?? [])
 const allCohorts = computed(() => cohortGroupsCache.value)
 
-const dobError = ref('')
-
-// Load metadata when caseId changes
+showMetadata(() => props.caseId)
 watch(
   () => props.caseId,
-  async (newCaseId) => {
-    dobError.value = ''
-    if (newCaseId) {
-      await Promise.all([loadMetadata(newCaseId), loadCohortGroups()])
-    }
-  },
+  () => void loadCohortGroups(),
   { immediate: true }
 )
 
@@ -191,19 +169,6 @@ async function handleStatusChange(status: AffectedStatus) {
 
 async function handleSexChange(sex: CaseSex) {
   await runMutation('update sex', () => updateSex(props.caseId, sex))
-}
-
-async function handleAgeChange(caseId: number, age: number | null | undefined) {
-  await runMutation('update age', () => updateAge(caseId, age ?? null))
-}
-
-/** Saves on Enter or when the field is left: a date being typed is '' or a wrong year. */
-async function handleDobCommit(caseId: number, event: Event) {
-  const { value, validity } = event.target as HTMLInputElement
-  dobError.value = validity.badInput ? 'Enter a full date.' : ''
-  const stored = getMetadata(caseId)?.metadata?.date_of_birth ?? ''
-  if (validity.badInput || value === stored) return
-  await runMutation('update date of birth', () => updateDob(caseId, value === '' ? null : value))
 }
 
 async function handleCohortsChange(cohorts: CohortGroup[]) {

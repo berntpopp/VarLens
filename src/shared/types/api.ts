@@ -1,3 +1,4 @@
+import type { AnnotationChangeEvent } from './annotation-events'
 import type { IpcResult } from './errors'
 
 // Auto-update types
@@ -28,7 +29,13 @@ export interface UpdaterAPI {
 }
 
 import type { ImportDataReport, ZipExtraction } from './import'
-import type { ImportFieldProfile } from '../config/import-fields.config'
+import type {
+  BatchFileStatus,
+  BatchImportStartOptions,
+  BatchResult,
+  DuplicateCheckResult,
+  DuplicateChoice
+} from './batch-import'
 import type { CapabilityDocument } from '../ipc/capability-document'
 
 // Import database and import types for reuse
@@ -63,7 +70,6 @@ import type {
   RegionFile
 } from './database'
 import type { ProgressUpdate, ImportResult } from './import'
-import type { BuildConfidence } from '../genome/genome-build'
 import type {
   CohortPaginatedResult,
   CohortVariant,
@@ -85,6 +91,7 @@ import type { ColumnFilterMeta } from './column-filters'
 import type { VariantPageResult } from './variant-paging'
 import type { FilterPreset, FilterPresetCreate, FilterPresetUpdate } from './filter-presets'
 import type { ShortlistResult } from './shortlist'
+import type { AssociationAPI } from './association-api'
 import type { ValidatedGetShortlistParams } from './ipc-schemas'
 import type { LogMessage } from './log'
 import type { TranscriptAnnotation, TranscriptInsertRow } from './transcript'
@@ -224,11 +231,10 @@ export interface VariantsAPI {
    */
   shortlist: (params: ValidatedGetShortlistParams) => Promise<ShortlistResult>
   /**
-   * Subscribe to `variants:annotationChanged` broadcasts. Returns an
-   * unsubscribe function. Emitted only on per-case annotation upserts in
-   * Phase 1 (global upserts do NOT fire this event). Consumers (e.g. Wave 4
-   * `useShortlistQuery`) use this to refetch dependent views when the
-   * same-case star / ACMG state changes.
+   * Subscribe to `variants:annotationChanged`. Returns an unsubscribe
+   * function. The desktop app emits it for its own per-case upserts; the web
+   * server announces every change of annotations and tags to every signed-in
+   * user, and `elsewhere` tells those of other tabs, browsers and users apart.
    */
   onAnnotationChanged: (callback: (ev: AnnotationChangeEvent) => void) => () => void
 }
@@ -306,17 +312,6 @@ export interface ExportAPI {
 export type DatabaseAPI = DatabaseDomainContract
 
 // Batch import types
-export type BatchFileStatus = 'pending' | 'importing' | 'success' | 'failed' | 'skipped'
-
-export interface BatchFileDetail extends ImportDataReport {
-  filePath: string
-  fileName: string
-  status: BatchFileStatus
-  caseName?: string
-  variantCount?: number
-  error?: string
-}
-
 export interface BatchProgress {
   currentIndex: number // 0-based index of current file
   totalFiles: number // Total files in batch
@@ -351,14 +346,6 @@ export interface BatchFileComplete extends ImportDataReport {
   error?: string
 }
 
-export interface BatchResult {
-  succeeded: number
-  failed: number
-  skipped: number
-  cancelled: boolean
-  details: BatchFileDetail[]
-}
-
 export interface BatchProgressEvent extends BatchProgress {
   runId: string
 }
@@ -371,26 +358,12 @@ export interface BatchFileCompleteEvent extends BatchFileComplete {
   runId: string
 }
 
-export type DuplicateChoice = 'skip' | 'overwrite'
-
-export interface DuplicateCheckItem {
-  filePath: string
-  fileName: string
-  caseName: string
-  isDuplicate: boolean
-  /** The header's genome build (when requested): `none` for JSON and unreadable files. */
-  build?: { suggested: string | null; confidence: BuildConfidence }
-}
-
-export interface DuplicateCheckResult {
-  files: DuplicateCheckItem[]
-  duplicateCount: number
-}
+export type * from './batch-import'
 
 export interface BatchImportAPI {
   selectFiles: () => Promise<IpcResult<string[]>>
   selectFolder: () => Promise<IpcResult<string[]>>
-  /** `detectBuilds` also reads each VCF header for its genome build (first call only). */
+  /** `detectBuilds` also reads VCF headers for the build, JSON files for their samples. */
   checkDuplicates: (
     filePaths: string[],
     stripText?: string,
@@ -403,7 +376,7 @@ export interface BatchImportAPI {
     stripText: string | undefined,
     runId: string,
     fallbackGenomeBuild?: string,
-    options?: { fieldProfile?: ImportFieldProfile }
+    options?: BatchImportStartOptions
   ) => Promise<IpcResult<BatchResult>>
   cancel: () => Promise<IpcResult<void>>
   onProgress: (callback: (progress: BatchProgressEvent) => void) => () => void
@@ -416,7 +389,7 @@ export interface BatchImportAPI {
   cleanupZipTemp: (extractionId: string) => Promise<IpcResult<void>>
 }
 
-export interface CohortAPI {
+export interface CohortAPI extends AssociationAPI {
   getVariants: (params: CohortSearchParams) => Promise<IpcResult<CohortPaginatedResult>>
   getSummary: () => Promise<IpcResult<CohortSummary>>
   getCarriers: (variant: CohortVariantIdentity) => Promise<IpcResult<CohortCarrier[]>>
@@ -446,11 +419,6 @@ export interface CohortAPI {
       phase_total?: number
       label?: string
     }) => void
-  ) => () => void
-  runAssociation: (config: unknown) => Promise<IpcResult<unknown>>
-  cancelAssociation: () => Promise<IpcResult<void>>
-  onAssociationProgress: (
-    callback: (progress: { completed: number; total: number }) => void
   ) => () => void
 }
 
@@ -828,16 +796,4 @@ export interface PresetsAPI {
 
 export type AuthAPI = AuthDomainContract
 
-/**
- * Broadcast payload for the `variants:annotationChanged` event.
- *
- * Emitted by the main process whenever an annotation mutation (star,
- * comment, ACMG classification, evidence update) is persisted so that
- * the renderer can refetch dependent views (e.g. the Shortlist tab,
- * which needs to re-score when star or ACMG state changes).
- */
-export interface AnnotationChangeEvent {
-  caseId: number
-  variantId: number
-  kind: 'star' | 'comment' | 'acmg' | 'evidence'
-}
+export type { AnnotationChangeEvent }

@@ -1,4 +1,5 @@
 import { ipcRenderer } from 'electron'
+import { subscribeToIpcEvent } from '../window-api/events'
 import type { CaseMetadataDomainContract } from '../../shared/ipc/domains/case-metadata'
 
 export function createCaseMetadataApi(): CaseMetadataDomainContract {
@@ -35,6 +36,8 @@ export function createCaseMetadataApi(): CaseMetadataDomainContract {
     distinctHpoTerms: () => ipcRenderer.invoke('case-metadata:distinctHpoTerms'),
     distinctPlatforms: () => ipcRenderer.invoke('case-metadata:distinctPlatforms'),
     distinctExternalIdTypes: () => ipcRenderer.invoke('case-metadata:distinctExternalIdTypes'),
-    getFullMetadata: (caseId) => ipcRenderer.invoke('case-metadata:getFullMetadata', caseId)
+    getFullMetadata: (caseId) => ipcRenderer.invoke('case-metadata:getFullMetadata', caseId),
+    // Sent by the web server only: on the desktop, one window changes what it shows.
+    onChanged: (callback) => subscribeToIpcEvent('case-metadata:changed', callback)
   }
 }

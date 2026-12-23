@@ -20,11 +20,12 @@ import {
 import { useCohortAnnotationLoader } from '@renderer/composables/useCohortAnnotationLoader'
 import { useStoredAnnotation } from '@renderer/composables/useStoredAnnotation'
 import {
+  announceOutdated,
   caseRow,
   globalRow,
   hasUnansweredWrite,
   mustBeRead,
-  outdateCase,
+  outdateRows,
   outdatedCount,
   readAnnotation,
   type AnnotationRowRef
@@ -203,9 +204,23 @@ async function run(seed: number): Promise<string[]> {
     () => {
       const v = pick(VARIANTS)
       const updates = pick([{ starred: true }, { acmg_classification: pick(CLASSES) }])
-      steps.push(`other tab ${v.id} ${JSON.stringify(updates)}`)
-      db.write(`${v.case_id}/${v.id}`, { case_id: v.case_id, variant_id: v.id }, updates)
-      outdateCase(v.case_id) // as the event of the server does
+      const where = pick(['row', 'row', 'bulk', 'global'])
+      steps.push(`other user ${where} ${v.id} ${JSON.stringify(updates)}`)
+      if (where === 'global') {
+        const { chr, pos, ref, alt } = v
+        const at = { chr, pos, ref, alt }
+        const key = `GRCh38/${chr}:${pos}:${ref}:${alt}`
+        db.write(key, { ...at, genome_build: 'GRCh38' }, updates)
+        outdateRows({ build: 'GRCh38', at })
+      } else {
+        const isBulk = where === 'bulk'
+        for (const { case_id, id } of VARIANTS) {
+          if (case_id !== v.case_id || (!isBulk && id !== v.id)) continue
+          db.write(`${case_id}/${id}`, { case_id, variant_id: id }, updates)
+        }
+        outdateRows({ caseId: v.case_id, variantId: isBulk ? null : v.id })
+      }
+      setTimeout(announceOutdated, 300) // as useAnnotationEvents does
     }
   ]
   /** A table does not repeat a load that failed; what it does show must still be right. */

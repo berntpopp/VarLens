@@ -6,6 +6,8 @@ import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
 
+import AcmgClassificationPanel from '../../../src/renderer/src/components/AcmgClassificationPanel.vue'
+import AcmgEvidenceGrid from '../../../src/renderer/src/components/acmg/AcmgEvidenceGrid.vue'
 import AppDialogHost from '../../../src/renderer/src/components/AppDialogHost.vue'
 import {
   AppStateKey,
@@ -32,6 +34,14 @@ describe('open case deleted elsewhere', () => {
     const Editors = defineComponent(() => () => [
       appState.selectedCaseId.value === null ? null : h('textarea', { id: 'comment' }),
       appState.selectedCaseId.value === null ? null : h('textarea', { id: 'untouched' }),
+      appState.selectedCaseId.value === null
+        ? null
+        : h(AcmgClassificationPanel, {
+            evidenceJson: null,
+            storedClassification: null,
+            variantData: null,
+            variantLabel: 'BRCA1 c.68_69del'
+          }),
       h('textarea', { id: 'gene-list' })
     ])
     wrapper = mount(defineComponent({ render: () => [h(AppDialogHost), h(Editors)] }), {
@@ -67,7 +77,7 @@ describe('open case deleted elsewhere', () => {
     el.value = text
     el.dispatchEvent(new Event('input', { bubbles: true }))
   }
-  const dialogText = (): string => document.querySelector('.v-overlay')?.textContent ?? ''
+  const dialogText = (): string => document.querySelector('.v-dialog')?.textContent ?? ''
   const handedBack = (): string | undefined =>
     document.querySelector<HTMLTextAreaElement>('.v-overlay textarea[readonly]')?.value
 
@@ -81,6 +91,28 @@ describe('open case deleted elsewhere', () => {
     expect(appState.selectedCaseId.value).toBeNull()
     expect(dialogText()).toContain('Alpha')
     expect(handedBack()).toBe('seen in the mother too')
+  })
+
+  it('hands back ACMG criteria that were chosen but not applied, with their notes', async () => {
+    const [pathogenic, benign] = wrapper.findAllComponents(AcmgEvidenceGrid)
+    pathogenic.vm.$emit('code-click', 'PVS1')
+    pathogenic.vm.$emit('code-click', 'PM2')
+    benign.vm.$emit('code-click', 'BP4')
+    await flushPromises()
+    const notes = wrapper.find<HTMLTextAreaElement>('textarea[placeholder="Evidence notes..."]')
+    await notes.setValue('absent from gnomAD')
+    type('comment', 'seen in the mother too')
+    stored = [{ id: 2 }]
+    await changed()
+
+    expect(handedBack()?.split('\n')).toEqual([
+      'ACMG classification of BRCA1 c.68_69del',
+      expect.stringMatching(/^Likely pathogenic · \d+ pts · PVS1, PM2, BP4$/),
+      'Criteria: PVS1 (very strong), PM2 (supporting), BP4 (supporting)',
+      'Notes: absent from gnomAD',
+      '',
+      'seen in the mother too'
+    ])
   })
 
   it('says nothing about text when none was typed', async () => {

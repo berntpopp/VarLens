@@ -148,8 +148,10 @@ describe('useCaseComments', () => {
     expect(create).toHaveBeenCalledWith(1, 'Clinical Note', 'new')
     expect(comments.value.map((c) => c.id)).toEqual([99, 10])
 
-    list.mockResolvedValue([comment(1, 99), comment(1, 10, 'edited')])
-    await updateComment(10, 'edited')
+    list
+      .mockResolvedValueOnce([comment(1, 99), comment(1)])
+      .mockResolvedValue([comment(1, 99), comment(1, 10, 'edited')])
+    await updateComment(10, 'edited', new Set([comment(1).content]))
     expect(update).toHaveBeenCalledWith(10, 'edited')
     expect(comments.value[1].content).toBe('edited')
 

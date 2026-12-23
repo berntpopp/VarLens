@@ -142,6 +142,10 @@ describe('batch-import:start as a job', () => {
       ...(done.result as object),
       runId
     })
+    // Everybody else is only told that there is a case to list.
+    expect(vi.mocked(deps.events.publishHint).mock.calls).toEqual([
+      ['case-metadata:changed', { caseId: 12, kind: 'stored' }, { caseId: null, kind: 'any' }]
+    ])
     expect(jobRunner.get(accepted.jobId)).toMatchObject({ status: 'completed' })
   })
 
@@ -163,6 +167,58 @@ describe('batch-import:start as a job', () => {
     })
     expect(await status(bob, runId)).toEqual({ state: 'unknown' })
     expect(await status(alice, 'never-started')).toEqual({ state: 'unknown' })
+  })
+
+  test('imports each chosen sample of an uploaded JSON file under its own case name', async () => {
+    const { deps, importSingleFile, reply } = makeDeps()
+    const sourcePath = join(tempDir, 'family.json')
+    await writeFile(sourcePath, '{"metadata":{},"samples":{"S1":{"variants":[]},"S2":{}}}')
+    const { ref } = await stageExistingFileUpload({
+      userId: 7,
+      originalName: 'family.json',
+      sourcePath
+    })
+    const { overrides } = buildDispatcher(deps)
+    const call = (key: string, args: unknown[]): Promise<unknown> =>
+      Promise.resolve(
+        (overrides[key].handle as (...a: unknown[]) => unknown)(args, alice, reply, deps)
+      )
+
+    expect(await call('batch-import:checkDuplicates', [[ref], undefined, true])).toMatchObject({
+      files: [{ filePath: ref, samples: [{ name: 'S1' }, { name: 'S2' }] }]
+    })
+    const choice = (sample: string, caseName: string): unknown => ({
+      filePath: ref,
+      sample,
+      caseName
+    })
+    const start = (runId: string, samples: unknown[]): Promise<unknown> =>
+      call('batch-import:start', [[ref], 'skip', undefined, runId, 'GRCh38', { samples }])
+
+    expect(await start(nextRunId(), [choice('S1', ' ')])).toMatchObject({
+      error: 'invalid-options'
+    })
+    const runId = nextRunId()
+    await start(runId, [choice('S1', 'Mother'), choice('S2', 'Case A')])
+    const done = await settledStatus(
+      (_request, id) => call('batch-import:status', [id]) as Promise<{ state: string }>,
+      runId
+    )
+    // "Case A" exists: the sample is a duplicate like a file would be.
+    expect(done.result).toMatchObject({
+      succeeded: 1,
+      skipped: 1,
+      details: [
+        { filePath: ref, fileName: 'family.json (S1)', caseName: 'Mother', status: 'success' },
+        { filePath: ref, fileName: 'family.json (S2)', caseName: 'Case A', status: 'skipped' }
+      ]
+    })
+    expect(importSingleFile).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        caseName: 'Mother',
+        vcfOptions: expect.objectContaining({ selectedSample: 'S1', fallbackGenomeBuild: 'GRCh38' })
+      })
+    )
   })
 
   test.each([
@@ -311,13 +367,13 @@ describe('WebRuns', () => {
 
   test('a run id belongs to its user: another user can neither see nor collide with it', () => {
     const runs = runsAt(() => 0)
-    runs.start('shared-id', 7, 'job-alice')
+    runs.start('shared-id', 7, { jobId: 'job-alice' })
 
     // Not "in use" for anybody else, so a refusal cannot be used to probe ids.
     expect(runs.has('shared-id', 8)).toBe(false)
     expect(runs.has('shared-id', 7)).toBe(true)
 
-    runs.start('shared-id', 8, 'job-bob')
+    runs.start('shared-id', 8, { jobId: 'job-bob' })
     runs.complete('shared-id', 8, result)
     expect(runs.status('shared-id', { userId: 7, isAdmin: false })).toEqual({
       state: 'running',
@@ -332,8 +388,8 @@ describe('WebRuns', () => {
   test('forgets a settled run after its retention time, never a running one', () => {
     let now = 1_000
     const runs = runsAt(() => now)
-    runs.start('running', 7, 'job-a')
-    runs.start('done', 7, 'job-b')
+    runs.start('running', 7, { jobId: 'job-a' })
+    runs.start('done', 7, { jobId: 'job-b' })
     runs.complete('done', 7, result)
 
     now += TTL_MS - 1
@@ -348,7 +404,7 @@ describe('WebRuns', () => {
     let now = 0
     const runs = runsAt(() => now)
     for (let index = 0; index < 250; index++) {
-      runs.start(`run-${index}`, 7, `job-${index}`)
+      runs.start(`run-${index}`, 7, { jobId: `job-${index}` })
       now += 1
       runs.complete(`run-${index}`, 7, result)
     }

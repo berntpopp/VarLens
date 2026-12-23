@@ -48,6 +48,8 @@ export interface ImportResult extends ImportDataReport {
   skipped: number
   errors: string[] // Summary error messages
   elapsed: number // Total time in ms
+  /** The import was cancelled; `caseId` is 0 unless the case was complete by then. */
+  cancelled?: boolean
 }
 
 // Raw variant row from columnar format (before mapping)
@@ -165,4 +167,6 @@ export interface FormatInfo {
   caseKey: string
   /** For columnar: whether data/header are wrapped under caseKey (default true) */
   wrapped?: boolean
+  /** `caseKey` was chosen by the user: its variants are read, and no others are missed. */
+  sampleChosen?: boolean
 }

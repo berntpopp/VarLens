@@ -96,6 +96,8 @@ When a panel is active, VarLens:
 3. Merges overlapping intervals
 4. Filters variants to only those within the resulting genomic regions
 
+A variant counts as within a region when any of its reference bases is: a deletion that starts before a region and reaches into it is kept.
+
 The coordinates are matched to the case's genome build (GRCh37 or GRCh38). Panel filtering works in both **case view** and **cohort view**.
 
 If an active panel has been deleted in the meantime, VarLens reports this instead of showing unfiltered variants: clear the panel filter and select a panel again.

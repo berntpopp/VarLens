@@ -80,6 +80,48 @@ export function summarizeAcmgDraft(draft: {
   return `${verdict} · ${points} · ${codes}`
 }
 
+type StoredCriterion = string | { code?: string; strength?: string; confirmed?: boolean }
+
+/** The confirmed criteria of stored evidence, each with its strength. */
+function confirmedCriteria(json: string | null): string[] {
+  const parsed = parseEvidence(json)
+  return [parsed?.pathogenic, parsed?.benign].flatMap((list) =>
+    (Array.isArray(list) ? (list as StoredCriterion[]) : []).flatMap((c) => {
+      if (typeof c === 'string') return [c]
+      if (c.confirmed !== true || c.code === undefined) return []
+      return [c.strength === undefined ? c.code : `${c.code} (${c.strength.replace(/_/g, ' ')})`]
+    })
+  )
+}
+
+/** For an open draft: what was stored by someone else since it was begun. */
+export function describeStoredMeanwhile(
+  classification: AcmgClassification | null,
+  evidenceJson: string | null
+): string {
+  const criteria = confirmedCriteria(evidenceJson)
+  const evidence = criteria.length > 0 ? `, with ${criteria.join(', ')}` : ''
+  return `This variant was changed meanwhile. Stored now: ${classification ?? 'no classification'}${evidence}.`
+}
+
+/** A draft that cannot be saved any more, as text the user can copy. */
+export function draftAsText(
+  variant: string | undefined,
+  summary: string,
+  evidenceJson: string
+): string {
+  const parsed = parseEvidence(evidenceJson)
+  const line = (label: string, value: unknown): string[] =>
+    typeof value === 'string' && value.trim() !== '' ? [`${label}: ${value}`] : []
+  return [
+    ['ACMG classification', variant].filter(Boolean).join(' of '),
+    summary,
+    ...line('Criteria', confirmedCriteria(evidenceJson).join(', ')),
+    ...line('Override reason', parsed?.override_reason),
+    ...line('Notes', parsed?.notes)
+  ].join('\n')
+}
+
 function parseEvidence(json: string | null | undefined): Record<string, unknown> | null {
   if (json === null || json === undefined || json === '') return null
   try {

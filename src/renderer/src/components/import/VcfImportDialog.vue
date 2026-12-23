@@ -265,6 +265,7 @@ import ImportFilterOptions, { type ImportFilterState } from './ImportFilterOptio
 import InvalidNumberFields from '../filters/InvalidNumberFields.vue'
 import ImportProgressView, { type FileStatusEntry } from './ImportProgressView.vue'
 import ImportSummaryView from './ImportSummaryView.vue'
+import { completeMultiFileResult } from './multi-file-result'
 import { CASE_NAME_MESSAGES } from '../../config/importConfig'
 import GenomeBuildField from './GenomeBuildField.vue'
 import {
@@ -467,9 +468,7 @@ function discardStagedUploads(): void {
     ...(previewResult.value?.files.map((f) => f.filePath) ?? []),
     filters.value.bedPath
   ].filter((p): p is string => typeof p === 'string' && p.length > 0)
-  if (refs.length > 0) {
-    window.dispatchEvent(new CustomEvent('varlens:web-upload-discard', { detail: { refs } }))
-  }
+  if (refs.length > 0) importStore.discardUploads(refs)
 }
 
 function handleClose(): void {
@@ -637,8 +636,7 @@ async function startImport(): Promise<void> {
       )
     )
 
-    // Reconcile final per-file statuses with server results
-    const serverResult = result as MultiFileImportResult
+    const serverResult = completeMultiFileResult(result, specs)
     for (const fileRes of serverResult.files) {
       markFileStatus(fileRes.filePath, {
         ...(fileRes.error !== undefined

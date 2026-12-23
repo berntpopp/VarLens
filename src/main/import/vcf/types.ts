@@ -198,6 +198,8 @@ export interface VcfMappedVariant {
   _transcripts?: TranscriptInsertRow[]
   /** Number columns left empty although the file has text for them (counted if stored). */
   _lostNumbers?: LostNumber[]
+  /** INFO fields of the row with another number of values than alleles (counted if stored). */
+  _unevenFields?: string[]
 
   /** Variant type discriminator */
   variant_type: string

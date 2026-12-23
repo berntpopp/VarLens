@@ -22,7 +22,7 @@ import { formatErrorMessage } from '../../../shared/errors/format-error-message'
 import { importDataReport } from '../../import/unranked-clinvar'
 import { emptyReplacementError } from '../../import/import-outcome'
 import { resolveImportConcurrency } from '../../storage/import-concurrency'
-import type { StorageImportBatch } from '../../storage/import-executor'
+import type { StorageImportBatch, StorageImportVcfOptions } from '../../storage/import-executor'
 import { API_CONFIG } from '../../../shared/config/api.config'
 import type { ImportDataReport } from '../../../shared/types/import'
 import type {
@@ -42,6 +42,9 @@ export interface SessionBatchFile {
   /** Path the importer reads. */
   storedPath: string
   fileName: string
+  /** One sample of a JSON file with several, and its case (see expandSampleChoices). */
+  sample?: string
+  caseName?: string
 }
 
 export interface SessionBatchCallbacks {
@@ -133,6 +136,7 @@ type ImportOneFile = (
   ImportDataReport & {
     caseId: number
     variantCount: number
+    cancelled?: boolean
   }
 >
 
@@ -160,15 +164,18 @@ export async function runSessionBatchImport(params: {
   onActiveImportChange?: (active: boolean) => void
 }): Promise<BatchResult> {
   const { files, session, callbacks, signal } = params
-  const vcfOptions =
+  const batchOptions: StorageImportVcfOptions | undefined =
     params.fallbackGenomeBuild === undefined && params.fieldProfile === undefined
       ? undefined
       : { fallbackGenomeBuild: params.fallbackGenomeBuild, fieldProfile: params.fieldProfile }
+  const optionsOf = ({ sample }: SessionBatchFile): StorageImportVcfOptions | undefined =>
+    sample === undefined ? batchOptions : { ...batchOptions, selectedSample: sample }
 
   const existingIds = new Map((await session.listCases()).map((item) => [item.name, item.id]))
   // A case imported before `.vcf` was stripped resolves to its existing name.
   const caseNames = files.map(
     (file) =>
+      file.caseName ??
       resolveCaseName(file.fileName, params.stripText, (name) => existingIds.has(name)).caseName
   )
   const result: BatchResult = { succeeded: 0, failed: 0, skipped: 0, cancelled: false, details: [] }
@@ -272,6 +279,7 @@ export async function runSessionBatchImport(params: {
         return
       }
       result.succeeded++
+      if (imported.cancelled === true) result.cancelled = true
       const unranked = importDataReport(imported)
       finish(
         { ...base, status: 'success', variantCount: imported.variantCount, ...unranked },
@@ -298,7 +306,7 @@ export async function runSessionBatchImport(params: {
     try {
       await runFilesInParallel({
         openBatch: () => executor.openBatch!(),
-        vcfOptions,
+        optionsOf,
         chains: groupIntoChains(caseNames),
         concurrency,
         processFile,
@@ -312,7 +320,7 @@ export async function runSessionBatchImport(params: {
     const importOne: ImportOneFile = async (file, caseName, onProgress) => {
       params.onActiveImportChange?.(true)
       try {
-        return await startImport(file.storedPath, caseName, vcfOptions, () => session, {
+        return await startImport(file.storedPath, caseName, optionsOf(file), () => session, {
           onProgress
         })
       } finally {
@@ -324,7 +332,15 @@ export async function runSessionBatchImport(params: {
     }
   }
   if (!result.cancelled) params.ctx?.reportProgress(files.length, files.length)
-  result.details = details.filter((detail) => detail !== undefined)
+  result.details = files.map(
+    (file, index) =>
+      details[index] ?? {
+        filePath: file.inputPath,
+        fileName: file.fileName,
+        caseName: caseNames[index],
+        status: 'cancelled'
+      }
+  )
   callbacks.onComplete?.(result)
   return result
 }
@@ -340,7 +356,7 @@ async function runFilesInParallel(args: {
   concurrency: number
   processFile: (index: number, importOne: ImportOneFile) => Promise<void>
   shouldStop: () => boolean
-  vcfOptions?: { fallbackGenomeBuild?: string; fieldProfile?: ImportFieldProfile }
+  optionsOf: (file: SessionBatchFile) => StorageImportVcfOptions | undefined
 }): Promise<void> {
   let batch: StorageImportBatch | null = null
   await withActiveImportOperation(
@@ -353,7 +369,7 @@ async function runFilesInParallel(args: {
           open.importFile({
             filePath: file.storedPath,
             caseName,
-            vcfOptions: args.vcfOptions,
+            vcfOptions: args.optionsOf(file),
             throttleMs: API_CONFIG.PROGRESS_THROTTLE_MS,
             onProgress
           })

@@ -111,6 +111,25 @@ describe('the count is a request of its own', () => {
     expect(result.totalCount.value).toBe(9)
   })
 
+  it('keeps the old total in place while a reload of the same list counts again', async () => {
+    const { result, counts, state } = mount(9)
+    await result.loadCachedPage()
+    counts[0].resolve(9)
+    await flushPromises()
+    state.total = 7
+    await result.refetchCurrentPage()
+    expect(result.countState.value).toBe('known')
+    expect(result.totalCount.value).toBe(9)
+    counts[1].resolve(7)
+    await flushPromises()
+    expect(result.totalCount.value).toBe(7)
+
+    await result.refetchCurrentPage()
+    await result.reloadForFilterChange()
+    expect(result.countState.value).toBe('counting')
+    expect(result.totalCount.value).toBe(3)
+  })
+
   it('takes the total that came with the page', async () => {
     const { result, fetchPage, fetchCount } = mount(9)
     fetchPage.mockResolvedValueOnce({ data: [{ id: 0 }, { id: 1 }], total: 9 } as never)

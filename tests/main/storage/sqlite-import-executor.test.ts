@@ -224,6 +224,43 @@ describe('SqliteImportExecutor', () => {
     })
   })
 
+  it('reports the case that was complete before the cancel arrived', async () => {
+    const start = vi.fn()
+    const executor = new SqliteImportExecutor({
+      getDatabaseService: () =>
+        ({
+          getPath: () => '/tmp/test.varlens',
+          getEncryptionKey: () => undefined,
+          cohort: { invalidateColumnMetaCache: vi.fn() }
+        }) as never,
+      createWorkerClient: () => ({ isRunning: false, start, cancel: vi.fn() }) as never
+    })
+    const promise = executor.importSingleFile({
+      filePath: '/tmp/input.vcf',
+      caseName: 'Imported',
+      throttleMs: 100
+    })
+    const callbacks = start.mock.calls[0][0]
+    const done = { caseName: 'Imported', variantCount: 3 }
+    callbacks.onFileComplete({
+      type: 'file-complete',
+      fileIndex: 0,
+      result: { ...done, caseId: 7, elapsed: 5 }
+    })
+    callbacks.onComplete({
+      type: 'complete',
+      results: {
+        succeeded: 1,
+        failed: 0,
+        skipped: 0,
+        cancelled: true,
+        details: [{ ...done, filePath: '/tmp/input.vcf', fileName: 'input.vcf', status: 'success' }]
+      }
+    })
+
+    await expect(promise).resolves.toMatchObject({ caseId: 7, variantCount: 3, cancelled: true })
+  })
+
   it('resolves with cancellation result shape when the worker reports cancelled', async () => {
     const start = vi.fn()
     const worker = {

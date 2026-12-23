@@ -58,6 +58,27 @@ describe('createShutdown', () => {
 })
 
 describe('web runtime case deletion', () => {
+  test('also when it failed after some cases: other lists still show those', async () => {
+    const events = new WebEventHub()
+    const heard: unknown[] = []
+    events.subscribe({ userId: 2, role: 'viewer' }, ({ payload }) => heard.push(payload))
+    const runtime = createWebRuntimeServices({
+      pool: {
+        query: vi.fn(async () => ({ rows: [] })),
+        connect: vi.fn(async () => Promise.reject(new Error('connection lost')))
+      } as never,
+      schema: 'public',
+      events,
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      env: {},
+      runner: new JobRunner()
+    })
+    const job = runtime.jobs.caseDelete.start({ mode: 'ids', ids: [1, 2] }, 1)
+    await expect(job.result).rejects.toThrow('connection lost')
+    await runtime.close()
+    expect(heard).toEqual([{ is_stale: true }, { is_stale: false }])
+  })
+
   test('tells every session, not only the one that deletes, that the cohort changed', async () => {
     const events = new WebEventHub()
     const heard: unknown[] = []
