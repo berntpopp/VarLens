@@ -92,11 +92,11 @@ export function createWebRuntimeServices(options: {
       if (job.status === 'running' && !staleAnnounced.has(job.id)) {
         staleAnnounced.add(job.id)
         options.events.publish(undefined, WEB_EVENT_COHORT_SUMMARY_REBUILT, { is_stale: true })
-      } else if (job.status === 'completed' || job.status === 'cancelled') {
+      } else if (['completed', 'cancelled', 'failed'].includes(job.status)) {
+        // Also when it failed: some of its cases may be gone, and each of those
+        // took its share out of the summary in the same transaction.
         staleAnnounced.delete(job.id)
         options.events.publish(undefined, WEB_EVENT_COHORT_SUMMARY_REBUILT, { is_stale: false })
-      } else if (job.status === 'failed') {
-        staleAnnounced.delete(job.id)
       }
     }
   })
