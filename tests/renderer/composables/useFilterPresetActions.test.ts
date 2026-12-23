@@ -140,6 +140,56 @@ describe('a segregation preset', () => {
   })
 })
 
+// "Ultra-rare loss-of-function" with "Rare in population" filtered by AF <= 1%.
+describe.each(['case', 'cohort'] as const)('limits of several presets, %s view', (view) => {
+  const LIMITS: Array<[keyof FilterState, strict: number, loose: number]> = [
+    ['maxGnomadAf', 0.00001, 0.01],
+    ['maxInternalAf', 0.01, 0.05],
+    ['maxCarriers', 1, 3],
+    ['minCadd', 30, 20],
+    ...(view === 'cohort' ? ([['minCarriers', 5, 2]] as const) : [])
+  ].map((limit) => [...limit] as [keyof FilterState, number, number])
+
+  it.each(LIMITS)('%s: the strictest counts, in any order', async (key, strict, loose) => {
+    window.api.presets.list = vi.fn(async () => [
+      preset(1, 'Strict', { [key]: strict }),
+      preset(2, 'Loose', { [key]: loose }),
+      preset(3, 'Strict too', { [key]: strict })
+    ]) as never
+    const { filters, toggle } = await open(view)
+    for (const [id, expected] of [
+      [2, loose],
+      [1, strict], // before the loose one in the list
+      [1, loose],
+      [3, strict], // after it
+      [2, strict],
+      [3, null]
+    ] as const) {
+      await toggle(id)
+      expect(filters.value[key]).toBe(expected)
+    }
+  })
+
+  it('de novo thresholds: the strictest of each', async () => {
+    const inheritanceModes = ['de_novo']
+    window.api.presets.list = vi.fn(async () => [
+      preset(1, 'A', { inheritanceModes, deNovoMinGq: 30, deNovoMinDp: 5, deNovoMinAb: 0.3 }),
+      preset(2, 'B', { inheritanceModes, deNovoMinGq: 20, deNovoMinDp: 10, deNovoMinAb: 0.2 }),
+      preset(3, 'C', { inheritanceModes, deNovoMaxParentAb: 0.02 }),
+      preset(4, 'D', { inheritanceModes, deNovoMaxParentAb: 0.05 })
+    ]) as never
+    getForCase.mockResolvedValue({ id: 3, name: 'Smith' })
+    const { filters, toggle } = await open(view)
+    for (const id of [1, 2, 3, 4]) await toggle(id)
+    expect(filters.value).toMatchObject({
+      deNovoMinGq: 30,
+      deNovoMinDp: 10,
+      deNovoMinAb: 0.3,
+      deNovoMaxParentAb: 0.02
+    })
+  })
+})
+
 describe('filters set by hand', () => {
   it('stay when a preset is turned on and off', async () => {
     const { filters, toggle } = await open('cohort')
@@ -243,7 +293,10 @@ describe.each(['case', 'cohort'] as const)('any order of clicks and edits, %s vi
     ...PRESETS,
     preset(9, 'Tag', { tagIds: [1], maxGnomadAf: 0.001 }),
     preset(10, 'Compound', { inheritanceModes: ['compound_het'], tagIds: [2] }),
-    preset(11, 'Before #504', createViewFilterState(view, { tagIds: [3], minCadd: 25 }))
+    preset(11, 'Before #504', createViewFilterState(view, { tagIds: [3], minCadd: 25 })),
+    preset(12, 'Loose', { maxGnomadAf: 0.05, maxInternalAf: 0.1, maxCarriers: 9, minCarriers: 1 }),
+    preset(13, 'Strict', { maxGnomadAf: 0.00001, maxCarriers: 2, minCarriers: 4 }),
+    preset(14, 'Loose too', { maxCarriers: 5, minCarriers: 2, minCadd: 5 })
   ]
   const EDITS: Array<[string, unknown]> = [
     ['maxGnomadAf', 0.05],
@@ -258,7 +311,7 @@ describe.each(['case', 'cohort'] as const)('any order of clicks and edits, %s vi
     ['annotationScope', 'case'],
     ['maxCarriers', 4]
   ]
-  const ofCase = ['annotationScope', 'analysisGroupId']
+  const ofCase = ['annotationScope', 'analysisGroupId', 'minCarriers']
   const fieldsOf = (id: number): Fields =>
     id === 11
       ? { tagIds: [3], minCadd: 25 }
@@ -271,9 +324,11 @@ describe.each(['case', 'cohort'] as const)('any order of clicks and edits, %s vi
     const all: Fields = {}
     for (const id of [...ids].sort((a, b) => a - b)) {
       for (const [key, value] of Object.entries(fieldsOf(id))) {
-        all[key] = Array.isArray(value)
-          ? [...new Set([...((all[key] as unknown[]) ?? []), ...value])]
-          : value
+        const values = [all[key] ?? value, value]
+        if (Array.isArray(value)) all[key] = [...new Set(values.flat())]
+        else if (key.startsWith('max')) all[key] = Math.min(...(values as number[]))
+        else if (key.startsWith('min')) all[key] = Math.max(...(values as number[]))
+        else all[key] = value
       }
     }
     return all

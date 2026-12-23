@@ -3,7 +3,8 @@
  *
  *   the applied filter = what the active presets set + what is set by hand.
  *
- * - Turning a preset on replaces only the fields that it sets.
+ * - Turning a preset on replaces only the fields that it sets. Where several active
+ *   presets set a field, `MERGE_BY_FIELD` says what counts.
  * - Turning it off gives each of these fields the value that the presets still
  *   active set, or else clears it. The annotation scope is never empty: it goes
  *   back to the one from before the presets.
@@ -32,28 +33,82 @@ export type PresetAction =
   /** `filters`: the filter after the edit */
   | { type: 'edit'; filters: FilterState }
 
+const keysOf = (fields: Partial<FilterState>): Array<keyof FilterState> =>
+  Object.keys(fields) as Array<keyof FilterState>
+
 export function isSameValue(a: unknown, b: unknown): boolean {
   if (!Array.isArray(a) || !Array.isArray(b)) return JSON.stringify(a) === JSON.stringify(b)
   return a.length === b.length && a.every((item) => b.includes(item))
 }
 
-/** Several presets together: lists are joined, of single values the last one counts. */
+/** How the values of several presets for one field act together. */
+const MERGE = {
+  /** A variant needs one value of the list, whichever preset names it. */
+  joined: (a: unknown[], b: unknown[]) => [...new Set([...a, ...b])],
+  // The strictest one counts, so that a variant meets every preset.
+  smallest: (a: number, b: number) => Math.min(a, b),
+  largest: (a: number, b: number) => Math.max(a, b),
+  on: (a: boolean, b: boolean) => a || b,
+  /** Neither value is stricter: the preset later in the list counts. */
+  last: (_a: unknown, b: unknown) => b
+}
+
+type MergeOf<T> = [T] extends [unknown[]]
+  ? 'joined'
+  : [T] extends [boolean]
+    ? 'on'
+    : [T] extends [number]
+      ? 'smallest' | 'largest' | 'last'
+      : 'last'
+
+/** Every field of the filter, also those that no preset sets so far. */
+const MERGE_BY_FIELD: {
+  [Key in keyof Required<FilterState>]: MergeOf<NonNullable<FilterState[Key]>>
+} = {
+  consequences: 'joined',
+  funcs: 'joined',
+  clinvars: 'joined',
+  acmgClassifications: 'joined',
+  tagIds: 'joined',
+  inheritanceModes: 'joined',
+  activePanelIds: 'joined',
+  maxGnomadAf: 'smallest',
+  maxInternalAf: 'smallest',
+  maxCarriers: 'smallest',
+  deNovoMaxParentAb: 'smallest',
+  minCadd: 'largest',
+  minCarriers: 'largest',
+  deNovoMinGq: 'largest',
+  deNovoMinDp: 'largest',
+  deNovoMinAb: 'largest',
+  starredOnly: 'on',
+  hasCommentOnly: 'on',
+  unreviewedHotOnly: 'on',
+  considerPhasing: 'on',
+  annotationScope: 'last',
+  analysisGroupId: 'last',
+  geneSymbol: 'last',
+  searchQuery: 'last',
+  panelPaddingBp: 'last',
+  columnFilters: 'last',
+  shortlist: 'last'
+}
+
+/** What several presets set together. */
 export function mergePresetFields(parts: Iterable<Partial<FilterState>>): Partial<FilterState> {
-  const merged: Record<string, unknown> = {}
+  const merged: Partial<FilterState> = {}
   for (const part of parts) {
-    for (const [key, value] of Object.entries(part)) {
-      const before = Array.isArray(merged[key]) ? (merged[key] as unknown[]) : []
-      merged[key] = Array.isArray(value) ? [...new Set([...before, ...value])] : value
+    for (const key of keysOf(part)) {
+      const merge = MERGE[MERGE_BY_FIELD[key]] as (a: unknown, b: unknown) => unknown
+      const value = merged[key] === undefined ? part[key] : merge(merged[key], part[key])
+      Object.assign(merged, { [key]: value })
     }
   }
-  return merged as Partial<FilterState>
+  return merged
 }
 
 const mergeActive = (presets: PresetFields, active: ReadonlySet<number>): Partial<FilterState> =>
   mergePresetFields([...presets].filter(([id]) => active.has(id)).map(([, fields]) => fields))
-
-const keysOf = (fields: Partial<FilterState>): Array<keyof FilterState> =>
-  Object.keys(fields) as Array<keyof FilterState>
 
 /** Settings of a mode that is not selected are no filter the user can see: a preset does not bring them back. */
 function withoutUnusedModeSettings(filters: FilterState): FilterState {
