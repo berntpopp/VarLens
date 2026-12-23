@@ -16,6 +16,10 @@ The top bar provides navigation and context at a glance (numbers match the callo
 | 4 | **Database picker** | Shows the current database file; click to switch or create databases |
 | 5 | **Settings gear** | Access Database Overview, External Links, Custom Tags, and reset options |
 
+When you open another database, VarLens first saves what you were typing and asks about an unapplied
+ACMG draft. If something cannot be saved, it stays in the current database and says so. The window
+does not accept input until the other database is shown.
+
 Click the **VarLens** title text to return to the home screen.
 
 ## Sidebar (Left)
