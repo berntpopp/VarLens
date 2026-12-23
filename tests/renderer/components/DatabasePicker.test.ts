@@ -6,6 +6,7 @@ import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
 
 import DatabasePicker from '../../../src/renderer/src/components/DatabasePicker.vue'
+import { setDatabaseSwitchQuestion } from '../../../src/renderer/src/stores/database-switch'
 import { useDatabaseStore } from '../../../src/renderer/src/stores/databaseStore'
 import type { PostgresConnectionProfilePublic } from '../../../src/shared/types/postgres-profile'
 import { DATABASE_CONFIG } from '../../../src/shared/config'
@@ -164,6 +165,47 @@ describe('DatabasePicker', () => {
 
     expect(mockApi.database.open).toHaveBeenCalledWith('/x.db', undefined)
     expect(document.body.textContent).toContain('Enter Database Password')
+  })
+
+  it.each([
+    ['opened', { success: true, info: { path: '/x.db', name: 'x', encrypted: false } }],
+    ['refused', { success: false, error: 'damaged' }]
+  ])('has the focus again when a database from its menu was %s', async (_how, answer) => {
+    mockApi.database.open = vi.fn().mockResolvedValue(answer)
+    mockApi.database.recentList = vi.fn().mockResolvedValue([{ path: '/x.db', name: 'x' }])
+    await useDatabaseStore().fetchRecent()
+    mountPicker()
+    await openPickerMenu()
+    const recent = [...document.body.querySelectorAll('.v-list-item')].find((el) =>
+      el.textContent?.includes('/x.db')
+    ) as HTMLElement
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    recent.click()
+    await flushPromises()
+    await flushPromises()
+
+    expect(mockApi.database.open).toHaveBeenCalled()
+    expect(document.activeElement).toBe(wrapper.find('[data-testid="database-picker"]').element)
+  })
+
+  it('asks about unsaved work before a dialog would cover the question', async () => {
+    let answer!: (goOn: boolean) => void
+    setDatabaseSwitchQuestion(() => new Promise((resolve) => (answer = resolve)))
+    mountPicker()
+    const dialogs = (): number => document.body.querySelectorAll('.v-dialog .v-card').length
+    await openPickerMenu()
+    for (const goOn of [false, true]) {
+      const create = [...document.body.querySelectorAll('.v-list-item')].find((el) =>
+        el.textContent?.includes('New...')
+      ) as HTMLElement
+      create.click()
+      await flushPromises()
+      expect(dialogs()).toBe(0)
+      answer(goOn)
+      await flushPromises()
+      expect(dialogs()).toBe(goOn ? 1 : 0)
+    }
+    setDatabaseSwitchQuestion(() => null)
   })
 
   it('reports a failing file dialog and opens nothing', async () => {

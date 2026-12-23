@@ -92,6 +92,8 @@ export const databaseManifest = {
   selectSaveLocation: desktopOnly('localDatabaseFiles', DB_FILES_UX),
   open: desktopOnly('localDatabaseFiles', DB_FILES_UX),
   create: desktopOnly('localDatabaseFiles', DB_FILES_UX),
+  finishWrites: desktopOnly('localDatabaseFiles', DB_FILES_UX),
+  viewsReplaced: desktopOnly('localDatabaseFiles', DB_FILES_UX),
   rekey: desktopOnly('databaseEncryption', ENCRYPTION_UX),
   migrateToEncrypted: desktopOnly('databaseEncryption', ENCRYPTION_UX),
   deletePlaintextBackup: desktopOnly('databaseEncryption', ENCRYPTION_UX),

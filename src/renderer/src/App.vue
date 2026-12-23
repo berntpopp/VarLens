@@ -34,6 +34,7 @@
       :scrim="tier === 'narrow'"
     >
       <AppSidebar
+        v-if="!isReopening"
         :key="`cases-${databaseKey}`"
         :case-count="caseCount"
         @import-click="openImportDialog"
@@ -59,12 +60,14 @@
     <v-main id="main-content" tabindex="-1">
       <h1 class="visually-hidden" data-testid="view-heading">{{ viewTitle.heading }}</h1>
       <ChunkLoadErrorBanner />
-      <BuildReviewBanner :key="`builds-${databaseKey}`" @resolved="caseListRef?.refreshCases()" />
-      <router-view v-slot="{ Component }" :key="`view-${databaseKey}`">
-        <keep-alive :max="2">
-          <component :is="Component" />
-        </keep-alive>
-      </router-view>
+      <template v-if="!isReopening">
+        <BuildReviewBanner :key="`builds-${databaseKey}`" @resolved="caseListRef?.refreshCases()" />
+        <router-view v-slot="{ Component }" :key="`view-${databaseKey}`">
+          <keep-alive :max="2">
+            <component :is="Component" />
+          </keep-alive>
+        </router-view>
+      </template>
     </v-main>
 
     <ImportStatusBar
@@ -140,6 +143,7 @@ import {
   filterShortcutCallbacks
 } from './composables/useFilterShortcutDispatch'
 import type { ShortcutActions } from './config/keyboardShortcuts'
+import { setDatabaseSwitchQuestion } from './stores/database-switch'
 import { useDatabaseStore } from './stores/databaseStore'
 import { useSettingsStore } from './stores/settingsStore'
 import { DATABASE_CONFIG } from '../../shared/config'
@@ -194,6 +198,7 @@ const importStore = useImportStatusStore()
 // Create and provide shared app state for child components
 const appState = createAppState()
 provide(AppStateKey, appState)
+setDatabaseSwitchQuestion(appState.confirmPanelLeave)
 const viewTitle = useViewTitle(appState)
 useThemePreference()
 installUrlStateSync(router)
@@ -247,7 +252,7 @@ const proteinViewMounted = useMountOnFirstOpen(() => appState.proteinViewOpen.va
 // Database store
 const databaseStore = useDatabaseStore()
 // What shows the contents of a database is keyed by it: it starts anew with another one.
-const { databaseKey, currentName: databaseName } = storeToRefs(databaseStore)
+const { databaseKey, isReopening, currentName: databaseName } = storeToRefs(databaseStore)
 
 // Case metadata
 const { clearCache: clearMetadataCache } = useCaseMetadata()

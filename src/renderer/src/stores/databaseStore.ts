@@ -20,6 +20,7 @@ import type {
   PostgresConnectionTestResult
 } from '../../../shared/types/postgres-profile'
 import { useCapabilityStore } from './capabilityStore'
+import { switchDatabase } from './database-switch'
 import { useSettingsStore } from './settingsStore'
 import { logService } from '../services/LogService'
 import { formatError } from '../utils/ipc-result'
@@ -77,6 +78,17 @@ export const useDatabaseStore = defineStore('database', () => {
   const isTestingPostgres = ref<boolean>(false)
   /** The startup "reopen last database" option switched databases; the shell refreshes on it. */
   const reopenedAtStartup = ref<boolean>(false)
+  /**
+   * At startup, until the last database was reopened or could not be: no cases of
+   * the default database are loaded and shown before those of the last one.
+   */
+  const isReopening = computed(() => {
+    const settings = useSettingsStore()
+    return (
+      !isStartupSettled.value && settings.reopenLastDatabase && settings.lastDatabasePath !== null
+    )
+  })
+  const isStartupSettled = ref<boolean>(false)
   let startupReopenTried = false
   /** Desktop started (or was left) without a database; revision 0 = info not loaded yet. */
   const noDatabaseOpen = computed(
@@ -91,17 +103,30 @@ export const useDatabaseStore = defineStore('database', () => {
   /**
    * Applies a `DatabaseInfo` snapshot to the current-database state refs. The
    * revision comes last: the shell drops the old database's state on it at once.
+   * It stays when the same data is open as before, with the same ids.
    */
-  function applyInfo(info: DatabaseInfo): void {
+  function applyInfo(info: DatabaseInfo, isSameData = false): void {
     currentPath.value = info.path
     currentName.value = info.name
     isEncrypted.value = info.encrypted
     unencryptedMigratable.value = info.unencryptedMigratable ?? false
     keyManaged.value = info.keyManaged ?? false
-    revision.value++
+    if (!isSameData) revision.value++
   }
 
   async function fetchInfo(): Promise<void> {
+    try {
+      await loadInfo()
+      if (!startupReopenTried) {
+        startupReopenTried = true
+        await reopenLastDatabase()
+      }
+    } finally {
+      isStartupSettled.value = true
+    }
+  }
+
+  async function loadInfo(): Promise<void> {
     const info = unwrapIpcResult(await getApi().database.info())
     if (info) {
       applyInfo(info)
@@ -115,10 +140,6 @@ export const useDatabaseStore = defineStore('database', () => {
     }
     await loadCapabilities()
     await fetchRecent()
-    if (!startupReopenTried) {
-      startupReopenTried = true
-      await reopenLastDatabase()
-    }
   }
 
   /**
@@ -193,17 +214,26 @@ export const useDatabaseStore = defineStore('database', () => {
     }
   }
 
+  async function loadAfterSwitch(): Promise<void> {
+    await loadCapabilities()
+    await fetchRecent()
+  }
+
   async function openDatabase(path: string, password?: string): Promise<DatabaseOpenResult> {
     requireCapability('localDatabaseFiles')
     isLoading.value = true
     try {
-      const result = unwrapIpcResult(await getApi().database.open(path, password))
-      if (result.success && result.info) {
-        useSettingsStore().lastDatabasePath = result.info.path
-        applyInfo(result.info)
-        await loadCapabilities()
-        await fetchRecent()
-      }
+      const api = getApi()
+      const result = await switchDatabase(
+        api,
+        async () => unwrapIpcResult(await api.database.open(path, password)),
+        ({ info }) => {
+          if (!info) return
+          useSettingsStore().lastDatabasePath = info.path
+          applyInfo(info)
+        }
+      )
+      if (result.success) await loadAfterSwitch()
       return result
     } finally {
       isLoading.value = false
@@ -218,18 +248,20 @@ export const useDatabaseStore = defineStore('database', () => {
     requireCapability('localDatabaseFiles')
     isLoading.value = true
     try {
-      const result = unwrapIpcResult(
-        await getApi().database.create(path, password, setupPassphrase)
+      const api = getApi()
+      const result = await switchDatabase(
+        api,
+        async () => unwrapIpcResult(await api.database.create(path, password, setupPassphrase)),
+        ({ info }) => {
+          if (!info) return
+          // Of a database that was at this path before.
+          forgetViewStates(info.path)
+          useSettingsStore().forgetDatabase(info.path)
+          useSettingsStore().lastDatabasePath = info.path
+          applyInfo(info)
+        }
       )
-      if (result.success && result.info) {
-        // Of a database that was at this path before.
-        forgetViewStates(result.info.path)
-        useSettingsStore().forgetDatabase(result.info.path)
-        useSettingsStore().lastDatabasePath = result.info.path
-        applyInfo(result.info)
-        await loadCapabilities()
-        await fetchRecent()
-      }
+      if (result.success) await loadAfterSwitch()
       return result
     } finally {
       isLoading.value = false
@@ -240,13 +272,19 @@ export const useDatabaseStore = defineStore('database', () => {
     requireCapability('postgresProfiles')
     isLoading.value = true
     try {
-      const result = unwrapIpcResult(await getApi().database.postgresProfileOpen(profileId))
-      if (result.success && result.info) {
-        // ponytail: only local files are reopened at startup; a profile clears the memory.
-        useSettingsStore().lastDatabasePath = null
-        applyInfo(result.info)
-        await loadCapabilities()
-        await fetchRecent()
+      const api = getApi()
+      const result = await switchDatabase(
+        api,
+        async () => unwrapIpcResult(await api.database.postgresProfileOpen(profileId)),
+        ({ info }) => {
+          if (!info) return
+          // ponytail: only local files are reopened at startup; a profile clears the memory.
+          useSettingsStore().lastDatabasePath = null
+          applyInfo(info)
+        }
+      )
+      if (result.success) {
+        await loadAfterSwitch()
         await fetchPostgresProfiles()
       }
       return result
@@ -276,7 +314,7 @@ export const useDatabaseStore = defineStore('database', () => {
    * Migrate the currently-open plaintext database to encrypted-at-rest.
    * Requires explicit consent (`options.consent === true`). On success,
    * refreshes the current-database state (now encrypted) and the recent
-   * list, matching `openDatabase`/`createDatabase`.
+   * list. The views stay: it is the same data with the same ids.
    */
   async function migrateToEncrypted(
     options: MigrateToEncryptedOptions
@@ -286,9 +324,8 @@ export const useDatabaseStore = defineStore('database', () => {
     try {
       const result = unwrapIpcResult(await getApi().database.migrateToEncrypted(options))
       if (result.success && result.info) {
-        applyInfo(result.info)
-        await loadCapabilities()
-        await fetchRecent()
+        applyInfo(result.info, true)
+        await loadAfterSwitch()
       }
       return result
     } finally {
@@ -317,6 +354,8 @@ export const useDatabaseStore = defineStore('database', () => {
   return {
     revision,
     databaseKey,
+    isReopening,
+    isStartupSettled,
     currentPath,
     currentName,
     isEncrypted,

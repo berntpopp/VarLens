@@ -22,7 +22,13 @@ describe('settings and views kept by database', () => {
     const opened = async (path: string) => ({ success: true, info: infoOf(path) })
     vi.stubGlobal('window', {
       api: {
-        database: { open: opened, create: opened, recentList: vi.fn().mockResolvedValue([]) },
+        database: {
+          finishWrites: vi.fn().mockResolvedValue(true),
+          viewsReplaced: vi.fn().mockResolvedValue(undefined),
+          open: opened,
+          create: opened,
+          recentList: vi.fn().mockResolvedValue([])
+        },
         system: { getCapabilities: vi.fn().mockRejectedValue(new Error('unused')) }
       }
     })

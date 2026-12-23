@@ -273,6 +273,8 @@ export const mockApi: WindowAPI = {
       success: true,
       info: { path: '/mock/new-database.db', name: 'New Mock Database', encrypted: false }
     }),
+    finishWrites: async () => true,
+    viewsReplaced: async () => undefined,
     rekey: async () => ({ success: true }),
     migrateToEncrypted: async () => ({ success: true }),
     deletePlaintextBackup: async () => ({ success: true }),
@@ -292,9 +294,7 @@ export const mockApi: WindowAPI = {
     postgresProfileRemove: async () => ({ success: true }),
     postgresProfileTest: async () => ({ ok: false, schema: '' }),
     postgresProfileOpen: async () => ({ success: true }),
-    recentList: async () => [
-      { path: '/mock/database.db', name: 'Mock Database', lastOpened: Date.now() }
-    ],
+    recentList: async () => [{ path: '/mock/database.db', name: 'Mock', lastOpened: Date.now() }],
     getOverview: async () => {
       const casesList = cases.map((c) => ({
         id: c.id,

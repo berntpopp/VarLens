@@ -280,6 +280,18 @@ describe('CaseDataInfoTab form and refetches', () => {
     )
   })
 
+  it('saves a typed platform at once when its field is left', async () => {
+    const { upsertDataInfo } = installMockApi(fakeDataInfo)
+    const wrapper = mountTab()
+    await flushPromises()
+    const platform = wrapper.findComponent(components.VCombobox)
+    platform.vm.$emit('update:modelValue', 'Panel')
+    platform.vm.$emit('blur', new FocusEvent('blur'))
+    await flushPromises()
+    expect(upsertDataInfo).toHaveBeenCalledOnce()
+    expect(upsertDataInfo.mock.calls[0][1]).toMatchObject({ platform: 'Panel' })
+  })
+
   it('starts from the database again when the case is reopened after a save', async () => {
     const mocks = installMockApi(fakeDataInfo)
     const wrapper = mountTab()

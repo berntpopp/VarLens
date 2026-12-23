@@ -22,6 +22,7 @@ import { useCaseMetadata } from '../../src/renderer/src/composables/useCaseMetad
 import { useShortlistRankingDialog } from '../../src/renderer/src/composables/useShortlistRankingDialog'
 import { _resetUrlStateForTesting } from '../../src/renderer/src/composables/useUrlState'
 import { useDatabaseStore } from '../../src/renderer/src/stores/databaseStore'
+import { useSettingsStore } from '../../src/renderer/src/stores/settingsStore'
 import { createMockApi } from '../utils/mock-api'
 import { installCapabilities } from './helpers/capabilities'
 
@@ -231,6 +232,30 @@ describe('opening another database', () => {
     const before = uids()
     await switchToBeta()
     uids().forEach((uid, i) => expect(uid, names[i]).not.toBe(before[i]))
+  })
+
+  it('mounts the views once when the last database is reopened at startup', async () => {
+    const store = useDatabaseStore()
+    useSettingsStore().$patch({ reopenLastDatabase: true, lastDatabasePath: '/beta.db' })
+    store.isStartupSettled = false
+    await settle()
+    const views = ['CaseList', 'BuildReviewBanner', 'CaseViewStub']
+    for (const name of views) expect(wrapper.findComponent({ name }).exists(), name).toBe(false)
+    await switchToBeta()
+    for (const name of views) expect(wrapper.findComponent({ name }).exists(), name).toBe(false)
+    store.isStartupSettled = true
+    await settle()
+    for (const name of views) expect(wrapper.findComponent({ name }).exists(), name).toBe(true)
+  })
+
+  it('asks about an unsaved ACMG draft before another database is opened', async () => {
+    const leave = vi.fn(() => Promise.resolve(false))
+    state.panelOpen.value = true
+    state.setPanelLeaveGuard(leave)
+    const result = await useDatabaseStore().openDatabase('/beta.db')
+    expect(leave).toHaveBeenCalledOnce()
+    expect(result.success).toBe(false)
+    expect(window.api.database.open).not.toHaveBeenCalled()
   })
 
   it('drops what the shell and the shared modules keep by id', async () => {

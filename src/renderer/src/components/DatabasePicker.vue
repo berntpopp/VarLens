@@ -1,5 +1,5 @@
 <template>
-  <v-menu @update:model-value="handleMenuToggle">
+  <v-menu ref="menuRef" @update:model-value="handleMenuToggle">
     <template #activator="{ props }">
       <v-btn variant="text" v-bind="props" class="text-none" data-testid="database-picker">
         <v-progress-circular
@@ -270,6 +270,8 @@
 
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import type { VMenu } from 'vuetify/components'
+import { confirmDatabaseSwitch } from '../stores/database-switch'
 import { useDatabaseStore } from '../stores/databaseStore'
 import { useApiService } from '../composables/useApiService'
 import { useCapabilityStore } from '../stores/capabilityStore'
@@ -306,6 +308,7 @@ const isHostedWorkspace = !useCapabilityStore().canUse('localDatabaseFiles')
 
 // Component refs
 const passwordDialogRef = ref<InstanceType<typeof PasswordDialog> | null>(null)
+const menuRef = ref<VMenu | null>(null)
 const createDialogRef = ref<InstanceType<typeof CreateDatabaseDialog> | null>(null)
 const changePasswordDialogRef = ref<InstanceType<typeof ChangePasswordDialog> | null>(null)
 const setRecoveryPassphraseDialogRef = ref<InstanceType<typeof SetRecoveryPassphraseDialog> | null>(
@@ -334,6 +337,11 @@ onMounted(() => {
 })
 
 // Handlers
+/** The menu gives the focus back while the page is still locked, so it would be lost. */
+function focusPicker(): void {
+  if (document.activeElement === document.body) menuRef.value?.activatorEl?.focus()
+}
+
 async function handleOpenRecent(path: string): Promise<void> {
   let result: Awaited<ReturnType<typeof databaseStore.openDatabase>>
   try {
@@ -341,6 +349,8 @@ async function handleOpenRecent(path: string): Promise<void> {
   } catch (error) {
     emit('error', formatError(error))
     return
+  } finally {
+    focusPicker()
   }
 
   if (result.needsPassword === true) {
@@ -364,16 +374,17 @@ async function handleOpen(): Promise<void> {
   if (path !== null) await handleOpenRecent(path)
 }
 
-function handleCreate(): void {
-  createDialogRef.value?.show()
+// Asked before the dialog, which would cover the question.
+async function handleCreate(): Promise<void> {
+  if (await confirmDatabaseSwitch()) createDialogRef.value?.show()
 }
 
-function handleAddPostgresProfile(): void {
-  postgresDialogRef.value?.show()
+async function handleAddPostgresProfile(): Promise<void> {
+  if (await confirmDatabaseSwitch()) postgresDialogRef.value?.show()
 }
 
-function handleEditPostgresProfile(profile: PostgresConnectionProfilePublic): void {
-  postgresDialogRef.value?.show(profile)
+async function handleEditPostgresProfile(profile: PostgresConnectionProfilePublic): Promise<void> {
+  if (await confirmDatabaseSwitch()) postgresDialogRef.value?.show(profile)
 }
 
 function handleChangePassword(): void {
@@ -474,6 +485,8 @@ async function handleOpenPostgresProfile(profileId: string): Promise<void> {
       'error',
       e instanceof Error ? e.message : isIpcError(e) ? (e.userMessage ?? e.message) : String(e)
     )
+  } finally {
+    focusPicker()
   }
 }
 

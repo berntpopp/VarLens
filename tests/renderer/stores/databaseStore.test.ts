@@ -134,6 +134,8 @@ describe('databaseStore.fetchInfo', () => {
         },
         database: {
           info: vi.fn().mockResolvedValue(null),
+          finishWrites: vi.fn().mockResolvedValue(true),
+          viewsReplaced: vi.fn().mockResolvedValue(undefined),
           recentList: vi.fn().mockResolvedValue([]),
           capabilities: vi.fn().mockResolvedValue(POSTGRES_CAPABILITIES),
           postgresProfilesList: vi.fn().mockResolvedValue([]),

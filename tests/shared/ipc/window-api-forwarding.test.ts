@@ -52,8 +52,12 @@ const NOT_FORWARDED: Record<string, { index: number; reason: string }> = {
 /** Methods whose arguments are transformed; each has its own test. */
 const TRANSFORMED = new Set(['import.enrollDroppedFiles'])
 
-/** Web only: answered in the preload, without a call. */
-const NO_CALL = new Set(['cohort.resumeAssociation'])
+/** Answered in the preload, without a call. */
+const NO_CALL = new Set([
+  'cohort.resumeAssociation', // web only
+  'database.finishWrites',
+  'database.viewsReplaced'
+])
 
 beforeEach(() => {
   invoke.mockReset().mockResolvedValue(undefined)

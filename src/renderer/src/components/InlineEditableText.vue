@@ -52,6 +52,7 @@
 import { ref, nextTick, watch } from 'vue'
 import { mdiPencil } from '@mdi/js'
 import { useCommentDraft, type SeenComments } from '../composables/useCommentDraft'
+import { useUnsavedEdit } from '../stores/database-switch'
 import CommentConflictNotice from './CommentConflictNotice.vue'
 import { COMMENT_PLACEHOLDERS } from '../config/commentConfig'
 import { EMPTY_VALUE_PLACEHOLDER } from '../config/displayConfig'
@@ -90,6 +91,7 @@ const {
   open,
   markSeen
 } = useCommentDraft(() => props.modelValue)
+useUnsavedEdit(() => isEditing.value && !isUntouched.value)
 const inputRef = ref<HTMLTextAreaElement | null>(null)
 const isFocused = ref(false)
 const triggerRef = ref<HTMLElement | null>(null)

@@ -10,6 +10,7 @@ import type { CaseDataInfo, CaseDataInfoUpdates } from '../../../shared/types/ap
 import { unwrapIpcResult } from '../../../shared/types/errors'
 import { caseDataInfoQuery } from '../queries/case-data-info'
 import { queryApi } from '../queries/gate'
+import { useUnsavedEdit } from '../stores/database-switch'
 import { openDatabaseCheck } from '../stores/databaseStore'
 import { normalizedComment, requireSeenValue, useCommentDraft } from './useCommentDraft'
 
@@ -105,6 +106,10 @@ export function useDataInfoForm(
       requireSeenValue(DATA_INFO_LABELS[change.field], textOf(current, change.field), change.seen)
     }
   }
+
+  useUnsavedEdit(
+    () => isReady() && Object.values(drafts).some(({ isUntouched }) => !isUntouched.value)
+  )
 
   let lastWrite: Promise<void> = Promise.resolve()
 
