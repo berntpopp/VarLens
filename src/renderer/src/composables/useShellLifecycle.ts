@@ -6,6 +6,7 @@ import type { Job } from '../../../shared/types/jobs'
 import type { useImportStatusStore } from '../stores/importStatusStore'
 import type AppDialogHostType from '../components/AppDialogHost.vue'
 import { invalidateServerData } from '../queries/invalidation'
+import { isActiveJob, useBackgroundJobs } from './useBackgroundJobs'
 import { useLiveDataSignal } from './useLiveDataSignal'
 import { leadingTrailingThrottle } from '../utils/leadingTrailingThrottle'
 import { useDatabaseStore } from '../stores/databaseStore'
@@ -53,7 +54,9 @@ export function useShellLifecycle({
   const finishedOwnRuns = new Set<string>()
   /** Files done per followed job, to tell a finished file from other progress. */
   const followedJobProgress = new Map<string, number>()
-  const runningBatches = new Set<string>()
+  /** Batches that run now, with their last snapshot. */
+  const runningBatches = new Map<string, Job>()
+  const endedBatches = new Set<string>()
   const { notifyDataAdded } = useLiveDataSignal()
 
   // Cases become visible one by one during a batch. Refresh what is on screen
@@ -159,8 +162,8 @@ export function useShellLifecycle({
   const registerBatchJobFollower = (): (() => void) | null => {
     if (!api?.jobs?.onChanged) return null
 
-    return api.jobs.onChanged((job: Job) => {
-      const active = job.status === 'queued' || job.status === 'running'
+    const follow = (job: Job): void => {
+      const active = isActiveJob(job)
       if (job.kind === 'import_single') {
         // One case: nothing to show before its end. An import dialog of this
         // page that waits for it reloads the list itself, and a batch that
@@ -170,8 +173,13 @@ export function useShellLifecycle({
         return
       }
       if (job.kind !== 'import_batch') return
-      if (active) runningBatches.add(job.id)
-      else runningBatches.delete(job.id)
+      if (endedBatches.has(job.id)) return
+      if (active) {
+        runningBatches.set(job.id, job)
+      } else {
+        runningBatches.delete(job.id)
+        endedBatches.add(job.id)
+      }
       const runId = (job.params as { runId?: unknown } | undefined)?.runId
       if (typeof runId === 'string') {
         if (finishedOwnRuns.has(runId)) return
@@ -196,7 +204,22 @@ export function useShellLifecycle({
       }
       followedJobProgress.delete(job.id)
       void handleBatchImportComplete()
+    }
+
+    // The event for the end can be lost; the polled job list then tells.
+    const { jobs: polledJobs } = useBackgroundJobs()
+    const stopPolled = watch(polledJobs, (polled) => {
+      for (const [id, last] of [...runningBatches]) {
+        const job = polled.find((candidate) => candidate.id === id)
+        if (job === undefined) follow({ ...last, status: 'failed' })
+        else if (!isActiveJob(job)) follow(job)
+      }
     })
+    const unsubscribe = api.jobs.onChanged(follow)
+    return () => {
+      stopPolled()
+      unsubscribe()
+    }
   }
 
   const registerBatchFileCompleteListener = (): (() => void) | null => {
