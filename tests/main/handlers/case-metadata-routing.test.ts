@@ -33,16 +33,16 @@ function setupHandlers() {
 }
 
 describe('case-metadata IPC storage session routing', () => {
-  it('routes case-metadata:get through the active read executor', async () => {
-    const expected = { case_id: 1, affected_status: 'affected' }
+  it('routes case-metadata:getFullMetadata through the active read executor', async () => {
+    const expected = { metadata: { case_id: 1, affected_status: 'affected' } }
     const { readExecute, registered } = setupHandlers()
     readExecute.mockResolvedValue(expected)
 
-    const result = await registered.get('case-metadata:get')!(undefined, 1)
+    const result = await registered.get('case-metadata:getFullMetadata')!(undefined, 1)
 
     expect(result).toBe(expected)
     expect(readExecute).toHaveBeenCalledWith({
-      type: 'case-metadata:get',
+      type: 'case-metadata:getFullMetadata',
       params: [1]
     })
   })

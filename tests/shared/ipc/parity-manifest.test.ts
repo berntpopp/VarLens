@@ -303,7 +303,7 @@ describe('parity manifest: web dispatcher', () => {
   })
 
   it('looks policies up by window.api domain and method', () => {
-    expect(getChannelPolicy('caseMetadata', 'get')?.policy.web).toBe('shared')
+    expect(getChannelPolicy('caseMetadata', 'getFullMetadata')?.policy.web).toBe('shared')
     expect(getChannelPolicy('database', 'open')?.policy.web).toBe('desktop-only')
     expect(getChannelPolicy('variants', 'filterOptions')).toBeUndefined()
   })

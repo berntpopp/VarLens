@@ -6,7 +6,6 @@ export function createSpliceaiApi(): SpliceaiDomainContract {
     fetch: (chr, pos, ref, alt, genomeBuild) =>
       genomeBuild !== undefined
         ? ipcRenderer.invoke('spliceai:fetch', chr, pos, ref, alt, genomeBuild)
-        : ipcRenderer.invoke('spliceai:fetch', chr, pos, ref, alt),
-    clearCache: () => ipcRenderer.invoke('spliceai:clearCache')
+        : ipcRenderer.invoke('spliceai:fetch', chr, pos, ref, alt)
   }
 }

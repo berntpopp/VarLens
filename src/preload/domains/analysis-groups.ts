@@ -10,7 +10,6 @@ export function createAnalysisGroupsApi(): AnalysisGroupsDomainContract {
     delete: (id) => ipcRenderer.invoke('analysisGroups:delete', id),
     addMember: (params) => ipcRenderer.invoke('analysisGroups:addMember', params),
     removeMember: (groupId, caseId) =>
-      ipcRenderer.invoke('analysisGroups:removeMember', groupId, caseId),
-    getForCase: (caseId) => ipcRenderer.invoke('analysisGroups:getForCase', caseId)
+      ipcRenderer.invoke('analysisGroups:removeMember', groupId, caseId)
   }
 }

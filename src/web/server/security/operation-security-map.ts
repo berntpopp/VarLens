@@ -79,11 +79,7 @@ export const DISPATCHER_SECURITY_MAP: Readonly<Record<string, OperationPolicy>> 
   'cases:deleteAll': writeAuditedByHandler(CASE_DELETE_AUDIT, 'admin'),
 
   // ── case metadata ───────────────────────────────────────────────────────
-  'case-metadata:get': read(),
   'case-metadata:listCohorts': read(),
-  'case-metadata:getCohortByName': read(),
-  'case-metadata:getCaseCohorts': read(),
-  'case-metadata:getHpoTerms': read(),
   'case-metadata:getDataInfo': read(),
   'case-metadata:listExternalIds': read(),
   'case-metadata:distinctHpoTerms': read(),
@@ -95,7 +91,6 @@ export const DISPATCHER_SECURITY_MAP: Readonly<Record<string, OperationPolicy>> 
   'case-metadata:updateCohort': write(),
   'case-metadata:deleteCohort': write(),
   'case-metadata:assignCohort': write(),
-  'case-metadata:removeCohort': write(),
   'case-metadata:setCohorts': write(),
   'case-metadata:assignHpoTerm': write(),
   'case-metadata:removeHpoTerm': write(),
@@ -140,10 +135,8 @@ export const DISPATCHER_SECURITY_MAP: Readonly<Record<string, OperationPolicy>> 
   'annotations:getForVariant': read(),
   'annotations:batchGet': read(),
   'annotations:upsertGlobal': write(),
-  'annotations:deleteGlobal': write(),
   'annotations:upsertPerCase': write(),
   'annotations:batchUpsertPerCase': write(),
-  'annotations:deletePerCase': write(),
   'tags:list': read(),
   'tags:getUsageCount': read(),
   'tags:getVariantTags': read(),
@@ -221,7 +214,6 @@ export const DISPATCHER_SECURITY_MAP: Readonly<Record<string, OperationPolicy>> 
   'presets:reorder': write(),
   'analysis-groups:list': read(),
   'analysis-groups:get': read(),
-  'analysis-groups:getForCase': read(),
   'analysis-groups:create': write(),
   'analysis-groups:update': write(),
   'analysis-groups:delete': write(),
@@ -248,9 +240,7 @@ export const DISPATCHER_SECURITY_MAP: Readonly<Record<string, OperationPolicy>> 
   'gnomad:getVariants': readAuditedByHandler(EGRESS_AUDIT, 'viewer'),
   'gnomad:getClinVarVariants': readAuditedByHandler(EGRESS_AUDIT, 'viewer'),
   'myvariant:fetch': readAuditedByHandler(EGRESS_AUDIT, 'viewer'),
-  'myvariant:clearCache': write('admin'),
   'spliceai:fetch': readAuditedByHandler(EGRESS_AUDIT, 'viewer'),
-  'spliceai:clearCache': write('admin'),
   'panels:searchPanelApp': readAuditedByHandler(EGRESS_AUDIT, 'viewer'),
   // Creating a panel from PanelApp / STRING is a curation write (analyst);
   // the lookup inside it is egress-audited separately.

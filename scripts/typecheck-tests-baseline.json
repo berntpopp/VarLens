@@ -104,7 +104,7 @@
   "tests/shared/ipc/domains/cohort.test.ts": 1,
   "tests/shared/ipc/domains/export.test.ts": 5,
   "tests/shared/ipc/domains/gene-lists.test.ts": 1,
-  "tests/shared/ipc/domains/gene-ref.test.ts": 3,
+  "tests/shared/ipc/domains/gene-ref.test.ts": 1,
   "tests/shared/ipc/domains/gnomad.test.ts": 1,
   "tests/shared/ipc/domains/hpo.test.ts": 1,
   "tests/shared/ipc/domains/import.test.ts": 3,

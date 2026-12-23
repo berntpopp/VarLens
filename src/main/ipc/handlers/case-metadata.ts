@@ -6,7 +6,6 @@ import {
   MetadataUpsertSchema,
   CohortCreateSchema,
   CohortUpdateSchema,
-  CohortNameSchema,
   CaseCohortAssignSchema,
   CaseSetCohortsSchema,
   HpoTermAssignSchema,
@@ -17,18 +16,13 @@ import {
 } from '../../../shared/api/schemas/case-metadata'
 import { mainLogger } from '../../services/MainLogger'
 import {
-  getMetadata,
   upsertMetadata,
   listCohorts,
   createCohort,
   updateCohort,
   deleteCohort,
-  getCohortByName,
-  getCaseCohorts,
   assignCohort,
-  removeCohort,
   setCohorts,
-  getHpoTerms,
   assignHpoTerm,
   removeHpoTerm,
   getDataInfo,
@@ -45,10 +39,9 @@ import {
 /**
  * Case Metadata IPC handlers
  *
- * Channels: case-metadata:get, case-metadata:upsert, case-metadata:listCohorts,
- *           case-metadata:createCohort, case-metadata:updateCohort, case-metadata:deleteCohort, case-metadata:getCohortByName,
- *           case-metadata:getCaseCohorts, case-metadata:assignCohort, case-metadata:removeCohort,
- *           case-metadata:setCohorts, case-metadata:getHpoTerms, case-metadata:assignHpoTerm,
+ * Channels: case-metadata:upsert, case-metadata:listCohorts,
+ *           case-metadata:createCohort, case-metadata:updateCohort, case-metadata:deleteCohort,
+ *           case-metadata:assignCohort, case-metadata:setCohorts, case-metadata:assignHpoTerm,
  *           case-metadata:removeHpoTerm, case-metadata:getDataInfo, case-metadata:upsertDataInfo,
  *           case-metadata:listExternalIds, case-metadata:upsertExternalId, case-metadata:deleteExternalId,
  *           case-metadata:distinctHpoTerms, case-metadata:distinctPlatforms,
@@ -60,20 +53,6 @@ export function registerCaseMetadataHandlers({ ipcMain, getDbManager }: HandlerD
   // ============================================================
   // Case Metadata Handlers
   // ============================================================
-
-  ipcMain.handle('case-metadata:get', async (_event, caseId: unknown) => {
-    return wrapHandler(async () => {
-      const validated = CaseIdSchema.safeParse(caseId)
-      if (!validated.success) {
-        mainLogger.error(
-          `Invalid case-metadata:get params: ${validated.error.message}`,
-          'case-metadata'
-        )
-        throw new Error('Invalid parameters')
-      }
-      return getMetadata(validated.data, getSession)
-    })
-  })
 
   ipcMain.handle('case-metadata:upsert', async (_event, caseId: unknown, updates: unknown) => {
     return wrapHandler(async () => {
@@ -168,37 +147,9 @@ export function registerCaseMetadataHandlers({ ipcMain, getDbManager }: HandlerD
     })
   })
 
-  ipcMain.handle('case-metadata:getCohortByName', async (_event, name: unknown) => {
-    return wrapHandler(async () => {
-      const validated = CohortNameSchema.safeParse(name)
-      if (!validated.success) {
-        mainLogger.error(
-          `Invalid case-metadata:getCohortByName params: ${validated.error.message}`,
-          'case-metadata'
-        )
-        throw new Error('Invalid parameters')
-      }
-      return getCohortByName(validated.data, getSession)
-    })
-  })
-
   // ============================================================
   // Case-Cohort Link Handlers
   // ============================================================
-
-  ipcMain.handle('case-metadata:getCaseCohorts', async (_event, caseId: unknown) => {
-    return wrapHandler(async () => {
-      const validated = CaseIdSchema.safeParse(caseId)
-      if (!validated.success) {
-        mainLogger.error(
-          `Invalid case-metadata:getCaseCohorts params: ${validated.error.message}`,
-          'case-metadata'
-        )
-        throw new Error('Invalid parameters')
-      }
-      return getCaseCohorts(validated.data, getSession)
-    })
-  })
 
   ipcMain.handle(
     'case-metadata:assignCohort',
@@ -214,24 +165,6 @@ export function registerCaseMetadataHandlers({ ipcMain, getDbManager }: HandlerD
         }
 
         return assignCohort(validated.data.caseId, validated.data.cohortId, getSession)
-      })
-    }
-  )
-
-  ipcMain.handle(
-    'case-metadata:removeCohort',
-    async (_event, caseId: unknown, cohortId: unknown) => {
-      return wrapHandler(async () => {
-        const validated = CaseCohortAssignSchema.safeParse({ caseId, cohortId })
-        if (!validated.success) {
-          mainLogger.error(
-            `Invalid case-metadata:removeCohort params: ${validated.error.message}`,
-            'case-metadata'
-          )
-          throw new Error('Invalid parameters')
-        }
-
-        return removeCohort(validated.data.caseId, validated.data.cohortId, getSession)
       })
     }
   )
@@ -257,20 +190,6 @@ export function registerCaseMetadataHandlers({ ipcMain, getDbManager }: HandlerD
   // ============================================================
   // HPO Term Handlers
   // ============================================================
-
-  ipcMain.handle('case-metadata:getHpoTerms', async (_event, caseId: unknown) => {
-    return wrapHandler(async () => {
-      const validated = CaseIdSchema.safeParse(caseId)
-      if (!validated.success) {
-        mainLogger.error(
-          `Invalid case-metadata:getHpoTerms params: ${validated.error.message}`,
-          'case-metadata'
-        )
-        throw new Error('Invalid parameters')
-      }
-      return getHpoTerms(validated.data, getSession)
-    })
-  })
 
   ipcMain.handle(
     'case-metadata:assignHpoTerm',

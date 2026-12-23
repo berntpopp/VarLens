@@ -14,11 +14,7 @@ export const READ_TASK_TYPES = [
   'cases:query',
   'cases:availableBuilds',
   'cases:buildReviews',
-  'case-metadata:get',
   'case-metadata:listCohorts',
-  'case-metadata:getCohortByName',
-  'case-metadata:getCaseCohorts',
-  'case-metadata:getHpoTerms',
   'case-metadata:getDataInfo',
   'case-metadata:listExternalIds',
   'case-metadata:distinctHpoTerms',
@@ -54,7 +50,6 @@ export const READ_TASK_TYPES = [
   'presets:list',
   'analysis-groups:list',
   'analysis-groups:get',
-  'analysis-groups:getForCase',
   // Alias autoroutes (variants:filterOptions, cohort:query/summary/columnMeta/
   // carriers/geneBurden, database:overview) were removed (spec P-18): they ran
   // executor tasks with raw arguments, skipping the zod validation that the
@@ -74,7 +69,6 @@ export const WRITE_TASK_TYPES = [
   'case-metadata:updateCohort',
   'case-metadata:deleteCohort',
   'case-metadata:assignCohort',
-  'case-metadata:removeCohort',
   'case-metadata:setCohorts',
   'case-metadata:assignHpoTerm',
   'case-metadata:removeHpoTerm',
@@ -88,9 +82,7 @@ export const WRITE_TASK_TYPES = [
   'tags:removeVariantTag',
   'tags:setVariantTags',
   'annotations:upsertGlobal',
-  'annotations:deleteGlobal',
   'annotations:upsertPerCase',
-  'annotations:deletePerCase',
   'case-comments:create',
   'case-comments:update',
   'case-comments:delete',

@@ -296,15 +296,16 @@ describe.each(APP_BACKENDS)('a case from import to deletion: %s', (_name, start)
     expect(cases).toHaveLength(1)
     const fresh = cases[0].id
     expect(fresh).not.toBe(caseId)
+    const meta = unwrapIpcResult(await api.caseMetadata.getFullMetadata(fresh))
     const kept = unwrapIpcResult(await api.annotations.getForVariant(fresh, ...key))
     const summary = {
       global: kept.global?.global_comment ?? null,
       perCase: kept.perCase ?? null,
       tags: await found(fresh, { tag_ids: [tag.id] }),
       tagUse: unwrapIpcResult(await api.tags.getUsageCount(tag.id)),
-      cohorts: unwrapIpcResult(await api.caseMetadata.getCaseCohorts(fresh)).map((c) => c.name),
-      affected: unwrapIpcResult(await api.caseMetadata.get(fresh))?.affected_status ?? null,
-      hpo: unwrapIpcResult(await api.caseMetadata.getHpoTerms(fresh)).length,
+      cohorts: meta.cohorts.map((c) => c.name),
+      affected: meta.metadata?.affected_status ?? null,
+      hpo: meta.hpoTerms.length,
       panels: unwrapIpcResult(await api.panels.activeForCase(fresh)).length,
       comments: unwrapIpcResult(await api.caseComments.list(fresh)).length,
       starred: (await cohort({ starred_only: true })).filter((r) => r.pos === v.pos).length,

@@ -62,10 +62,6 @@ describe('analysisGroups preload domain behavior', () => {
         code: 'success',
         data: undefined
       })
-      .mockResolvedValueOnce({
-        code: 'success',
-        data: mockGroup
-      })
 
     vi.doMock('electron', () => ({
       ipcRenderer: { invoke }
@@ -126,12 +122,6 @@ describe('analysisGroups preload domain behavior', () => {
       data: undefined
     })
 
-    // Test getForCase
-    await expect(api.getForCase(5)).resolves.toEqual({
-      code: 'success',
-      data: mockGroup
-    })
-
     // Verify all channels were invoked with correct parameters
     expect(invoke).toHaveBeenNthCalledWith(1, 'analysisGroups:list')
     expect(invoke).toHaveBeenNthCalledWith(2, 'analysisGroups:get', 1)
@@ -140,7 +130,6 @@ describe('analysisGroups preload domain behavior', () => {
     expect(invoke).toHaveBeenNthCalledWith(5, 'analysisGroups:delete', 1)
     expect(invoke).toHaveBeenNthCalledWith(6, 'analysisGroups:addMember', memberParams)
     expect(invoke).toHaveBeenNthCalledWith(7, 'analysisGroups:removeMember', 1, 5)
-    expect(invoke).toHaveBeenNthCalledWith(8, 'analysisGroups:getForCase', 5)
   })
 
   it('preload index preserves analysisGroups transport results when exposing window.api', async () => {

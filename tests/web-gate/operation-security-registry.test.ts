@@ -178,9 +178,7 @@ describe('operation security registry', () => {
       'auth:setRole',
       'cases:deleteAll',
       'hpo:clearCache',
-      'myvariant:clearCache',
       'reference-services:setPolicy',
-      'spliceai:clearCache',
       'vep:clearCache'
     ])
   })

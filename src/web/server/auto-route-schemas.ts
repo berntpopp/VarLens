@@ -16,7 +16,6 @@ import { GenomeBuildArgSchema, VariantKeysSchema } from '../../shared/api/schema
 import { CaseCommentInvokeBodySchemas } from '../../shared/api/schemas/case-comments'
 import {
   CaseSetCohortsSchema,
-  CohortNameSchema,
   CohortUpdateSchema,
   DataInfoUpsertSchema,
   ExternalIdUpsertSchema,
@@ -65,12 +64,7 @@ export const AUTO_ROUTE_ARG_SCHEMAS: Readonly<Record<string, z.ZodType<unknown[]
       .min(1)
       .max(MAX_LIST)
   ]),
-
-  'case-metadata:get': oneId,
   'case-metadata:listCohorts': none,
-  'case-metadata:getCohortByName': z.tuple([CohortNameSchema]),
-  'case-metadata:getCaseCohorts': oneId,
-  'case-metadata:getHpoTerms': oneId,
   'case-metadata:getDataInfo': oneId,
   'case-metadata:listExternalIds': oneId,
   'case-metadata:distinctHpoTerms': none,
@@ -81,7 +75,6 @@ export const AUTO_ROUTE_ARG_SCHEMAS: Readonly<Record<string, z.ZodType<unknown[]
   'case-metadata:updateCohort': z.tuple([id, CohortUpdateSchema]),
   'case-metadata:deleteCohort': oneId,
   'case-metadata:assignCohort': twoIds,
-  'case-metadata:removeCohort': twoIds,
   'case-metadata:setCohorts': z.tuple([id, CaseSetCohortsSchema.shape.cohortIds.max(MAX_LIST)]),
   'case-metadata:assignHpoTerm': z.tuple([
     id,
@@ -129,7 +122,6 @@ export const AUTO_ROUTE_ARG_SCHEMAS: Readonly<Record<string, z.ZodType<unknown[]
   'tags:setVariantTags': z.tuple([id, id, VariantTagSetSchema.shape.tagIds.max(MAX_LIST)]),
 
   'annotations:getPerCase': twoIds,
-  'annotations:deletePerCase': twoIds,
   'annotations:batchGet': z.tuple([
     id.nullable(),
     VariantKeysSchema.max(MAX_LIST),
@@ -183,7 +175,6 @@ export const AUTO_ROUTE_ARG_SCHEMAS: Readonly<Record<string, z.ZodType<unknown[]
 
   'analysis-groups:list': none,
   'analysis-groups:get': oneId,
-  'analysis-groups:getForCase': oneId,
   'analysis-groups:update': z.tuple([id, AnalysisGroupUpdateSchema]),
   'analysis-groups:delete': oneId,
   'analysis-groups:removeMember': twoIds

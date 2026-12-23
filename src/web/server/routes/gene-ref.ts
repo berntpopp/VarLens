@@ -7,7 +7,7 @@ import type { OverrideHandler } from './types'
  * `gene_reference.db` (shipped in the container under
  * `/app/resources/`). These used to answer 501 unless the parity-fixture
  * mode was on, which broke the Gene Panels dialog in every real
- * deployment. `geneRef:update` / `checkUpdates` stay desktop-only: the
+ * deployment. `geneRef:update` stays desktop-only: the
  * web server's reference file is part of the deployed image.
  */
 function withGeneRef<T>(

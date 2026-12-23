@@ -11,18 +11,13 @@ import {
 } from '../parity-manifest-types'
 
 export const caseMetadataManifest = {
-  get: sharedRead(),
   upsert: sharedWrite(),
   listCohorts: sharedRead(),
   createCohort: sharedWrite(),
   updateCohort: sharedWrite(),
   deleteCohort: sharedWrite(),
-  getCohortByName: sharedRead(),
-  getCaseCohorts: sharedRead(),
   assignCohort: sharedWrite(),
-  removeCohort: sharedWrite(),
   setCohorts: sharedWrite(),
-  getHpoTerms: sharedRead(),
   assignHpoTerm: sharedWrite(),
   removeHpoTerm: sharedWrite(),
   getDataInfo: sharedRead(),
@@ -99,8 +94,7 @@ export const analysisGroupsManifest = {
   update: sharedWrite(),
   delete: sharedWrite(),
   addMember: sharedWrite(),
-  removeMember: sharedWrite(),
-  getForCase: sharedRead()
+  removeMember: sharedWrite()
 } satisfies DomainManifest<'analysisGroups'>
 
 /**

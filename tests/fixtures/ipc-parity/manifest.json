@@ -627,8 +627,8 @@
         },
         {
           "domain": "analysis-groups",
-          "method": "getForCase",
-          "args": ["$case.primary.id"]
+          "method": "list",
+          "args": []
         },
         {
           "domain": "presets",

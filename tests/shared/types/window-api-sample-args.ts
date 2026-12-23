@@ -154,7 +154,6 @@ export const WINDOW_API_SAMPLE_ARGS: WindowApiSampleArgs = {
     getGeneBurden: [],
     getColumnMeta: [],
     getSummaryStatus: [],
-    rebuildSummary: [],
     onSummaryRebuilt: [noop],
     runAssociation: [
       {
@@ -173,11 +172,9 @@ export const WINDOW_API_SAMPLE_ARGS: WindowApiSampleArgs = {
   annotations: {
     getGlobal: [...VARIANT, BUILD],
     upsertGlobal: [...VARIANT, { global_comment: 'note' }, BUILD],
-    deleteGlobal: [...VARIANT, BUILD],
     getPerCase: [CASE_ID, VARIANT_ID],
     upsertPerCase: [CASE_ID, VARIANT_ID, { starred: true }],
     batchUpsertPerCase: [CASE_ID, [VARIANT_ID], { starred: true }],
-    deletePerCase: [CASE_ID, VARIANT_ID],
     getForVariant: [CASE_ID, ...VARIANT],
     batchGet: [null, [{ chr: 'chr17', pos: 7676154, ref: 'G', alt: 'C' }], BUILD]
   },
@@ -188,21 +185,16 @@ export const WINDOW_API_SAMPLE_ARGS: WindowApiSampleArgs = {
     getCacheStats: []
   },
   hpo: { search: ['seizure', 5], clearCache: [] },
-  myvariant: { fetch: [...VARIANT, BUILD], clearCache: [] },
-  spliceai: { fetch: [...VARIANT, BUILD], clearCache: [] },
+  myvariant: { fetch: [...VARIANT, BUILD] },
+  spliceai: { fetch: [...VARIANT, BUILD] },
   caseMetadata: {
-    get: [CASE_ID],
     upsert: [CASE_ID, { sex: 'female' }],
     listCohorts: [],
     createCohort: ['cohort a', 'description'],
     updateCohort: [1, { name: 'cohort b' }],
     deleteCohort: [901],
-    getCohortByName: ['cohort b'],
-    getCaseCohorts: [CASE_ID],
     assignCohort: [CASE_ID, 1],
-    removeCohort: [CASE_ID, 1],
     setCohorts: [CASE_ID, [1]],
-    getHpoTerms: [CASE_ID],
     assignHpoTerm: [CASE_ID, 'HP:0001250', 'Seizure', { key: true }],
     removeHpoTerm: [CASE_ID, 'HP:0001250'],
     getDataInfo: [CASE_ID],
@@ -324,7 +316,7 @@ export const WINDOW_API_SAMPLE_ARGS: WindowApiSampleArgs = {
     ],
     exportBed: [1, BUILD, 50]
   },
-  geneRef: { info: [], assemblies: [], checkUpdates: [], update: [] },
+  geneRef: { info: [], assemblies: [], update: [] },
   analysisGroups: {
     list: [],
     get: [1],
@@ -332,8 +324,7 @@ export const WINDOW_API_SAMPLE_ARGS: WindowApiSampleArgs = {
     update: [1, { name: 'trio b' }],
     delete: [901],
     addMember: [{ groupId: 1, caseId: CASE_ID, role: 'proband', affectedStatus: 'affected' }],
-    removeMember: [1, CASE_ID],
-    getForCase: [CASE_ID]
+    removeMember: [1, CASE_ID]
   },
   protein: {
     getMapping: ['TP53'],

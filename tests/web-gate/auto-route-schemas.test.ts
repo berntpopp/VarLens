@@ -44,11 +44,11 @@ describe('web dispatcher: auto-route argument schemas', () => {
   })
 
   test.each<[string, unknown[]]>([
-    ['case-metadata/get', [{}]],
-    ['case-metadata/get', [-1]],
-    ['case-metadata/get', ['1']],
-    ['case-metadata/get', []],
-    ['case-metadata/get', [1, 2]],
+    ['case-metadata/getFullMetadata', [{}]],
+    ['case-metadata/getFullMetadata', [-1]],
+    ['case-metadata/getFullMetadata', ['1']],
+    ['case-metadata/getFullMetadata', []],
+    ['case-metadata/getFullMetadata', [1, 2]],
     ['case-metadata/setCohorts', [1, Array.from({ length: 10_001 }, () => 1)]],
     ['variants/typeCounts', [1.5]],
     ['variants/geneSymbols', [1, 'BRCA', 100_000]],
@@ -98,11 +98,7 @@ describe('web dispatcher: auto-route argument schemas', () => {
     ['cases:availableBuilds', []],
     ['cases:buildReviews', []],
     ['cases:resolveBuildReviews', [[{ caseId: 7, build: 'GRCh37' }]]],
-    ['case-metadata:get', [7]],
     ['case-metadata:listCohorts', []],
-    ['case-metadata:getCohortByName', ['Epilepsy trios']],
-    ['case-metadata:getCaseCohorts', [7]],
-    ['case-metadata:getHpoTerms', [7]],
     ['case-metadata:getDataInfo', [7]],
     ['case-metadata:listExternalIds', [7]],
     ['case-metadata:distinctHpoTerms', []],
@@ -113,7 +109,6 @@ describe('web dispatcher: auto-route argument schemas', () => {
     ['case-metadata:updateCohort', [3, { name: 'Epilepsy trios', description: null }]],
     ['case-metadata:deleteCohort', [3]],
     ['case-metadata:assignCohort', [7, 3]],
-    ['case-metadata:removeCohort', [7, 3]],
     ['case-metadata:setCohorts', [7, [3, 4]]],
     ['case-metadata:assignHpoTerm', [7, 'HP:0001250', 'Seizure']],
     ['case-metadata:assignHpoTerm', [7, 'HP:0000252', 'Microcephaly', { excluded: true }]],
@@ -150,7 +145,6 @@ describe('web dispatcher: auto-route argument schemas', () => {
     ['tags:removeVariantTag', [7, 1234, 5]],
     ['tags:setVariantTags', [7, 1234, [5, 6]]],
     ['annotations:getPerCase', [7, 1234]],
-    ['annotations:deletePerCase', [7, 1234]],
     [
       'annotations:batchGet',
       [7, [{ chr: 'chr17', pos: 43045712, ref: 'T', alt: 'C', variantId: 1234 }]]
@@ -199,7 +193,6 @@ describe('web dispatcher: auto-route argument schemas', () => {
     ],
     ['analysis-groups:list', []],
     ['analysis-groups:get', [6]],
-    ['analysis-groups:getForCase', [7]],
     ['analysis-groups:update', [6, { name: 'Family 12', description: null }]],
     ['analysis-groups:delete', [6]],
     ['analysis-groups:removeMember', [6, 7]]
@@ -218,9 +211,12 @@ describe('web dispatcher: auto-route argument schemas', () => {
   })
 
   test('valid arguments reach the executor as the task params', async () => {
-    const read = await call('case-metadata/get', [7])
+    const read = await call('case-metadata/getFullMetadata', [7])
     expect(read.response.statusCode).toBe(200)
-    expect(read.execute).toHaveBeenCalledWith({ type: 'case-metadata:get', params: [7] })
+    expect(read.execute).toHaveBeenCalledWith({
+      type: 'case-metadata:getFullMetadata',
+      params: [7]
+    })
 
     const write = await call('tags/create', ['Reviewed', '#00ff00'])
     expect(write.response.statusCode).toBe(200)

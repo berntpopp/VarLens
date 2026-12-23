@@ -16,8 +16,7 @@ import {
   getGeneBurden,
   runGeneBurdenCompare,
   cancelGeneBurdenCompare,
-  getSummaryStatus,
-  rebuildSummary
+  getSummaryStatus
 } from './cohort-logic'
 import { recoverInterruptedImportsAtStartup } from './import-interrupted-recovery'
 import type { CohortCallbacks } from './cohort-logic'
@@ -120,13 +119,6 @@ export function registerCohortHandlers({
   ipcMain.handle('cohort:summaryStatus', async () => {
     return wrapHandler(async () => {
       return getSummaryStatus(getDb, getDbPool, getSession)
-    })
-  })
-
-  // Manual rebuild trigger
-  ipcMain.handle('cohort:rebuildSummary', async () => {
-    return wrapHandler(async () => {
-      return rebuildSummary(getDb, cohortCallbacks)
     })
   })
 }

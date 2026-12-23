@@ -15,18 +15,13 @@ function createSession() {
 
 describe('case-metadata-logic exports', () => {
   it('exports expected functions', () => {
-    expect(typeof logic.getMetadata).toBe('function')
     expect(typeof logic.upsertMetadata).toBe('function')
     expect(typeof logic.listCohorts).toBe('function')
     expect(typeof logic.createCohort).toBe('function')
     expect(typeof logic.updateCohort).toBe('function')
     expect(typeof logic.deleteCohort).toBe('function')
-    expect(typeof logic.getCohortByName).toBe('function')
-    expect(typeof logic.getCaseCohorts).toBe('function')
     expect(typeof logic.assignCohort).toBe('function')
-    expect(typeof logic.removeCohort).toBe('function')
     expect(typeof logic.setCohorts).toBe('function')
-    expect(typeof logic.getHpoTerms).toBe('function')
     expect(typeof logic.assignHpoTerm).toBe('function')
     expect(typeof logic.removeHpoTerm).toBe('function')
     expect(typeof logic.getDataInfo).toBe('function')
@@ -39,11 +34,7 @@ describe('case-metadata-logic storage executor routing', () => {
     const { getSession, readExecute } = createSession()
     readExecute.mockResolvedValue('read-result')
 
-    await expect(logic.getMetadata(1, getSession)).resolves.toBe('read-result')
     await expect(logic.listCohorts(getSession)).resolves.toBe('read-result')
-    await expect(logic.getCohortByName('research', getSession)).resolves.toBe('read-result')
-    await expect(logic.getCaseCohorts(1, getSession)).resolves.toBe('read-result')
-    await expect(logic.getHpoTerms(1, getSession)).resolves.toBe('read-result')
     await expect(logic.getDataInfo(1, getSession)).resolves.toBe('read-result')
     await expect(logic.listExternalIds(1, getSession)).resolves.toBe('read-result')
     await expect(logic.distinctHpoTerms(getSession)).resolves.toBe('read-result')
@@ -52,11 +43,7 @@ describe('case-metadata-logic storage executor routing', () => {
     await expect(logic.getFullMetadata(1, getSession)).resolves.toBe('read-result')
 
     expect(readExecute.mock.calls.map(([task]) => task)).toEqual([
-      { type: 'case-metadata:get', params: [1] },
       { type: 'case-metadata:listCohorts', params: [] },
-      { type: 'case-metadata:getCohortByName', params: ['research'] },
-      { type: 'case-metadata:getCaseCohorts', params: [1] },
-      { type: 'case-metadata:getHpoTerms', params: [1] },
       { type: 'case-metadata:getDataInfo', params: [1] },
       { type: 'case-metadata:listExternalIds', params: [1] },
       { type: 'case-metadata:distinctHpoTerms', params: [] },
@@ -81,7 +68,6 @@ describe('case-metadata-logic storage executor routing', () => {
     )
     await expect(logic.deleteCohort(2, getSession)).resolves.toBe('write-result')
     await expect(logic.assignCohort(1, 2, getSession)).resolves.toBe('write-result')
-    await expect(logic.removeCohort(1, 2, getSession)).resolves.toBe('write-result')
     await expect(logic.setCohorts(1, [2, 3], getSession)).resolves.toBe('write-result')
     await expect(logic.assignHpoTerm(1, 'HP:0001250', 'Seizure', getSession)).resolves.toBe(
       'write-result'
@@ -101,7 +87,6 @@ describe('case-metadata-logic storage executor routing', () => {
       { type: 'case-metadata:updateCohort', params: [2, { name: 'updated' }] },
       { type: 'case-metadata:deleteCohort', params: [2] },
       { type: 'case-metadata:assignCohort', params: [1, 2] },
-      { type: 'case-metadata:removeCohort', params: [1, 2] },
       { type: 'case-metadata:setCohorts', params: [1, [2, 3]] },
       { type: 'case-metadata:assignHpoTerm', params: [1, 'HP:0001250', 'Seizure'] },
       { type: 'case-metadata:removeHpoTerm', params: [1, 'HP:0001250'] },

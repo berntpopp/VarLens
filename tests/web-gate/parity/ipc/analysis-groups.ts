@@ -17,7 +17,7 @@ export const analysisGroupsScenario: IpcScenario = {
           individualId: 'IPC-P1'
         }
       ]),
-      await ctx.call('analysisGroups', 'getForCase', [ctx.primaryCaseId])
+      await ctx.call('analysisGroups', 'get', [group.id])
     ]
   }
 }

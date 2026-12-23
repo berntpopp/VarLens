@@ -432,7 +432,6 @@ export interface CohortAPI {
   getGeneBurden: () => Promise<IpcResult<GeneBurden[]>>
   getColumnMeta: () => Promise<IpcResult<ColumnFilterMeta[]>>
   getSummaryStatus: () => Promise<IpcResult<{ is_stale: boolean; last_rebuilt_at: number }>>
-  rebuildSummary: () => Promise<IpcResult<void>>
   /**
    * Subscribe to cohort summary rebuild events.
    *
@@ -534,7 +533,6 @@ export interface MyVariantAPI {
     alt: string,
     genomeBuild?: string
   ) => Promise<IpcResult<MyVariantFetchResult>>
-  clearCache: () => Promise<IpcResult<{ success: boolean }>>
 }
 
 export interface SpliceAIAPI {
@@ -545,7 +543,6 @@ export interface SpliceAIAPI {
     alt: string,
     genomeBuild?: string
   ) => Promise<IpcResult<SpliceAIFetchResult>>
-  clearCache: () => Promise<IpcResult<{ success: boolean }>>
 }
 
 // Case metadata types
@@ -710,13 +707,6 @@ export interface PanelsAPI {
   ) => Promise<IpcResult<{ success: boolean; path?: string; cancelled?: boolean }>>
 }
 
-export interface GeneRefCheckUpdatesResult {
-  currentBuiltAt: number
-  daysSinceBuilt: number
-  needsUpdate: boolean
-  canUpdate?: boolean
-}
-
 export interface GeneRefUpdateResult {
   success: boolean
   message: string
@@ -725,7 +715,6 @@ export interface GeneRefUpdateResult {
 export interface GeneRefAPI {
   info: () => Promise<IpcResult<GeneRefInfo>>
   assemblies: () => Promise<IpcResult<AssemblyInfo[]>>
-  checkUpdates: () => Promise<IpcResult<GeneRefCheckUpdatesResult>>
   update: () => Promise<IpcResult<GeneRefUpdateResult>>
 }
 
