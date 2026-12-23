@@ -1,5 +1,5 @@
 /**
- * Web mode: annotations and tags changed in another tab, in another browser or
+ * Web mode: annotations, tags and transcripts changed in another tab, in another browser or
  * by another user are announced by the server (`AnnotationChangeEvent`). What
  * this tab knows of them is out of date from then on, and what it shows is read
  * again. Lists are a matter of their own: `useChangesElsewhere`.
@@ -15,6 +15,7 @@ import {
   type AnnotationChangeEvent
 } from '../../../shared/types/annotation-events'
 import { invalidateTags, readChangedTags } from '../queries/tags'
+import { readChangedTranscripts } from '../queries/transcripts'
 import { isWebRuntime } from '../utils/runtime-mode'
 import { spreadDelay } from '../utils/spreadDelay'
 import { announceOutdated, outdateRows, type ChangedRows } from './annotation-cache'
@@ -58,20 +59,27 @@ export function useAnnotationEvents(): void {
   let isTagListOutdated = false
   /** Variants whose tags changed, by case and variant id. */
   const taggedRows = new Map<string, Pick<AnnotationChangeEvent, 'caseId' | 'variantId'>>()
+  /** Variants with another selected transcript; null: any. */
+  const switchedVariants = new Set<number | null>()
 
   function readAgain(): void {
     timer = undefined
     if (areRowsOutdated) announceOutdated()
     if (isTagListOutdated) void invalidateTags(true)
     for (const { caseId, variantId } of taggedRows.values()) readChangedTags(caseId, variantId)
+    for (const id of switchedVariants.has(null) ? [null] : switchedVariants) {
+      readChangedTranscripts(id)
+    }
     areRowsOutdated = isTagListOutdated = false
     taggedRows.clear()
+    switchedVariants.clear()
   }
 
   function note(event: AnnotationChangeEvent): void {
     const { kind, caseId, variantId, global } = event
     const isAny = kind === 'any' && global === undefined
-    if (kind !== 'tag' && kind !== 'tag-list') {
+    if (kind === 'transcript' || isAny) switchedVariants.add(isAny ? null : variantId)
+    if (kind !== 'tag' && kind !== 'tag-list' && kind !== 'transcript') {
       outdateRows(rowsOf(event))
       areRowsOutdated = true
     }

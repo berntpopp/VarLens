@@ -1,12 +1,16 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
-import { shallowMount } from '@vue/test-utils'
+import { flushPromises, shallowMount } from '@vue/test-utils'
+import { PiniaColada } from '@pinia/colada'
 import { createPinia, setActivePinia } from 'pinia'
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
 
 import VariantDetailsPanel from '../../../src/renderer/src/components/VariantDetailsPanel.vue'
+import { AppStateKey } from '../../../src/renderer/src/composables/useAppState'
+import { readChangedTranscripts } from '../../../src/renderer/src/queries/transcripts'
+import { createMockApi } from '../../utils/mock-api'
 import { installCapabilities } from '../helpers/capabilities'
 
 const vuetify = createVuetify({ components, directives })
@@ -35,12 +39,18 @@ const variant = (pos: number, gene: string, aa: string | null, cdna: string | nu
   genome_build: 'GRCh38'
 })
 
-function mountPanel(v: ReturnType<typeof variant>) {
-  setActivePinia(createPinia())
+function mountPanel(v: ReturnType<typeof variant>, at: object = {}, appState?: object) {
+  const pinia = createPinia()
+  setActivePinia(pinia)
   installCapabilities({ runtime: 'desktop', role: 'user' })
   return shallowMount(VariantDetailsPanel, {
-    props: { open: true, variant: v as never, caseId: null, mode: 'cohort' },
-    global: { plugins: [vuetify], renderStubDefaultSlot: true, stubs: STUBS }
+    props: { open: true, variant: v as never, caseId: null, mode: 'cohort', ...at },
+    global: {
+      plugins: [vuetify, pinia, PiniaColada],
+      provide: { [AppStateKey as symbol]: appState },
+      renderStubDefaultSlot: true,
+      stubs: STUBS
+    }
   })
 }
 
@@ -52,6 +62,28 @@ describe('VariantDetailsPanel heading and scroll', () => {
   ])('names the variant in the heading (%#)', (v, expected) => {
     const wrapper = mountPanel(v)
     expect(wrapper.find('h2').text().replace(/\s+/g, ' ')).toBe(expected)
+  })
+
+  it('follows another transcript that was selected elsewhere (web)', async () => {
+    window.api = createMockApi() as unknown as typeof window.api
+    const selected = { is_selected: 1, consequence: 'LOW', func: 'synonymous_variant' }
+    window.api.transcripts.list = (async () => [
+      { ...selected, transcript_id: 'NM_2', gene_symbol: 'CFTR-AS1', aa_change: 'p.Gly2=' }
+    ]) as never
+    const updatePanelVariant = vi.fn()
+    const row = { ...variant(1, 'CFTR', 'p.Gly2Ser', null), id: 7, transcript: 'NM_1' }
+    mountPanel(
+      row,
+      { caseId: 3, mode: 'case' },
+      { setPanelLeaveGuard: vi.fn(), updatePanelVariant }
+    )
+
+    readChangedTranscripts(8)
+    readChangedTranscripts(7)
+    await flushPromises()
+    expect(updatePanelVariant).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ transcript: 'NM_2', gene_symbol: 'CFTR-AS1', consequence: 'LOW' })
+    )
   })
 
   it('scrolls back to the top when another variant is shown', async () => {

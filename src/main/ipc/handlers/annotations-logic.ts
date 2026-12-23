@@ -156,16 +156,27 @@ export async function batchGetAnnotations(
  * Exported so it is the single source of truth — web route and desktop
  * handler both import from here rather than duplicating the logic.
  */
-export function detectAnnotationChangeKind(updates: {
+export function annotationChangeKinds(updates: {
   starred?: unknown
   acmg_classification?: unknown
   acmg_evidence?: unknown
-}): AnnotationChangeEvent['kind'] {
-  if (updates.starred !== undefined) return 'star'
-  if (updates.acmg_classification !== undefined) return 'acmg'
-  if (updates.acmg_evidence !== undefined) return 'evidence'
-  return 'comment'
+  global_comment?: unknown
+  per_case_comment?: unknown
+}): AnnotationChangeEvent['kind'][] {
+  const kinds: AnnotationChangeEvent['kind'][] = []
+  if (updates.starred !== undefined) kinds.push('star')
+  if (updates.acmg_classification !== undefined) kinds.push('acmg')
+  else if (updates.acmg_evidence !== undefined) kinds.push('evidence')
+  if (updates.global_comment !== undefined || updates.per_case_comment !== undefined) {
+    kinds.push('comment')
+  }
+  return kinds
 }
+
+/** The first of them, for the desktop: its windows load a list again for any kind. */
+export const detectAnnotationChangeKind = (
+  updates: Parameters<typeof annotationChangeKinds>[0]
+): AnnotationChangeEvent['kind'] => annotationChangeKinds(updates)[0] ?? 'comment'
 
 /**
  * Upsert a global annotation via a StorageSession write executor.

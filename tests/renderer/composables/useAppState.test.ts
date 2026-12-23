@@ -198,6 +198,17 @@ describe('createAppState', () => {
       return { state, guard }
     }
 
+    it('new values of the same variant leave nothing, so nobody is asked', () => {
+      const { state, guard } = openWithDraft(Promise.resolve(false))
+      state.updatePanelVariant({ gene_symbol: 'TTN' })
+      expect(guard).not.toHaveBeenCalled()
+      expect(state.selectedPanelVariant.value).toEqual({ id: 1, gene_symbol: 'TTN' })
+
+      const closed = createAppState()
+      closed.updatePanelVariant({ gene_symbol: 'TTN' })
+      expect(closed.selectedPanelVariant.value).toBeNull()
+    })
+
     it('holds a selection change, close, tab and case switch until the prompt is answered', async () => {
       let answer!: (leave: boolean) => void
       const { state, guard } = openWithDraft(new Promise<boolean>((r) => (answer = r)))

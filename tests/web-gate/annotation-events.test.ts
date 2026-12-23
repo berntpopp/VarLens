@@ -46,6 +46,17 @@ const LOCUS = ['1', 100, 'A', 'T']
 const AT = { chr: '1', pos: 100, ref: 'A', alt: 'T', genomeBuild: 'GRCh38' }
 const EVERYWHERE = { caseId: null, variantId: null }
 const row = { caseId: 3, variantId: 9 }
+const TRANSCRIPT = {
+  transcript_id: 'NM_000492.4',
+  gene_symbol: 'CFTR',
+  consequence: 'HIGH',
+  func: 'stop_gained',
+  cdna: null,
+  aa_change: null,
+  hpo_sim_score: null,
+  moi: null,
+  is_selected: 1
+}
 
 describe('changed annotations are announced to every user', () => {
   test.each([
@@ -68,7 +79,7 @@ describe('changed annotations are announced to every user', () => {
     expect(announced()).toEqual([event])
   })
 
-  test('a bulk change is one event without the rows', async () => {
+  test('a bulk change is one event of each kind, without the rows', async () => {
     const ids = Array.from({ length: 1000 }, (_, i) => i + 1)
     await call('annotations/batchUpsertPerCase', [3, ids, { starred: true }])
     await call('annotations/batchUpsertPerCase', [3, ids, { tag_id: 2 }])
@@ -77,9 +88,29 @@ describe('changed annotations are announced to every user', () => {
     expect(announced()).toEqual([
       { caseId: 3, variantId: null, kind: 'star' },
       { caseId: 3, variantId: null, kind: 'tag' },
-      { caseId: 3, variantId: null, kind: 'any' },
+      { caseId: 3, variantId: null, kind: 'star' },
+      { caseId: 3, variantId: null, kind: 'tag' },
       { caseId: 3, variantId: 9, kind: 'star' }
     ])
+  })
+
+  test('a save of several kinds announces each of them', async () => {
+    const both = { per_case_comment: 'x', acmg_classification: 'Benign', acmg_evidence: '{}' }
+    await call('annotations/upsertPerCase', [3, 9, both])
+    expect(announced()).toEqual([
+      { ...row, kind: 'acmg' },
+      { ...row, kind: 'comment' }
+    ])
+  })
+
+  test.each([
+    ['transcripts/switch', [9, 'NM_000492.4']],
+    ['transcripts/insertAndSwitch', [9, TRANSCRIPT]]
+  ])('%s names the variant and its case, no transcript', async (method, args) => {
+    harness.writeExecute.mockResolvedValue({ success: true, caseId: 3 })
+    const { statusCode, body } = await call(method, args)
+    expect(statusCode, body).toBe(200)
+    expect(announced()).toEqual([{ ...row, kind: 'transcript' }])
   })
 
   test('says nothing about the content or the writer, only which tab sent it', async () => {

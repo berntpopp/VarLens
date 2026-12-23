@@ -13,7 +13,10 @@ import {
   TranscriptInsertRowSchema,
   TranscriptVariantIdSchema
 } from '../../../shared/api/schemas/transcripts'
-import type { TranscriptsDomainContract } from '../../../shared/ipc/domains/transcripts'
+import type {
+  TranscriptsDomainContract,
+  TranscriptSwitchResult
+} from '../../../shared/ipc/domains/transcripts'
 import type { TranscriptAnnotation, TranscriptInsertRow } from '../../../shared/types/transcript'
 import { InvalidParametersError } from '../errors'
 import type { StorageSession } from '../../storage/session'
@@ -32,15 +35,14 @@ export interface TranscriptsEvents {
 }
 
 /** Storage result of a switch: the IPC result plus the storage-side notice. */
-interface SwitchWriteResult {
-  success: boolean
+interface SwitchWriteResult extends TranscriptSwitchResult {
   cohortSummaryStale?: boolean
 }
 
-function reportSwitch(result: unknown, events: TranscriptsEvents): { success: boolean } {
-  const { success, cohortSummaryStale } = result as SwitchWriteResult
+function reportSwitch(result: unknown, events: TranscriptsEvents): TranscriptSwitchResult {
+  const { success, caseId, cohortSummaryStale } = result as SwitchWriteResult
   if (cohortSummaryStale === true) events.onCohortSummaryStale?.()
-  return { success }
+  return caseId === undefined ? { success } : { success, caseId }
 }
 
 export async function listTranscripts(
@@ -64,7 +66,7 @@ export async function switchTranscript(
   transcriptId: unknown,
   getSession: () => StorageSession,
   events: TranscriptsEvents = {}
-): Promise<{ success: boolean }> {
+): Promise<TranscriptSwitchResult> {
   const validatedVariantId = TranscriptVariantIdSchema.safeParse(variantId)
   const validatedTranscriptId = TranscriptIdSchema.safeParse(transcriptId)
   if (!validatedVariantId.success || !validatedTranscriptId.success) {
@@ -83,7 +85,7 @@ export async function insertAndSwitchTranscript(
   transcript: unknown,
   getSession: () => StorageSession,
   events: TranscriptsEvents = {}
-): Promise<{ success: boolean }> {
+): Promise<TranscriptSwitchResult> {
   const validatedVariantId = TranscriptVariantIdSchema.safeParse(variantId)
   const validatedTranscript = TranscriptInsertRowSchema.safeParse(transcript)
   if (!validatedVariantId.success || !validatedTranscript.success) {
