@@ -145,8 +145,17 @@ export function useChangesElsewhere(list: AnnotatedList): ChangesElsewhere {
       tags?.forgetOtherPages()
     }
   )
-  watch(familyImportChanges, (ids) => {
-    if (!ids.some((id) => isOneOf(id, list.filteredBy().families))) return
+  let isListNew = false // loaded after the families were last read
+  watch(familyImportChanges, (changes) => {
+    const wasListNew = isListNew
+    isListNew = false
+    const { families } = list.filteredBy()
+    const isAffected = changes.some(
+      // A new list leaves out the incomplete families already. One that is complete
+      // by now can have become so after the rows were read.
+      ({ familyId, isUnfinished }) => isOneOf(familyId, families) && !(wasListNew && isUnfinished)
+    )
+    if (!isAffected) return
     isOutOfDate.value = true
     tags?.forgetOtherPages()
   })
@@ -162,7 +171,9 @@ export function useChangesElsewhere(list: AnnotatedList): ChangesElsewhere {
     markUpToDate: () => {
       isOutOfDate.value = false
       // Which families these rows leave out, as the filter panel says.
-      if (list.filteredBy().families.length > 0) void loadGroups()
+      if (list.filteredBy().families.length === 0) return
+      isListNew = true
+      void loadGroups()
     },
     noteChange: (isListAffected) => {
       if (isListAffected) isOutOfDate.value = true

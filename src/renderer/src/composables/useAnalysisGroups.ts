@@ -44,11 +44,18 @@ export function familyRevisionKey(modes: readonly string[] | undefined): number 
   return modes?.some(isTrioMode) === true ? revision.value : 0
 }
 
+export interface FamilyImportChange {
+  familyId: number
+  /** A member is incomplete now; false: all are complete again. */
+  isUnfinished: boolean
+}
+
 /**
- * The families for which a member's import began or ended since the list was read
- * before: segregation filters judge a family only while all are complete.
+ * Set each time the list is read: the families for which a member's import began or
+ * ended since it was read before. Segregation filters judge a family only while all
+ * its members are complete.
  */
-const importChanges = ref<number[]>([])
+const importChanges = ref<FamilyImportChange[]>([])
 export const familyImportChanges = readonly(importChanges)
 
 const unfinishedOf = (group: AnalysisGroupOption | undefined): string =>
@@ -71,7 +78,10 @@ export function useAnalysisGroups() {
         (group) =>
           before.has(group.id) && unfinishedOf(before.get(group.id)) !== unfinishedOf(group)
       )
-      if (changed.length > 0) importChanges.value = changed.map((group) => group.id)
+      importChanges.value = changed.map((group) => ({
+        familyId: group.id,
+        isUnfinished: (group.unfinished_members?.length ?? 0) > 0
+      }))
     } catch (error) {
       if (seq !== loadSeq) return
       const message =
