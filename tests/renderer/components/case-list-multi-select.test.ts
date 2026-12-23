@@ -12,6 +12,7 @@ import * as directives from 'vuetify/directives'
 
 import CaseList from '../../../src/renderer/src/components/CaseList.vue'
 import { AppStateKey, createAppState } from '../../../src/renderer/src/composables/useAppState'
+import { useCaseMetadata } from '../../../src/renderer/src/composables/useCaseMetadata'
 import type { CaseChangeEvent } from '../../../src/shared/types/case-events'
 import { createMockApi, type MockApi } from '../../utils/mock-api'
 import { createQueryPinia } from '../helpers/with-queries'
@@ -166,6 +167,59 @@ describe('CaseList multi-selection', () => {
       await changed({ caseId: 3, kind: 'stored' })
       expect(wrapper.text()).toContain('Gamma')
       expect(selectedCount()).toBe(1)
+    })
+
+    describe('filtered by a group', () => {
+      const inGroup = new Map<number, number[]>()
+      const shownNames = () =>
+        wrapper.findAll('.v-list-item').filter((el) => /Alpha|Beta/.test(el.text())).length
+      const groups = (...ids: number[]) =>
+        vi.mocked(api.caseMetadata.listCohorts).mockResolvedValue(
+          ids.map((id) => ({
+            id,
+            name: `Group ${id}`,
+            description: null,
+            created_at: 0
+          })) as never
+        )
+
+      beforeEach(async () => {
+        inGroup.clear()
+        inGroup.set(1, [7])
+        api.cases.query = vi.fn(async ({ cohort_ids = [] }: { cohort_ids?: number[] }) => {
+          const data = rows.filter(
+            ({ id }) =>
+              cohort_ids.length === 0 ||
+              cohort_ids.some((group) => inGroup.get(id)?.includes(group))
+          )
+          return { data, total_count: data.length }
+        }) as never
+        groups(7)
+        await changed({ caseId: null, kind: 'cohort-list' })
+        ;(wrapper.vm as unknown as { selectedCohortIds: number[] }).selectedCohortIds = [7]
+        await vi.waitFor(() => expect(shownNames()).toBe(1))
+      })
+
+      it('follows a case that somebody else adds to it or takes out of it', async () => {
+        inGroup.set(2, [7])
+        await changed({ caseId: 2, kind: 'cohorts' })
+        expect(shownNames()).toBe(2)
+        inGroup.set(1, [])
+        await changed({ caseId: 1, kind: 'cohorts' })
+        expect(shownNames()).toBe(1)
+        expect(wrapper.text()).not.toContain('Alpha')
+      })
+
+      it('shows all cases again when somebody else deletes the group', async () => {
+        inGroup.clear()
+        groups()
+        await useCaseMetadata().loadCohortGroups()
+        await changed({ caseId: null, kind: 'cohort-list' })
+        expect(
+          (wrapper.vm as unknown as { selectedCohortIds: number[] }).selectedCohortIds
+        ).toEqual([])
+        expect(shownNames()).toBe(2)
+      })
     })
 
     it('asks nothing for a kind of change that the list does not show', async () => {
