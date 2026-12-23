@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { createVuetify } from 'vuetify'
@@ -54,5 +54,36 @@ describe('AppDialogHost first-paint footprint', () => {
     void (wrapper.vm as unknown as { showCaseMetadata: () => Promise<void> }).showCaseMetadata()
     await flushPromises()
     expect(wrapper.findComponent({ name: 'CaseMetadataModal' }).exists()).toBe(true)
+  })
+})
+
+describe('AppDialogHost message about a cancelled import', () => {
+  it('offers the summary when the wizard was closed', async () => {
+    const show = vi.fn()
+    const showWizard = vi.fn()
+    const wrapper = shallowMount(AppDialogHost, {
+      global: {
+        plugins: [createVuetify({ components, directives }), createPinia()],
+        provide: { [AppStateKey as symbol]: createAppState() },
+        stubs: {
+          DisclaimerDialog: { template: '<div />', methods: { checkAndShow: () => undefined } },
+          AppSnackbar: { template: '<div />', methods: { show } },
+          ImportWizard: { name: 'ImportWizard', template: '<div />', methods: { show: showWizard } }
+        }
+      }
+    })
+    const outcome = { totalImported: 1, notImported: 2 }
+    const wizard = wrapper.findComponent({ name: 'ImportWizard' })
+
+    wizard.vm.$emit('batch-import-complete', { ...outcome, unseen: false })
+    expect(show.mock.lastCall).toEqual([
+      'Import cancelled. Imported: 1, not imported: 2',
+      'success',
+      undefined
+    ])
+
+    wizard.vm.$emit('batch-import-complete', { ...outcome, unseen: true })
+    show.mock.lastCall![2].action.callback()
+    expect(showWizard).toHaveBeenCalledOnce()
   })
 })

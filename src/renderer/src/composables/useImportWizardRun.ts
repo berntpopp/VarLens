@@ -6,6 +6,8 @@
 import { onMounted, onUnmounted } from 'vue'
 import type {
   BatchCompleteEvent,
+  BatchFileCompleteEvent,
+  BatchFileDetail,
   BatchProgressEvent,
   BatchResult,
   ProgressUpdate,
@@ -52,6 +54,8 @@ export function useImportWizardRun({
   let activeBatchRunGeneration: number | null = null
   let activeBatchRunId: string | null = null
   let cancellationRequestedGeneration: number | null = null
+  /** What the active batch reported file by file, for a batch that ends without a result. */
+  let finishedFiles: BatchFileDetail[] = []
   const batchRunExtractionIds = new Map<string, string>()
 
   async function cleanupBatchRunExtraction(runId: string, context: string): Promise<void> {
@@ -72,14 +76,14 @@ export function useImportWizardRun({
   function beginImportRun(kind: 'vcf' | 'batch'): number {
     importRunGeneration += 1
     forgetActiveRun()
+    finishedFiles = []
     if (kind === 'batch') activeBatchRunGeneration = importRunGeneration
     return importRunGeneration
   }
 
   function isImportTerminal(generation: number): boolean {
-    return (
-      generation !== importRunGeneration || step.value !== 3 || importStore.phase === 'cancelled'
-    )
+    // Not by the store's phase: the shell may have handled the end of the batch first.
+    return generation !== importRunGeneration || step.value !== 3
   }
 
   function isActiveBatchRun(generation: number, runId: string): boolean {
@@ -90,22 +94,27 @@ export function useImportWizardRun({
     )
   }
 
-  function completeCancelledRun(generation: number): void {
-    if (isImportTerminal(generation)) return
-    importRunGeneration += 1
-    forgetActiveRun()
-    const cancelledResult: BatchResult = { ...emptyBatchResult(), cancelled: true }
-    summary.value = cancelledResult
-    step.value = 4
-    importStore.importComplete({ ...cancelledResult, details: [] })
-  }
-
   function completeBatchRun(result: BatchResult): void {
     forgetActiveRun()
     cancelError.value = ''
     summary.value = result
     step.value = 4
     importStore.importComplete(withCaseNames(result))
+    if (result.cancelled) onImported(result.succeeded)
+  }
+
+  /** A cancelled batch that failed instead of answering: what it did until then. */
+  function completeCancelledBatch(error: unknown): void {
+    const count = (status: string): number =>
+      finishedFiles.filter((file) => file.status === status).length
+    completeBatchRun({
+      succeeded: count('success'),
+      failed: count('failed'),
+      skipped: count('skipped'),
+      cancelled: true,
+      details: finishedFiles
+    })
+    cancelError.value = formatErrorMessage(error, 'Import failed')
   }
 
   const { startVcfImport } = useVcfImportExecution({
@@ -129,8 +138,7 @@ export function useImportWizardRun({
     authority: {
       begin: () => beginImportRun('vcf'),
       isTerminal: isImportTerminal,
-      isCancellationRequested: (generation) => cancellationRequestedGeneration === generation,
-      completeCancelled: completeCancelledRun
+      isCancellationRequested: (generation) => cancellationRequestedGeneration === generation
     },
     onImported
   })
@@ -174,11 +182,11 @@ export function useImportWizardRun({
       if (!isActiveBatchRun(generation, runId)) return
       completeBatchRun(result)
       void cleanupBatchRunExtraction(runId, 'import completion')
-      if (result.succeeded > 0) onImported(result.succeeded)
+      if (!result.cancelled && result.succeeded > 0) onImported(result.succeeded)
     } catch (err) {
       if (isActiveBatchRun(generation, runId)) {
         if (cancellationRequestedGeneration === generation) {
-          completeCancelledRun(generation)
+          completeCancelledBatch(err)
           await cleanupBatchRunExtraction(runId, 'cancelled import termination')
           return
         }
@@ -251,6 +259,11 @@ export function useImportWizardRun({
     if (importStore.isActive) importStore.updateProgress(batchStoreProgress(progress))
   }
 
+  function onBatchFileComplete(event: BatchFileCompleteEvent): void {
+    const { runId, ...file } = event
+    if (runId === activeBatchRunId) finishedFiles.push({ ...file, filePath: file.fileName })
+  }
+
   function onBatchComplete(event: BatchCompleteEvent): void {
     if (event.runId !== activeBatchRunId) return
     const generation = activeBatchRunGeneration
@@ -266,7 +279,8 @@ export function useImportWizardRun({
     subscriptions = [
       ...(isWebRuntime() ? [api.import.onProgress(onVcfProgress)] : []),
       api.batchImport.onProgress(onBatchProgress),
-      api.batchImport.onComplete(onBatchComplete)
+      api.batchImport.onComplete(onBatchComplete),
+      api.batchImport.onFileComplete(onBatchFileComplete)
     ]
   })
   onUnmounted(() => {

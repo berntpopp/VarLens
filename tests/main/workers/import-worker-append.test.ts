@@ -143,7 +143,7 @@ describe('import worker: multi-file append (#551)', () => {
       })()
     })
 
-    expect(sessionStatuses(messages)).toEqual(['A:skipped'])
+    expect(sessionStatuses(messages)).toEqual(['A:cancelled'])
     expect(counts(id)).toEqual(before)
     expect(found('variants_fts', 'BASEGENE', id)).toBe(1)
   })

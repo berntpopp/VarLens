@@ -49,6 +49,8 @@ export interface StorageImportSingleFileResult extends ImportDataReport {
   skipped: number
   errors: string[]
   elapsed: number
+  /** The import was cancelled; `caseId` is 0 unless the case was complete by then. */
+  cancelled?: boolean
 }
 
 /**

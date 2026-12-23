@@ -128,7 +128,7 @@ export type WorkerMessage =
             filePath: string
             fileName: string
             caseName: string
-            status: 'success' | 'failed' | 'skipped'
+            status: 'success' | 'failed' | 'skipped' | 'cancelled'
             variantCount?: number
             error?: string
             /** Envelope code of a failure (e.g. CONFLICT for a duplicate case name). */

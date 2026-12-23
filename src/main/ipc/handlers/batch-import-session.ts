@@ -136,6 +136,7 @@ type ImportOneFile = (
   ImportDataReport & {
     caseId: number
     variantCount: number
+    cancelled?: boolean
   }
 >
 
@@ -278,6 +279,7 @@ export async function runSessionBatchImport(params: {
         return
       }
       result.succeeded++
+      if (imported.cancelled === true) result.cancelled = true
       const unranked = importDataReport(imported)
       finish(
         { ...base, status: 'success', variantCount: imported.variantCount, ...unranked },
@@ -330,7 +332,15 @@ export async function runSessionBatchImport(params: {
     }
   }
   if (!result.cancelled) params.ctx?.reportProgress(files.length, files.length)
-  result.details = details.filter((detail) => detail !== undefined)
+  result.details = files.map(
+    (file, index) =>
+      details[index] ?? {
+        filePath: file.inputPath,
+        fileName: file.fileName,
+        caseName: caseNames[index],
+        status: 'cancelled'
+      }
+  )
   callbacks.onComplete?.(result)
   return result
 }
