@@ -3,8 +3,10 @@
  * preview, and the save that turns it into existing `analysisGroups.*` IPC calls.
  */
 import type { AnalysisGroup, AnalysisGroupMember, WindowAPI } from '../../../../shared/types/api'
+import type { ListedAnalysisGroup } from '../../../../shared/ipc/domains/analysis-groups'
 import type { AffectedStatusValue, AnalysisGroupRole } from '../../../../shared/types/database'
 import { unwrapIpcResult } from '../../../../shared/types/errors'
+import { createOnce } from '../../composables/createOnce'
 import { logService } from '../../services/LogService'
 import { formatError, isNotAnswered } from '../../utils/ipc-result'
 import { derivePedRoles, type PedIndividual } from '../../../../shared/utils/ped-parser'
@@ -158,6 +160,10 @@ async function deleteQuietly(api: WindowAPI, groupId: number): Promise<void> {
   }
 }
 
+/** One per editor: it remembers a create that was not answered. */
+export const groupCreator = (api: WindowAPI): ReturnType<typeof createOnce<ListedAnalysisGroup>> =>
+  createOnce(async () => unwrapIpcResult(await api.analysisGroups.list()))
+
 /**
  * Persist a draft with the existing per-row IPC calls. The calls are not one transaction,
  * so a failure rolls back: a new group is deleted, an edited group is restored.
@@ -165,13 +171,20 @@ async function deleteQuietly(api: WindowAPI, groupId: number): Promise<void> {
 export async function saveGroupDraft(
   api: WindowAPI,
   draft: GroupDraft,
-  original: GroupDraft | null
+  original: GroupDraft | null,
+  createGroup = groupCreator(api)
 ): Promise<number> {
   const name = draft.name.trim()
   if (draft.id === null) {
-    const groupId = unwrapIpcResult(
-      await api.analysisGroups.create({ name, groupType: draft.groupType })
-    ).id
+    const { record } = await createGroup(
+      async (group) =>
+        group.name === name &&
+        group.group_type === draft.groupType &&
+        unwrapIpcResult(await api.analysisGroups.get(group.id)).members.length === 0,
+      async () =>
+        unwrapIpcResult(await api.analysisGroups.create({ name, groupType: draft.groupType }))
+    )
+    const groupId = record.id
     try {
       await syncMembers(api, groupId, [], draft.members)
     } catch (err) {

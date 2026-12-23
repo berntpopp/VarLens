@@ -262,9 +262,20 @@ const availableDefinitions = computed(() =>
   definitions.value.filter((d) => !assignedMetricIds.value.has(d.id))
 )
 
-/** The chosen metric, when somebody else gave the case a value of it since. */
+const enteredValue = computed(() => {
+  const type = selectedDefinition.value?.value_type
+  if (type === 'numeric') return { numeric_value: numericInput.value }
+  return type === 'text' ? { text_value: textInput.value.trim() } : { date_value: dateInput.value }
+})
+
+/** The chosen metric, when somebody else gave the case another value of it since. */
 const addedMeanwhile = computed(() =>
-  metrics.value.find((metric) => metric.metric_id === selectedDefinition.value?.id)
+  metrics.value.find(
+    (metric) =>
+      metric.metric_id === selectedDefinition.value?.id &&
+      // The same value may be the user's own, from a save whose answer was lost.
+      formatMetricValue(metric) !== String(Object.values(enteredValue.value)[0])
+  )
 )
 
 // Group metrics by category for display
@@ -297,14 +308,8 @@ async function handleSave(): Promise<void> {
 
   isSaving.value = true
   try {
-    const value =
-      selectedDefinition.value.value_type === 'numeric'
-        ? { numeric_value: numericInput.value }
-        : selectedDefinition.value.value_type === 'text'
-          ? { text_value: textInput.value.trim() }
-          : { date_value: dateInput.value }
-
-    await upsertMetric(selectedDefinition.value.id, value, addedMeanwhile.value ?? null)
+    const { id } = selectedDefinition.value
+    await upsertMetric(id, enteredValue.value, addedMeanwhile.value ?? null)
     resetInput()
   } catch (error) {
     reportSaveError('save the metric', error)

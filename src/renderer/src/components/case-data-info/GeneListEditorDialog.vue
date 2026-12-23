@@ -108,6 +108,7 @@ import { ref, computed, watch } from 'vue'
 import CommentConflictNotice from '../CommentConflictNotice.vue'
 import { useApiService } from '../../composables/useApiService'
 import { useRecordDraft } from '../../composables/useRecordDraft'
+import { createOnce } from '../../composables/createOnce'
 import { useDialogClose } from '../../composables/useDialogClose'
 import { useDebounce } from '../../composables/useDebounce'
 import { mdiClose } from '@mdi/js'
@@ -177,6 +178,9 @@ function parseGeneText(text: string): string[] {
 }
 
 const { api } = useApiService()
+const creator = () => createOnce(async () => unwrapIpcResult(await api!.geneLists.list()))
+/** Renewed when the dialog opens. */
+let createList = creator()
 
 /**
  * Check symbols against the bundled gene reference (same service as the
@@ -217,6 +221,7 @@ watch(
   (visible) => {
     record.forget()
     if (!visible) return
+    createList = creator()
     errorMessage.value = null
     genesMissing.value = false
     filledWith.value = ''
@@ -238,16 +243,20 @@ watch(
   }
 )
 
+const textOfGenes = (genes: string[]): string =>
+  `${genes.length} gene(s): ${[...genes].sort().join(', ')}`
+
 /** An existing list; its name cannot be changed here. */
 const record = useRecordDraft<string[]>({
   what: 'gene list',
   kind: 'gene-lists',
   id: () => (props.modelValue ? editingGeneList.value : null),
   read: async (listId) => unwrapIpcResult(await api!.geneLists.getGenes(listId)),
-  textOf: (genes) => `${genes.length} gene(s): ${[...genes].sort().join(', ')}`,
+  textOf: textOfGenes,
   fill: (genes) => {
     filledWith.value = geneListGenesText.value = genes.join('\n')
   },
+  mine: () => textOfGenes(parsedGenes.value),
   entered: () => geneListGenesText.value
 })
 
@@ -282,8 +291,10 @@ async function saveGeneList(): Promise<void> {
       listId = editingGeneList.value
       await record.requireSeen()
     } else {
-      const created = unwrapIpcResult(
-        await geneListsApi.create(name, geneListDescription.value.trim() || null)
+      const { record: created } = await createList(
+        (list) => list.name === name && list.gene_count === 0,
+        async () =>
+          unwrapIpcResult(await geneListsApi.create(name, geneListDescription.value.trim() || null))
       )
       listId = created.id
       // Trying again after a failure below must not create a second list.

@@ -12,6 +12,7 @@ import type { CaseComment, CommentCategory } from '../../../shared/types/api'
 import { unwrapIpcResult } from '../../../shared/types/errors'
 import { caseCommentsQuery } from '../queries/case-comments'
 import { queryApi } from '../queries/gate'
+import { createOnce } from './createOnce'
 import { refetchAfterWrite } from '../queries/invalidation'
 import { queryKeys } from '../queries/keys'
 import { requireSeenValue, type SeenComments } from './useCommentDraft'
@@ -55,6 +56,16 @@ export function useCaseComments(caseId: MaybeRefOrGetter<number>) {
   const { data, isPending, refetch } = useQuery(() => caseCommentsQuery(toValue(caseId)))
   const comments = computed<CaseComment[]>(() => data.value ?? [])
 
+  /** By case: the same text in another one is another comment. */
+  const creators = new Map<number, ReturnType<typeof createOnce<CaseComment>>>()
+  function creatorOf(id: number): ReturnType<typeof createOnce<CaseComment>> {
+    const creator =
+      creators.get(id) ??
+      createOnce(async () => unwrapIpcResult(await queryApi().caseComments.list(id)))
+    creators.set(id, creator)
+    return creator
+  }
+
   /** Run a write for the current case, then refetch that case's comments. */
   async function write<T>(run: () => Promise<T>): Promise<T> {
     const key = queryKeys.caseComments(toValue(caseId))
@@ -65,9 +76,13 @@ export function useCaseComments(caseId: MaybeRefOrGetter<number>) {
 
   function createComment(category: CommentCategory, content: string): Promise<CaseComment> {
     const id = toValue(caseId)
-    return write(async () =>
-      unwrapIpcResult(await queryApi().caseComments.create(id, category, content))
-    )
+    return write(async () => {
+      const { record } = await creatorOf(id)(
+        (comment) => comment.category === category && comment.content === content,
+        async () => unwrapIpcResult(await queryApi().caseComments.create(id, category, content))
+      )
+      return record
+    })
   }
 
   /** Refused when a text is stored that is none of `seen`, or the comment is gone. */
@@ -79,7 +94,8 @@ export function useCaseComments(caseId: MaybeRefOrGetter<number>) {
     return write(async () => {
       await refetch(true)
       const stored = comments.value.find((comment) => comment.id === commentId)
-      requireSeenValue('comment', stored?.content ?? null, seen)
+      // Stored already by a save whose answer was lost.
+      if (stored?.content !== content) requireSeenValue('comment', stored?.content ?? null, seen)
       return unwrapIpcResult(await queryApi().caseComments.update(commentId, content))
     })
   }

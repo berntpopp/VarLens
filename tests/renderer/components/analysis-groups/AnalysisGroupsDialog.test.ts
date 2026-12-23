@@ -82,7 +82,8 @@ describe('AnalysisGroupsDialog', () => {
       { groupId: 9, caseId: 11, role: 'proband', affectedStatus: 'affected', individualId: 'kid' },
       { groupId: 9, caseId: 12, role: 'father', affectedStatus: 'unaffected', individualId: 'dad' }
     ])
-    expect(api.analysisGroups.list).toHaveBeenCalledTimes(2)
+    // When it opened, before the create and after it.
+    expect(api.analysisGroups.list).toHaveBeenCalledTimes(3)
     wrapper.unmount()
   })
 

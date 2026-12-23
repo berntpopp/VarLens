@@ -91,6 +91,7 @@ import {
   cloneDraft,
   draftFromGroup,
   FAMILY_ROLES,
+  groupCreator,
   TUMOR_NORMAL_ROLES,
   draftProblem,
   saveGroupDraft,
@@ -109,6 +110,7 @@ const props = defineProps<{
 const emit = defineEmits<{ saved: [groupId: number]; cancel: [] }>()
 
 const { api } = useApiService()
+const createGroup = groupCreator(api!)
 const draft = ref<GroupDraft>(cloneDraft(props.initial))
 /** The editor closes after a save and is locked until then: nothing entered meanwhile would be kept. */
 const saving = ref(false)
@@ -124,6 +126,7 @@ const record = useRecordDraft<GroupDraft>({
   read: async (id) => draftFromGroup(unwrapIpcResult(await api!.analysisGroups.get(id))),
   textOf,
   fill: (stored) => (draft.value = cloneDraft(stored)),
+  mine: () => textOf({ ...draft.value, name: draft.value.name.trim() }),
   entered: () => JSON.stringify(draft.value)
 })
 if (props.original !== null) void record.open(props.original)
@@ -166,7 +169,7 @@ async function save(): Promise<void> {
   error.value = null
   try {
     await record.requireSeen()
-    emit('saved', await saveGroupDraft(api, draft.value, record.stored.value))
+    emit('saved', await saveGroupDraft(api, draft.value, record.stored.value, createGroup))
   } catch (err) {
     error.value = describeFailure('Could not save group', err)
   } finally {
