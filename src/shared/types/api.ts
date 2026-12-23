@@ -65,6 +65,7 @@ import type {
 import type { ProgressUpdate, ImportResult } from './import'
 import type { BuildConfidence } from '../genome/genome-build'
 import type {
+  CohortPaginatedResult,
   CohortVariant,
   CohortVariantIdentity,
   CohortSummary,
@@ -416,17 +417,7 @@ export interface BatchImportAPI {
 }
 
 export interface CohortAPI {
-  getVariants: (params: CohortSearchParams) => Promise<
-    IpcResult<{
-      data: CohortVariant[]
-      total_count: number
-      /** Optional same-load read warnings (Sprint A PR-3 C5). */
-      warnings?: { staleSummary?: boolean }
-      /** Keyset cursor for the directly following page (default sort). */
-      next_cursor?: string
-      paging?: 'keyset'
-    }>
-  >
+  getVariants: (params: CohortSearchParams) => Promise<IpcResult<CohortPaginatedResult>>
   getSummary: () => Promise<IpcResult<CohortSummary>>
   getCarriers: (variant: CohortVariantIdentity) => Promise<IpcResult<CohortCarrier[]>>
   getGeneBurden: () => Promise<IpcResult<GeneBurden[]>>

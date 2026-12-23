@@ -185,7 +185,7 @@ export async function countXlsxRows(
         }
       : {
           type: 'cohort:query',
-          params: [{ ...wholeCohort(request.params), limit: 1, _count_needed: true }]
+          params: [{ ...wholeCohort(request.params), limit: 0, _count_needed: true }]
         }
   )) as { total_count: number }
   return page.total_count

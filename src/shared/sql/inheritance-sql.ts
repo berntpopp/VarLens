@@ -160,7 +160,8 @@ function hasParentSql(ctx: TrioSqlContext, role: 'father' | 'mother'): string {
  * The parents' rows are read once for the whole case. With `perRow` they are
  * looked up for each row instead: for rows of many cases, whose case and group
  * are columns of an outer query. It names the join: SQLite keeps the order of a
- * CROSS JOIN, so it finds the parent first and then its one row.
+ * CROSS JOIN, so it finds the parent first and then its one row. PostgreSQL can
+ * join the parents' rows at once, as long as no `ON` names a column of `row`.
  */
 export function deNovoSql(
   ctx: TrioSqlContext,
@@ -210,12 +211,11 @@ export function deNovoSql(
     perRow !== undefined
       ? `AND NOT EXISTS (
               SELECT 1 FROM ${ctx.members} agm
-              ${perRow} ${ctx.variants} f
-                ON f.case_id = agm.case_id
+              ${perRow} ${ctx.variants} f ON f.case_id = agm.case_id
+              WHERE agm.group_id = ${ctx.groupParam} AND agm.role IN ('father', 'mother')
                 AND f.chr = ${row}.chr AND f.pos = ${row}.pos
                 AND f.ref = ${row}.ref AND f.alt = ${row}.alt
                 AND ${parentWithholdSql}
-              WHERE agm.group_id = ${ctx.groupParam} AND agm.role IN ('father', 'mother')
             )`
       : `${notInParent('father', 'agm_f')}
             ${notInParent('mother', 'agm_m')}`
@@ -414,24 +414,30 @@ export function compoundHetPairIdsSql(ctx: TrioSqlContext, qualifyingRows?: stri
  * {@link compoundHetPairIdsSql} for the rows of many cases. `hetRows` has them
  * with a gene, once for each family (`group_id`) of their case, and a pair is
  * looked for within one case and one family. The parents' rows are joined, not
- * looked up one by one: there may be a million rows.
+ * looked up one by one: there may be a million rows. `columns` are those of
+ * `hetRows` to return.
  */
 export function compoundHetPairIdsOfFamiliesSql(
   tables: Pick<TrioSqlContext, 'variants' | 'members'>,
   hetRows: string,
-  join: 'JOIN' | 'CROSS JOIN'
+  join: 'JOIN' | 'CROSS JOIN',
+  columns: readonly string[] = ['id']
 ): string {
+  const of = (alias: string): string => columns.map((column) => `${alias}.${column}`).join(', ')
+  const grouped = [...new Set(['id', 'case_id', 'group_id', 'gene_symbol', ...columns])]
+    .map((column) => `p.${column}`)
+    .join(', ')
   const any = (role: 'father' | 'mother', condition: string): string =>
     `MAX(CASE WHEN agm.role = '${role}' AND ${condition} THEN 1 ELSE 0 END)`
   const from = (role: 'father' | 'mother', other: 'father' | 'mother'): string =>
     `WHEN ${any(role, `par.gt_num IN ${ALT_GT_SQL}`)} = 1
               AND ${any(other, notReferenceGtSql('par.gt_num'))} = 0 THEN '${role}'`
-  return `SELECT o.id FROM (
-      SELECT t.id,
+  return `SELECT ${of('o')} FROM (
+      SELECT ${of('t')},
         MIN(t.origin) OVER (PARTITION BY t.case_id, t.group_id, t.gene_symbol) AS first_origin,
         MAX(t.origin) OVER (PARTITION BY t.case_id, t.group_id, t.gene_symbol) AS last_origin
       FROM (
-        SELECT p.id, p.case_id, p.group_id, p.gene_symbol,
+        SELECT ${grouped},
           CASE ${from('father', 'mother')}
             ${from('mother', 'father')} END AS origin
         FROM ${hetRows} p
@@ -440,7 +446,7 @@ export function compoundHetPairIdsOfFamiliesSql(
         ${join} ${tables.variants} par
           ON par.case_id = agm.case_id
          AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
-        GROUP BY p.id, p.case_id, p.group_id, p.gene_symbol
+        GROUP BY ${grouped}
       ) t
       WHERE t.origin IS NOT NULL
     ) o

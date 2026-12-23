@@ -10,6 +10,7 @@
  */
 import type { Pool } from 'pg'
 
+import { cohortPageLookup } from '../../../shared/sql/cohort-carrier-filter-sql'
 import { COHORT_KEYSET_FIELDS, cohortKeysetPredicate } from '../../../shared/sql/cohort-keyset'
 import type {
   CohortPaginatedResult,
@@ -48,24 +49,38 @@ export async function querySummaryPage(
   params: CohortSearchParams,
   totalCases: number
 ): Promise<CohortPaginatedResult | null> {
-  const summary = buildSummaryQueryParts(params, totalCases, ctx.schema)
+  const summary = buildSummaryQueryParts(params, totalCases, ctx.schema, cohortPageLookup(params))
   if (summary.unavailable) return null
-  const { whereParts, orderBy, values, keyset, needsBuildTotals } = summary.parts
+  const { whereParts, orderBy, values, keyset } = summary.parts
   const buildTotalsJoin = summaryBuildTotalsJoin(ctx.tbl, ctx.carrierTotals)
 
+  const scope = keyset ? cohortKeysetScope(params) : ''
+  const seek = keyset ? decodeCohortCursor(scope, params.cursor) : null
+  const limit = params.limit ?? 50
+  const offset = seek !== null ? 0 : (params.offset ?? 0)
+  // A page that starts at the carriers has all matches at hand: it counts them as well.
+  const countsItself = summary.parts.carriers.fromCarriers && seek === null && limit > 0
+
   let totalCount = 0
-  if (params._count_needed !== false) {
+  if (params._count_needed !== false && !countsItself) {
+    // Counting reads every match, so it starts at the carriers.
+    const { parts } = buildSummaryQueryParts(params, totalCases, ctx.schema, 'carriers')
     const countResult = await runNamedDynamic<{ total_count?: unknown }>(ctx.pool, {
       baseName: 'cohort:summary_count',
-      text: buildSummaryCountSql(ctx.table, whereParts, needsBuildTotals ? buildTotalsJoin : ''),
-      values,
+      text:
+        parts.carriers.matches !== null
+          ? `SELECT COUNT(*)::bigint AS total_count FROM ${parts.carriers.matches}`
+          : buildSummaryCountSql(
+              ctx.table,
+              parts.whereParts,
+              parts.needsBuildTotals ? buildTotalsJoin : ''
+            ),
+      values: parts.values,
       schema: ctx.schema
     })
     totalCount = toCount(countResult.rows[0]?.total_count)
   }
 
-  const scope = keyset ? cohortKeysetScope(params) : ''
-  const seek = keyset ? decodeCohortCursor(scope, params.cursor) : null
   const dataValues = [...values]
   const pageWhere = [...whereParts]
   if (seek !== null) {
@@ -76,8 +91,7 @@ export async function querySummaryPage(
     })
     pageWhere.push(cohortKeysetPredicate('cvs', 'postgres', placeholders))
   }
-  const limit = params.limit ?? 50
-  dataValues.push(limit, seek !== null ? 0 : (params.offset ?? 0))
+  dataValues.push(limit, offset)
 
   const dataResult = await runNamedDynamic<Record<string, unknown>>(ctx.pool, {
     baseName: seek !== null ? 'cohort:summary_page_keyset' : 'cohort:summary_page',
@@ -88,13 +102,17 @@ export async function querySummaryPage(
       totalCases,
       dataValues.length - 1,
       dataValues.length,
-      buildTotalsJoin
+      buildTotalsJoin,
+      countsItself
     ),
     values: dataValues,
     schema: ctx.schema
   })
 
   const rows = dataResult.rows
+  // No row at an offset: the matches, if any, are on the pages before.
+  const counted = countsItself && (rows.length > 0 || offset === 0)
+  if (counted) totalCount = toCount(rows[0]?._total_count)
   const last = rows.length > 0 ? rows[rows.length - 1] : undefined
   const nextCursor =
     keyset && rows.length === limit && last !== undefined
@@ -110,6 +128,7 @@ export async function querySummaryPage(
   return {
     data: rows.map((row) => ctx.toVariant(row)),
     total_count: totalCount,
+    ...(counted ? { counted } : {}),
     ...(nextCursor !== undefined ? { next_cursor: nextCursor } : {}),
     ...(seek !== null ? { paging: 'keyset' as const } : {})
   }

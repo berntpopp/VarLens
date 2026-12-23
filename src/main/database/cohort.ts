@@ -33,7 +33,13 @@ import {
   buildExtensionCarrierConditions,
   VARIANT_EXTENSION_REGISTRY
 } from './variant-extension-registry'
-import { CARRIER_ROW, cohortCarrierConditions } from '../../shared/sql/cohort-carrier-filter-sql'
+import {
+  CARRIER_ROW,
+  cohortCarrierWhere,
+  cohortPageLookup,
+  type CarrierLookup,
+  type CohortCarrierWhere
+} from '../../shared/sql/cohort-carrier-filter-sql'
 import {
   carrierInfoConditions,
   cohortUnreviewedHotClause
@@ -56,6 +62,7 @@ import {
   cohortPhenotypePageSql,
   PHENOTYPE_SCORE_KEY
 } from '../../shared/sql/phenotype-score-sql'
+import { COHORT_PANEL_INTERVAL_CONDITION } from './cohort-panel-interval-sql'
 import {
   COHORT_BUILD_TOTALS_JOIN,
   COHORT_FREQUENCY_SQL,
@@ -76,24 +83,6 @@ const SORTABLE_COLUMNS: Record<string, string> = {
 const NUMERIC_COLUMNS = new Set(['pos', 'carrier_count', 'cohort_frequency', 'het_count', 'hom_count', 'gnomad_af', 'cadd_phred', 'end_pos', 'sv_length'])
 
 const GET_CARRIERS_SQL = cohortCarriersSql('sqlite')
-
-/**
- * Rows of `cvs` overlapping any region of one JSON parameter, i.e.
- * `chr = c AND pos <= end AND COALESCE(end_pos, pos) >= start` (a spanning
- * SV/CNV that covers a region counts — parity with the PG cohort query).
- * Region-driven, in two index ranges per region: rows starting inside it, then
- * spanning rows that start before it (idx_cvs_end_pos). Seeking `pos <= end`
- * alone walks half a chromosome per region; an OR chain is no faster and
- * throws beyond ~1000 regions (expression depth, #491).
- */
-export const COHORT_PANEL_INTERVAL_CONDITION = `cvs.rowid IN (
-  WITH iv(chr, s, e) AS MATERIALIZED (
-    SELECT value ->> 'chr', value ->> 'start', value ->> 'end' FROM json_each(?))
-  SELECT pv.rowid FROM iv CROSS JOIN cohort_variant_summary pv
-    WHERE pv.chr = iv.chr AND pv.pos BETWEEN iv.s AND iv.e AND COALESCE(pv.end_pos, pv.pos) >= iv.s
-  UNION ALL
-  SELECT pv.rowid FROM iv CROSS JOIN cohort_variant_summary pv
-    WHERE pv.chr = iv.chr AND pv.end_pos >= iv.s AND pv.pos < iv.s)`
 
 /**
  * CohortService class
@@ -127,10 +116,14 @@ export class CohortService {
   }
 
   /** Build the WHERE clause and bound parameters for a cohort search. */
-  private buildWhereClause(params: CohortSearchParams): {
+  private buildWhereClause(
+    params: CohortSearchParams,
+    lookup: CarrierLookup
+  ): {
     whereClause: string
     paramsArray: (string | number)[]
     needsBuildTotals: boolean
+    carriers: CohortCarrierWhere
   } {
     const whereConditions: string[] = []
     const paramsArray: (string | number)[] = []
@@ -204,8 +197,9 @@ export class CohortService {
     const bind = (value: string | number): string => (paramsArray.push(value), '?')
     const summaryConditions = [...whereConditions]
     const summaryValues = [...paramsArray]
-    whereConditions.push(
-      ...cohortCarrierConditions(params, {
+    const carriers = cohortCarrierWhere(
+      params,
+      {
         dialect: 'sqlite',
         table: (name) => name,
         bind,
@@ -221,15 +215,18 @@ export class CohortService {
           const join = base.needsBuildTotals ? COHORT_BUILD_TOTALS_JOIN : ''
           return { from: `cohort_variant_summary cvs ${join}`, conditions: summaryConditions }
         }
-      })
+      },
+      lookup,
+      summaryConditions.length > 0
     )
+    whereConditions.push(...carriers.conditions)
 
     const whereClause = whereConditions.length > 0 ? `WHERE ${whereConditions.join(' AND ')}` : ''
-    return { whereClause, paramsArray, needsBuildTotals: base.needsBuildTotals }
+    return { whereClause, paramsArray, needsBuildTotals: base.needsBuildTotals, carriers }
   }
 
   /** The listing of a cohort search, in its sort order; binds LIMIT and OFFSET last. */
-  private buildListing(params: CohortSearchParams) {
+  private buildListing(params: CohortSearchParams, lookup: CarrierLookup) {
     const validatedSortKey =
       params.sort_by !== undefined && SORTABLE_COLUMNS[params.sort_by] !== undefined
         ? params.sort_by
@@ -241,7 +238,7 @@ export class CohortService {
       params.variant_type
     )
     const sortOrder = params.sort_order ?? 'desc'
-    const { whereClause, paramsArray } = this.buildWhereClause(params)
+    const { whereClause, paramsArray } = this.buildWhereClause(params, lookup)
 
     // Build ORDER BY — use PK columns as tiebreaker instead of variant_key
     // Normalize at the sink rather than trusting sortOrder's upstream
@@ -302,8 +299,14 @@ export class CohortService {
 
   /** Rows a cohort search matches, over all pages. */
   countCohortVariants(params: CohortSearchParams): number {
-    const { whereClause, paramsArray, needsBuildTotals } = this.buildWhereClause(params)
-    const countSql = `
+    const { whereClause, paramsArray, needsBuildTotals, carriers } = this.buildWhereClause(
+      params,
+      'carriers'
+    )
+    const countSql =
+      carriers.matches !== null
+        ? `SELECT COUNT(*) as count FROM ${carriers.matches}`
+        : `
       SELECT COUNT(*) as count
       FROM cohort_variant_summary cvs
       ${needsBuildTotals ? COHORT_BUILD_TOTALS_JOIN : ''}
@@ -314,7 +317,7 @@ export class CohortService {
 
   /** The first `maxRows` matching rows from one statement (exports); page fields are ignored. */
   *iterateCohortVariants(params: CohortSearchParams, maxRows: number): Generator<CohortVariant> {
-    const { sql, paramsArray } = this.buildListing({ ...params, cursor: undefined })
+    const { sql, paramsArray } = this.buildListing({ ...params, cursor: undefined }, 'carriers')
     yield* this.db.prepare(sql).iterate(...paramsArray, maxRows, 0) as Iterable<CohortVariant>
   }
 
@@ -327,7 +330,7 @@ export class CohortService {
 
     // Count only when filters change, not on page/sort change
     const totalCount = params._count_needed !== false ? this.countCohortVariants(params) : 0
-    const { sql, paramsArray, keyset } = this.buildListing(params)
+    const { sql, paramsArray, keyset } = this.buildListing(params, cohortPageLookup(params))
     const stmt = this.getStatement(sql)
     const seeking = keyset?.seeking === true
     const bound: unknown[] = [...paramsArray, limit, seeking ? 0 : offset]

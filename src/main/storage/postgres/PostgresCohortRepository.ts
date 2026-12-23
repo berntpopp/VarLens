@@ -348,7 +348,7 @@ export class PostgresCohortRepository {
       options.refreshWaitMs
     )
     const totalCases = await this.getTotalCases(this.pool, resolvedParams)
-    const { parts } = buildSummaryQueryParts(resolvedParams, totalCases, this.schema)
+    const { parts } = buildSummaryQueryParts(resolvedParams, totalCases, this.schema, 'carriers')
     const values = [...parts.values]
     const limitOffset: string[] = []
     if (resolvedParams.limit !== undefined) {
