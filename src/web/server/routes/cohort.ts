@@ -20,7 +20,10 @@ import {
   cancelOwnAssociation,
   runAssociationInProcess
 } from '../../../main/ipc/handlers/association-logic'
-import { AssociationBusyError } from '../association/web-association-runs'
+import {
+  AssociationBusyError,
+  AssociationInterruptedError
+} from '../association/web-association-runs'
 import { recordRunAudit } from '../audit'
 import { associationRuns } from '../web-runs'
 import { acceptRun, runStatusHandler, type RunEnd } from './accept-run'
@@ -47,7 +50,8 @@ async function auditedAssociation(
   try {
     result = await work
   } catch (error) {
-    await recordRunAudit(deps, log, { key: ASSOCIATION_KEY, outcome: 'failed' })
+    const outcome = error instanceof AssociationInterruptedError ? 'cancelled' : 'failed'
+    await recordRunAudit(deps, log, { key: ASSOCIATION_KEY, outcome })
     throw error
   }
   const problem = await recordRunAudit(
