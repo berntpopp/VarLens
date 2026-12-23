@@ -1,11 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
-import {
-  buildGeneContingencyData,
-  type AssociationVariantRow
-} from '../../../src/main/statistics/contingency'
+import type { AssociationVariantRow } from '../../../src/main/statistics/contingency'
 import { computeGeneAssociation } from '../../../src/main/statistics/gene-tests'
 import { genotypeZygosity, REF_GENOTYPES } from '../../../src/shared/utils/genotype'
+import { buildGeneContingencyData } from './support/association-build'
 
 const SITE = '1:100:A:T'
 const OTHER_SITE = '1:200:C:G'

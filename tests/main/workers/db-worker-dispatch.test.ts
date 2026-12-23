@@ -13,6 +13,7 @@ import {
   type DispatchDependencies,
   type PanelAwareFilter
 } from '../../../src/main/workers/db-worker-dispatch'
+import { receiveBatches } from '../../../src/main/statistics/batch-port'
 
 describe('db-worker-dispatch', () => {
   let db: DatabaseType
@@ -371,12 +372,17 @@ describe('db-worker-dispatch', () => {
 
   // ── Association analysis ──────────────────────────────────
 
-  it('association:build returns result for empty case/variant lists', () => {
-    const result = dispatchTask(makeDeps(), {
-      type: 'association:build',
-      params: [[], [], {}, []]
-    })
-    expect(result).toBeDefined()
+  it('association:build answers on the port of the caller', async () => {
+    const batches = receiveBatches(
+      (port) =>
+        dispatchTask(makeDeps(), {
+          type: 'association:build',
+          params: [[], [], {}, [], port]
+        }) as Promise<void>
+    )
+    const info = { total_genes: 0, samples: [], notes: { non_autosomal_variants: 0 } }
+    expect(await batches.next()).toEqual({ done: false, value: { info, genes: [] } })
+    expect(await batches.next()).toEqual({ done: true, value: undefined })
   })
 })
 

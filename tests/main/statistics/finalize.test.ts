@@ -94,7 +94,9 @@ describe('finalizeAssociationResults warnings', () => {
       groupB_carrier_count: 0,
       groupB_non_carrier_count: 5,
       sites_excluded: { missing_call: 0, conflicting_calls: 0, no_called_alleles: 0 },
-      samples: []
+      variant_mafs: [],
+      variant_cadds: [],
+      calls: new Uint32Array()
     })
     const { results, warnings } = finalizeAssociationResults(
       [gene('A', 0.01), failed, gene('B', 0.03)],

@@ -8,13 +8,13 @@ import type {
 import lrtRef from '../../fixtures/golden/firth-lrt-reference.json'
 import {
   buildCovariateMap,
-  buildGeneContingencyData,
   type AssociationVariantRow,
   type CaseMetaRow
 } from '../../../src/main/statistics/contingency'
 import { computeGeneAssociation } from '../../../src/main/statistics/gene-tests'
 import { finalizeAssociationResults } from '../../../src/main/statistics/finalize'
 import { computeWeight } from '../../../src/main/statistics/weights'
+import { buildGeneContingencyData } from './support/association-build'
 
 function makeSample(group: 0 | 1, dosages: number[], mafs: number[]): SampleBurdenData {
   return {

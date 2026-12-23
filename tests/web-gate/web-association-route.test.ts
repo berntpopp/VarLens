@@ -20,30 +20,38 @@ const CONFIG = {
   max_threads: 4
 }
 
-function sampleGenes() {
-  const sample = (group: 0 | 1, dosage: number) => ({
-    group,
-    dosages: [dosage],
-    variant_mafs: [0.25],
-    variant_cadds: [null],
-    covariate_values: []
-  })
-  return [
-    {
-      gene_symbol: 'GENE1',
-      groupA_carrier_count: 2,
-      groupA_non_carrier_count: 0,
-      groupB_carrier_count: 0,
-      groupB_non_carrier_count: 2,
-      samples: [sample(1, 1), sample(1, 1), sample(0, 0), sample(0, 0)]
-    }
-  ]
+function sampleBatch() {
+  const sample = (group: 0 | 1) => ({ group, covariate_values: [] })
+  return {
+    info: {
+      total_genes: 1,
+      samples: [sample(1), sample(1), sample(0), sample(0)],
+      notes: { non_autosomal_variants: 2 }
+    },
+    genes: [
+      {
+        gene_symbol: 'GENE1',
+        groupA_carrier_count: 2,
+        groupA_non_carrier_count: 0,
+        groupB_carrier_count: 0,
+        groupB_non_carrier_count: 2,
+        sites_excluded: { missing_call: 0, conflicting_calls: 0, no_called_alleles: 0 },
+        variant_mafs: [0.25],
+        variant_cadds: [null],
+        calls: Uint32Array.of(0, 0, 1, 1, 0, 1)
+      }
+    ]
+  }
 }
 
-function harness(build = vi.fn(async () => ({ genes: sampleGenes(), non_autosomal_variants: 2 }))) {
+function harness(
+  batches = vi.fn(async function* () {
+    yield sampleBatch()
+  })
+) {
   const base = makeDeps()
   const publish = vi.fn()
-  const association = new WebAssociationRuns({ builder: { build }, events: { publish } })
+  const association = new WebAssociationRuns({ builder: { batches }, events: { publish } })
   const deps = { ...base.deps, association } as DispatcherDeps
   const { overrides } = buildDispatcher(deps)
   const call = async (key: string, args: unknown[], userId = 7) => {
@@ -52,15 +60,15 @@ function harness(build = vi.fn(async () => ({ genes: sampleGenes(), non_autosoma
     const result = await overrides[key].handle(args, request as never, reply as never, deps)
     return { result, reply }
   }
-  return { call, publish, build, association }
+  return { call, publish, batches, association }
 }
 
 describe('web cohort association', () => {
   test('runs on the server and returns FDR-corrected results', async () => {
-    const { call, publish, build } = harness()
+    const { call, publish, batches } = harness()
     const { result, reply } = await call('cohort:runAssociation', [CONFIG])
     expect(reply.code).not.toHaveBeenCalled()
-    expect(build).toHaveBeenCalledWith([1, 2], [3, 4], {}, [])
+    expect(batches).toHaveBeenCalledWith([1, 2], [3, 4], {}, [])
     const body = result as {
       results: Array<{ gene_symbol: string; q_value: number | null }>
       non_autosomal_variants: number
@@ -82,7 +90,8 @@ describe('web cohort association', () => {
     expect(overlap.result).toMatchObject({ error: 'association-groups-overlap' })
 
     const mixedBuild = harness(
-      vi.fn(async () => {
+      // eslint-disable-next-line require-yield
+      vi.fn(async function* (): AsyncGenerator<never> {
         throw new InvalidParametersError(
           'Mixed genome builds: hg19 and hg38',
           'Mixed genome builds: hg19 and hg38'
@@ -102,11 +111,11 @@ describe('web cohort association', () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve
     })
-    const build = vi.fn(async () => {
+    const batches = vi.fn(async function* () {
       await gate
-      return { genes: sampleGenes(), non_autosomal_variants: 2 }
+      yield sampleBatch()
     })
-    const { call } = harness(build)
+    const { call } = harness(batches)
 
     const first = call('cohort:runAssociation', [CONFIG], 7)
     await Promise.resolve()
