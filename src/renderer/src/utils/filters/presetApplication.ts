@@ -1,19 +1,38 @@
 /**
  * Shared logic for applying database-backed filter presets to filter state.
  *
- * Used by both FilterToolbar (case view) and CohortFilterBar (cohort view)
- * to avoid duplicating the reset-then-merge pattern.
+ * Used by both FilterToolbar (case view) and CohortFilterBar (cohort view).
  */
 
 import type { Ref } from 'vue'
-import type { FilterView } from '../../../../shared/filters/filterDefaults'
+import { createFilterState, type FilterView } from '../../../../shared/filters/filterDefaults'
 import type { FilterState } from '../../../../shared/types/filters'
 import { isTrioMode } from '../../../../shared/types/inheritance'
 import { hasAnnotationFilters } from './activeFilters'
-import { filterResetCount } from './filterReset'
 
 /** Quality thresholds of the de novo filter; they mean nothing without it. */
 const DE_NOVO_FIELDS = ['deNovoMinGq', 'deNovoMinDp', 'deNovoMinAb', 'deNovoMaxParentAb'] as const
+
+/** The fields a preset manages in both views, except the consequences (see `consequencesTarget`). */
+const PRESET_FIELDS = [
+  'maxGnomadAf',
+  'maxInternalAf',
+  'maxCarriers',
+  'minCadd',
+  'funcs',
+  'clinvars',
+  'starredOnly',
+  'hasCommentOnly',
+  'unreviewedHotOnly',
+  'acmgClassifications',
+  'tagIds',
+  'inheritanceModes',
+  'considerPhasing',
+  ...DE_NOVO_FIELDS
+] as const
+
+/** Managed in the cohort view only: in the case view the family is that of the case. */
+const COHORT_FIELDS = ['minCarriers', 'analysisGroupId'] as const
 
 /**
  * Options for applying preset state to filters.
@@ -25,101 +44,60 @@ interface ApplyPresetOptions {
   filters: Ref<FilterState>
   /** Merged preset state from getActiveFilterState() */
   presetState: Partial<FilterState>
+  /** The merged state of the presets that were active before: what they set ends with them */
+  previousState?: Partial<FilterState>
   /** Optional: separate ref for consequences (cohort uses selectedImpactPresets) */
   consequencesTarget?: Ref<string[]>
   /** Optional: include cohort-specific fields (minCarriers, the family) */
   includeCohortFields?: boolean
 }
 
+/** Settings of a mode that is not selected are no filter the user can see: a preset does not bring them back. */
+function dropUnusedModeSettings(filters: Ref<FilterState>): void {
+  const modes = filters.value.inheritanceModes
+  if (!modes.includes('de_novo')) for (const key of DE_NOVO_FIELDS) filters.value[key] = null
+  if (!modes.some((mode) => mode.includes('compound'))) filters.value.considerPhasing = false
+}
+
 /**
- * Reset preset-managed filter fields to defaults, then apply the merged
- * preset state. Handles both case and cohort filter architectures.
+ * Apply the merged state of the active presets. A field that they set replaces the
+ * one in the filters; a field that only the presets of `previousState` set goes back
+ * to its default. Every other filter was set by hand and stays: a preset must not
+ * widen the list by a filter the user did not touch.
  *
  * Note: searchQuery and geneSymbol are intentionally NOT managed by presets.
- * These are ad-hoc user inputs that should persist independently of preset
- * toggles, so they are neither saved nor applied/reset on toggle.
  *
- * The annotation scope is set only when a preset names one, never reset: in the
- * case view it also decides where a new annotation is written.
+ * The annotation scope is set only when a preset names one, never reset
+ * (`useFilterPresetActions` restores the one from before).
  */
 export function applyPresetStateToFilters({
   filters,
   presetState,
+  previousState = {},
   consequencesTarget,
   includeCohortFields
 }: ApplyPresetOptions): void {
-  // Step 1: Reset all preset-manageable fields to defaults
-  filters.value.maxGnomadAf = null
-  filters.value.maxInternalAf = null
-  filters.value.maxCarriers = null
-  filters.value.minCadd = null
-  filters.value.consequences = []
-  filters.value.funcs = []
-  filters.value.clinvars = []
-  filters.value.starredOnly = false
-  filters.value.hasCommentOnly = false
-  filters.value.unreviewedHotOnly = false
-  filters.value.acmgClassifications = []
-  filters.value.tagIds = []
-  filters.value.inheritanceModes = []
-  filters.value.considerPhasing = false
-  for (const key of DE_NOVO_FIELDS) filters.value[key] = null
-
-  if (includeCohortFields === true) {
-    filters.value.minCarriers = null
-    // One family among many here; in the case view it is the family of the case.
-    filters.value.analysisGroupId = null
+  if (presetState.inheritanceModes !== undefined) dropUnusedModeSettings(filters)
+  const defaults = createFilterState()
+  const fields = includeCohortFields === true ? [...PRESET_FIELDS, ...COHORT_FIELDS] : PRESET_FIELDS
+  const changed: Partial<FilterState> = {}
+  for (const key of fields) {
+    const source = presetState[key] !== undefined ? presetState : defaults
+    if (source === defaults && previousState[key] === undefined) continue
+    const value = source[key]
+    Object.assign(changed, { [key]: Array.isArray(value) ? [...value] : value })
   }
-
-  // Also reset the separate consequences target if provided
-  if (consequencesTarget !== undefined) {
-    consequencesTarget.value = []
-  }
-
-  filterResetCount(filters).value++
-
-  // Step 2: Apply merged preset state on top of defaults
-  if (presetState.maxGnomadAf !== undefined) filters.value.maxGnomadAf = presetState.maxGnomadAf
-  if (presetState.maxInternalAf !== undefined)
-    filters.value.maxInternalAf = presetState.maxInternalAf
-  if (presetState.maxCarriers !== undefined) filters.value.maxCarriers = presetState.maxCarriers
-  if (presetState.minCadd !== undefined) filters.value.minCadd = presetState.minCadd
-  if (presetState.funcs !== undefined) filters.value.funcs = presetState.funcs
-  if (presetState.clinvars !== undefined) filters.value.clinvars = presetState.clinvars
-  if (presetState.starredOnly !== undefined) filters.value.starredOnly = presetState.starredOnly
-  if (presetState.hasCommentOnly !== undefined)
-    filters.value.hasCommentOnly = presetState.hasCommentOnly
-  if (presetState.unreviewedHotOnly !== undefined)
-    filters.value.unreviewedHotOnly = presetState.unreviewedHotOnly
-  if (presetState.acmgClassifications !== undefined)
-    filters.value.acmgClassifications = presetState.acmgClassifications
-  if (presetState.annotationScope !== undefined)
-    filters.value.annotationScope = presetState.annotationScope
-  if (presetState.tagIds !== undefined) filters.value.tagIds = [...presetState.tagIds]
-  if (presetState.inheritanceModes !== undefined)
-    filters.value.inheritanceModes = [...presetState.inheritanceModes]
-  if (presetState.analysisGroupId !== undefined)
-    filters.value.analysisGroupId = presetState.analysisGroupId
-  if (presetState.considerPhasing !== undefined)
-    filters.value.considerPhasing = presetState.considerPhasing
-  for (const key of DE_NOVO_FIELDS) {
-    const value = presetState[key]
-    if (value !== undefined) filters.value[key] = value
+  for (const key of ['annotationScope', 'analysisGroupId'] as const) {
+    if (presetState[key] !== undefined) Object.assign(changed, { [key]: presetState[key] })
   }
 
   // Consequences: route to the correct target
-  if (presetState.consequences !== undefined) {
-    if (consequencesTarget !== undefined) {
-      consequencesTarget.value = presetState.consequences
-    } else {
-      filters.value.consequences = presetState.consequences
-    }
+  if (presetState.consequences !== undefined || previousState.consequences !== undefined) {
+    const consequences = [...(presetState.consequences ?? [])]
+    changed.consequences = consequencesTarget === undefined ? consequences : []
+    if (consequencesTarget !== undefined) consequencesTarget.value = consequences
   }
-
-  // Cohort-specific fields
-  if (includeCohortFields === true) {
-    if (presetState.minCarriers !== undefined) filters.value.minCarriers = presetState.minCarriers
-  }
+  Object.assign(filters.value, changed)
 }
 
 /**
