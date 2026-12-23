@@ -69,16 +69,14 @@ export class BatchFileEventReporter {
 
   /**
    * The batch is over: report what the worker's final result knows and no
-   * event covered yet (duplicates skipped after the last imported file). In a
-   * cancelled batch a trailing skipped file may be one the cancel stopped, so
-   * those stay silent.
+   * event covered yet (duplicates skipped after the last imported file).
    */
   finish(results: BatchResults): void {
     if (results.details.length !== this.files.length) return
     results.details.forEach((detail, index) => {
       if (detail.status === 'failed') {
         this.report(index, { status: 'failed', error: detail.error })
-      } else if (detail.status === 'skipped' && !results.cancelled) {
+      } else if (detail.status === 'skipped') {
         this.report(index, { status: 'skipped' })
       }
     })

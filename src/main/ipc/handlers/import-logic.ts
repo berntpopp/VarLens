@@ -96,6 +96,8 @@ export interface ImportResult extends ImportDataReport {
   skipped: number
   errors: string[]
   elapsed: number
+  /** The import was cancelled; `caseId` is 0 unless the case was complete by then. */
+  cancelled?: boolean
 }
 
 /** Options for VCF import; `fieldProfile` applies to JSON imports too. */
@@ -211,7 +213,8 @@ export interface MultiFileImportFileResult {
 }
 
 /**
- * Aggregate result of a multi-file import session.
+ * Aggregate result of a multi-file import session. A file a cancel kept from
+ * being imported is not in `files`; without a case, `caseId` is 0.
  */
 export interface MultiFileImportResult extends ImportDataReport {
   caseId: number
@@ -248,7 +251,8 @@ async function startMultiFileImportSqlite(
   filtersPayload?: ImportFiltersPayload
 ): Promise<MultiFileImportResult> {
   const startTime = Date.now()
-  const isCancelled = (): boolean => signal?.aborted === true
+  let firstFileCancelled = false
+  const isCancelled = (): boolean => firstFileCancelled || signal?.aborted === true
 
   if (files.length === 0) {
     throw new Error('No files provided for import')
@@ -301,15 +305,14 @@ async function startMultiFileImportSqlite(
       throw error
     })
 
+  // A failed file rejects above: without a case the import was cancelled.
   if (firstResult.caseId === 0) {
     await settleAfterWorkerImport(getDb, callbacks.onCohortStale, stale)
-    throw new Error(
-      `Failed to create case from first file: ${
-        firstResult.errors.length > 0 ? firstResult.errors.join(', ') : 'unknown error'
-      }`
-    )
+    const elapsed = Date.now() - startTime
+    return { caseId: 0, totalVariants: 0, totalSkipped: 0, files: [], elapsed }
   }
 
+  firstFileCancelled = firstResult.cancelled === true
   const caseId = firstResult.caseId
   const fileResults: MultiFileImportFileResult[] = []
 
@@ -389,6 +392,7 @@ async function startMultiFileImportSqlite(
       })
       results.forEach((result, n) => {
         const { spec, index } = appended[n]
+        if (result.cancelled === true) return
         if (result.error !== undefined) {
           outcomes.set(index, appendFailure(spec, result.error))
           return

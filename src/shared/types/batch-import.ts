@@ -1,7 +1,30 @@
 import type { ImportFieldProfile } from '../config/import-fields.config'
 import type { BuildConfidence } from '../genome/genome-build'
+import type { ImportDataReport } from './import'
 
 export type DuplicateChoice = 'skip' | 'overwrite'
+
+/** `cancelled`: the import ended before this file, so there is no case of it. */
+export type BatchFileStatus =
+  'pending' | 'importing' | 'success' | 'failed' | 'skipped' | 'cancelled'
+
+export interface BatchFileDetail extends ImportDataReport {
+  filePath: string
+  fileName: string
+  status: BatchFileStatus
+  caseName?: string
+  variantCount?: number
+  error?: string
+}
+
+/** `details` has an entry for every file or sample that was to be imported. */
+export interface BatchResult {
+  succeeded: number
+  failed: number
+  skipped: number
+  cancelled: boolean
+  details: BatchFileDetail[]
+}
 
 export interface DuplicateCheckItem {
   filePath: string

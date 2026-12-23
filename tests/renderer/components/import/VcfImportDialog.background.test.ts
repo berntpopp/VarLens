@@ -156,6 +156,27 @@ describe('VcfImportDialog import in the background', () => {
     expect(failed?.textContent).toContain('Bad header')
   })
 
+  it('names the files a cancel kept out of the case', async () => {
+    finish.resolve(result([]))
+    await flushPromises()
+
+    expect(showSnack.mock.lastCall![0]).toContain('Not imported: index.vcf')
+    await wrapper.setProps({ open: true })
+    await flushPromises()
+    const missing = document.body.querySelector('[data-testid="import-failed-files"]')
+    expect(missing?.textContent).toMatch(/index\.vcf\s+was not imported: the import was cancelled/)
+  })
+
+  it('announces no case when the import was cancelled before there was one', async () => {
+    finish.resolve({ ...result([]), caseId: 0, totalVariants: 0 })
+    await flushPromises()
+
+    expect(wrapper.emitted('case-imported')).toBeUndefined()
+    expect(showSnack.mock.calls.map(([message]) => message)).toEqual([
+      expect.stringContaining('The import was cancelled. No case was created.')
+    ])
+  })
+
   it('adds nothing to the success message when every file was imported', async () => {
     finish.resolve(result([{ filePath: '/data/index.vcf', variantType: 'snv', variantCount: 7 }]))
     await flushPromises()

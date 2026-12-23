@@ -19,6 +19,8 @@ export interface AppendedFile extends ImportDataReport {
   variantCount: number
   skipped: number
   error?: string
+  /** A cancel kept the file from being appended. */
+  cancelled?: boolean
 }
 
 export interface AppendFilesParams {
@@ -104,7 +106,7 @@ export function appendFilesInWorker(p: AppendFilesParams): Promise<AppendedFile[
         onComplete: (msg) => {
           settle()
           msg.results.details.forEach((detail, index) => {
-            if (detail.status === 'skipped') outcomes[index].error = detail.error ?? 'Skipped'
+            if (detail.status === 'cancelled') outcomes[index].cancelled = true
           })
           resolve(outcomes)
         }

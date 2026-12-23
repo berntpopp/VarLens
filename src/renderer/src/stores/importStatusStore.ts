@@ -1,5 +1,6 @@
 import { ref, computed } from 'vue'
 import { defineStore } from 'pinia'
+import type { BatchFileStatus } from '../../../shared/types/api'
 import type { ImportDataReport } from '../../../shared/types/import'
 import type { WebUploadReport } from '../../../shared/types/web-upload'
 import { webUploadLink } from '../../../shared/utils/web-upload-link'
@@ -12,7 +13,7 @@ export interface ImportFileDetail extends ImportDataReport {
   filePath: string
   fileName: string
   caseName: string
-  status: 'pending' | 'importing' | 'success' | 'failed' | 'skipped'
+  status: BatchFileStatus
   variantCount?: number
   error?: string
 }

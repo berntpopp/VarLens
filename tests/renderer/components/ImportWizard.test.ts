@@ -486,12 +486,21 @@ describe('ImportWizard IPC safety', () => {
       await Promise.resolve()
       expect(store.phase).toBe('importing')
 
+      const runId = startedBatchRunId(mockApi)
+      const fileDone = mockApi.batchImport.onFileComplete.mock.calls[0][0]
+      const done = { index: 0, totalFiles: 2, fileName: 'a.json', caseName: 'a' }
+      fileDone({ ...done, runId, status: 'success', caseId: 3, variantCount: 9 })
+      fileDone({ ...done, runId: 'someone-else', status: 'success', caseId: 4 })
+
       await vm.cancelImport()
       pendingStart.reject(new Error('worker stopped after cancellation'))
       await importRun
 
       expect(store.phase).toBe('cancelled')
-      expect(vm.summary.cancelled).toBe(true)
+      expect(vm.summary).toMatchObject({ cancelled: true, succeeded: 1 })
+      expect(vm.summary.details).toMatchObject([{ caseName: 'a', variantCount: 9 }])
+      expect(vm.cancelError).toBe('worker stopped after cancellation')
+      expect(wrapper.emitted('batch-import-complete')).toEqual([[{ totalImported: 1 }]])
       expect(vm.step).toBe(4)
       wrapper.unmount()
     })
@@ -528,7 +537,8 @@ describe('ImportWizard IPC safety', () => {
 
       expect(store.phase).toBe('cancelled')
       expect(vm.step).toBe(4)
-      expect(vm.summary.details).toEqual([])
+      // The old sample was imported before the cancel took effect.
+      expect(vm.summary.details).toMatchObject([{ caseName: 'Old case', status: 'success' }])
       wrapper.unmount()
     })
 

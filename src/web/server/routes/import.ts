@@ -217,10 +217,11 @@ export function buildImportOverrides(): Record<string, OverrideHandler> {
                 normalizedFilters
               ),
             outcomeOf: ({ caseId, files: imported }) => {
-              const complete = imported.every((file) => file.error === undefined)
-              if (caseId !== 0) return complete ? 'completed' : 'partial'
-              // No case: every file failed, or the import was cancelled before the last.
-              return imported.length === normalizedFiles.length ? 'failed' : 'cancelled'
+              // A file a cancel kept from being imported is not listed.
+              const cancelled = imported.length < normalizedFiles.length
+              if (caseId === 0) return cancelled ? 'cancelled' : 'failed'
+              const failed = imported.some((file) => file.error !== undefined)
+              return cancelled || failed ? 'partial' : 'completed'
             },
             toAnswer: (result) => ({
               ...result,

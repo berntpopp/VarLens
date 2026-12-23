@@ -18,6 +18,17 @@ export const BATCH_SAMPLE_COPY = {
     'Several samples of the file have this name. Give each its own name in the file to import them.'
 } as const
 
+/** An import that was cancelled before its end. */
+export const CANCELLED_IMPORT_COPY = {
+  title: 'The import was cancelled.',
+  imported: 'Imported before that',
+  notImported: 'Not imported',
+  nothing: 'Nothing was imported.',
+  tooLate: 'Every file was already processed by then.',
+  reason: 'the import was cancelled',
+  noCase: 'The import was cancelled. No case was created.'
+} as const
+
 /** Variant types a VCF file can be imported as, in menu order. */
 export const VARIANT_TYPE_OPTIONS: ReadonlyArray<{ title: string; value: string }> = [
   { title: 'SNV', value: 'snv' },
