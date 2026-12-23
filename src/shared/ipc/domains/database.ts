@@ -102,8 +102,8 @@ export interface SetRecoveryPassphraseResult {
 }
 
 export interface DatabaseDomainContract {
-  selectFile: () => Promise<string | null>
-  selectSaveLocation: (defaultName: string) => Promise<string | null>
+  selectFile: () => Promise<IpcResult<string | null>>
+  selectSaveLocation: (defaultName: string) => Promise<IpcResult<string | null>>
   open: (path: string, password?: string) => Promise<IpcResult<DatabaseOpenResult>>
   /**
    * `setupPassphrase` is only used to complete the safeStorage-unavailable

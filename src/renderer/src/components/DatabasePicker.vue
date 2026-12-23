@@ -354,7 +354,13 @@ async function handleOpenRecent(path: string): Promise<void> {
 }
 
 async function handleOpen(): Promise<void> {
-  const path = await databaseStore.selectFile()
+  let path: string | null
+  try {
+    path = await databaseStore.selectFile()
+  } catch (error) {
+    emit('error', formatError(error))
+    return
+  }
   if (path !== null) await handleOpenRecent(path)
 }
 
