@@ -111,7 +111,10 @@ export function buildBatchImportOverrides(): Record<string, OverrideHandler> {
           reply.code(400)
           return { error: 'invalid-duplicate-strategy', message: 'duplicateStrategy is invalid' }
         }
-        const parsedFallback = GenomeBuildIdSchema.optional().safeParse(fallbackGenomeBuild)
+        const parsedFallback = GenomeBuildIdSchema.optional().safeParse(
+          // JSON turns an omitted build into null; treat it as absent.
+          fallbackGenomeBuild ?? undefined
+        )
         if (!parsedFallback.success) {
           reply.code(400)
           return { error: 'invalid-genome-build', message: 'fallbackGenomeBuild is invalid' }
@@ -122,20 +125,26 @@ export function buildBatchImportOverrides(): Record<string, OverrideHandler> {
           return { error: 'invalid-run-id', message: 'runId is invalid' }
         }
 
-        const resolution = resolveBatchFiles(filePaths, request.session.user?.id)
+        const userId = request.session.user?.id
+        const validRunId = parsedRunId.data
+        if (userId === undefined) {
+          reply.code(400)
+          return { error: 'invalid-run-id', message: 'runId is invalid' }
+        }
+        // The same call delivered twice: the run it asks for is already there. Only
+        // the caller's own runs count, so nobody learns that somebody else uses the id.
+        const known = batchImportRuns.status(validRunId, { userId, isAdmin: false })
+        if (known.state !== 'unknown') {
+          const { jobId } = known
+          return { accepted: true, runId: validRunId, jobId } satisfies RunAccepted
+        }
+
+        const resolution = resolveBatchFiles(filePaths, userId)
         if (!resolution.ok) {
           reply.code(resolution.status)
           return resolution.body
         }
 
-        const userId = request.session.user?.id
-        const validRunId = parsedRunId.data
-        // Only the caller's own runs count: a refusal never reveals that
-        // somebody else uses the id.
-        if (userId === undefined || batchImportRuns.has(validRunId, userId)) {
-          reply.code(400)
-          return { error: 'invalid-run-id', message: 'runId is invalid' }
-        }
         assertNoActiveImport()
         // Not awaited: the request ends here, the job runs on. A refusal to
         // enqueue (an import is already running) still throws synchronously
