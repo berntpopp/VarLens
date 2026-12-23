@@ -95,6 +95,22 @@ describe('a burden run in batches (SQLite, real workers)', { timeout: 30_000 }, 
     expect(walIsFree()).toBe(true)
   })
 
+  it('lists genes with equal p-values by name, whatever the number of threads', async () => {
+    const run = (max_threads: number): ReturnType<AssociationEngine['run']> =>
+      new AssociationEngine(writer, undefined, pool).run({ ...CONFIG, max_threads })
+    const [one, four] = [await run(1), await run(4)]
+    expect({ ...four, config: null, elapsed_ms: 0 }).toEqual({
+      ...one,
+      config: null,
+      elapsed_ms: 0
+    })
+    const order = one.results.map((r) => ({ p: r.fisher.p_value ?? 2, gene: r.gene_symbol }))
+    expect(new Set(order.map(({ p }) => p)).size).toBeLessThan(GENES)
+    expect(order).toEqual(
+      [...order].sort((a, b) => a.p - b.p || (a.gene < b.gene ? -1 : Number(a.gene > b.gene)))
+    )
+  })
+
   it('cancel in the middle ends the threads, the reader and its transaction', async () => {
     const engine = new AssociationEngine(writer, () => engine.abort(), pool)
     const { results, warnings } = await engine.run(CONFIG)

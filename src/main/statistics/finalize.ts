@@ -61,17 +61,22 @@ function covariateWarnings(rawResults: GeneAssociationResult[], covariates: stri
 
 /**
  * Shared tail of an association run (desktop engine and web runner): collect the warnings,
- * apply Benjamini-Hochberg FDR on the primary test, and sort by primary p-value (nulls last).
+ * apply Benjamini-Hochberg FDR on the primary test, and sort by primary p-value (nulls last),
+ * then by gene name. The genes arrive in the order in which the threads finished them.
  *
  * The FDR denominator is the number of genes with a primary p-value. A gene without one (no
  * usable site, no fit, or failed tests) has no q-value, does not count, and has a warning.
  */
 export function finalizeAssociationResults(
-  rawResults: GeneAssociationResult[],
+  testedGenes: GeneAssociationResult[],
   config: AssociationConfig,
   startedAt: number,
   notes: AssociationRunNotes = { non_autosomal_variants: 0 }
 ): AssociationResults {
+  // Code-unit order, the same on every machine and backend. The sort by p-value below is stable.
+  const rawResults = [...testedGenes].sort((a, b) =>
+    a.gene_symbol < b.gene_symbol ? -1 : Number(a.gene_symbol > b.gene_symbol)
+  )
   const warnings = [
     ...unmatchedGeneWarnings(notes),
     ...covariateWarnings(rawResults, config.covariates)
@@ -95,8 +100,7 @@ export function finalizeAssociationResults(
   results.sort((a, b) => {
     const pa = primaryP(config, a)
     const pb = primaryP(config, b)
-    if (pa === null) return 1
-    if (pb === null) return -1
+    if (pa === null || pb === null) return Number(pa === null) - Number(pb === null)
     return pa - pb
   })
 
