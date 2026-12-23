@@ -41,6 +41,16 @@ export function isTrioMode(mode: string): boolean {
   return (TRIO_MODES as readonly string[]).includes(mode)
 }
 
+/** Over a large cohort a page of these takes seconds: it reads every child and its parents. */
+const COSTLY_COHORT_MODES: readonly string[] = [
+  'candidate_compound_het',
+  'compound_het',
+  'de_novo',
+  'autosomal_dominant'
+]
+export const areCostlyInCohort = (modes: readonly string[]): boolean =>
+  modes.some((mode) => COSTLY_COHORT_MODES.includes(mode))
+
 export interface InheritanceModeMeta {
   mode: InheritanceMode
   abbr: string

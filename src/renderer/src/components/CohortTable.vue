@@ -143,6 +143,7 @@ import type { CohortQueryParams } from '../composables/useCohortData'
 import type { ColumnFiltersParam } from '../../../shared/types/column-filters'
 import { canonicalCohortFilterKey } from '../../../shared/filters/cohort-column-filter-keys'
 import { isIpcError, unwrapIpcResult } from '../../../shared/types/errors'
+import { areCostlyInCohort } from '../../../shared/types/inheritance'
 import type { AcmgClassification } from '../../../shared/config/domain.config'
 import { getCurrentUnsupportedReason } from '../utils/backend-capabilities'
 import { stripVueProxies } from '../utils/stripVueProxies'
@@ -302,7 +303,9 @@ const {
   onSortChange: (sorted) => {
     hasSort.value = sorted
   },
-  prefetchEnabled: isActive,
+  prefetchEnabled: computed(
+    () => isActive.value && !areCostlyInCohort(filters.value.inheritanceModes)
+  ),
   // Scopes the page cache and lets every filter-change source converge on one query
   filterKey: computed(() =>
     JSON.stringify([

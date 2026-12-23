@@ -170,6 +170,36 @@ function rowPrefilters(params: CohortSearchParams, ctx: CohortCarrierSqlContext)
   return conditions
 }
 
+/** What says nothing about the summary row: paging, and the filters on its carriers. */
+const NOT_ON_SUMMARY: ReadonlySet<string> = new Set<keyof CohortSearchParams>([
+  ...(['limit', 'offset', 'cursor', 'sort_by', 'sort_order', '_count_needed'] as const),
+  ...(['inheritance_modes', 'analysis_group_id', 'consider_phasing'] as const),
+  ...(['de_novo_min_gq', 'de_novo_min_dp', 'de_novo_min_ab', 'de_novo_max_parent_ab'] as const),
+  ...(['annotation_scope', 'genome_build', 'variant_type'] as const)
+])
+
+/**
+ * The build and the type, which every view selects, as conditions on the carrier; null
+ * when anything else is asked of the summary row. Each carrier row has a summary row
+ * of its build and type, so there is no need to join half a million of them.
+ */
+function buildAndTypeConditions(
+  params: CohortSearchParams,
+  bind: CohortCarrierSqlContext['bind']
+): string[] | null {
+  const isSet = (value: unknown): boolean =>
+    value !== undefined && value !== '' && !(Array.isArray(value) && value.length === 0)
+  if (Object.entries(params).some(([key, value]) => isSet(value) && !NOT_ON_SUMMARY.has(key))) {
+    return null
+  }
+  const conditions: string[] = []
+  const { genome_build: build, variant_type: type } = params
+  if (isSet(build)) conditions.push(`cc.genome_build = ${bind(build as string)}`)
+  if (type === 'snv') conditions.push("cv.variant_type IN ('snv', 'indel')")
+  else if (isSet(type)) conditions.push(`cv.variant_type = ${bind(type as string)}`)
+  return conditions
+}
+
 /**
  * The carrier rows that pass every other filter: where the variants of a
  * compound het must come from. `perFamily` repeats a row for each of its families.
@@ -188,20 +218,23 @@ function qualifyingRowsSql(
     : ''
   const columns = QUALIFYING_ROW_COLUMNS.map((column) => `cv.${column}`)
   if (perFamily) columns.push('fam.group_id', 'cv.variant_type', 'cc.genome_build')
-  const summary = ctx.summaryRows()
-  const summaryConditions = [...summary.conditions, ...rowPrefilters(params, ctx)]
-  // Without a condition on the summary row, every carrier row has one: no need to join it.
-  const summaryJoin =
-    summaryConditions.length > 0
-      ? `
+  const buildAndType = buildAndTypeConditions(params, ctx.bind)
+  let summaryJoin = ''
+  if (buildAndType === null) {
+    const summary = ctx.summaryRows()
+    const summaryConditions = [...summary.conditions, ...rowPrefilters(params, ctx)]
+    if (summaryConditions.length > 0) {
+      summaryJoin = `
         JOIN (SELECT cvs.* FROM ${summary.from} WHERE ${summaryConditions.join(' AND ')}) cvs
           ON ${on}`
-      : ''
+    }
+  }
   const rows = `SELECT ${columns.join(', ')}
         FROM ${from}${family}${summaryJoin}`
   const conditions = [
     `cv.gt_num IN ${HET_GT_SQL}`,
     'cv.gene_symbol IS NOT NULL',
+    ...(buildAndType ?? []),
     ...carrierConditions(params, ctx)
   ]
   return `(${rows}
@@ -257,10 +290,15 @@ function soloModeConditions(params: CohortSearchParams, ctx: CohortCarrierSqlCon
   return conditions
 }
 
-/** The tables, with the case and the family of the rows `cv` and `fam`. */
+/**
+ * The tables, with the case and the family of the rows `cv` and `fam`. PostgreSQL reads
+ * the members' rows without the view that leaves out unfinished cases: such a family is
+ * not judged at all, and with the join to `cases` it expects one row where there are
+ * half a million, and looks for each of them in turn.
+ */
 function trioContext(ctx: CohortCarrierSqlContext): TrioSqlContext {
   return {
-    variants: ctx.table('variants'),
+    variants: ctx.table(ctx.dialect === 'postgres' ? 'variants_all' : 'variants'),
     members: ctx.table('analysis_group_members'),
     cases: ctx.table('cases'),
     caseMetadata: ctx.table('case_metadata'),
@@ -385,11 +423,17 @@ export type CarrierLookup = 'summary' | 'carriers'
  */
 const SPARSE_MODES = ['de_novo', 'autosomal_dominant', 'x_recessive', 'x_dominant']
 
-/** A page starts at the carriers only when the walk may find too few rows to fill it. */
-export function cohortPageLookup({ inheritance_modes }: CohortSearchParams): CarrierLookup {
+/**
+ * A page starts at the carriers only when the walk may find too few rows to fill it.
+ * Compound het finds all pairs either way, and PostgreSQL then counts them with the page.
+ */
+export function cohortPageLookup(
+  { inheritance_modes }: CohortSearchParams,
+  dialect: SqlDialect
+): CarrierLookup {
   const modes = inheritance_modes ?? []
-  const sparse = modes.length > 0 && modes.every((mode) => SPARSE_MODES.includes(mode))
-  return sparse ? 'carriers' : 'summary'
+  const sparse = dialect === 'postgres' ? [...SPARSE_MODES, 'compound_het'] : SPARSE_MODES
+  return modes.length > 0 && modes.every((mode) => sparse.includes(mode)) ? 'carriers' : 'summary'
 }
 
 interface CohortMatch {

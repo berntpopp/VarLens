@@ -22,7 +22,11 @@ import type { AnnotationChangeEvent } from '../../../src/shared/types/annotation
 import type { CaseChangeEvent } from '../../../src/shared/types/case-events'
 import CohortTable from '../../../src/renderer/src/components/CohortTable.vue'
 import { FiltersKey, createFilters } from '../../../src/renderer/src/composables/useFilters'
-import { bumpFamilyRevision } from '../../../src/renderer/src/composables/useAnalysisGroups'
+import {
+  bumpFamilyRevision,
+  resetAnalysisGroupsState,
+  useAnalysisGroups
+} from '../../../src/renderer/src/composables/useAnalysisGroups'
 import { bumpPanelRevision } from '../../../src/renderer/src/composables/usePanelRevision'
 import { useSettingsStore } from '../../../src/renderer/src/stores/settingsStore'
 import { _resetAnnotationsForTesting } from '../../../src/renderer/src/composables/useAnnotations'
@@ -112,6 +116,7 @@ describe('CohortTable paging', () => {
     )
   }
 
+  beforeEach(resetAnalysisGroupsState)
   beforeEach(async () => {
     pinia = createPinia()
     setActivePinia(pinia)
@@ -387,6 +392,19 @@ describe('CohortTable paging', () => {
     expect(next).toMatchObject({ cursor: `cursor-after-${2 * limit}`, _count_needed: false })
   })
 
+  it.each([
+    ['compound_het', false],
+    ['autosomal_recessive', true]
+  ])('%s: the adjacent page is read before it is asked for: %s', async (mode, isRead) => {
+    useSettingsStore(pinia).prefetchEnabled = true
+    filtersCtx.filters.value.inheritanceModes = [mode]
+    await wrapper.findComponent({ name: 'CohortFilterBar' }).vm.$emit('filter-change')
+    // Adjacent pages are read when the renderer is idle.
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    const ofMode = queries().filter((q) => (q.inheritance_modes as string[])?.includes(mode))
+    expect(ofMode.map((q) => q.offset ?? 0)).toEqual(isRead ? [0, ofMode[0].limit] : [0])
+  })
+
   it('renders the newest request when an older response arrives late', async () => {
     const limit = queries()[0].limit as number
     let releaseSlow!: () => void
@@ -650,6 +668,21 @@ describe('CohortTable paging', () => {
       for (const listener of caseListeners) listener({ ...event, elsewhere: true })
       await vi.advanceTimersByTimeAsync(20_000)
       expect(notice().props('outOfDate')).toBe(false)
+    })
+
+    it('a family whose parent is complete now was left out: says so', async () => {
+      const list = (unfinished_members?: unknown[]) =>
+        vi.fn(async () => [
+          { id: 3, name: 'F3', group_type: 'family', unfinished_members }
+        ]) as never
+      window.api.analysisGroups.list = list([{ case_name: 'Dad', role: 'father' }])
+      await filterBy({ inheritanceModes: ['de_novo'] })
+      expect(notice().props('outOfDate')).toBe(false)
+      window.api.analysisGroups.list = list()
+      await useAnalysisGroups().loadGroups()
+      await flushPromises()
+      expect(queries()).toHaveLength(0)
+      expect(notice().props('outOfDate')).toBe(true)
     })
 
     // Which rows a tag concerns only the server can tell.
