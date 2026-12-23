@@ -3,12 +3,14 @@
  *
  * Node's global fetch (undici) ignores Chromium's proxy settings, so behind a
  * corporate proxy the clients could not reach the network. Desktop main
- * installs Electron's `net.fetch` at app-ready (Chromium stack: system proxy
+ * installs Electron's `net.request` at app-ready (Chromium stack: system proxy
  * and PAC; integrated Windows auth works, but there is no credential prompt,
  * so a Basic-auth proxy answers 407). The web server and tests share these
  * clients and must not import `electron`, so they keep the global fetch,
  * looked up per call so test stubs still apply.
  */
+import { fetchCheckedRedirects } from './redirects'
+
 type ApiFetch = (url: string, init?: RequestInit) => Promise<Response>
 
 /** Upper bound on external API response bodies (20 MiB) to prevent OOM from rogue/malformed upstreams. */
@@ -107,15 +109,20 @@ function wrapBoundedResponse(
   return response
 }
 
-export const apiFetch: ApiFetch = async (url, init) => {
-  const response = await (installed ?? globalThis.fetch)(url, init)
-  return wrapBoundedResponse(response, MAX_API_RESPONSE_BYTES, init?.signal)
+/** `apiFetch` with another body cap, for reference data files larger than an API answer. */
+export function apiFetchUpTo(maxBytes: number): ApiFetch {
+  return async (url, init) => {
+    const response = await fetchCheckedRedirects(installed ?? globalThis.fetch, url, init)
+    return wrapBoundedResponse(response, maxBytes, init?.signal)
+  }
 }
+
+export const apiFetch = apiFetchUpTo(MAX_API_RESPONSE_BYTES)
 
 const BODY_READS = ['json', 'text', 'arrayBuffer', 'blob', 'formData', 'bytes'] as const
 
 /**
- * Adapts Electron's net.fetch to Node fetch semantics the clients rely on:
+ * Adapts a Chromium-stack fetch to Node fetch semantics the clients rely on:
  * an aborted request (also mid-body) rejects with `signal.reason` (e.g. the
  * TimeoutError a retry keys on) rather than a bare AbortError, and no
  * default-session cookies go to or come from third-party API hosts.

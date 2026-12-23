@@ -25,13 +25,6 @@ export interface AnnotationsDomainContract {
     updates: GlobalAnnotationUpdates,
     genomeBuild: string
   ) => Promise<IpcResult<VariantAnnotation>>
-  deleteGlobal: (
-    chr: string,
-    pos: number,
-    ref: string,
-    alt: string,
-    genomeBuild: string
-  ) => Promise<IpcResult<void>>
   getPerCase: (
     caseId: number,
     variantId: number
@@ -46,7 +39,6 @@ export interface AnnotationsDomainContract {
     variantIds: number[],
     updates: BatchPerCaseAnnotationUpdates
   ) => Promise<IpcResult<{ updatedCount: number }>>
-  deletePerCase: (caseId: number, variantId: number) => Promise<IpcResult<void>>
   getForVariant: (
     caseId: number,
     chr: string,

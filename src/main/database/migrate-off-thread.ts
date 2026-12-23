@@ -22,6 +22,7 @@ import {
   type MigratePlaintextToEncryptedParams,
   type MigratePlaintextToEncryptedResult
 } from './plaintext-migration'
+import { buildRekeyedCopy, type RekeyedCopyParams } from './rekeyed-copy'
 
 export interface OffThreadMigrationResult {
   ran: boolean
@@ -137,4 +138,27 @@ export function migratePlaintextToEncryptedOffThread(
       keyId: params.keyId
     } satisfies MigrationWorkerRequest)
   })
+}
+
+/**
+ * Build the re-keyed copy for a password change in `migration-worker.js`, or
+ * in-process in unit tests without the bundle. Rejects when the worker fails
+ * or dies; the database itself is untouched either way.
+ */
+export function buildRekeyedCopyOffThread(params: RekeyedCopyParams): Promise<void> {
+  const workerPath = workerPathOverride ?? resolve(__dirname, 'migration-worker.js')
+  if (!existsSync(workerPath)) {
+    return Promise.resolve().then(() => void buildRekeyedCopy(params))
+  }
+
+  const worker = new Worker(workerPath)
+  return new Promise<void>((done, fail) => {
+    worker.once('message', (msg: MigrationWorkerResponse) => {
+      if (msg.type === 'rekeyed-copy') done()
+      else fail(new Error(msg.type === 'error' ? msg.error : `Unexpected response: ${msg.type}`))
+    })
+    worker.once('error', fail)
+    worker.once('exit', (code) => fail(new Error(`The worker exited with code ${code}`)))
+    worker.postMessage({ kind: 'rekeyed-copy', ...params } satisfies MigrationWorkerRequest)
+  }).finally(() => worker.terminate())
 }

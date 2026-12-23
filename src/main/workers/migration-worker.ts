@@ -1,6 +1,7 @@
 /**
  * Worker thread that brings a SQLite database to the current schema
- * (initializeSchema + runMigrations) off the Electron main thread
+ * (initializeSchema + runMigrations), encrypts a plaintext one or builds the
+ * copy for a password change off the Electron main thread
  * (audit 05, M-6 follow-up).
  *
  * The main process awaits this worker before it constructs DatabaseService,
@@ -18,6 +19,7 @@ import {
   migratePlaintextToEncrypted,
   PlaintextMigrationError
 } from '../database/plaintext-migration'
+import { buildRekeyedCopy } from '../database/rekeyed-copy'
 import type { MigrationWorkerRequest, MigrationWorkerResponse } from './migration-worker-protocol'
 
 if (!parentPort) throw new Error('Must be run as worker thread')
@@ -25,6 +27,17 @@ if (!parentPort) throw new Error('Must be run as worker thread')
 const port = parentPort
 
 port.once('message', (msg: MigrationWorkerRequest) => {
+  if (msg.kind === 'rekeyed-copy') {
+    let response: MigrationWorkerResponse = { type: 'rekeyed-copy' }
+    try {
+      buildRekeyedCopy(msg)
+    } catch (error) {
+      response = { type: 'error', error: error instanceof Error ? error.message : String(error) }
+    }
+    port.postMessage(response)
+    return
+  }
+
   if (msg.kind === 'encrypt-plaintext') {
     let response: MigrationWorkerResponse
     try {

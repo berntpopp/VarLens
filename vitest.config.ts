@@ -1,3 +1,4 @@
+import { aliasDesktopModulesToWebStubs } from './vite.web.config'
 import { defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
 import vuetify from 'vite-plugin-vuetify'
@@ -154,10 +155,12 @@ export default defineConfig({
         // so desktop-only contributors never pay the Electron-boot cost.
         // Run via `make web-gate-parity`.
         extends: true,
+        plugins: [aliasDesktopModulesToWebStubs()],
         test: {
           name: 'web-gate-parity',
           environment: 'node',
           include: ['tests/web-gate/parity/**/*.test.ts'],
+          setupFiles: ['tests/web-gate/parity/node-abi-setup.ts'],
           testTimeout: 120_000,
           hookTimeout: 60_000
         }

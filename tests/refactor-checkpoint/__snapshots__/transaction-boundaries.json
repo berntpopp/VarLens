@@ -58,6 +58,11 @@
       "assignedTo": null
     },
     {
+      "file": "src/main/database/fts-trigger-management.ts",
+      "callerFunction": "migrateVariantTermsFts",
+      "assignedTo": null
+    },
+    {
       "file": "src/main/database/GeneListRepository.ts",
       "callerFunction": "importBedFile",
       "assignedTo": "insertChunk"
@@ -66,6 +71,11 @@
       "file": "src/main/database/migrations.ts",
       "callerFunction": "backfillMissingCaseDataInfo",
       "assignedTo": "backfillTransaction"
+    },
+    {
+      "file": "src/main/database/migrations.ts",
+      "callerFunction": "runMigrations",
+      "assignedTo": null
     },
     {
       "file": "src/main/database/migrations.ts",
@@ -86,6 +96,11 @@
       "file": "src/main/database/numeric-text-migration.ts",
       "callerFunction": "migrateNumericText",
       "assignedTo": "repaired"
+    },
+    {
+      "file": "src/main/database/sequence-end-migration.ts",
+      "callerFunction": "migrateSequenceEnds",
+      "assignedTo": null
     },
     {
       "file": "src/main/database/severity-rank-migration.ts",

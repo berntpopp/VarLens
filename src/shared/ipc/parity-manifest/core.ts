@@ -135,10 +135,6 @@ export const cohortManifest = {
   getGeneBurden: sharedRead(),
   getColumnMeta: sharedRead(),
   getSummaryStatus: sharedRead(),
-  rebuildSummary: desktopOnly(
-    'cohortSummaryRebuild',
-    'Hidden: the Postgres cohort summary is computed live.'
-  ),
   onSummaryRebuilt: adapter('sse'),
   // Postgres association runs per user on the web server (PR-W13).
   // Accepted with a run id; the client is told by SSE and then reads the result.
@@ -151,11 +147,9 @@ export const cohortManifest = {
 export const annotationsManifest = {
   getGlobal: sharedRead(),
   upsertGlobal: sharedWrite(),
-  deleteGlobal: sharedWrite(),
   getPerCase: sharedRead(),
   upsertPerCase: sharedWrite(),
   batchUpsertPerCase: sharedWrite(),
-  deletePerCase: sharedWrite(),
   getForVariant: sharedRead(),
   batchGet: sharedRead()
 } satisfies DomainManifest<'annotations'>

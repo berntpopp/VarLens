@@ -238,52 +238,56 @@ export function registerDatabaseHandlers({
    * Show file picker for selecting database file
    */
   ipcMain.handle('database:selectFile', async () => {
-    const result = await dialog.showOpenDialog({
-      title: 'Open Database',
-      properties: ['openFile'],
-      filters: [
-        { name: 'Database Files', extensions: ['sqlite', 'db', 'sqlite3'] },
-        { name: 'All Files', extensions: ['*'] }
-      ]
+    return wrapHandler(async () => {
+      const result = await dialog.showOpenDialog({
+        title: 'Open Database',
+        properties: ['openFile'],
+        filters: [
+          { name: 'Database Files', extensions: ['sqlite', 'db', 'sqlite3'] },
+          { name: 'All Files', extensions: ['*'] }
+        ]
+      })
+
+      if (result.canceled || result.filePaths.length === 0) {
+        return null
+      }
+
+      const filePath = result.filePaths[0]
+      addAllowedDatabasePath(filePath)
+      return filePath
     })
-
-    if (result.canceled || result.filePaths.length === 0) {
-      return null
-    }
-
-    const filePath = result.filePaths[0]
-    addAllowedDatabasePath(filePath)
-    return filePath
   })
 
   /**
    * Show file picker for selecting save location for new database
    */
   ipcMain.handle('database:selectSaveLocation', async (_event, defaultName: unknown) => {
-    // ANTI-07: Runtime validation at IPC boundary
-    const validated = FilePathSchema.safeParse(defaultName)
-    if (!validated.success) {
-      mainLogger.error(
-        `Invalid database:selectSaveLocation defaultName: ${validated.error.message}`,
-        'database'
-      )
-      throw new Error('Invalid file name')
-    }
-    const result = await dialog.showSaveDialog({
-      title: 'Create New Database',
-      defaultPath: validated.data,
-      filters: [
-        { name: 'Database Files', extensions: ['sqlite', 'db'] },
-        { name: 'All Files', extensions: ['*'] }
-      ]
+    return wrapHandler(async () => {
+      // ANTI-07: Runtime validation at IPC boundary
+      const validated = FilePathSchema.safeParse(defaultName)
+      if (!validated.success) {
+        mainLogger.error(
+          `Invalid database:selectSaveLocation defaultName: ${validated.error.message}`,
+          'database'
+        )
+        throw new Error('Invalid file name')
+      }
+      const result = await dialog.showSaveDialog({
+        title: 'Create New Database',
+        defaultPath: validated.data,
+        filters: [
+          { name: 'Database Files', extensions: ['sqlite', 'db'] },
+          { name: 'All Files', extensions: ['*'] }
+        ]
+      })
+
+      if (result.canceled || !result.filePath) {
+        return null
+      }
+
+      addAllowedDatabasePath(result.filePath)
+      return result.filePath
     })
-
-    if (result.canceled || !result.filePath) {
-      return null
-    }
-
-    addAllowedDatabasePath(result.filePath)
-    return result.filePath
   })
 
   /**

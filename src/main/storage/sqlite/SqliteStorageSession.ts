@@ -116,8 +116,7 @@ export class SqliteStorageSession implements StorageSession {
       this.writeExecutor
     )
     this.publicWriteExecutor = withPhenotypeWriteScores(this.writeExecutor, this.readExecutor)
-    // Auth writes (failed-login counters, user admin) join the writer thread.
-    this.databaseService.auth.setWriter((op) => this.writeExecutor.executeAuthWrite(op))
+    this.routeAuthWrites()
     this.importExecutor = new SqliteImportExecutor({
       getDatabaseService: () => this.databaseService,
       // `getSession` is a deferred closure: it is only invoked at import time
@@ -136,6 +135,11 @@ export class SqliteStorageSession implements StorageSession {
       name: dbPath.split(/[\\/]/).pop() ?? 'varlens.db',
       encrypted: this.databaseService.isEncrypted()
     }
+  }
+
+  /** Auth writes (failed-login counters, user admin) join the writer thread. */
+  private routeAuthWrites(): void {
+    this.databaseService.auth.setWriter((op) => this.writeExecutor.executeAuthWrite(op))
   }
 
   getDatabaseService(): DatabaseService {
@@ -177,12 +181,12 @@ export class SqliteStorageSession implements StorageSession {
   /**
    * Change the database password.
    *
-   * `PRAGMA rekey` rewrites every page and cannot run in WAL mode, and leaving
-   * WAL needs the main connection to be the only one open. So: refuse while a
-   * job or rebuild worker is using the file, then — inside the write queue,
-   * with the writer thread stopped and the read pool suspended — re-key on the
-   * main connection. Reads and writes issued meanwhile wait and then run
-   * against the new key; on failure they run against the unchanged old one.
+   * The file is replaced by a copy under the new key, so the main connection
+   * must be the only one open. So: refuse while a job or rebuild worker is using
+   * the file, then — inside the write queue, with the writer thread stopped and
+   * the read pool suspended — let a worker build the copy and swap it in. Reads
+   * and writes issued meanwhile wait and then run against the new key; on
+   * failure they run against the unchanged old one.
    *
    * An empty password is refused: it would decrypt the database, which is not
    * a supported operation (the IPC schema rejects it too).
@@ -198,11 +202,13 @@ export class SqliteStorageSession implements StorageSession {
     await this.writeExecutor.runExclusive(async () => {
       try {
         await this.dbPool?.suspend()
-        // A job may have started while the writer and pool drained. From here
-        // to `resume()` is synchronous, so nothing can start in between.
-        assertNoActiveDatabaseWork('change the database password')
-        this.databaseService.rekey(newPassword)
+        // A job may have started while the writer and pool drained, or while the
+        // copy was built; from the last check on the swap is synchronous.
+        const assertUnused = (): void => assertNoActiveDatabaseWork('change the database password')
+        assertUnused()
+        await this.databaseService.rekey(newPassword, assertUnused)
       } finally {
+        this.routeAuthWrites()
         // Always: the session must never be left without a working pool. The
         // key is the new one only if the re-key succeeded.
         this.dbPool?.resume(this.databaseService.getEncryptionKey())

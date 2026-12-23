@@ -249,14 +249,14 @@ describe('web dispatcher: error responses never expose stack traces', () => {
 
     const res = await app.inject({
       method: 'POST',
-      url: '/api/caseMetadata/getCohortByName',
-      payload: { args: ['<script>alert(1)</script>'] }
+      url: '/api/tags/create',
+      payload: { args: ['<script>alert(1)</script>', '#00ff00'] }
     })
 
     expect(res.statusCode).toBe(200)
     expectJsonHeaders(res.headers)
     expect(res.json()).toEqual({
-      task: { type: 'case-metadata:getCohortByName', params: ['<script>alert(1)</script>'] }
+      task: { type: 'tags:create', params: ['<script>alert(1)</script>', '#00ff00'] }
     })
   })
 

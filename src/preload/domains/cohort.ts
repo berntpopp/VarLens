@@ -9,7 +9,6 @@ export function createCohortApi(): CohortDomainContract {
     getCarriers: (variant) => ipcRenderer.invoke('cohort:carriers', variant),
     getGeneBurden: () => ipcRenderer.invoke('cohort:geneBurden'),
     getSummaryStatus: () => ipcRenderer.invoke('cohort:summaryStatus'),
-    rebuildSummary: () => ipcRenderer.invoke('cohort:rebuildSummary'),
     runAssociation: (config) => ipcRenderer.invoke('cohort:geneBurdenCompare', config),
     cancelAssociation: () => ipcRenderer.invoke('cohort:geneBurdenCancel')
   }

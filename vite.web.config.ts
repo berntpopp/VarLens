@@ -58,7 +58,8 @@ function copyWebStaticAssets(): Plugin {
   }
 }
 
-function aliasDesktopModulesToWebStubs(): Plugin {
+/** Also used by the parity tests, which run the server from source. */
+export function aliasDesktopModulesToWebStubs(): Plugin {
   return {
     name: 'web-build:alias-desktop-to-web-stubs',
     enforce: 'pre',

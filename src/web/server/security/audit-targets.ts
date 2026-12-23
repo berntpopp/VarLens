@@ -84,9 +84,7 @@ export const AUDIT_TARGETS: Readonly<Record<string, TargetOf | string>> = Object
   'case-metrics:delete': caseAndObject,
 
   'annotations:upsertGlobal': OWN_ROW,
-  'annotations:deleteGlobal': OWN_ROW,
   'annotations:upsertPerCase': caseVariant,
-  'annotations:deletePerCase': caseVariant,
   'annotations:batchUpsertPerCase': caseArg,
   'tags:create': created,
   'tags:update': objectArg,
@@ -137,8 +135,6 @@ export const AUDIT_TARGETS: Readonly<Record<string, TargetOf | string>> = Object
 
   'vep:clearCache': CACHE,
   'hpo:clearCache': CACHE,
-  'myvariant:clearCache': CACHE,
-  'spliceai:clearCache': CACHE,
 
   // Reads that take data out of the application.
   'export:variants': caseArg

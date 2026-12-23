@@ -1,5 +1,6 @@
 import { DatabaseService } from '../../database/DatabaseService'
 import { DbPool } from '../../database/DbPool'
+import { removeRekeyLeftovers } from '../../database/rekeyed-copy'
 import { WrongPasswordError } from '../../database/errors'
 import { tryResolveGeneRefDbPath } from '../../database/geneReferenceLoader'
 import { isNotADatabaseError } from '../../database/sqlite-error'
@@ -47,6 +48,9 @@ export function createSqliteStorageSession(
       throw error
     }
   }
+
+  // The database opens, so what an interrupted password change left is garbage.
+  removeRekeyLeftovers(dbPath)
 
   const geneRefDbPath = tryResolveGeneRefDbPath()
 

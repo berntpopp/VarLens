@@ -71,10 +71,6 @@ export const CAPABILITY_FEATURES = {
     label: 'cohort association tests',
     unavailableInWeb: 'Association tests are not available here.'
   },
-  cohortSummaryRebuild: {
-    label: 'cohort summary rebuild',
-    unavailableInWeb: 'The web version computes the cohort summary live; no rebuild is needed.'
-  },
   localDatabaseFiles: {
     label: 'local database files',
     unavailableInWeb:

@@ -244,12 +244,12 @@ export const useDatabaseStore = defineStore('database', () => {
 
   async function selectFile(): Promise<string | null> {
     requireCapability('localDatabaseFiles')
-    return await getApi().database.selectFile()
+    return unwrapIpcResult(await getApi().database.selectFile())
   }
 
   async function selectSaveLocation(defaultName: string): Promise<string | null> {
     requireCapability('localDatabaseFiles')
-    return await getApi().database.selectSaveLocation(defaultName)
+    return unwrapIpcResult(await getApi().database.selectSaveLocation(defaultName))
   }
 
   async function changePassword(

@@ -2,7 +2,13 @@ import { copyFileSync, mkdirSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { basename, join, resolve } from 'node:path'
 
-import type { LaunchElectronAppResult } from '../../e2e/helpers/electron-app'
+import {
+  dismissDisclaimerIfPresent,
+  launchElectronApp,
+  waitForAppShell,
+  type LaunchElectronAppResult
+} from '../../e2e/helpers/electron-app'
+import { createPerfDatabase } from '../../e2e/helpers/perf-fixture'
 
 interface SerializableIpcError {
   code: string
@@ -32,6 +38,20 @@ export function unwrapIpcResultForParity<T>(value: unknown): T {
   }
 
   return value as T
+}
+
+/** The desktop app with an empty SQLite database: a fresh profile has none open. */
+export async function launchElectronWithDatabase(): Promise<LaunchElectronAppResult> {
+  const session = await launchElectronApp({ hideWindow: true })
+  try {
+    await waitForAppShell(session.window)
+    await dismissDisclaimerIfPresent(session.window)
+    await createPerfDatabase(session.app, session.window, session.userDataDir)
+    return session
+  } catch (error) {
+    await session.cleanup()
+    throw error
+  }
 }
 
 export function stageElectronImportFile(
@@ -96,6 +116,10 @@ export function prepareElectronApiArgs(
     return [stageElectronImportFile(session, args[0]), ...args.slice(1)]
   }
 
+  if (domain === 'regionFiles' && method === 'importBed' && typeof args[1] === 'string') {
+    return [args[0], stageElectronImportFile(session, args[1])]
+  }
+
   return args
 }
 
@@ -108,15 +132,71 @@ function stageElectronImportFilters(
     : filters
 }
 
-export async function callElectronApi<T>(
+interface DialogPick {
+  domain: 'import' | 'batchImport'
+  select: 'selectFile' | 'selectFiles' | 'selectBedFile' | 'selectZip'
+  paths: string[]
+}
+
+/** The file dialogs a person goes through before the app gets these arguments. */
+export function dialogPicksFor(domain: string, method: string, args: unknown[]): DialogPick[] {
+  const strings = (values: unknown[]): string[] =>
+    values.filter((value): value is string => typeof value === 'string')
+  const picks: DialogPick[] = []
+
+  if (domain === 'import' && (method === 'start' || method === 'vcfPreview')) {
+    picks.push({ domain, select: 'selectFile', paths: strings([args[0]]) })
+  }
+  if (domain === 'import' && method === 'vcfMultiPreview' && Array.isArray(args[0])) {
+    picks.push({ domain, select: 'selectFiles', paths: strings(args[0]) })
+  }
+  if (domain === 'import' && method === 'startMultiFile') {
+    const files = Array.isArray(args[1]) ? (args[1] as Array<{ filePath?: unknown } | null>) : []
+    const bedFile = (args[3] as { bedFile?: unknown } | null | undefined)?.bedFile
+    picks.push({
+      domain,
+      select: 'selectFiles',
+      paths: strings(files.map((file) => file?.filePath))
+    })
+    picks.push({ domain, select: 'selectBedFile', paths: strings([bedFile]) })
+  }
+  if (domain === 'batchImport' && (method === 'extractZip' || method === 'testZipPassword')) {
+    picks.push({ domain, select: 'selectZip', paths: strings([args[0]]) })
+  }
+  if (domain === 'regionFiles' && method === 'importBed') {
+    picks.push({ domain: 'import', select: 'selectBedFile', paths: strings([args[1]]) })
+  }
+  return picks.filter((pick) => pick.paths.length > 0)
+}
+
+/**
+ * The app accepts an import path only after its own file dialog returned it
+ * (`src/main/security/import-path-allowlist.ts`). As in the perf E2E, only the
+ * dialog is stubbed; the path is enrolled by the `select*` call a person makes.
+ */
+async function pickThroughDialog(
+  session: LaunchElectronAppResult,
+  pick: DialogPick
+): Promise<void> {
+  await session.app.evaluate(({ dialog }, filePaths) => {
+    dialog.showOpenDialog = (async () => ({
+      canceled: false,
+      filePaths
+    })) as unknown as typeof dialog.showOpenDialog
+  }, pick.paths)
+  const picked = await callExposedApi(session, pick.domain, pick.select, [])
+  if (unwrapIpcResultForParity<unknown>(picked) === null) {
+    throw new Error(`${pick.domain}.${pick.select} returned no file`)
+  }
+}
+
+async function callExposedApi(
   session: LaunchElectronAppResult,
   domain: string,
   method: string,
-  args: unknown[] = []
-): Promise<T> {
-  const apiDomain = domain === 'batch-import' ? 'batchImport' : domain
-  const preparedArgs = prepareElectronApiArgs(session, apiDomain, method, args)
-  const raw = await session.window.evaluate(
+  args: unknown[]
+): Promise<unknown> {
+  return await session.window.evaluate(
     async ({ domain: innerDomain, method: innerMethod, args: innerArgs }) => {
       const api = (window as unknown as { api?: Record<string, Record<string, unknown>> }).api
       const fn = api?.[innerDomain]?.[innerMethod]
@@ -125,7 +205,21 @@ export async function callElectronApi<T>(
       }
       return await (fn as (...callArgs: unknown[]) => Promise<unknown>)(...innerArgs)
     },
-    { domain: apiDomain, method, args: preparedArgs }
+    { domain, method, args }
   )
+}
+
+export async function callElectronApi<T>(
+  session: LaunchElectronAppResult,
+  domain: string,
+  method: string,
+  args: unknown[] = []
+): Promise<T> {
+  const apiDomain = domain === 'batch-import' ? 'batchImport' : domain
+  const preparedArgs = prepareElectronApiArgs(session, apiDomain, method, args)
+  for (const pick of dialogPicksFor(apiDomain, method, preparedArgs)) {
+    await pickThroughDialog(session, pick)
+  }
+  const raw = await callExposedApi(session, apiDomain, method, preparedArgs)
   return unwrapIpcResultForParity<T>(raw)
 }

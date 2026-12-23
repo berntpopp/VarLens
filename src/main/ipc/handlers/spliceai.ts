@@ -10,7 +10,7 @@ import { mainLogger } from '../../services/MainLogger'
 
 /**
  * SpliceAI Lookup (Broad Institute) IPC handlers
- * Channels: spliceai:fetch, spliceai:clearCache
+ * Channel: spliceai:fetch
  */
 
 // Singleton instances - lazy initialization
@@ -69,16 +69,4 @@ export function registerSpliceAIHandlers({ ipcMain, getDb }: HandlerDependencies
       })
     }
   )
-
-  /**
-   * Clear SpliceAI cache
-   */
-  ipcMain.handle('spliceai:clearCache', async () => {
-    return wrapHandler(async () => {
-      if (spliceAIClient) {
-        spliceAIClient.clearCache()
-      }
-      return { success: true }
-    })
-  })
 }

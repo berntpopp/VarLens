@@ -186,7 +186,7 @@ describe('web dispatcher adapters: read seams', () => {
     const { overrides } = buildDispatcher(deps)
 
     expect(overrides['database:recentList']).toBeUndefined()
-    expect(overrides['cohort:rebuildSummary']).toBeUndefined()
+    expect(overrides['geneRef:update']).toBeUndefined()
   })
 
   test('database.capabilities reports export as supported (served as browser downloads)', async () => {

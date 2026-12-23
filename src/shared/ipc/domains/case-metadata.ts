@@ -22,12 +22,9 @@ export interface CaseMetadataDomainContract {
     updates: { name?: string; description?: string | null }
   ) => Promise<IpcResult<CohortGroup>>
   deleteCohort: (cohortId: number) => Promise<IpcResult<void>>
-  getCohortByName: (name: string) => Promise<IpcResult<CohortGroup | null>>
-  getCaseCohorts: (caseId: number) => Promise<IpcResult<CohortGroup[]>>
   assignCohort: (caseId: number, cohortId: number) => Promise<IpcResult<void>>
   removeCohort: (caseId: number, cohortId: number) => Promise<IpcResult<void>>
   setCohorts: (caseId: number, cohortIds: number[]) => Promise<IpcResult<void>>
-  getHpoTerms: (caseId: number) => Promise<IpcResult<CaseHpoTerm[]>>
   assignHpoTerm: (
     caseId: number,
     hpoId: string,

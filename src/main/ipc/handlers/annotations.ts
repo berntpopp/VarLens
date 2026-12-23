@@ -44,8 +44,7 @@ function broadcastAnnotationChanged(ev: AnnotationChangeEvent): void {
 /**
  * Annotations IPC handlers
  * Channels: annotations:getGlobal, annotations:upsertGlobal, annotations:getPerCase,
- *           annotations:upsertPerCase, annotations:deleteGlobal, annotations:deletePerCase,
- *           annotations:getForVariant
+ *           annotations:upsertPerCase, annotations:getForVariant
  */
 export function registerAnnotationHandlers({
   ipcMain,
@@ -132,38 +131,6 @@ export function registerAnnotationHandlers({
           validatedUpdates.data,
           () => getDbManager().getCurrentSession()
         )
-      })
-    }
-  )
-
-  /**
-   * Delete global annotation for a variant
-   */
-  ipcMain.handle(
-    'annotations:deleteGlobal',
-    async (_event, chr: unknown, pos: unknown, ref: unknown, alt: unknown, build: unknown) => {
-      return wrapHandler(async () => {
-        // ANTI-07: Runtime validation at IPC boundary
-        const validated = GlobalVariantCoordsSchema.safeParse({
-          chr,
-          pos,
-          ref,
-          alt,
-          genome_build: build
-        })
-        if (!validated.success) {
-          mainLogger.error(
-            `Invalid annotations:deleteGlobal coords: ${validated.error.message}`,
-            'annotations'
-          )
-          throw new Error('Invalid variant coordinates')
-        }
-
-        const session = getDbManager().getCurrentSession()
-        await session
-          .getWriteExecutor()
-          .execute({ type: 'annotations:deleteGlobal', params: [validated.data] })
-        return undefined
       })
     }
   )
@@ -262,33 +229,6 @@ export function registerAnnotationHandlers({
           () => getDbManager().getCurrentSession(),
           broadcastAnnotationChanged
         )
-      })
-    }
-  )
-
-  /**
-   * Delete per-case annotation for a variant
-   */
-  ipcMain.handle(
-    'annotations:deletePerCase',
-    async (_event, caseId: unknown, variantId: unknown) => {
-      return wrapHandler(async () => {
-        // ANTI-07: Runtime validation at IPC boundary
-        const validated = CaseVariantIdSchema.safeParse({ caseId, variantId })
-        if (!validated.success) {
-          mainLogger.error(
-            `Invalid annotations:deletePerCase params: ${validated.error.message}`,
-            'annotations'
-          )
-          throw new Error('Invalid case/variant ID')
-        }
-
-        const session = getDbManager().getCurrentSession()
-        await session.getWriteExecutor().execute({
-          type: 'annotations:deletePerCase',
-          params: [validated.data.caseId, validated.data.variantId]
-        })
-        return undefined
       })
     }
   )

@@ -101,7 +101,6 @@ const NOT_CALLED: Record<string, string> = {
   'cases.delete': 'runs in a built worker file',
   'cases.deleteBatch': 'runs in a built worker file',
   'cases.startDelete': 'runs in a built worker file',
-  'cohort.rebuildSummary': 'runs in a built worker file',
   'geneRef.update': 'downloads reference data',
   'hpoData.update': 'downloads reference data'
 }

@@ -449,22 +449,6 @@ export async function getSummaryStatus(
 }
 
 /**
- * Rebuild the cohort summary, emitting stale/fresh/progress events via callbacks.
- */
-export async function rebuildSummary(
-  getDb: () => DatabaseService,
-  callbacks: CohortCallbacks
-): Promise<void> {
-  const db = getDb()
-  callbacks.onSummaryStale?.({ is_stale: true })
-  await spawnRebuildWorker(db.getPath(), db.getEncryptionKey(), (progress) => {
-    callbacks.onSummaryProgress?.(progress)
-  })
-  db.cohort.invalidateColumnMetaCache()
-  callbacks.onSummaryFresh?.({ is_stale: false })
-}
-
-/**
  * Check if a startup rebuild is needed and spawn the worker if so.
  * Notifies via callbacks so the UI can show a progress indicator.
  */

@@ -129,9 +129,6 @@ describe('web dispatcher: auto-route argument schemas', () => {
     ['cases:resolveBuildReviews', [[{ caseId: 7, build: 'GRCh37' }]]],
     ['case-metadata:get', [7]],
     ['case-metadata:listCohorts', []],
-    ['case-metadata:getCohortByName', ['Epilepsy trios']],
-    ['case-metadata:getCaseCohorts', [7]],
-    ['case-metadata:getHpoTerms', [7]],
     ['case-metadata:getDataInfo', [7]],
     ['case-metadata:listExternalIds', [7]],
     ['case-metadata:distinctHpoTerms', []],
@@ -179,7 +176,6 @@ describe('web dispatcher: auto-route argument schemas', () => {
     ['tags:removeVariantTag', [7, 1234, 5]],
     ['tags:setVariantTags', [7, 1234, [5, 6]]],
     ['annotations:getPerCase', [7, 1234]],
-    ['annotations:deletePerCase', [7, 1234]],
     [
       'annotations:batchGet',
       [7, [{ chr: 'chr17', pos: 43045712, ref: 'T', alt: 'C', variantId: 1234 }]]

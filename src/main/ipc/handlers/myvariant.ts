@@ -10,7 +10,7 @@ import { mainLogger } from '../../services/MainLogger'
 
 /**
  * MyVariant.info IPC handlers
- * Channels: myvariant:fetch, myvariant:clearCache
+ * Channel: myvariant:fetch
  */
 
 // Singleton instances - lazy initialization
@@ -72,16 +72,4 @@ export function registerMyVariantHandlers({ ipcMain, getDb }: HandlerDependencie
       })
     }
   )
-
-  /**
-   * Clear myvariant cache
-   */
-  ipcMain.handle('myvariant:clearCache', async () => {
-    return wrapHandler(async () => {
-      if (myVariantClient) {
-        myVariantClient.clearCache()
-      }
-      return { success: true }
-    })
-  })
 }

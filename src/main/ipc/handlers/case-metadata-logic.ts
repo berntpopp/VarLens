@@ -109,39 +109,9 @@ export async function deleteCohort(
     })
 }
 
-/**
- * Get cohort group by name.
- */
-export async function getCohortByName(
-  name: string,
-  getSession: () => StorageSession
-): Promise<unknown> {
-  return await getSession()
-    .getReadExecutor()
-    .execute({
-      type: 'case-metadata:getCohortByName',
-      params: [name]
-    })
-}
-
 // ============================================================
 // Case-Cohort Links
 // ============================================================
-
-/**
- * Get all cohorts for a case.
- */
-export async function getCaseCohorts(
-  caseId: number,
-  getSession: () => StorageSession
-): Promise<unknown> {
-  return await getSession()
-    .getReadExecutor()
-    .execute({
-      type: 'case-metadata:getCaseCohorts',
-      params: [caseId]
-    })
-}
 
 /**
  * Assign a case to a cohort.
@@ -194,21 +164,6 @@ export async function setCohorts(
 // ============================================================
 // HPO Terms
 // ============================================================
-
-/**
- * Get all HPO terms for a case.
- */
-export async function getHpoTerms(
-  caseId: number,
-  getSession: () => StorageSession
-): Promise<unknown> {
-  return await getSession()
-    .getReadExecutor()
-    .execute({
-      type: 'case-metadata:getHpoTerms',
-      params: [caseId]
-    })
-}
 
 /**
  * Assign (upsert) an HPO term; `flags` set its status (see MetadataRepository.assignCaseHpoTerm).

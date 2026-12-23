@@ -651,7 +651,6 @@ export const mockApi: WindowAPI = {
       is_stale: false,
       last_rebuilt_at: Math.floor(Date.now() / 1000)
     }),
-    rebuildSummary: async () => {},
     onSummaryRebuilt: () => () => {},
     ...mockAssociationApi
   },
@@ -672,7 +671,6 @@ export const mockApi: WindowAPI = {
       created_at: Date.now(),
       updated_at: Date.now()
     }),
-    deleteGlobal: async () => {},
     getPerCase: async () => null,
     upsertPerCase: async (caseId, variantId, updates) => ({
       id: 1,
@@ -688,7 +686,6 @@ export const mockApi: WindowAPI = {
     batchUpsertPerCase: async (_caseId, variantIds) => ({
       updatedCount: variantIds.length
     }),
-    deletePerCase: async () => {},
     getForVariant: async () => ({ global: null, perCase: null }),
     batchGet: async () => ({})
   },
@@ -720,8 +717,7 @@ export const mockApi: WindowAPI = {
       success: false as const,
       error: 'Mock mode - MyVariant not available',
       offline: true
-    }),
-    clearCache: async () => ({ success: true })
+    })
   },
 
   spliceai: {
@@ -729,8 +725,7 @@ export const mockApi: WindowAPI = {
       success: false as const,
       error: 'Mock mode - SpliceAI not available',
       offline: true
-    }),
-    clearCache: async () => ({ success: true })
+    })
   },
 
   caseMetadata: {
@@ -769,12 +764,9 @@ export const mockApi: WindowAPI = {
       created_at: Date.now()
     }),
     deleteCohort: async () => {},
-    getCohortByName: async () => null,
-    getCaseCohorts: async () => [],
     assignCohort: async () => {},
     removeCohort: async () => {},
     setCohorts: async () => {},
-    getHpoTerms: async () => [],
     assignHpoTerm: async (caseId, hpoId, hpoLabel, flags) => ({
       id: 1,
       case_id: caseId,
@@ -1021,11 +1013,6 @@ export const mockApi: WindowAPI = {
       builtAt: 0
     }),
     assemblies: async () => [],
-    checkUpdates: async () => ({
-      currentBuiltAt: 0,
-      daysSinceBuilt: 0,
-      needsUpdate: false
-    }),
     update: async () => ({ success: true, message: 'Updated' })
   },
 

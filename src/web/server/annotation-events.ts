@@ -41,11 +41,6 @@ const CHANGES: Record<string, Where | undefined> = {
     variantId,
     kind: detectAnnotationChangeKind(updates)
   }),
-  'annotations:deletePerCase': ([caseId, variantId]: [number, number]) => ({
-    caseId,
-    variantId,
-    kind: 'any'
-  }),
   'annotations:batchUpsertPerCase': ([caseId, ids, updates]: [number, number[], Updates]) => ({
     caseId,
     variantId: ids.length === 1 ? ids[0] : null,
@@ -62,18 +57,6 @@ const CHANGES: Record<string, Where | undefined> = {
     caseId: null,
     variantId: null,
     kind: detectAnnotationChangeKind(updates),
-    global: { chr, pos, ref, alt, genomeBuild }
-  }),
-  'annotations:deleteGlobal': ([chr, pos, ref, alt, genomeBuild]: [
-    string,
-    number,
-    string,
-    string,
-    string
-  ]) => ({
-    caseId: null,
-    variantId: null,
-    kind: 'any',
     global: { chr, pos, ref, alt, genomeBuild }
   }),
   'tags:assignVariantTag': rowTag,

@@ -57,7 +57,9 @@ export async function createPerfDatabase(
     async (args: { path: string; passphrase: string }) => {
       const { path, passphrase } = args
       const picked = await window.api.database.selectSaveLocation('perf-e2e.db')
-      if (picked === null) return { code: 'E2E', message: 'save dialog stub returned null' }
+      if (typeof picked !== 'string') {
+        return { code: 'E2E', message: 'save dialog stub returned no path' }
+      }
       const created = await window.api.database.create(path)
       const needsSetup =
         typeof created === 'object' && created !== null && 'needsPassphraseSetup' in created &&

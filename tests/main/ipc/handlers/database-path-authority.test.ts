@@ -261,6 +261,33 @@ describe('database path-authority gate', () => {
     }
   )
 
+  describe('file dialogs', () => {
+    it.each([
+      ['database:selectFile', []],
+      ['database:selectSaveLocation', ['new-db.sqlite']]
+    ])('%s returns null when the dialog is cancelled', async (channel, args) => {
+      const ipcMain = makeIpcMain()
+      registerDatabaseHandlers(makeDeps(ipcMain) as never)
+      vi.mocked(dialog.showOpenDialog).mockResolvedValue({ canceled: true, filePaths: [] })
+      vi.mocked(dialog.showSaveDialog).mockResolvedValue({ canceled: true, filePath: '' })
+
+      expect(await invokeHandler(ipcMain, channel, ...args)).toBeNull()
+    })
+
+    it.each([
+      ['database:selectFile', []],
+      ['database:selectSaveLocation', ['new-db.sqlite']],
+      ['database:selectSaveLocation', [42]]
+    ])('%s returns a serialized error instead of rejecting', async (channel, args) => {
+      const ipcMain = makeIpcMain()
+      registerDatabaseHandlers(makeDeps(ipcMain) as never)
+      vi.mocked(dialog.showOpenDialog).mockRejectedValue(new Error('no portal'))
+      vi.mocked(dialog.showSaveDialog).mockRejectedValue(new Error('no portal'))
+
+      expect(isIpcError(await invokeHandler(ipcMain, channel, ...args))).toBe(true)
+    })
+  })
+
   describe('database:open', () => {
     it('rejects a path with no dialog/recent/active authority', async () => {
       const ipcMain = makeIpcMain()

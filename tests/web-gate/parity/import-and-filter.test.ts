@@ -1,14 +1,10 @@
 import { afterAll, describe, expect, test } from 'vitest'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { dirname, resolve } from 'path'
-import {
-  launchElectronApp,
-  waitForAppShell,
-  dismissDisclaimerIfPresent,
-  type LaunchElectronAppResult
-} from '../../e2e/helpers/electron-app'
-import { importOnWeb, startWebDriver } from '../helpers/web-driver'
-import { callElectronApi, unwrapIpcResultForParity } from './electron-harness'
+import type { LaunchElectronAppResult } from '../../e2e/helpers/electron-app'
+import { startWebDriver } from '../helpers/web-driver'
+import { callElectronApi, launchElectronWithDatabase } from './electron-harness'
+import { callWebApi } from './web-harness'
 
 /**
  * Phase 1 gate — Layer 3 parity scenario #1.
@@ -80,9 +76,7 @@ interface ImportAndFilterSnapshot {
 async function runScenarioOnElectron(): Promise<NormalizedCases> {
   let session: LaunchElectronAppResult | undefined
   try {
-    session = await launchElectronApp({ hideWindow: true })
-    await waitForAppShell(session.window)
-    await dismissDisclaimerIfPresent(session.window)
+    session = await launchElectronWithDatabase()
 
     // Drive through the full preload -> IPC -> main -> DB stack.
     const result = await callElectronApi<unknown>(session, 'cases', 'list')
@@ -104,9 +98,7 @@ interface ImportAndFilterRaw {
 async function runImportScenarioOnElectron(vcfPath: string): Promise<ImportAndFilterRaw> {
   let session: LaunchElectronAppResult | undefined
   try {
-    session = await launchElectronApp({ hideWindow: true })
-    await waitForAppShell(session.window)
-    await dismissDisclaimerIfPresent(session.window)
+    session = await launchElectronWithDatabase()
 
     // The preload `import.start` returns a Promise that resolves with the
     // ImportResult once the worker finishes. Progress events exist via
@@ -258,8 +250,11 @@ describe.skipIf(!SHOULD_RUN_PARITY || !isElectronBuilt)('parity: cases.list on a
 async function runImportScenarioOnWeb(vcfPath: string): Promise<ImportAndFilterRaw> {
   const driver = await startWebDriver()
   try {
-    const importResult = unwrapIpcResultForParity<{ caseId: number; variantCount: number }>(
-      await importOnWeb(driver, 'start', [vcfPath, 'parity-test-case', { genomeBuild: 'GRCh38' }])
+    const importResult = await callWebApi<{ caseId: number; variantCount: number }>(
+      driver,
+      'import',
+      'start',
+      [vcfPath, 'parity-test-case', { genomeBuild: 'GRCh38' }]
     )
     const caseId = importResult.caseId
 

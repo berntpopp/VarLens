@@ -166,6 +166,26 @@ describe('DatabasePicker', () => {
     expect(document.body.textContent).toContain('Enter Database Password')
   })
 
+  it('reports a failing file dialog and opens nothing', async () => {
+    mockApi.database.selectFile = vi.fn().mockResolvedValue({
+      code: 'UNKNOWN',
+      message: 'portal is gone',
+      userMessage: 'The file dialog could not be shown'
+    })
+    mockApi.database.open = vi.fn()
+
+    mountPicker()
+    await openPickerMenu()
+    const open = [...document.body.querySelectorAll('.v-list-item')].find(
+      (el) => el.textContent?.trim() === 'Open...'
+    ) as HTMLElement
+    open.click()
+    await flushPromises()
+
+    expect(wrapper.emitted('error')).toEqual([['The file dialog could not be shown']])
+    expect(mockApi.database.open).not.toHaveBeenCalled()
+  })
+
   it('reports a refused open (damaged file) instead of failing silently', async () => {
     mockApi.database.selectFile = vi.fn().mockResolvedValue('/x.xlsx')
     mockApi.database.open = vi.fn().mockResolvedValue({

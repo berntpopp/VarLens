@@ -21,12 +21,9 @@ describe('case-metadata-logic exports', () => {
     expect(typeof logic.createCohort).toBe('function')
     expect(typeof logic.updateCohort).toBe('function')
     expect(typeof logic.deleteCohort).toBe('function')
-    expect(typeof logic.getCohortByName).toBe('function')
-    expect(typeof logic.getCaseCohorts).toBe('function')
     expect(typeof logic.assignCohort).toBe('function')
     expect(typeof logic.removeCohort).toBe('function')
     expect(typeof logic.setCohorts).toBe('function')
-    expect(typeof logic.getHpoTerms).toBe('function')
     expect(typeof logic.assignHpoTerm).toBe('function')
     expect(typeof logic.removeHpoTerm).toBe('function')
     expect(typeof logic.getDataInfo).toBe('function')
@@ -41,9 +38,6 @@ describe('case-metadata-logic storage executor routing', () => {
 
     await expect(logic.getMetadata(1, getSession)).resolves.toBe('read-result')
     await expect(logic.listCohorts(getSession)).resolves.toBe('read-result')
-    await expect(logic.getCohortByName('research', getSession)).resolves.toBe('read-result')
-    await expect(logic.getCaseCohorts(1, getSession)).resolves.toBe('read-result')
-    await expect(logic.getHpoTerms(1, getSession)).resolves.toBe('read-result')
     await expect(logic.getDataInfo(1, getSession)).resolves.toBe('read-result')
     await expect(logic.listExternalIds(1, getSession)).resolves.toBe('read-result')
     await expect(logic.distinctHpoTerms(getSession)).resolves.toBe('read-result')
@@ -54,9 +48,6 @@ describe('case-metadata-logic storage executor routing', () => {
     expect(readExecute.mock.calls.map(([task]) => task)).toEqual([
       { type: 'case-metadata:get', params: [1] },
       { type: 'case-metadata:listCohorts', params: [] },
-      { type: 'case-metadata:getCohortByName', params: ['research'] },
-      { type: 'case-metadata:getCaseCohorts', params: [1] },
-      { type: 'case-metadata:getHpoTerms', params: [1] },
       { type: 'case-metadata:getDataInfo', params: [1] },
       { type: 'case-metadata:listExternalIds', params: [1] },
       { type: 'case-metadata:distinctHpoTerms', params: [] },

@@ -284,10 +284,8 @@ export function createMockApi(): MockApi {
     annotations: {
       getGlobal: vi.fn().mockResolvedValue(null),
       upsertGlobal: vi.fn().mockResolvedValue(undefined),
-      deleteGlobal: vi.fn().mockResolvedValue(undefined),
       getPerCase: vi.fn().mockResolvedValue(null),
       upsertPerCase: vi.fn().mockResolvedValue(undefined),
-      deletePerCase: vi.fn().mockResolvedValue(undefined),
       getForVariant: vi.fn().mockResolvedValue({ global: null, perCase: null }),
       batchGet: vi.fn().mockResolvedValue({})
     },
@@ -305,13 +303,11 @@ export function createMockApi(): MockApi {
     },
 
     myvariant: {
-      fetch: vi.fn().mockResolvedValue(null),
-      clearCache: vi.fn().mockResolvedValue(undefined)
+      fetch: vi.fn().mockResolvedValue(null)
     },
 
     spliceai: {
-      fetch: vi.fn().mockResolvedValue(null),
-      clearCache: vi.fn().mockResolvedValue(undefined)
+      fetch: vi.fn().mockResolvedValue(null)
     },
 
     caseMetadata: {
@@ -321,12 +317,9 @@ export function createMockApi(): MockApi {
       listCohorts: vi.fn().mockResolvedValue([]),
       createCohort: vi.fn().mockResolvedValue({ id: 1 }),
       deleteCohort: vi.fn().mockResolvedValue(undefined),
-      getCohortByName: vi.fn().mockResolvedValue(null),
-      getCaseCohorts: vi.fn().mockResolvedValue([]),
       assignCohort: vi.fn().mockResolvedValue(undefined),
       removeCohort: vi.fn().mockResolvedValue(undefined),
       setCohorts: vi.fn().mockResolvedValue(undefined),
-      getHpoTerms: vi.fn().mockResolvedValue([]),
       assignHpoTerm: vi.fn().mockResolvedValue(undefined),
       removeHpoTerm: vi.fn().mockResolvedValue(undefined)
     },
@@ -386,9 +379,6 @@ export function createMockApi(): MockApi {
         builtAt: Math.floor(Date.now() / 1000)
       }),
       assemblies: vi.fn().mockResolvedValue([]),
-      checkUpdates: vi
-        .fn()
-        .mockResolvedValue({ currentBuiltAt: 0, daysSinceBuilt: 0, needsUpdate: false }),
       update: vi.fn().mockResolvedValue({ success: true, message: 'Updated' })
     },
 

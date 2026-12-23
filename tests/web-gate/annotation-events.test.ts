@@ -51,13 +51,11 @@ describe('changed annotations are announced to every user', () => {
   test.each([
     ['annotations/upsertPerCase', [3, 9, { starred: true }], { ...row, kind: 'star' }],
     ['annotations/upsertPerCase', [3, 9, { per_case_comment: 'x' }], { ...row, kind: 'comment' }],
-    ['annotations/deletePerCase', [3, 9], { ...row, kind: 'any' }],
     [
       'annotations/upsertGlobal',
       [...LOCUS, { acmg_classification: 'Benign' }, 'GRCh38'],
       { ...EVERYWHERE, kind: 'acmg', global: AT }
     ],
-    ['annotations/deleteGlobal', [...LOCUS, 'GRCh38'], { ...EVERYWHERE, kind: 'any', global: AT }],
     ['tags/assignVariantTag', [3, 9, 2], { ...row, kind: 'tag' }],
     ['tags/removeVariantTag', [3, 9, 2], { ...row, kind: 'tag' }],
     ['tags/setVariantTags', [3, 9, [2]], { ...row, kind: 'tag' }],
