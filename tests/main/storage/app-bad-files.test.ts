@@ -26,7 +26,6 @@ const UTF16 = 'The file is UTF-16 text. Save it as UTF-8 and import it again.'
 const NOT_JSON = 'Failed to parse the file. Please check the file format.'
 const DAMAGED = 'The compressed file is damaged or incomplete. Copy or download it again.'
 const UNSTORABLE = 'The input contains a character that cannot be stored. Remove it and try again.'
-const TOO_LONG = 'The input contains a value that is too long to be stored.'
 
 const VCF =
   '##fileformat=VCFv4.2\n' +
@@ -72,9 +71,7 @@ const BAD_FILES: Record<string, [content: string | Buffer, text: string, raw?: s
 /** Gene symbols that PostgreSQL cannot store; SQLite does. */
 const UNSTORABLE_GENES: Array<[file: string, gene: string, text: string]> = [
   ['nul.json', '\\u0000', UNSTORABLE],
-  ['half-pair.json', '\\ud800', UNSTORABLE],
-  // 0.9 MB of distinct words: with their positions, too much for the full-text column.
-  ['many-genes.json', Array.from({ length: 90_000 }, (_, i) => `GENE${i}`).join(' '), TOO_LONG]
+  ['half-pair.json', '\\ud800', UNSTORABLE]
 ]
 /** Too long for an index entry, which holds a prefix of it. */
 const LONG_GENE = randomBytes(6000).toString('base64')

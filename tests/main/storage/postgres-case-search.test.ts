@@ -119,6 +119,41 @@ describe.skipIf(!RUN)('case search index use on a real PostgreSQL', () => {
     expect(await plan(false)).not.toMatch(/Bitmap Index Scan on \S*search\S*/)
   })
 
+  it('finds a word that lies beyond the indexed part of a text', async () => {
+    const { rows: created } = await pool.query<{ id: string }>(
+      `INSERT INTO "${schema}".cases (name, file_path, file_size, created_at, genome_build)
+       VALUES ('long texts', '/x', 0, 0, 'GRCh38') RETURNING id`
+    )
+    const genes = (from: number): string =>
+      Array.from({ length: 20_000 }, (_, i) => `GLONG${from + i}`).join('&')
+    await pool.query(
+      `INSERT INTO "${schema}".variants (case_id, chr, pos, ref, alt, variant_type, gene_symbol, func)
+       VALUES ($1, '2', 1, 'A', 'G', 'cnv', $2, 'transcript_ablation'),
+              ($1, '2', 2, 'A', 'G', 'cnv', $3, 'late_term')`,
+      [created[0].id, genes(0), genes(20_000)]
+    )
+    const found = async (term: string, useIndex: boolean): Promise<number[]> => {
+      const params: unknown[] = [created[0].id]
+      const sql = emitCaseSearchTermSql(
+        term,
+        `"${schema}"`,
+        (value) => `$${params.push(value)}`,
+        useIndex
+      )
+      const { rows } = await pool.query<{ pos: string }>(
+        `SELECT pos FROM "${schema}".variants v WHERE case_id = $1 AND ${sql} ORDER BY pos`,
+        params
+      )
+      return rows.map(({ pos }) => Number(pos))
+    }
+    for (const useIndex of [true, false]) {
+      expect(await found('GLONG0', useIndex)).toEqual([1])
+      expect(await found('GLONG19999', useIndex)).toEqual([1])
+      expect(await found('GLONG39999', useIndex)).toEqual([2])
+      expect(await found('late_term', useIndex)).toEqual([2])
+    }
+  })
+
   it('finds the same rows either way', async () => {
     const repository = new PostgresVariantReadRepository(pool, schema)
     for (const caseId of [large, small]) {

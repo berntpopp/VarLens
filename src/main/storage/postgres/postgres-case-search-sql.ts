@@ -19,6 +19,8 @@ const MIN_INDEXED_CASE_VARIANTS = 20_000
 const INDEX_SELECTIVITY = 5
 /** What the text parser reads as one host name, path or entity: `A.B`, `A/B`, `A&B;C`. */
 const GLUED_WORDS = '[/;~<]|[.][^0-9]'
+/** Entry of every row whose text search_document holds in part (0046_bounded_search_document.sql). */
+const TOO_LONG_ENTRY = "'text too long'"
 const COORD_TERM = /^(?:chr)?(\d{1,2}|X|Y|MT?):(\d+)$/i
 
 type AddParam = (value: unknown) => string
@@ -109,7 +111,8 @@ function wordsMatchSql(
   }
   const lookup = indexedWord(term)
   if (useIndex && lookup !== '') {
-    conditions.unshift(`v.search_document @@ ${addParam(`'${lookup.toLowerCase()}':*`)}::tsquery`)
+    const entries = addParam(`'${lookup.toLowerCase()}':* | ${TOO_LONG_ENTRY}`)
+    conditions.unshift(`v.search_document @@ ${entries}::tsquery`)
   }
   const extensions = EXTENSION_FTS_TABLES.map(
     ({ variantTypeValue: type, sourceTable, ftsColumns }) => `
