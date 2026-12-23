@@ -214,6 +214,7 @@ describe('GET /api/events', () => {
     first.res.destroy()
 
     hub.publish(1, 'jobs:changed', { n: 2 })
+    hub.publishHint('other', { cell: 1 }, { cell: 'any' })
     for (let row = 1; row <= 3000; row++) hub.publishHint('changed', { row }, { row: 'any' })
     hub.publish(1, 'jobs:changed', { n: 3 })
 
@@ -221,9 +222,9 @@ describe('GET /api/events', () => {
     await resumed.waitFor(/"n":3/)
     const data = [...resumed.text().matchAll(/^data: (.+)$/gm)].map(([, json]) => JSON.parse(json))
     expect(resumed.text()).not.toContain('events:resync')
-    // In order; one hint stands in for the 2000 that are gone.
-    expect(data.slice(0, 3)).toEqual([{ n: 2 }, { row: 'any' }, { row: 2001 }])
-    expect(data).toHaveLength(1003)
+    // In order; for each type, one hint stands in for those that are gone.
+    expect(data.slice(0, 4)).toEqual([{ n: 2 }, { cell: 'any' }, { row: 'any' }, { row: 2001 }])
+    expect(data).toHaveLength(1004)
     resumed.res.destroy()
 
     // Nothing is made up for a stream that missed none of the lost hints.

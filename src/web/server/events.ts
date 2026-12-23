@@ -21,8 +21,8 @@
  *   jobs.
  * - Hints to everyone that shared rows changed (`publishHint`) can come in any
  *   number, so they have a ring of their own: they never push another event out
- *   of the replay. When hints themselves are lost, one that covers them all
- *   takes their place, and nobody needs a resync.
+ *   of the replay. When hints themselves are lost, one of each type that covers
+ *   all of that type takes their place, and nobody needs a resync.
  */
 import { randomBytes } from 'node:crypto'
 
@@ -75,10 +75,9 @@ export class WebEventHub {
   readonly bootId = randomBytes(6).toString('hex')
   private seq = 0
   private readonly ring: EventRing = { events: [], lostUpTo: 0 }
-  private readonly hints: EventRing & { coveringAll?: Pick<WebEvent, 'type' | 'payload'> } = {
-    events: [],
-    lostUpTo: 0
-  }
+  private readonly hints: EventRing = { events: [], lostUpTo: 0 }
+  /** For each type of hint, the payload that covers every hint of that type. */
+  private readonly coveringHints = new Map<string, unknown>()
   private readonly subscriptions = new Set<Subscription>()
 
   constructor(private readonly ringSize = DEFAULT_RING_SIZE) {}
@@ -112,10 +111,11 @@ export class WebEventHub {
 
   /**
    * Tells everyone signed in that shared rows changed. `coveringAll` stands in
-   * for hints that a reconnecting stream missed and that are no longer kept.
+   * for hints of this type that a reconnecting stream missed and that are no
+   * longer kept.
    */
   publishHint(type: string, payload: unknown, coveringAll: unknown): void {
-    this.hints.coveringAll = { type, payload: coveringAll }
+    this.coveringHints.set(type, coveringAll)
     this.emit(this.hints, { userId: undefined, admins: false, type, payload, broadcast: true })
   }
 
@@ -135,10 +135,15 @@ export class WebEventHub {
       return undefined
     }
     if (seq < this.ring.lostUpTo) return undefined
-    const { lostUpTo, coveringAll } = this.hints
+    const { lostUpTo } = this.hints
     const lostHints =
-      coveringAll !== undefined && seq < lostUpTo
-        ? [{ ...coveringAll, seq: lostUpTo, id: `${this.bootId}.${lostUpTo}` }]
+      seq < lostUpTo
+        ? [...this.coveringHints].map(([type, payload]) => ({
+            type,
+            payload,
+            seq: lostUpTo,
+            id: `${this.bootId}.${lostUpTo}`
+          }))
         : []
     const kept = [...this.ring.events, ...this.hints.events].filter(
       (event) => event.seq > seq && visibleTo(event, viewer)
