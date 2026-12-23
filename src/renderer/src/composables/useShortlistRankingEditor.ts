@@ -13,6 +13,9 @@ import { computed, inject, ref, type InjectionKey } from 'vue'
 import { useFilterPresetStore, isShortlistPreset } from './useFilterPresetStore'
 import { useSettingsStore } from '../stores/settingsStore'
 import { usePermissions } from './usePermissions'
+import { useRecordDraft } from './useRecordDraft'
+import { queryApi } from '../queries/gate'
+import { unwrapIpcResult } from '../../../shared/types/errors'
 import { SHORTLIST_RANKING_EDITOR as COPY } from '../config/shortlistRankingEditor'
 import { parseRankingFile, rankingFileName, serializeRanking } from '../utils/shortlist-ranking-io'
 import { SHORTLIST_EVIDENCE_CONFIG } from '../../../shared/config/shortlist-evidence.config'
@@ -122,21 +125,41 @@ export function useShortlistRankingEditor() {
     return name
   }
 
+  /** The saved ranking being edited; another user may save it meanwhile. */
+  const record = useRecordDraft<FilterPreset>({
+    what: 'ranking',
+    kind: 'presets',
+    id: () => draft.value?.presetId ?? null,
+    read: async (id) => {
+      const preset = unwrapIpcResult(await queryApi().presets.list()).find((p) => p.id === id)
+      if (preset === undefined) throw new Error(COPY.errors.gone)
+      return preset
+    },
+    textOf: ({ name, description, filterJson }) => JSON.stringify([name, description, filterJson]),
+    shown: (preset) =>
+      COPY.storedRanking(
+        preset.name,
+        preset.description,
+        shortlistConfigOf(preset)?.rankConfig.ruleset?.groups ?? []
+      ),
+    fill: (preset) =>
+      setDraft(
+        {
+          presetId: preset.id,
+          name: preset.name,
+          description: preset.description,
+          config: clone(shortlistConfigOf(preset)) as EvidenceShortlistConfig
+        },
+        true
+      ),
+    entered: () => (dirty.value ? JSON.stringify(draft.value) : '')
+  })
+
   function select(id: number | null): void {
     const preset = rankings.value.find((p) => p.id === id) ?? null
     selectedId.value = preset?.id ?? null
-    const config = preset !== null && isEvidencePreset(preset) ? shortlistConfigOf(preset) : null
-    setDraft(
-      preset !== null && config !== null
-        ? {
-            presetId: preset.id,
-            name: preset.name,
-            description: preset.description,
-            config: clone(config) as EvidenceShortlistConfig
-          }
-        : null,
-      true
-    )
+    if (preset !== null && isEvidencePreset(preset)) void record.open(preset)
+    else setDraft(null, true)
   }
 
   /** Load the presets and select `presetId`, else the default ranking, else the first. */
@@ -345,12 +368,14 @@ export function useShortlistRankingEditor() {
       description: description === '' ? null : description,
       filterJson: { shortlist: clone(d.config) }
     }
+    await record.requireSeen()
     const saved =
       d.presetId === null
         ? await store.savePreset({ ...fields, kind: 'shortlist', isVisible: true })
         : await store.updatePreset(d.presetId, fields)
     selectedId.value = saved.id
     setDraft({ ...d, presetId: saved.id, name }, true)
+    record.markSeen(saved)
     return saved
   }
 
@@ -372,6 +397,7 @@ export function useShortlistRankingEditor() {
     readOnly,
     dirty,
     announcement,
+    record,
     numberForm,
     problems,
     problemsAt,

@@ -17,9 +17,9 @@ import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
 import { createMockApi } from '../../utils/mock-api'
 import { installCapabilities } from '../helpers/capabilities'
-import { mountPanelNotice } from '../helpers/panel-status'
 import ChangedElsewhereNotice from '../../../src/renderer/src/components/table-state/ChangedElsewhereNotice.vue'
 import type { AnnotationChangeEvent } from '../../../src/shared/types/annotation-events'
+import type { CaseChangeEvent } from '../../../src/shared/types/case-events'
 import CohortTable from '../../../src/renderer/src/components/CohortTable.vue'
 import { FiltersKey, createFilters } from '../../../src/renderer/src/composables/useFilters'
 import { bumpFamilyRevision } from '../../../src/renderer/src/composables/useAnalysisGroups'
@@ -76,6 +76,7 @@ describe('CohortTable paging', () => {
   let getVariants: ReturnType<typeof vi.fn>
   let filtersCtx: ReturnType<typeof createFilters>
   const listeners = new Set<(event: AnnotationChangeEvent) => void>()
+  const caseListeners = new Set<(event: CaseChangeEvent) => void>()
 
   function queries(): Query[] {
     return getVariants.mock.calls.map((call) => call[0] as Query)
@@ -126,6 +127,10 @@ describe('CohortTable paging', () => {
     window.api.variants.onAnnotationChanged = (listener) => {
       listeners.add(listener)
       return () => listeners.delete(listener)
+    }
+    window.api.caseMetadata.onChanged = (listener) => {
+      caseListeners.add(listener)
+      return () => caseListeners.delete(listener)
     }
     // Adjacent-page prefetch is exercised separately; keep the default flow deterministic.
     useSettingsStore(pinia).prefetchEnabled = false
@@ -474,25 +479,6 @@ describe('CohortTable paging', () => {
     expect(queries()[1]).toMatchObject({ inheritance_modes: ['de_novo'], _count_needed: true })
   })
 
-  it('reloads together with the panel notice when another user emptied the panel (web)', async () => {
-    setActivePinia(pinia) // a table of an earlier test may have switched it
-    installCapabilities({ runtime: 'web' })
-    const notice = mountPanelNotice({ panelIds: [7], genomeBuild: 'GRCh38' }, pinia)
-    filtersCtx.filters.value.activePanelIds = [7]
-    await wrapper.findComponent({ name: 'CohortFilterBar' }).vm.$emit('filter-change')
-    await flushPromises()
-    getVariants.mockClear()
-
-    notice.setGenes(0)
-    await goToPage(2) // these rows are no longer restricted
-    await vi.waitFor(() => expect(queries()).toHaveLength(2))
-    await flushPromises()
-    expect(queries()[0].offset).toBe(queries()[0].limit)
-    expect(queries()[1]).not.toHaveProperty('offset') // page 1
-    expect(shownRows()).toEqual(['v0'])
-    notice.unmount()
-  })
-
   describe('annotations changed elsewhere (web)', () => {
     const notice = () => wrapper.findComponent(ChangedElsewhereNotice)
     const announce = async (event: Partial<AnnotationChangeEvent>): Promise<void> => {
@@ -564,6 +550,52 @@ describe('CohortTable paging', () => {
       await announce({ kind: 'tag' })
       expect(queries()).toHaveLength(0)
       expect(notice().props('outOfDate')).toBe(true)
+    })
+
+    it.each<[string, Partial<typeof filtersCtx.filters.value>, CaseChangeEvent]>([
+      ['its panel', { activePanelIds: [7] }, { caseId: null, kind: 'panels', id: 7 }],
+      [
+        'its family',
+        { inheritanceModes: ['de_novo'], analysisGroupId: 3 },
+        { caseId: null, kind: 'families', id: 3 }
+      ],
+      [
+        'any family, where none is chosen',
+        { inheritanceModes: ['de_novo'] },
+        { caseId: null, kind: 'families', id: 8 }
+      ],
+      ['a sex', { inheritanceModes: ['x_hemizygous'] }, { caseId: 5, kind: 'sex' }]
+    ])('keeps its rows when somebody changes %s, and says so', async (_name, filters, event) => {
+      await filterBy(filters)
+      const change = async (changed: CaseChangeEvent): Promise<void> => {
+        for (const listener of caseListeners) listener({ ...changed, elsewhere: true })
+        await vi.advanceTimersByTimeAsync(20_000)
+      }
+      await change({ caseId: 5, kind: 'metadata' })
+      await change({ caseId: null, kind: 'presets', id: event.id })
+      expect(notice().props('outOfDate')).toBe(false)
+      await change(event)
+      expect(queries()).toHaveLength(0)
+      expect(notice().props('outOfDate')).toBe(true)
+      notice().vm.$emit('refresh')
+      await flushPromises()
+      expect(queries()).toHaveLength(1)
+      expect(notice().props('outOfDate')).toBe(false)
+    })
+
+    it.each<[string, Partial<typeof filtersCtx.filters.value>, CaseChangeEvent]>([
+      ['another panel', { activePanelIds: [7] }, { caseId: null, kind: 'panels', id: 8 }],
+      [
+        'a family, filtered by genotype',
+        { inheritanceModes: ['homozygous'] },
+        { caseId: null, kind: 'families', id: 3 }
+      ],
+      ['a sex, not filtered by inheritance', {}, { caseId: 5, kind: 'sex' }]
+    ])('says nothing without need: %s', async (_name, filters, event) => {
+      await filterBy(filters)
+      for (const listener of caseListeners) listener({ ...event, elsewhere: true })
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(notice().props('outOfDate')).toBe(false)
     })
 
     // Which rows a tag concerns only the server can tell.

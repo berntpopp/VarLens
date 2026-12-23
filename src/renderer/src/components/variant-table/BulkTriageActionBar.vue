@@ -180,6 +180,10 @@ const acmgOptions = ACMG_CLASSIFICATIONS.map((value) => ({
   bottom: 1.5rem;
   left: 50%;
   transform: translateX(-50%);
+  /* Narrow window: a second line, not a bar that ends outside of it. */
+  width: max-content;
+  max-width: calc(100% - 1rem);
+  flex-wrap: wrap;
   z-index: 100;
   background-color: rgb(var(--v-theme-surface));
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));

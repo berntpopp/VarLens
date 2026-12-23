@@ -20,7 +20,9 @@ import { bumpFamilyRevision } from '../../../src/renderer/src/composables/useAna
 import { bumpPanelRevision } from '../../../src/renderer/src/composables/usePanelRevision'
 import { notifyPhenotypeChanged } from '../../../src/renderer/src/composables/phenotypeChanges'
 import ChangedElsewhereNotice from '../../../src/renderer/src/components/table-state/ChangedElsewhereNotice.vue'
+import { refetchPanelResolution } from '../../../src/renderer/src/queries/panels'
 import type { AnnotationChangeEvent } from '../../../src/shared/types/annotation-events'
+import type { CaseChangeEvent } from '../../../src/shared/types/case-events'
 import { useSettingsStore } from '../../../src/renderer/src/stores/settingsStore'
 
 const vuetify = createVuetify({ components, directives })
@@ -285,6 +287,63 @@ describe('VariantTable refetching', () => {
       expect(notice().props('outOfDate')).toBe(true)
     })
 
+    describe('what the filter names', () => {
+      const changes = new Set<(event: CaseChangeEvent) => void>()
+      const change = async (event: Pick<CaseChangeEvent, 'kind' | 'id'>): Promise<void> => {
+        for (const listener of changes) listener({ caseId: null, elsewhere: true, ...event })
+        await vi.advanceTimersByTimeAsync(5000)
+      }
+      beforeEach(() => {
+        window.api.caseMetadata.onChanged = (listener) => {
+          changes.add(listener)
+          return () => changes.delete(listener)
+        }
+      })
+      const trio = { inheritance_modes: ['de_novo'], analysis_group_id: 3 }
+
+      it.each<[string, Record<string, unknown>, CaseChangeEvent['kind'], number]>([
+        ['panel', { active_panel_ids: [7] }, 'panels', 7],
+        ['family', trio, 'families', 3]
+      ])('a changed %s: the rows stay and the list says so', async (_name, filters, kind, id) => {
+        await mountTable(filters)
+        await visitTwoPages()
+        await change({ kind, id: 99 })
+        expect(notice().props('outOfDate')).toBe(false)
+
+        await change({ kind, id })
+        expect(query).not.toHaveBeenCalled()
+        expect(rows()).toEqual(['before'])
+        expect(notice().props('outOfDate')).toBe(true)
+
+        notice().vm.$emit('refresh')
+        await expectRefetched()
+        expect(notice().props('outOfDate')).toBe(false)
+        await goToPage(2)
+        expect(rows()).toEqual(['after'])
+      })
+
+      it('a genotype filter does not read the family', async () => {
+        await mountTable({ inheritance_modes: ['homozygous'], analysis_group_id: 3 })
+        await change({ kind: 'families', id: 3 })
+        expect(notice().props('outOfDate')).toBe(false)
+      })
+
+      // The panel notice above the table follows at once; that must not load the table.
+      it('an active panel that was emptied', async () => {
+        const status = mountPanelNotice({ panelIds: [7], caseId: 1 }, pinia)
+        await mountTable({ active_panel_ids: [7] })
+        await visitTwoPages()
+        status.setGenes(0)
+        refetchPanelResolution()
+        await change({ kind: 'panels', id: 7 })
+        expect(query).not.toHaveBeenCalled()
+        expect(notice().props('outOfDate')).toBe(true)
+        await goToPage(2)
+        expect(rows()).toEqual(['after'])
+        status.unmount()
+      })
+    })
+
     it('a tag on another page is there when that page is opened again', async () => {
       await mountTable({})
       await visitTwoPages()
@@ -311,20 +370,6 @@ describe('VariantTable refetching', () => {
     bumpFamilyRevision()
 
     await expectRefetched()
-  })
-
-  it('reloads together with the panel notice when another user emptied the panel (web)', async () => {
-    installCapabilities({ runtime: 'web' })
-    const notice = mountPanelNotice({ panelIds: [7], caseId: 1 }, pinia)
-    await mountTable({ active_panel_ids: [7] })
-    await visitTwoPages()
-
-    // Emptied by another user: the cached page 2 is not what the panel holds now.
-    notice.setGenes(0)
-    await goToPage(2)
-    expect(query).toHaveBeenCalledTimes(1)
-    expect(rows()).toEqual(['after'])
-    notice.unmount()
   })
 
   it('edited genes do not reload a table without a panel filter', async () => {

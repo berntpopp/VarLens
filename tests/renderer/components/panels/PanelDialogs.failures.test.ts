@@ -142,6 +142,7 @@ describe('PanelEditorDialog failures', () => {
   it('names the empty panel that could not be removed and completes it on the next save', async () => {
     panelsApi.setGenes.mockResolvedValueOnce(dbError('busy'))
     panelsApi.delete.mockResolvedValue(dbError('busy'))
+    panelsApi.get.mockResolvedValue(panel(9, 'Epilepsy'))
     await openNewPanelWith('SCN1A')
 
     await editor().save()

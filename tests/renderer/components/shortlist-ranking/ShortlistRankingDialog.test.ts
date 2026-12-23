@@ -88,6 +88,8 @@ beforeEach(() => {
     preset(2, 'Evidence (beta)', config(), true),
     preset(3, 'My lab', config(), false)
   ])
+  const list = async (): Promise<FilterPreset[]> => presets.value
+  window.api = { presets: { list } } as unknown as typeof window.api
 })
 
 describe('ShortlistRankingDialog', () => {

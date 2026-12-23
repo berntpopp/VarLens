@@ -11,12 +11,15 @@ interface AnalysisGroupOption {
 }
 
 const groups = ref<AnalysisGroupOption[]>([])
+/** The list was read from the open database (`[]` means "none"). */
+const loaded = ref(false)
 const loading = ref(false)
 let loadSeq = 0
 
 /** Clear shared analysis-group state on database switch (or tests). */
 export function resetAnalysisGroupsState(): void {
   loadSeq++
+  loaded.value = false
   groups.value = []
   loading.value = false
 }
@@ -49,6 +52,7 @@ export function useAnalysisGroups() {
     try {
       const result = unwrapIpcResult(await api.analysisGroups.list()) as AnalysisGroupOption[]
       if (seq !== loadSeq) return
+      loaded.value = true
       groups.value = result
     } catch (error) {
       if (seq !== loadSeq) return
@@ -59,6 +63,7 @@ export function useAnalysisGroups() {
             ? (error.userMessage ?? error.message)
             : String(error)
       logService.error(`Failed to load analysis groups: ${message}`, 'useAnalysisGroups')
+      loaded.value = false
       groups.value = []
     } finally {
       if (seq === loadSeq) loading.value = false
@@ -67,5 +72,5 @@ export function useAnalysisGroups() {
 
   const groupOptions = computed(() => groups.value.map((g) => ({ title: g.name, value: g.id })))
 
-  return { groups, loading, loadGroups, groupOptions }
+  return { groups, loaded, loading, loadGroups, groupOptions }
 }
