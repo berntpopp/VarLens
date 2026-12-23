@@ -14,7 +14,7 @@ import { familyRevisionKey } from '../../composables/useAnalysisGroups'
 import { panelRevisionKey } from '../../composables/usePanelRevision'
 import { recheckPanelsAfterRows } from '../../queries/panels'
 import { onTagsShown } from '../../queries/tag-use'
-import { followTranscripts, withTranscript } from '../../queries/transcripts'
+import { followTranscripts, withTranscript } from '../../queries/transcript-use'
 import {
   familiesRead,
   readsTranscripts,

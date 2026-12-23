@@ -44,7 +44,7 @@ import type { ShortlistConfig, ShortlistResult } from '../../../shared/types/sho
 import type { AnnotationChangeEvent } from '../../../shared/types/api'
 import type { FilterState } from '../../../shared/types/filters'
 import { familiesRead, useChangesElsewhere } from './useChangesElsewhere'
-import { followTranscripts, withTranscript } from '../queries/transcripts'
+import { followTranscripts, withTranscript } from '../queries/transcript-use'
 
 const gatesOf = (config: ShortlistConfig): Array<Partial<FilterState>> => [
   config.baseFilters,

@@ -230,8 +230,10 @@ async function stubEventSource(): Promise<{ restore: () => void }> {
   const { WebEventHub } = await import('../../src/web/server/events')
   const streams = new Set<EventTarget>()
   // The client listens there for the network and the tab to come back.
-  vi.stubGlobal('window', new EventTarget())
-  vi.stubGlobal('document', new EventTarget())
+  if (typeof window === 'undefined') {
+    vi.stubGlobal('window', new EventTarget())
+    vi.stubGlobal('document', new EventTarget())
+  }
   vi.stubGlobal(
     'EventSource',
     class extends EventTarget {

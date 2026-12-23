@@ -18,7 +18,7 @@ import {
 import { useAnnotationEvents } from '@renderer/composables/useAnnotationEvents'
 import { onTagsShown } from '@renderer/queries/tag-use'
 import { writeVariantTags } from '@renderer/queries/tags'
-import { followTranscripts } from '@renderer/queries/transcripts'
+import { followTranscripts } from '@renderer/queries/transcript-use'
 import { queryKeys } from '@renderer/queries/keys'
 import { EVENTS_RESYNC_DOM_EVENT } from '../../../src/shared/ipc/domains/jobs'
 import type { AnnotationChangeEvent } from '../../../src/shared/types/annotation-events'
