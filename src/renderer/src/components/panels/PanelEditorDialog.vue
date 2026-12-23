@@ -21,6 +21,13 @@
       </v-card-title>
 
       <v-card-text>
+        <CommentConflictNotice
+          v-if="record.conflict.value !== null"
+          what="gene panel"
+          :stored="record.conflict.value"
+          @replace="replaceStored"
+          @keep="record.keepStored()"
+        />
         <!-- Panel metadata fields -->
         <v-row dense class="mb-3">
           <v-col cols="5">
@@ -255,8 +262,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import GeneAutocomplete from './GeneAutocomplete.vue'
+import CommentConflictNotice from '../CommentConflictNotice.vue'
+import { useRecordDraft } from '../../composables/useRecordDraft'
 import { useGeneValidation } from '../../composables/useGeneValidation'
-import { usePanelManager } from '../../composables/usePanelManager'
+import { usePanelManager, type PanelGene } from '../../composables/usePanelManager'
 import { useApiService } from '../../composables/useApiService'
 import { unwrapIpcResult } from '../../../../shared/types/errors'
 import { formatError } from '../../utils/ipc-result'
@@ -317,6 +326,56 @@ const targetPanelId = computed(() => props.editPanelId ?? unfinishedPanelId.valu
  */
 let session = 0
 
+interface StoredPanel {
+  name: string
+  version: string | null
+  description: string | null
+  genes: PanelGene[]
+}
+const symbolsOf = (genes: PanelGene[]): string => genes.map((gene) => gene.symbol).join(', ')
+
+const record = useRecordDraft<StoredPanel>({
+  what: 'gene panel',
+  kind: 'panels',
+  id: () => (props.modelValue ? targetPanelId.value : null),
+  read: async (panelId) => {
+    const panel = unwrapIpcResult(await api!.panels.get(panelId))
+    if (panel === null) throw new Error('This panel no longer exists.')
+    const { name, version, description } = panel
+    return { name, version, description, genes: await getGenes(panelId) }
+  },
+  textOf: ({ name, version, description, genes }) =>
+    [
+      name,
+      version !== null && version !== '' && `Version ${version}`,
+      description,
+      `${genes.length} gene(s): ${symbolsOf([...genes].sort((a, b) => a.symbol.localeCompare(b.symbol)))}`
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  fill: async ({ name, version, description, genes }) => {
+    const current = session
+    editable.value = false
+    panelName.value = name ?? ''
+    panelVersion.value = version ?? ''
+    panelDescription.value = description ?? ''
+    await validateSymbols(genes.map((gene) => gene.symbol))
+    if (current === session) editable.value = true
+  },
+  entered: () =>
+    JSON.stringify([
+      panelName.value,
+      panelVersion.value,
+      panelDescription.value,
+      validationResults.value
+    ])
+})
+
+function replaceStored(): Promise<void> {
+  record.markSeen()
+  return save()
+}
+
 const nameRequired = (v: string): boolean | string => (v && v.trim() !== '') || 'Name is required'
 
 // Initialize when dialog opens
@@ -331,17 +390,8 @@ watch(
     const panelId = props.editPanelId
     editable.value = false
     try {
-      const panel = unwrapIpcResult(await api.panels.get(panelId))
-      if (current !== session) return
-      if (panel === null) throw new Error('This panel no longer exists.')
-      panelName.value = panel.name ?? ''
-      panelVersion.value = panel.version ?? ''
-      panelDescription.value = panel.description ?? ''
-
-      const genes = await getGenes(panelId)
-      if (current !== session) return
-      if (genes.length > 0) await validateSymbols(genes.map((g) => g.symbol))
-      if (current === session) editable.value = true
+      const stored = await record.read(panelId)
+      if (current === session) await record.open(stored)
     } catch (e) {
       if (current !== session) return
       const message = formatError(e)
@@ -426,7 +476,10 @@ async function save(): Promise<void> {
   errorMessage.value = ''
   try {
     if (targetPanelId.value !== null) {
+      await record.requireSeen()
       await updatePanel(targetPanelId.value, metadata)
+      // Should the genes fail, trying again does not meet a stranger's change.
+      if (record.stored.value) record.markSeen({ ...record.stored.value, ...metadata })
       await setGenes(targetPanelId.value, genes)
     } else {
       await createWithGenes(metadata, genes)
@@ -462,6 +515,7 @@ async function createWithGenes(
     } catch {
       // Logged by deletePanel; save() names the leftover panel.
       unfinishedPanelId.value = panelId
+      record.markSeen({ ...metadata, genes: [] })
     }
     throw e
   }
@@ -477,6 +531,7 @@ function reset(): void {
   panelVersion.value = ''
   panelDescription.value = ''
   unfinishedPanelId.value = null
+  record.forget()
   editable.value = true
   resetValidation()
 }

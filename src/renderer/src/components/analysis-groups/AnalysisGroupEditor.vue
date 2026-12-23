@@ -1,5 +1,12 @@
 <template>
   <div data-testid="analysis-group-editor">
+    <CommentConflictNotice
+      v-if="record.conflict.value !== null"
+      what="family"
+      :stored="record.conflict.value"
+      @replace="replaceStored"
+      @keep="record.keepStored()"
+    />
     <v-text-field v-model="draft.name" label="Group name" class="mb-3" hide-details="auto" />
     <div class="text-caption text-medium-emphasis mb-1">Members</div>
     <div
@@ -72,17 +79,22 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { mdiClose, mdiPlus } from '@mdi/js'
+import CommentConflictNotice from '../CommentConflictNotice.vue'
 import { useApiService } from '../../composables/useApiService'
+import { useRecordDraft } from '../../composables/useRecordDraft'
+import { unwrapIpcResult } from '../../../../shared/types/errors'
 import { formatError } from '../../utils/ipc-result'
 import {
   AFFECTED_STATUSES,
   cloneDraft,
+  draftFromGroup,
   FAMILY_ROLES,
   TUMOR_NORMAL_ROLES,
   draftProblem,
   saveGroupDraft,
   type CaseOption,
-  type GroupDraft
+  type GroupDraft,
+  type MemberDraft
 } from './group-draft'
 
 const props = defineProps<{
@@ -98,6 +110,27 @@ const { api } = useApiService()
 const draft = ref<GroupDraft>(cloneDraft(props.initial))
 const saving = ref(false)
 const error = ref<string | null>(null)
+
+const record = useRecordDraft<GroupDraft>({
+  what: 'family',
+  kind: 'families',
+  id: () => props.original?.id ?? null,
+  read: async (id) => draftFromGroup(unwrapIpcResult(await api!.analysisGroups.get(id))),
+  textOf: ({ name, members }) => [name, ...members.map(describeMember).sort()].join('\n'),
+  fill: (stored) => (draft.value = cloneDraft(stored)),
+  entered: () => JSON.stringify(draft.value)
+})
+if (props.original !== null) void record.open(props.original)
+
+function describeMember({ caseId, role, affectedStatus, individualId }: MemberDraft): string {
+  const name = props.cases.find((c) => c.id === caseId)?.name ?? `case ${caseId}`
+  return `${name}: ${role}, ${affectedStatus}${individualId === null ? '' : ` (PED ${individualId})`}`
+}
+
+function replaceStored(): Promise<void> {
+  record.markSeen()
+  return save()
+}
 
 const caseItems = computed(() => props.cases.map((c) => ({ title: c.name, value: c.id })))
 const roleItems = computed(() =>
@@ -120,7 +153,8 @@ async function save(): Promise<void> {
   saving.value = true
   error.value = null
   try {
-    emit('saved', await saveGroupDraft(api, draft.value, props.original))
+    await record.requireSeen()
+    emit('saved', await saveGroupDraft(api, draft.value, record.stored.value))
   } catch (err) {
     error.value = `Could not save group: ${formatError(err)}`
   } finally {

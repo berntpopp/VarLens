@@ -16,6 +16,7 @@ import {
   mdiSortVariant
 } from '@mdi/js'
 import RankingList from './RankingList.vue'
+import CommentConflictNotice from '../CommentConflictNotice.vue'
 import RankingCandidatesSection from './RankingCandidatesSection.vue'
 import RankingModesSection from './RankingModesSection.vue'
 import RankingGroupCard from './RankingGroupCard.vue'
@@ -106,6 +107,11 @@ async function save(): Promise<void> {
   }
 }
 
+function replaceStored(): Promise<void> {
+  editor.record.markSeen()
+  return save()
+}
+
 async function remove(): Promise<void> {
   const name = selected.value?.name ?? ''
   if (!window.confirm(COPY.confirm.remove(name))) return
@@ -182,6 +188,13 @@ async function jumpTo(problem: EvidenceProblem): Promise<void> {
         <v-divider vertical />
         <div ref="editorPane" class="ranking-dialog__editor" data-testid="ranking-editor">
           <template v-if="draft">
+            <CommentConflictNotice
+              v-if="editor.record.conflict.value !== null"
+              what="ranking"
+              :stored="editor.record.conflict.value"
+              @replace="replaceStored"
+              @keep="editor.record.keepStored()"
+            />
             <div class="editor-head">
               <template v-if="readOnly">
                 <div class="editor-head__name">
