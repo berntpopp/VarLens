@@ -130,7 +130,7 @@
       data-testid="batch-samples-unchecked"
     >
       <strong>{{ listNames(unchecked.map((file) => file.fileName)) }}:</strong>
-      {{ IMPORT_MESSAGES.samplesUnchecked }}
+      {{ IMPORT_MESSAGES.samplesUnchecked(reviewFiles.length === 1) }}
     </v-alert>
 
     <v-alert v-if="hasEmptyCaseNames" type="error" variant="tonal" density="compact" class="mt-3">

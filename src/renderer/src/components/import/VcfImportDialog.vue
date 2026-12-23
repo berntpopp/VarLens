@@ -254,6 +254,7 @@ import { unwrapIpcResult } from '../../../../shared/types/errors'
 import { formatError } from '../../utils/ipc-result'
 import { useApiService } from '../../composables/useApiService'
 import { useAppState } from '../../composables/useAppState'
+import { onDatabaseSwitch } from '../../composables/useDatabaseSwitch'
 import { useNumberForm } from '../../composables/useNumberForm'
 import { useImportStatusStore } from '../../stores/importStatusStore'
 import { useSettingsStore } from '../../stores/settingsStore'
@@ -427,14 +428,10 @@ const overallPercent = ref(0)
 
 let cleanupProgress: (() => void) | null = null
 
-// ---------------------------------------------------------------------------
 // Summary phase
-// ---------------------------------------------------------------------------
 const importResult = ref<MultiFileImportResult | null>(null)
 
-// ---------------------------------------------------------------------------
 // Dialog lifecycle
-// ---------------------------------------------------------------------------
 watch(
   () => props.open,
   (open) => {
@@ -444,6 +441,14 @@ watch(
     if (open) unseenOutcome = false
   }
 )
+
+// The files were prepared for, and "View case" leads to, the database that was open before.
+onDatabaseSwitch(() => {
+  if (phase.value === 'progress') return
+  discardStagedUploads()
+  resetToSelect()
+  unseenOutcome = false
+})
 
 onMounted(() => {
   if (api === undefined) return
@@ -561,10 +566,6 @@ async function loadPreview(filePaths: string[]): Promise<void> {
     const result = unwrapIpcResult(await api.import.vcfMultiPreview(filePaths))
     previewResult.value = result
     caseName.value = result.suggestedCaseName
-
-    // Auto-detect BED suggestion when only one sibling BED exists and warrants use
-    // (No automatic selection — only show as suggestion to user.)
-
     phase.value = 'review'
   } catch (err) {
     handleError('VCF preview failed', err)
@@ -773,9 +774,7 @@ function markFileStatus(filePath: string, entry: Partial<FileStatusEntry>): void
   fileStatuses.value = next
 }
 
-// ---------------------------------------------------------------------------
 // Summary actions
-// ---------------------------------------------------------------------------
 function handleViewCase(): void {
   if (importResult.value === null) return
   selectCase({

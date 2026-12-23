@@ -89,23 +89,24 @@
       <v-card-text v-else-if="step === 2">
         <BatchReviewPhase
           ref="batchReview"
-          v-model:strip-text="stripText"
           v-model:fallback-build="batchFallbackBuild"
           v-model:duplicate-strategy="duplicateStrategy"
+          :strip-text="stripText"
           :review-files="reviewFiles"
           :file-count="fileCount"
-          :duplicate-count="hasSamples ? sampleDuplicateCount : duplicateCount"
+          :duplicate-count="duplicateCount"
           :has-empty-case-names="hasEmptyCaseNames"
           :sample-rows="sampleRows"
+          @update:strip-text="changeStripText"
           @select-sample="selectSample"
           @rename-sample="renameSample"
         />
         <JsonFieldProfileStep
-          v-if="selectedFilePaths.length > 0 && !/\.vcf(\.gz)?$/i.test(selectedFilePaths[0])"
-          :key="selectedFilePaths[0]"
+          v-if="importable.length > 0 && !/\.vcf(\.gz)?$/i.test(importable[0].filePath)"
+          :key="importable[0].filePath"
           v-model="fieldProfile"
-          :file-path="selectedFilePaths[0]"
-          :file-count="reviewFiles.length"
+          :file-path="importable[0].filePath"
+          :file-count="importable.length"
         />
       </v-card-text>
 
@@ -176,7 +177,9 @@
 import { ref, computed, watch, onUnmounted } from 'vue'
 import type { BatchImportOutcome } from '../../../../shared/types/batch-import'
 import type { VcfSampleSelection } from '../../../../shared/types/vcf'
+import { IMPORT_MESSAGES } from '../../../../shared/config/import.config'
 import { useApiService } from '../../composables/useApiService'
+import { onDatabaseSwitch } from '../../composables/useDatabaseSwitch'
 import { useImportSourceStep } from '../../composables/useImportSourceStep'
 import { useImportWizardRun } from '../../composables/useImportWizardRun'
 import { useImportWizardState } from '../../composables/useImportWizardState'
@@ -209,10 +212,10 @@ const { isVcfImport, vcfFilePath, vcfSelectedSamples, vcfGenomeBuild } = state
 const { vcfCaseNames, vcfNamesValid } = state
 const { selectedFilePaths, zipPasswordNeeded, zipPassword } = state
 const { showZipPassword, zipError, zipUnlocking, sourceSelectionPending } = state
-const { reviewFiles, batchFallbackBuild, duplicateCount, fileCount } = state
+const { reviewFiles, batchFallbackBuild, fileCount } = state
 const { duplicateStrategy, stripText, hasEmptyCaseNames } = state
 const { rows: sampleRows, hasSamples, hasNameErrors } = state.sampleChoices
-const { duplicateCount: sampleDuplicateCount } = state.sampleChoices
+const { duplicateCount, importable } = state.sampleChoices
 const { select: selectSample, rename: renameSample } = state.sampleChoices
 const { currentIndex, totalFiles, currentFileName, overallPercent } = state
 const { variantCount, liveProgress } = state
@@ -232,12 +235,13 @@ const zipCleanup = useZipImportCleanup({
   state
 })
 const { handleBack, cancelDuplicateRecheck } = zipCleanup
-const { selectSource, unlockZip, cancelZip, abandonZipImport } = useImportSourceStep({
-  api,
-  importStore,
-  state,
-  zipCleanup
-})
+const { selectSource, unlockZip, cancelZip, abandonZipImport, startSelection } =
+  useImportSourceStep({
+    api,
+    importStore,
+    state,
+    zipCleanup
+  })
 const { startVcfImport, startImport, cancelImport } = useImportWizardRun({
   api,
   importStore,
@@ -253,9 +257,21 @@ const { startVcfImport, startImport, cancelImport } = useImportWizardRun({
     })
 })
 
-watch(stripText, () => {
-  // Only what is typed in the review, not the reset before the next files are checked.
-  if (step.value === 2) zipCleanup.scheduleDuplicateRecheck()
+/** Typed in the review; the reset by the next selection needs no check. */
+function changeStripText(text: string | null): void {
+  stripText.value = text ?? ''
+  zipCleanup.scheduleDuplicateRecheck()
+}
+
+// Which names exist, and the summary, belong to the database they were read from.
+onDatabaseSwitch(() => {
+  if (importStore.isActive) return
+  const chosen =
+    step.value < 3 && (selectedFilePaths.value.length > 0 || state.zipPath.value !== '')
+  startSelection()
+  importStore.reset()
+  step.value = 1
+  cancelError.value = chosen ? IMPORT_MESSAGES.databaseSwitched : ''
 })
 
 function onVcfSelectionChanged(options: VcfSampleSelection): void {

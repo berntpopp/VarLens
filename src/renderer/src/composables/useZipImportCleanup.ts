@@ -10,7 +10,6 @@ interface ZipImportCleanupState {
   step: Ref<number>
   selectedFilePaths: Ref<string[]>
   reviewFiles: Ref<DuplicateCheckItem[]>
-  duplicateCount: Ref<number>
   stripText: Ref<string>
   isZipImport: Ref<boolean>
   zipPath: Ref<string>
@@ -98,7 +97,6 @@ export function useZipImportCleanup({
   function invalidateReviewState(): void {
     state.selectedFilePaths.value = []
     state.reviewFiles.value = []
-    state.duplicateCount.value = 0
   }
 
   // Web: the staged files are deleted; otherwise they count against the user's
@@ -111,6 +109,7 @@ export function useZipImportCleanup({
   }
 
   function abandonZipImport(context: string): void {
+    cancelDuplicateRecheck()
     discardStagedSelection()
     const extractionId = state.zipExtractionId.value
     const pendingBeforeAttempt = [...pendingCleanupIds].filter((id) => id !== extractionId)
@@ -118,7 +117,6 @@ export function useZipImportCleanup({
       void retryPendingZipCleanups(pendingBeforeAttempt, context)
       return
     }
-    invalidateDuplicateRequests()
     clearZipSelectionState()
     invalidateReviewState()
     void (async () => {
@@ -149,6 +147,7 @@ export function useZipImportCleanup({
     if (state.isZipImport.value) {
       abandonZipImport('review back navigation')
     } else {
+      cancelDuplicateRecheck()
       discardStagedSelection()
       invalidateReviewState()
     }
@@ -185,7 +184,6 @@ export function useZipImportCleanup({
       const result = await inspectFiles(filePaths, state.stripText.value || undefined)
       if (generation !== duplicateRequestGeneration) return
       state.reviewFiles.value = result.files
-      state.duplicateCount.value = result.duplicateCount
       state.step.value = 2
     } catch (error) {
       if (generation !== duplicateRequestGeneration) return
@@ -212,7 +210,6 @@ export function useZipImportCleanup({
             caseName: f.caseName,
             isDuplicate: f.isDuplicate
           }))
-          state.duplicateCount.value = result.duplicateCount
         } catch (error) {
           if (generation !== duplicateRequestGeneration) return
           await handleDuplicateCheckFailure(error)

@@ -13,6 +13,7 @@ import * as directives from 'vuetify/directives'
 
 import VcfImportDialog from '../../../../src/renderer/src/components/import/VcfImportDialog.vue'
 import { AppStateKey, createAppState } from '../../../../src/renderer/src/composables/useAppState'
+import { useDatabaseStore } from '../../../../src/renderer/src/stores/databaseStore'
 import { createMockApi, type MockApi } from '../../../utils/mock-api'
 
 const vuetify = createVuetify({ components, directives })
@@ -165,6 +166,19 @@ describe('VcfImportDialog import in the background', () => {
     const failed = document.body.querySelector('[data-testid="import-failed-files"]')
     expect(failed?.textContent).toContain('sv.vcf')
     expect(failed?.textContent).toContain('Bad header')
+  })
+
+  it('keeps no result, whose case has another meaning, for the next database', async () => {
+    useDatabaseStore().revision = 1
+    await flushPromises()
+    finish.resolve(result([]))
+    await flushPromises()
+    useDatabaseStore().revision = 2
+    await flushPromises()
+    await wrapper.setProps({ open: true })
+    await flushPromises()
+    expect(document.body.querySelector('[data-testid="import-failed-files"]')).toBeNull()
+    expect(document.body.querySelector('.drop-zone')).not.toBeNull()
   })
 
   it('names the files a cancel kept out of the case', async () => {
