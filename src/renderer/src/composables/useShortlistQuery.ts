@@ -29,8 +29,9 @@
  * Spec: .planning/specs/2026-04-11-unified-shortlist-ranked-view-design.md (§6)
  */
 
-import { computed, ref, shallowRef, markRaw, watch, onBeforeUnmount, type Ref } from 'vue'
-import { useFilterPresetStore } from './useFilterPresetStore'
+import { computed, inject, ref, shallowRef, markRaw, watch, onBeforeUnmount, type Ref } from 'vue'
+import { AppStateKey } from './useAppState'
+import { arePresetsChangedElsewhere, useFilterPresetStore } from './useFilterPresetStore'
 import { useApiService } from './useApiService'
 import { useSettingsStore } from '../stores/settingsStore'
 import { phenotypeChange } from './phenotypeChanges'
@@ -41,7 +42,13 @@ import { unwrapIpcResult } from '../../../shared/types/errors'
 import { formatError } from '../utils/ipc-result'
 import type { ShortlistConfig, ShortlistResult } from '../../../shared/types/shortlist'
 import type { AnnotationChangeEvent } from '../../../shared/types/api'
-import { useChangesElsewhere } from './useChangesElsewhere'
+import type { FilterState } from '../../../shared/types/filters'
+import { familiesRead, useChangesElsewhere } from './useChangesElsewhere'
+
+const gatesOf = (config: ShortlistConfig): Array<Partial<FilterState>> => [
+  config.baseFilters,
+  ...Object.values(config.perTypeOverrides ?? {})
+]
 
 /** Such a change can add, remove or reorder rows of this ranking. */
 function rankingReads(
@@ -50,7 +57,7 @@ function rankingReads(
 ): boolean {
   if (config === null) return false
   const isTag = kind === 'tag' || kind === 'tag-list'
-  const gates = [config.baseFilters, ...Object.values(config.perTypeOverrides ?? {})]
+  const gates = gatesOf(config)
   if (!isTag && global === undefined && config.rankConfig.pinStarredTop === true) return true
   return gates.some((gate) => {
     if ((isTag || kind === 'any') && (gate.tagIds?.length ?? 0) > 0) return true
@@ -63,6 +70,7 @@ function rankingReads(
 
 export function useShortlistQuery(caseId: Ref<number>) {
   const presetStore = useFilterPresetStore()
+  const appState = inject(AppStateKey, null)
   const { api } = useApiService()
 
   // Defensive: make sure the shared preset store is populated. `FilterToolbar`
@@ -100,13 +108,24 @@ export function useShortlistQuery(caseId: Ref<number>) {
   let nextRequestId = 0
   let activeRequestId = 0
 
+  function currentConfig(): ShortlistConfig | null {
+    const preset = shortlistPresets.value.find((p) => p.id === selectedPresetId.value)
+    return preset === undefined ? null : shortlistConfigOf(preset)
+  }
+
   // Changed elsewhere: the ranking stays until it is refreshed. Changed here:
   // the subscription further down.
   const { isOutOfDate, markUpToDate } = useChangesElsewhere({
     caseId: () => caseId.value,
-    dependsOn: (event) => {
-      const preset = shortlistPresets.value.find((p) => p.id === selectedPresetId.value)
-      return preset !== undefined && rankingReads(shortlistConfigOf(preset), event)
+    dependsOn: (event) => rankingReads(currentConfig(), event),
+    filteredBy: () => {
+      const config = currentConfig()
+      const gates = config === null ? [] : gatesOf(config)
+      const modes = gates.flatMap((gate) => gate.inheritanceModes ?? [])
+      return {
+        panels: gates.flatMap((gate) => gate.activePanelIds ?? []),
+        families: gates.flatMap((gate) => familiesRead(gate.analysisGroupId, modes))
+      }
     }
   })
 
@@ -172,7 +191,13 @@ export function useShortlistQuery(caseId: Ref<number>) {
   // changes. `immediate` is intentionally false — the auto-select watcher below
   // assigns `selectedPresetId` on first run, which in turn wakes this watcher.
   let previousCaseId: number | null = caseId.value
-  watch([selectedPresetId, selectedConfig, caseId], () => {
+  watch([selectedPresetId, selectedConfig, caseId], ([presetId], [previousPresetId]) => {
+    // Somebody else edited the ranking on screen: its rows stay until it is refreshed.
+    const isSameList = presetId === previousPresetId && caseId.value === previousCaseId
+    if (isSameList && result.value !== null && arePresetsChangedElsewhere()) {
+      isOutOfDate.value = true
+      return
+    }
     if (caseId.value !== previousCaseId) {
       previousCaseId = caseId.value
       result.value = null
@@ -185,9 +210,7 @@ export function useShortlistQuery(caseId: Ref<number>) {
   watch(phenotypeChange, (change) => {
     if (change === null || (change.caseId ?? caseId.value) !== caseId.value) return
     if (change.caseId !== null && change.input === 'hpo') {
-      const preset = shortlistPresets.value.find((p) => p.id === selectedPresetId.value)
-      const ruleset = preset ? shortlistConfigOf(preset)?.rankConfig?.ruleset : undefined
-      if (!rulesetUsesHpoResnik(ruleset)) return
+      if (!rulesetUsesHpoResnik(currentConfig()?.rankConfig?.ruleset)) return
     }
     if (change.elsewhere) isOutOfDate.value = true
     else void fetch()
@@ -204,7 +227,15 @@ export function useShortlistQuery(caseId: Ref<number>) {
     (presets) => {
       if (presets.some((p) => p.id === selectedPresetId.value)) return
       const preferred = presets.find((p) => p.id === settings.defaultShortlistPresetId)
-      selectedPresetId.value = (preferred ?? presets[0])?.id ?? null
+      const next = preferred ?? presets[0]
+      if (selectedPresetId.value !== null && presets.length > 0 && arePresetsChangedElsewhere()) {
+        appState?.showSnack(
+          `The selected ranking no longer exists or is hidden. "${next.name}" is shown now.`,
+          'warning',
+          { timeout: -1 }
+        )
+      }
+      selectedPresetId.value = next?.id ?? null
     },
     { immediate: true }
   )

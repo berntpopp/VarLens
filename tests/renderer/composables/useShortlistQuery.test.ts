@@ -19,6 +19,7 @@ import { ref, nextTick, type Ref } from 'vue'
 import { setActivePinia, createPinia } from 'pinia'
 import { flushPromises, withSetup } from '../../utils/test-helpers'
 import type { AnnotationChangeEvent } from '../../../src/shared/types/api'
+import type { CaseChangeEvent } from '../../../src/shared/types/case-events'
 import { ErrorCode } from '../../../src/shared/types/errors'
 import type { FilterPreset } from '../../../src/shared/types/filter-presets'
 
@@ -28,7 +29,8 @@ let mockVisiblePresets: Ref<FilterPreset[]>
 let mockExtraPreset = false
 
 const mockLoadPresets = vi.fn().mockResolvedValue(undefined)
-vi.mock('../../../src/renderer/src/composables/useFilterPresetStore', () => ({
+vi.mock('../../../src/renderer/src/composables/useFilterPresetStore', async (orig) => ({
+  ...(await orig<object>()),
   useFilterPresetStore: () => ({
     visibleShortlistPresets: mockVisiblePresets,
     loadPresets: mockLoadPresets
@@ -60,6 +62,7 @@ function harness(caseId = 1) {
   })
 
   const annotationCbs: AnnotationCallback[] = []
+  const caseCbs: Array<(event: CaseChangeEvent) => void> = []
   const unsubscribe = vi.fn()
   const onAnnotationChanged = vi.fn((cb: AnnotationCallback) => {
     annotationCbs.push(cb)
@@ -75,6 +78,12 @@ function harness(caseId = 1) {
       variants: {
         shortlist: shortlistMock,
         onAnnotationChanged
+      },
+      caseMetadata: {
+        onChanged: (cb: (event: CaseChangeEvent) => void) => {
+          caseCbs.push(cb)
+          return () => {}
+        }
       }
     }
   }
@@ -121,6 +130,9 @@ function harness(caseId = 1) {
     caseIdRef,
     triggerAnnotation: (ev: AnnotationChangeEvent): void => {
       for (const cb of annotationCbs) cb(ev)
+    },
+    triggerCaseChange: (ev: CaseChangeEvent): void => {
+      for (const cb of caseCbs) cb(ev)
     }
   }
 }
@@ -316,6 +328,20 @@ describe('useShortlistQuery', () => {
       await h.composable.refresh()
       expect(h.shortlistMock).toHaveBeenCalledTimes(1)
       expect(h.composable.isOutOfDate.value).toBe(false)
+    })
+
+    const trio = { inheritanceModes: ['de_novo'], analysisGroupId: 3 }
+    it.each<[string, object, Pick<CaseChangeEvent, 'kind' | 'id'>, boolean]>([
+      ['its panel', { activePanelIds: [7] }, { kind: 'panels', id: 7 }, true],
+      ['another panel', { activePanelIds: [7] }, { kind: 'panels', id: 8 }, false],
+      ['its family', trio, { kind: 'families', id: 3 }, true],
+      ['a family it does not read', {}, { kind: 'families', id: 3 }, false]
+    ])('is marked when its gate reads what changed: %s', async (_n, baseFilters, change, out) => {
+      const h = await ranking({ baseFilters })
+      h.triggerCaseChange({ caseId: null, elsewhere: true, ...change })
+      await flushPromises()
+      expect(h.shortlistMock).not.toHaveBeenCalled()
+      expect(h.composable.isOutOfDate.value).toBe(out)
     })
   })
 

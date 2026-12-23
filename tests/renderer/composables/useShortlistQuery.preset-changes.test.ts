@@ -4,10 +4,15 @@
  * real preset store and query cache against a mocked `window.api`.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ref } from 'vue'
+import { setActivePinia, type Pinia } from 'pinia'
+import { getCurrentInstance, ref } from 'vue'
 
+import { AppStateKey } from '../../../src/renderer/src/composables/useAppState'
 import { useShortlistQuery } from '../../../src/renderer/src/composables/useShortlistQuery'
-import { useFilterPresetStore } from '../../../src/renderer/src/composables/useFilterPresetStore'
+import {
+  readChangedPresets,
+  useFilterPresetStore
+} from '../../../src/renderer/src/composables/useFilterPresetStore'
 import type { FilterPreset, FilterPresetUpdate } from '../../../src/shared/types/filter-presets'
 import { createMockApi } from '../../utils/mock-api'
 import { flushPromises } from '../../utils/test-helpers'
@@ -30,6 +35,7 @@ const preset = (id: number, topN: number): FilterPreset =>
 
 describe('useShortlistQuery — changes of the selected ranking', () => {
   let stored: FilterPreset[]
+  const snack = vi.fn()
   const shortlist = vi.fn(async ({ presetId }: { presetId: number }) => ({
     rows: [],
     totalCandidates: 0,
@@ -41,6 +47,7 @@ describe('useShortlistQuery — changes of the selected ranking', () => {
 
   beforeEach(() => {
     shortlist.mockClear()
+    snack.mockClear()
     stored = [preset(1, 50), preset(2, 20)]
     const api = createMockApi()
     api.presets.list = vi.fn(async () => structuredClone(stored))
@@ -57,10 +64,10 @@ describe('useShortlistQuery — changes of the selected ranking', () => {
   })
 
   async function setup() {
-    const host = withQueries(() => ({
-      query: useShortlistQuery(ref(1)),
-      store: useFilterPresetStore()
-    }))
+    const host = withQueries(() => {
+      getCurrentInstance()!.appContext.app.provide(AppStateKey, { showSnack: snack } as never)
+      return { query: useShortlistQuery(ref(1)), store: useFilterPresetStore() }
+    })
     await settle()
     expect(host.result.query.selectedPresetId.value).toBe(1)
     return host
@@ -81,6 +88,48 @@ describe('useShortlistQuery — changes of the selected ranking', () => {
     await settle()
     expect(shownTopN(result.query)).toBe(5)
     unmount()
+  })
+
+  describe('by another user', () => {
+    async function changeElsewhere(pinia: Pinia, change: () => void): Promise<void> {
+      change()
+      setActivePinia(pinia) // the app has only one
+      await readChangedPresets()
+      await settle()
+    }
+    const edit = (updates: object) => () => {
+      stored = stored.map((p) => (p.id === 1 ? ({ ...p, ...updates } as FilterPreset) : p))
+    }
+
+    it('an edited ranking keeps its rows until it is refreshed', async () => {
+      const { result, pinia, unmount } = await setup()
+      await changeElsewhere(pinia, edit({ name: 'Renamed' }))
+      expect(result.query.isOutOfDate.value).toBe(false)
+      await changeElsewhere(pinia, edit({ filterJson: ranking(5) }))
+      expect(shortlist).toHaveBeenCalledOnce()
+      expect(shownTopN(result.query)).toBe(50)
+      expect(result.query.isOutOfDate.value).toBe(true)
+
+      await result.query.refresh()
+      expect(shownTopN(result.query)).toBe(5)
+      expect(result.query.isOutOfDate.value).toBe(false)
+
+      // The own edit after that recomputes as before.
+      await result.store.updatePreset(1, {
+        filterJson: ranking(7) as unknown as FilterPresetUpdate['filterJson']
+      })
+      await settle()
+      expect(shownTopN(result.query)).toBe(7)
+      unmount()
+    })
+
+    it('a deleted ranking is replaced by another, and the user is told', async () => {
+      const { result, pinia, unmount } = await setup()
+      await changeElsewhere(pinia, () => (stored = stored.filter((p) => p.id !== 1)))
+      expect(result.query.selectedPresetId.value).toBe(2)
+      expect(snack.mock.calls[0]?.[0]).toContain('"Ranking 2" is shown now')
+      unmount()
+    })
   })
 
   it('does not recompute when only the name changes', async () => {

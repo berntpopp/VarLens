@@ -1,6 +1,7 @@
 /**
- * What a list of variants does when annotations or tags are changed in another
- * tab, in another browser or by another user (web mode).
+ * What a list of variants does when annotations, tags, or the gene panels or
+ * the family it is filtered by are changed in another tab, in another browser
+ * or by another user (web mode).
  *
  * The cells follow by themselves. The list does not: where a filter or the
  * order reads annotations, the change could add or remove rows, also the one
@@ -10,15 +11,33 @@
  */
 import { onScopeDispose, ref, watch, type Ref } from 'vue'
 import type { AnnotationChangeEvent } from '../../../shared/types/annotation-events'
+import { ANY_CASE_CHANGED, type CaseChangeEvent } from '../../../shared/types/case-events'
+import { isTrioMode } from '../../../shared/types/inheritance'
 import { spreadDelay } from '../utils/spreadDelay'
 import { useApiService } from './useApiService'
-import { onChangedElsewhere } from './useAnnotationEvents'
+import { onChangedElsewhere, onElsewhere } from './useAnnotationEvents'
+
+export interface FilterDefinitions {
+  panels: readonly number[]
+  /** `any`: every family there is. */
+  families: readonly number[] | 'any'
+  /** The sex of every case (the case view follows that of its case: `phenotypeChange`). */
+  sex?: boolean
+}
+
+/** Only a trio mode reads the family. */
+export const familiesRead = (
+  familyId: number | null | undefined,
+  modes: readonly string[] | undefined
+): number[] => (familyId != null && modes?.some(isTrioMode) === true ? [familyId] : [])
 
 export interface AnnotatedList {
   /** Null: the list is of every case. */
   caseId: () => number | null
   /** Such a change can add, remove or reorder rows. */
   dependsOn: (event: AnnotationChangeEvent) => boolean
+  /** The definitions that decide which rows there are, by id. */
+  filteredBy: () => FilterDefinitions
   /** The tags of rows are part of the loaded pages. */
   tags?: {
     /** One variant is read by itself (`onTagsShown`), several come with their page. */
@@ -71,9 +90,27 @@ export function useChangesElsewhere(list: AnnotatedList): ChangesElsewhere {
       reloadIfDue()
     }, spreadDelay(tags.intervalMs))
   })
+  const unsubscribeDefinitions = onElsewhere(
+    api?.caseMetadata?.onChanged,
+    ANY_CASE_CHANGED,
+    ({ kind, id }: CaseChangeEvent) => {
+      const { panels, families, sex } = list.filteredBy()
+      const isOneOf = (ids: readonly number[] | 'any'): boolean =>
+        ids === 'any' || (id === undefined ? ids.length > 0 : ids.includes(id))
+      const isAny = kind === 'any'
+      const isAffected =
+        ((isAny || kind === 'panels') && isOneOf(panels)) ||
+        ((isAny || kind === 'families') && isOneOf(families)) ||
+        ((isAny || kind === 'sex') && sex === true)
+      if (!isAffected) return
+      isOutOfDate.value = true
+      tags?.forgetOtherPages()
+    }
+  )
   if (tags !== undefined) watch(tags.canReload, reloadIfDue)
   onScopeDispose(() => {
     unsubscribe()
+    unsubscribeDefinitions()
     clearTimeout(timer)
   })
 

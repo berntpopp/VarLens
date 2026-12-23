@@ -28,8 +28,8 @@ export function refetchPanelResolution(): void {
 
 /**
  * A table shows rows restricted by these panels. Where other users can edit a
- * panel unannounced (web), the rows may follow genes the notice does not know
- * about yet, so its status is read again after them.
+ * panel (web), the rows may follow genes the notice does not know about yet, so
+ * its status is read again after them.
  */
 export function recheckPanelsAfterRows(activePanelIds: readonly number[] | undefined): void {
   if ((activePanelIds?.length ?? 0) > 0 && useCapabilityStore().refetchOnFocus) {

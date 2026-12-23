@@ -1,0 +1,206 @@
+/**
+ * Gene panels, gene lists and families are saved as a whole. Another user who
+ * saves the same one meanwhile must not be overwritten unseen: an untouched
+ * editor follows, a changed one keeps what was entered and asks.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { createVuetify } from 'vuetify'
+import * as components from 'vuetify/components'
+import * as directives from 'vuetify/directives'
+import AnalysisGroupEditor from '@renderer/components/analysis-groups/AnalysisGroupEditor.vue'
+import { draftFromGroup, type GroupDraft } from '@renderer/components/analysis-groups/group-draft'
+import GeneListEditorDialog from '@renderer/components/case-data-info/GeneListEditorDialog.vue'
+import PanelEditorDialog from '@renderer/components/panels/PanelEditorDialog.vue'
+import { _resetPanelManagerState } from '@renderer/composables/usePanelManager'
+import type { CaseChangeEvent } from '../../../src/shared/types/case-events'
+import { createMockApi, type MockApi } from '../../utils/mock-api'
+import { createQueryPinia, queryPlugins } from '../helpers/with-queries'
+
+let api: MockApi
+let wrapper: VueWrapper
+/** Genes, or cases of the family. */
+let stored: string[]
+let listeners: Set<(event: CaseChangeEvent) => void>
+
+const CASES = ['', 'Index', 'Mother', 'Father'].map((name, id) => ({ id, name }))
+const family = () => ({
+  id: 5,
+  name: 'Trio',
+  group_type: 'family',
+  members: stored.map((name) => ({
+    case_id: CASES.findIndex((c) => c.name === name),
+    role: 'other',
+    affected_status: 'affected',
+    individual_id: null
+  }))
+})
+
+function show(component: unknown, props: object): VueWrapper {
+  return mount(component as typeof PanelEditorDialog, {
+    props: props as never,
+    global: {
+      plugins: [createVuetify({ components, directives }), ...queryPlugins(createQueryPinia())]
+    },
+    attachTo: document.body
+  }) as unknown as VueWrapper
+}
+async function openDialog(component: unknown, props: object): Promise<void> {
+  wrapper = show(component, { modelValue: false, ...props })
+  await wrapper.setProps({ modelValue: true } as never)
+}
+type Vm = Record<string, never> & {
+  panelName: string
+  geneListGenesText: string
+  validationResults: Array<{ symbol: string }>
+  draft: GroupDraft
+}
+const vm = () => wrapper.vm as unknown as Vm
+
+const EDITORS = {
+  panel: {
+    kind: 'panels',
+    first: ['SCN1A'],
+    second: ['SCN1A', 'TTN'],
+    open: () => openDialog(PanelEditorDialog, { editPanelId: 5 }),
+    edit: () => (vm().panelName = 'Mine'),
+    entered: () => vm().panelName,
+    mine: 'Mine',
+    holds: () => vm().validationResults.map((r) => r.symbol),
+    writes: () => api.panels.setGenes
+  },
+  'gene list': {
+    kind: 'gene-lists',
+    first: ['SCN1A'],
+    second: ['SCN1A', 'TTN'],
+    open: () =>
+      openDialog(GeneListEditorDialog, {
+        editGeneListId: 5,
+        geneLists: [{ id: 5, name: 'L', gene_count: 1 }]
+      }),
+    edit: () => (vm().geneListGenesText = 'BRCA1'),
+    entered: () => vm().geneListGenesText,
+    mine: 'BRCA1',
+    holds: () => vm().geneListGenesText.split('\n'),
+    writes: () => api.geneLists.setGenes
+  },
+  family: {
+    kind: 'families',
+    first: ['Index', 'Mother'],
+    second: ['Index', 'Mother', 'Father'],
+    open: async () => {
+      const original = draftFromGroup(family() as never)
+      wrapper = show(AnalysisGroupEditor, { initial: original, original, cases: CASES })
+    },
+    edit: () => (vm().draft.name = 'Mine'),
+    entered: () => vm().draft.name,
+    mine: 'Mine',
+    holds: () => vm().draft.members.map((m) => CASES[m.caseId!].name),
+    writes: () => api.analysisGroups.update
+  }
+} as const
+
+const button = (label: string): HTMLElement =>
+  [...document.body.querySelectorAll('button')].find((b) => b.textContent?.trim() === label)!
+const conflict = () => document.body.querySelector('[data-testid="comment-conflict"]')
+const settle = async (): Promise<void> => {
+  await vi.advanceTimersByTimeAsync(1000)
+  await flushPromises()
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  ;(window as { __VARLENS_WEB__?: boolean }).__VARLENS_WEB__ = true
+  listeners = new Set()
+  api = createMockApi()
+  api.caseMetadata.onChanged = vi.fn((listener) => {
+    listeners.add(listener)
+    return () => listeners.delete(listener)
+  })
+  const genes = () => stored.map((symbol) => ({ symbol, hgnc_id: symbol }))
+  Object.assign(api.panels, {
+    list: vi.fn(async () => []),
+    get: vi.fn(async () => ({ id: 5, name: 'P', version: null, description: null })),
+    getGenes: vi.fn(async () => genes()),
+    setGenes: vi.fn(async () => ({ success: true })),
+    validateSymbols: vi.fn(async (symbols: string[]) =>
+      symbols.map((symbol) => ({ input: symbol, status: 'approved', symbol, hgncId: symbol }))
+    )
+  })
+  api.geneLists.getGenes = vi.fn(async () => [...stored])
+  api.analysisGroups.get = vi.fn(async () => family()) as never
+  window.api = api as unknown as typeof window.api
+})
+afterEach(() => {
+  wrapper.unmount()
+  _resetPanelManagerState()
+  document.body.innerHTML = ''
+  delete (window as { __VARLENS_WEB__?: boolean }).__VARLENS_WEB__
+  vi.useRealTimers()
+})
+
+describe.each(Object.entries(EDITORS))(
+  'a %s that somebody else saves meanwhile',
+  (what, editor) => {
+    beforeEach(async () => {
+      stored = [...editor.first]
+      await editor.open()
+      await settle()
+      expect(editor.holds()).toEqual(editor.first)
+    })
+    async function saveElsewhere(id = 5): Promise<void> {
+      stored = [...editor.second]
+      for (const listener of listeners) {
+        listener({ caseId: null, kind: editor.kind, id, elsewhere: true })
+      }
+      await settle()
+    }
+
+    it('is shown at once in an untouched editor', async () => {
+      await saveElsewhere()
+      expect(editor.holds()).toEqual(editor.second)
+      expect(conflict()).toBeNull()
+    })
+
+    it('is shown next to what was entered, and replaced only when the user says so', async () => {
+      editor.edit()
+      await saveElsewhere()
+      expect(editor.entered()).toBe(editor.mine)
+      expect(conflict()?.textContent).toContain(
+        `The stored ${what === 'panel' ? 'gene panel' : what}`
+      )
+      expect(conflict()?.textContent).toContain(editor.second.at(-1))
+
+      button('Replace with my value').click()
+      await settle()
+      expect(editor.writes()).toHaveBeenCalled()
+    })
+
+    it('takes the place of what was entered when the user keeps it', async () => {
+      editor.edit()
+      await saveElsewhere()
+      button('Keep the stored value').click()
+      await settle()
+      expect(editor.holds()).toEqual(editor.second)
+      expect(editor.entered()).not.toBe(editor.mine)
+      expect(conflict()).toBeNull()
+    })
+
+    // As on a desktop that shares its database: nothing is announced there.
+    it('is not overwritten when no event told of it', async () => {
+      editor.edit()
+      await settle()
+      stored = [...editor.second]
+      button('Save').click()
+      await settle()
+      expect(editor.writes()).not.toHaveBeenCalled()
+      expect(conflict()).not.toBeNull()
+    })
+
+    it('another one of its kind changes nothing', async () => {
+      editor.edit()
+      await saveElsewhere(6)
+      expect(conflict()).toBeNull()
+    })
+  }
+)

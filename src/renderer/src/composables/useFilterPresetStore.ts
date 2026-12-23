@@ -44,6 +44,34 @@ export function __resetFilterPresetStoreForTest(): void {
   resetActivePresets()
 }
 
+/** The list was last read again because of somebody else's change. */
+let isChangedElsewhere = false
+export const arePresetsChangedElsewhere = (): boolean => isChangedElsewhere
+
+/**
+ * Presets were changed elsewhere: the list is read again. The filters stay as
+ * they are, so a preset that is gone or says something else now is not active.
+ */
+export async function readChangedPresets(): Promise<void> {
+  const cache = useQueryCache()
+  const key = queryKeys.filterPresets()
+  const read = (): Map<number, string> =>
+    new Map(
+      (cache.getQueryData<FilterPreset[]>(key) ?? []).map((preset) => [
+        preset.id,
+        JSON.stringify(preset.filterJson)
+      ])
+    )
+  const before = read()
+  isChangedElsewhere = true
+  await cache.invalidateQueries({ key }).catch(() => undefined) // logged by the cache
+  const now = read()
+  for (const active of Object.values(activeByScope)) {
+    const kept = [...active.value].filter((id) => now.has(id) && now.get(id) === before.get(id))
+    if (kept.length < active.value.size) active.value = new Set(kept)
+  }
+}
+
 /** A ranking preset for the Shortlist tab (`kind` may be absent on old rows). */
 export function isShortlistPreset(preset: FilterPreset): boolean {
   return (
@@ -74,6 +102,7 @@ export function useFilterPresetStore(scope: PresetScope = 'case') {
 
   /** Refetch after this client changed the preset table. */
   async function reloadPresets(): Promise<void> {
+    isChangedElsewhere = false
     await cache.invalidateQueries({ key: queryKeys.filterPresets() })
   }
 

@@ -28,6 +28,13 @@
         >
           {{ errorMessage }}
         </v-alert>
+        <CommentConflictNotice
+          v-if="record.conflict.value !== null"
+          what="gene list"
+          :stored="record.conflict.value"
+          @replace="replaceStored"
+          @keep="record.keepStored()"
+        />
         <v-text-field
           v-model="geneListName"
           label="List name"
@@ -88,7 +95,9 @@
 
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
+import CommentConflictNotice from '../CommentConflictNotice.vue'
 import { useApiService } from '../../composables/useApiService'
+import { useRecordDraft } from '../../composables/useRecordDraft'
 import { useDebounce } from '../../composables/useDebounce'
 import { mdiClose } from '@mdi/js'
 import { logService } from '../../services/LogService'
@@ -185,6 +194,7 @@ watch(geneListGenesText, () => {
 watch(
   () => props.modelValue,
   (visible) => {
+    record.forget()
     if (!visible) return
     errorMessage.value = null
     genesMissing.value = false
@@ -206,13 +216,29 @@ watch(
   }
 )
 
+/** An existing list; its name cannot be changed here. */
+const record = useRecordDraft<string[]>({
+  what: 'gene list',
+  kind: 'gene-lists',
+  id: () => (props.modelValue ? editingGeneList.value : null),
+  read: async (listId) => unwrapIpcResult(await api!.geneLists.getGenes(listId)),
+  textOf: (genes) => `${genes.length} gene(s): ${[...genes].sort().join(', ')}`,
+  fill: (genes) => (geneListGenesText.value = genes.join('\n')),
+  entered: () => geneListGenesText.value
+})
+
+function replaceStored(): Promise<void> {
+  record.markSeen()
+  return saveGeneList()
+}
+
 async function loadGenes(listId: number): Promise<void> {
   if (!api) return
   genesMissing.value = true
   try {
     const genes = unwrapIpcResult(await api.geneLists.getGenes(listId))
     if (editingGeneList.value !== listId) return
-    geneListGenesText.value = genes.join('\n')
+    await record.open(genes)
     genesMissing.value = false
   } catch (e) {
     if (editingGeneList.value === listId) showError('The genes could not be loaded', e)
@@ -230,6 +256,7 @@ async function saveGeneList(): Promise<void> {
     let listId: number
     if (editingGeneList.value != null) {
       listId = editingGeneList.value
+      await record.requireSeen()
     } else {
       const created = unwrapIpcResult(
         await geneListsApi.create(name, geneListDescription.value.trim() || null)
@@ -237,6 +264,7 @@ async function saveGeneList(): Promise<void> {
       listId = created.id
       // Trying again after a failure below must not create a second list.
       editingGeneList.value = listId
+      record.markSeen([])
     }
     const genes = parseGeneText(geneListGenesText.value)
     unwrapIpcResult(await geneListsApi.setGenes(listId, genes))
