@@ -39,7 +39,7 @@ export const SHORTLIST_RANKING_EDITOR = {
   },
   defaultRanking: {
     label: 'Default for the shortlist',
-    hint: 'The Shortlist tab opens with this ranking.',
+    hint: 'The Shortlist tab opens with this ranking in this database.',
     none: 'First in the list'
   },
   fields: {

@@ -25,6 +25,7 @@ import { bumpPanelRevision } from '../../../src/renderer/src/composables/usePane
 import { notifyPhenotypeChanged } from '../../../src/renderer/src/composables/phenotypeChanges'
 import ChangedElsewhereNotice from '../../../src/renderer/src/components/table-state/ChangedElsewhereNotice.vue'
 import { refetchPanelResolution } from '../../../src/renderer/src/queries/panels'
+import { readChangedTranscripts } from '../../../src/renderer/src/queries/transcripts'
 import type { AnnotationChangeEvent } from '../../../src/shared/types/annotation-events'
 import type { CaseChangeEvent } from '../../../src/shared/types/case-events'
 import { useSettingsStore } from '../../../src/renderer/src/stores/settingsStore'
@@ -209,7 +210,14 @@ describe('VariantTable refetching', () => {
       ['bulk tag', { tag_ids: [3] }, { variantId: null, kind: 'tag' }],
       ['global star in the All scope', { starred_only: true, annotation_scope: 'all' }, GLOBAL],
       ['global comment', { has_comment: true }, { ...GLOBAL, kind: 'comment' }],
-      ['anything', { tag_ids: [3] }, { caseId: null, variantId: null, kind: 'any' }]
+      ['anything', { tag_ids: [3] }, { caseId: null, variantId: null, kind: 'any' }],
+      ['transcript, by its gene', { gene_symbol: 'TTN' }, { kind: 'transcript' }],
+      ['transcript, by its impact', { consequences: ['HIGH'] }, { kind: 'transcript' }],
+      [
+        'transcript, by a pair in one gene',
+        { inheritance_modes: ['compound_het'] },
+        { kind: 'transcript' }
+      ]
     ])('a list filtered by it keeps its rows and says so: %s', async (_name, filters, event) => {
       await mountTable(filters)
       await visitTwoPages()
@@ -230,7 +238,10 @@ describe('VariantTable refetching', () => {
       ['another case', { starred_only: true }, { caseId: 2 }],
       ['a tag, filtered by star', { starred_only: true }, { kind: 'tag' }],
       ['a star, filtered by tag', { tag_ids: [3] }, {}],
-      ['a global star, filtered by those of the case', { starred_only: true }, GLOBAL]
+      ['a global star, filtered by those of the case', { starred_only: true }, GLOBAL],
+      ['a class, filtered by star', { starred_only: true }, { kind: 'acmg' }],
+      ['a class, filtered by comment', { has_comment: true }, { kind: 'acmg' }],
+      ['a comment, filtered by class', { acmg_classifications: ['Benign'] }, { kind: 'comment' }]
     ])('nothing is said nor loaded without need: %s', async (_name, filters, event) => {
       await mountTable(filters)
       query.mockClear()
@@ -270,6 +281,30 @@ describe('VariantTable refetching', () => {
       }
       await announce({ variantId: null, kind: 'tag' })
       await expectRefetched()
+    })
+
+    it('a switched transcript shows in its row', async () => {
+      await mountTable({ starred_only: true })
+      const list = vi.fn(async () => [
+        { transcript_id: 'NM_1', is_selected: 0, gene_symbol: 'before' },
+        { transcript_id: 'NM_2', is_selected: 1, gene_symbol: 'after', consequence: 'LOW' }
+      ])
+      window.api.transcripts.list = list as never
+      query.mockClear()
+      readChangedTranscripts(99) // not on this page
+      readChangedTranscripts(1)
+      await flushPromises()
+      expect(list.mock.calls).toEqual([[1]])
+      expect(rows()).toEqual(['after'])
+      expect(query).not.toHaveBeenCalled()
+    })
+
+    it('a switched transcript loads the page again: scores and flags follow the gene', async () => {
+      await mountTable({ starred_only: true })
+      await visitTwoPages()
+      await announce({ kind: 'transcript' })
+      await expectRefetched()
+      expect(notice().props('outOfDate')).toBe(false)
     })
 
     it('phenotype scores are loaded again; a list that depends on them stays and says so', async () => {

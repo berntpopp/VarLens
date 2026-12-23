@@ -1,14 +1,14 @@
 /**
- * Announces changed annotations and tags, and what was changed about a case
+ * Announces changed annotations, tags and transcripts, and what was changed about a case
  * (`case-events.ts`), to every signed-in user: cases are shared, and every role
  * may read them.
  *
  * The event only says where to look (`AnnotationChangeEvent`): never a comment,
- * a class or a name. A bulk change is one event, however many rows it has.
+ * a class or a name. A bulk change is one event for each kind, however many rows it has.
  */
 import type { FastifyReply, FastifyRequest } from 'fastify'
 
-import { detectAnnotationChangeKind } from '../../main/ipc/handlers/annotations-logic'
+import { annotationChangeKinds } from '../../main/ipc/handlers/annotations-logic'
 import {
   ANY_ANNOTATION_CHANGED,
   WEB_CLIENT_ID_HEADER,
@@ -20,32 +20,35 @@ import type { WebEventHub } from './events'
 import { WEB_EVENT_CASE_CHANGED, WEB_EVENT_VARIANTS_ANNOTATION_CHANGED } from './web-event-types'
 
 type Updates = Record<string, unknown>
-type Where = (args: never) => AnnotationChangeEvent
+type Where = (args: never, result: unknown) => AnnotationChangeEvent[]
 
-const rowTag: Where = ([caseId, variantId]: [number, number]) => ({
-  caseId,
-  variantId,
-  kind: 'tag'
-})
-const tagList: Where = () => ({ caseId: null, variantId: null, kind: 'tag-list' })
+/** One event for each kind that the save touched, so that no list is marked for another's sake. */
+const forKinds = (
+  { tag_id: tagId, ...updates }: Updates,
+  at: Omit<AnnotationChangeEvent, 'kind'>
+): AnnotationChangeEvent[] =>
+  [...annotationChangeKinds(updates), ...(tagId === undefined ? [] : (['tag'] as const))].map(
+    (kind) => ({ ...at, kind })
+  )
 
-function bulkKind({ tag_id: tagId, ...updates }: Updates): AnnotationChangeEvent['kind'] {
-  if (tagId === undefined) return detectAnnotationChangeKind(updates)
-  return Object.values(updates).some((value) => value !== undefined) ? 'any' : 'tag'
-}
-
-/** Every method that changes annotations or tags, and where the change is. */
-const CHANGES: Record<string, Where | undefined> = {
-  'annotations:upsertPerCase': ([caseId, variantId, updates]: [number, number, Updates]) => ({
-    caseId,
+const rowTag: Where = ([caseId, variantId]: [number, number]) => [
+  { caseId, variantId, kind: 'tag' }
+]
+const tagList: Where = () => [{ caseId: null, variantId: null, kind: 'tag-list' }]
+const transcript: Where = ([variantId]: [number], result) => [
+  {
+    caseId: (result as { caseId?: number } | null)?.caseId ?? null,
     variantId,
-    kind: detectAnnotationChangeKind(updates)
-  }),
-  'annotations:batchUpsertPerCase': ([caseId, ids, updates]: [number, number[], Updates]) => ({
-    caseId,
-    variantId: ids.length === 1 ? ids[0] : null,
-    kind: bulkKind(updates)
-  }),
+    kind: 'transcript'
+  }
+]
+
+/** Every method that changes annotations, tags or a selected transcript, and where the change is. */
+export const ANNOTATION_CHANGES: Record<string, Where | undefined> = {
+  'annotations:upsertPerCase': ([caseId, variantId, updates]: [number, number, Updates]) =>
+    forKinds(updates, { caseId, variantId }),
+  'annotations:batchUpsertPerCase': ([caseId, ids, updates]: [number, number[], Updates]) =>
+    forKinds(updates, { caseId, variantId: ids.length === 1 ? ids[0] : null }),
   'annotations:upsertGlobal': ([chr, pos, ref, alt, updates, genomeBuild]: [
     string,
     number,
@@ -53,18 +56,20 @@ const CHANGES: Record<string, Where | undefined> = {
     string,
     Updates,
     string
-  ]) => ({
-    caseId: null,
-    variantId: null,
-    kind: detectAnnotationChangeKind(updates),
-    global: { chr, pos, ref, alt, genomeBuild }
-  }),
+  ]) =>
+    forKinds(updates, {
+      caseId: null,
+      variantId: null,
+      global: { chr, pos, ref, alt, genomeBuild }
+    }),
   'tags:assignVariantTag': rowTag,
   'tags:removeVariantTag': rowTag,
   'tags:setVariantTags': rowTag,
   'tags:create': tagList,
   'tags:update': tagList,
-  'tags:delete': tagList
+  'tags:delete': tagList,
+  'transcripts:switch': transcript,
+  'transcripts:insertAndSwitch': transcript
 }
 
 /** A random id the browser tab made up; anything else is not passed on. */
@@ -85,7 +90,7 @@ export function announcingChange(
   events: Pick<WebEventHub, 'publishHint'>,
   invoke: () => Promise<unknown>
 ): () => Promise<unknown> {
-  const annotations = CHANGES[key]
+  const annotations = ANNOTATION_CHANGES[key]
   const cases = CASE_CHANGES[key]
   if (annotations === undefined && cases === undefined) return invoke
   return async () => {
@@ -93,10 +98,10 @@ export function announcingChange(
     if (reply.statusCode < 400) {
       const clientId = clientIdOf(request)
       const origin = clientId === undefined ? {} : { origin: clientId }
-      if (annotations !== undefined) {
+      for (const change of annotations?.(args as never, result) ?? []) {
         events.publishHint(
           WEB_EVENT_VARIANTS_ANNOTATION_CHANGED,
-          { ...annotations(args as never), ...origin },
+          { ...change, ...origin },
           ANY_ANNOTATION_CHANGED
         )
       }

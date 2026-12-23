@@ -30,7 +30,6 @@ function createHarness(checkDuplicatesRequest: ReturnType<typeof vi.fn>) {
     step: ref(2),
     selectedFilePaths: ref(['/tmp/current.json']),
     reviewFiles: ref([]),
-    duplicateCount: ref(0),
     stripText: ref(''),
     isZipImport: ref(true),
     zipPath: ref('/tmp/archive.zip'),
@@ -111,13 +110,16 @@ describe('useZipImportCleanup request ownership', () => {
     cleanup.scheduleDuplicateRecheck()
     await vi.advanceTimersByTimeAsync(300)
 
-    second.resolve({ files: [], duplicateCount: 2 })
+    const named = (caseName: string) => [
+      { filePath: '/tmp/current.json', fileName: 'current.json', caseName, isDuplicate: false }
+    ]
+    second.resolve({ files: named('new'), duplicateCount: 0 })
     await second.promise
-    first.resolve({ files: [], duplicateCount: 1 })
+    first.resolve({ files: named('old'), duplicateCount: 0 })
     await first.promise
     await Promise.resolve()
 
-    expect(state.duplicateCount.value).toBe(2)
+    expect(state.reviewFiles.value).toEqual(named('new'))
     vi.useRealTimers()
   })
 

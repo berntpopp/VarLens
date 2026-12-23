@@ -1,7 +1,10 @@
 /** Shared web event stream: reconnect with every subscriber, final only on revocation. */
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
-import { EVENTS_RESYNC_DOM_EVENT } from '../../src/shared/ipc/domains/jobs'
+import {
+  EVENTS_INTERRUPTED_DOM_EVENT,
+  EVENTS_RESYNC_DOM_EVENT
+} from '../../src/shared/ipc/domains/jobs'
 
 vi.mock('../../src/web/client/transport', () => ({ API_BASE: '/api' }))
 
@@ -20,9 +23,11 @@ class FakeEventSource extends EventTarget {
     FakeEventSource.opened.push(this)
   }
 
+  /** The server sends a heartbeat first. */
   open(): void {
     this.readyState = 1
     this.dispatchEvent(new Event('open'))
+    this.send('events:heartbeat', 1)
   }
   /** What a browser does with a 502 or 429: no further attempt. */
   refuse(): void {
@@ -45,7 +50,12 @@ class FakeEventSource extends EventTarget {
 
 describe('shared web event stream', () => {
   const page = new EventTarget()
+  const doc = Object.assign(new EventTarget(), { visibilityState: 'visible' })
   const resync = vi.fn()
+  let isInterrupted: boolean | undefined
+  page.addEventListener(EVENTS_INTERRUPTED_DOM_EVENT, (event) => {
+    isInterrupted = (event as CustomEvent<boolean>).detail
+  })
   const unsubscribes: Array<() => void> = []
   const subscribe = (type: string): ReturnType<typeof vi.fn> => {
     const callback = vi.fn()
@@ -58,6 +68,9 @@ describe('shared web event stream', () => {
     FakeEventSource.opened = []
     vi.stubGlobal('EventSource', FakeEventSource)
     vi.stubGlobal('window', page)
+    vi.stubGlobal('document', doc)
+    doc.visibilityState = 'visible'
+    isInterrupted = undefined
     resync.mockClear()
     page.addEventListener(EVENTS_RESYNC_DOM_EVENT, resync)
   })
@@ -101,21 +114,98 @@ describe('shared web event stream', () => {
     expect(waits).toEqual([1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000])
   })
 
-  test('leaves the reconnect after a network error to the browser', () => {
+  test('leaves a short network error to the browser, which gets a replay', () => {
     const jobs = subscribe('jobs:changed')
     FakeEventSource.last.open()
     FakeEventSource.last.interrupt()
-    vi.advanceTimersByTime(120_000)
+    vi.advanceTimersByTime(40_000)
     FakeEventSource.last.open()
     FakeEventSource.last.send('jobs:changed', 1)
     expect(FakeEventSource.opened).toHaveLength(1)
     expect(jobs).toHaveBeenCalledOnce()
   })
 
+  test('a stream that fell silent is replaced, and what is shown is read again', () => {
+    subscribe('jobs:changed')
+    FakeEventSource.last.open()
+    for (let i = 0; i < 20; i++) {
+      vi.advanceTimersByTime(15_000)
+      FakeEventSource.last.send('events:heartbeat', i)
+    }
+    expect(FakeEventSource.opened).toHaveLength(1)
+    expect(isInterrupted).toBe(false)
+
+    vi.advanceTimersByTime(44_000)
+    expect(isInterrupted).toBe(false)
+    vi.advanceTimersByTime(2_000)
+    expect(isInterrupted).toBe(true)
+    expect(FakeEventSource.opened).toHaveLength(2)
+    expect(FakeEventSource.opened[0].readyState).toBe(FakeEventSource.CLOSED)
+    expect(resync).not.toHaveBeenCalled()
+    FakeEventSource.last.open()
+    expect(isInterrupted).toBe(false)
+    expect(resync).toHaveBeenCalledOnce()
+  })
+
+  test('says so while the server refuses the stream, and reads again after it', () => {
+    subscribe('jobs:changed')
+    FakeEventSource.last.refuse()
+    expect(isInterrupted).toBe(true)
+    vi.advanceTimersByTime(1_000)
+    FakeEventSource.last.refuse()
+    expect(isInterrupted).toBe(true)
+    vi.advanceTimersByTime(2_000)
+    FakeEventSource.last.open()
+    expect(isInterrupted).toBe(false)
+    expect(resync).toHaveBeenCalledOnce()
+  })
+
+  test('an answer without events does not count as running', () => {
+    subscribe('jobs:changed')
+    FakeEventSource.last.refuse()
+    vi.advanceTimersByTime(1_000)
+    FakeEventSource.last.dispatchEvent(new Event('open')) // a proxy that keeps the body back
+    expect(isInterrupted).toBe(true)
+    expect(resync).not.toHaveBeenCalled()
+  })
+
+  test('connects again at once when the network is back', () => {
+    subscribe('jobs:changed')
+    FakeEventSource.last.open()
+    page.dispatchEvent(new Event('online'))
+    expect(FakeEventSource.opened).toHaveLength(2)
+    FakeEventSource.last.open()
+    expect(resync).toHaveBeenCalledOnce()
+  })
+
+  test('connects again when the tab is shown, if the stream is late or off', () => {
+    subscribe('jobs:changed')
+    FakeEventSource.last.open()
+    const show = (): void => {
+      doc.visibilityState = 'hidden'
+      doc.dispatchEvent(new Event('visibilitychange'))
+      doc.visibilityState = 'visible'
+      doc.dispatchEvent(new Event('visibilitychange'))
+    }
+    vi.advanceTimersByTime(15_000)
+    show()
+    expect(FakeEventSource.opened).toHaveLength(1)
+    vi.advanceTimersByTime(6_000)
+    show()
+    expect(FakeEventSource.opened).toHaveLength(2)
+
+    FakeEventSource.last.refuse()
+    show()
+    expect(FakeEventSource.opened).toHaveLength(3)
+    vi.advanceTimersByTime(2_000) // the attempt that was planned is gone
+    expect(FakeEventSource.opened).toHaveLength(3)
+  })
+
   test('stays closed after a revocation until somebody subscribes again', () => {
     const jobs = subscribe('jobs:changed')
     FakeEventSource.last.open()
     FakeEventSource.last.send('session:revoked', { reason: 'revoked' })
+    page.dispatchEvent(new Event('online'))
     vi.advanceTimersByTime(600_000)
     expect(FakeEventSource.opened).toHaveLength(1)
     expect(FakeEventSource.last.readyState).toBe(FakeEventSource.CLOSED)

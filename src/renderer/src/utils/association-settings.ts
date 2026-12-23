@@ -1,5 +1,6 @@
 /** Settings of a gene burden analysis: back into the form, and in words. */
 import type { BurdenSettings } from '../../../shared/types/association-api'
+import type { ColumnFiltersParam } from '../../../shared/types/column-filters'
 import type { FilterState } from '../../../shared/types/filters'
 import { createFilterState } from '../../../shared/filters/filterDefaults'
 import { describeColumnFilters } from '../../../shared/filters/column-filter-text'
@@ -74,6 +75,16 @@ export function describeBurdenSettings(
   ]
 }
 
+/** With the picked values of each filter in one order; a range keeps its two ends. */
+function withSortedChoices(filters: ColumnFiltersParam = {}): ColumnFiltersParam {
+  return Object.fromEntries(
+    Object.entries(filters).map(([key, filter]) => {
+      if (filter.operator !== 'in' || !Array.isArray(filter.value)) return [key, filter]
+      return [key, { ...filter, value: filter.value.map(String).sort() }]
+    })
+  )
+}
+
 /** Whether two analyses would test the same: the order of the choices does not matter. */
 export function isSameBurdenSettings(a: BurdenSettings, b: BurdenSettings): boolean {
   const key = ({ filters, ...config }: BurdenSettings): string =>
@@ -88,7 +99,7 @@ export function isSameBurdenSettings(a: BurdenSettings, b: BurdenSettings): bool
       ...[filters.consequences, filters.funcs, filters.clinvars, filters.gene_list].map(
         (values = []) => [...values].sort()
       ),
-      describeColumnFilters(filters.column_filters).sort()
+      describeColumnFilters(withSortedChoices(filters.column_filters)).sort()
     ])
   return key(a) === key(b)
 }

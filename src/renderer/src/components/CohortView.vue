@@ -75,7 +75,6 @@ import { FiltersKey, createFilters } from '../composables/useFilters'
 import { CohortDataKey, useCohortData } from '../composables/useCohortData'
 import { useAnalysisGroups } from '../composables/useAnalysisGroups'
 import { useAppState } from '../composables/useAppState'
-import { useDatabaseStore } from '../stores/databaseStore'
 import { useLiveDataSignal } from '../composables/useLiveDataSignal'
 import { useTags } from '../composables/useTags'
 import type { CohortVariant } from '../../../shared/types/cohort'
@@ -245,24 +244,11 @@ watch(cohortDataInstance.summaryStale, (stale, wasStale) => {
 })
 
 // The user's filters, genome build and variant type survive an import or a
-// deleted case; they are only dropped with the database they were chosen in.
-const databaseStore = useDatabaseStore()
-let seenDatabase = databaseStore.revision
-const databaseWasSwitched = (): boolean => {
-  const current = databaseStore.revision
-  // Not known yet at startup (0), or closed until the next one opens.
-  if (current === 0 || databaseStore.noDatabaseOpen || current === seenDatabase) return false
-  const isFirst = seenDatabase === 0
-  seenDatabase = current
-  return !isFirst
-}
-
+// deleted case; they go with this component when another database is opened.
 const resetAndReloadForDataChange = async (): Promise<void> => {
   lastSeenGeneration.value = dataGeneration.value
   lastSeenLiveGeneration.value = liveDataGeneration.value
-  const switched = databaseWasSwitched()
-  cohortDataInstance.reset({ keepScope: !switched })
-  if (switched) filtersInstance.reset()
+  cohortDataInstance.reset()
   try {
     await loadAvailableBuilds() // falls back when the kept build has no case left
     validateLinkedBuild()

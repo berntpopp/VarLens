@@ -58,7 +58,7 @@
           />
 
           <TranscriptSection
-            :variant-id="mode === 'case' && 'id' in variant ? (variant as Variant).id : null"
+            :variant-id="caseVariantId"
             :vep-transcripts="allTranscripts"
             :vep-loading="vepLoading"
             :vep-error="vepError"
@@ -277,6 +277,7 @@ import { useResponsiveLayout } from '../composables/useResponsiveLayout'
 import { clampDetailPanelWidth } from '../utils/responsive-layout'
 import { formatConsequence, variantHeading } from '../utils/formatters'
 import { globalAnnotationEntityKey } from '../../../shared/audit/annotation-entity-key'
+import { followTranscripts } from '../queries/transcript-use'
 import { useAcmgUndo } from '../composables/useAcmgUndo'
 import { useStoredAnnotation } from '../composables/useStoredAnnotation'
 import { hasDecidingAcmgEvidence, hasMeaningfulAcmgEvidence } from '../utils/acmg/acmg-undo'
@@ -346,12 +347,15 @@ usePanelFocus(() => props.open, headingRef)
 const heading = computed(() => variantHeading(props.variant))
 const scrollRef = ref<HTMLElement | null>(null)
 // Keyed on the locus (case and cohort rows alike), so a refresh does not jump
-watch(
-  () =>
-    props.variant
-      ? [props.variant.chr, props.variant.pos, props.variant.ref, props.variant.alt].join(':')
-      : null,
-  () => scrollRef.value?.scrollTo({ top: 0 })
+const locus = computed(() =>
+  props.variant
+    ? [props.variant.chr, props.variant.pos, props.variant.ref, props.variant.alt].join(':')
+    : null
+)
+watch(locus, () => scrollRef.value?.scrollTo({ top: 0 }))
+/** `variants.id` in the open case. */
+const caseVariantId = computed(() =>
+  props.mode === 'case' && props.variant !== null && 'id' in props.variant ? props.variant.id : null
 )
 const genomeBuild = useVariantGenomeBuild(props)
 
@@ -513,13 +517,16 @@ const handleAcmgEvidenceChange = async (payload: {
       )
 }
 
-watch(
-  () => props.variant,
-  (newVariant) => {
-    if (newVariant !== null) clearVepData()
-  },
-  { immediate: true }
-)
+watch([caseVariantId, locus], () => props.variant !== null && clearVepData(), {
+  immediate: true
+})
+followTranscripts({
+  isShown: (variantId) => variantId === caseVariantId.value,
+  show: (_variantId, fields) => {
+    const { transcript } = props.variant as Variant
+    if (transcript !== fields.transcript) appState?.updatePanelVariant(fields)
+  }
+})
 
 appState?.setPanelLeaveGuard(() => acmgPanelRef.value?.confirmLeave() ?? null)
 

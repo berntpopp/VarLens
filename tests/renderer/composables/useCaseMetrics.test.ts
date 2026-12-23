@@ -123,8 +123,9 @@ describe('useCaseMetrics', () => {
     const { metrics, upsertMetric, deleteMetric } = mountMetrics()
     await flushPromises()
 
+    listForCase.mockResolvedValueOnce([metric(1)]) // read before the write
     listForCase.mockResolvedValue([metric(1), metric(1, 8)])
-    await upsertMetric(8, { numeric_value: 30 })
+    await upsertMetric(8, { numeric_value: 30 }, null)
     expect(upsert).toHaveBeenCalledWith(1, 8, { numeric_value: 30 })
     expect(metrics.value).toHaveLength(2)
 
@@ -132,6 +133,20 @@ describe('useCaseMetrics', () => {
     await deleteMetric(7)
     expect(remove).toHaveBeenCalledWith(1, 7)
     expect(metrics.value).toEqual([metric(1, 8)])
+  })
+
+  it('a value stored meanwhile is not overwritten, and is shown', async () => {
+    const { metrics, upsertMetric } = mountMetrics()
+    await flushPromises()
+    const theirs = { ...metric(1), numeric_value: 99 }
+    listForCase.mockResolvedValue([theirs])
+
+    await expect(upsertMetric(7, { numeric_value: 30 }, metric(1))).rejects.toThrow('meanwhile')
+    await expect(upsertMetric(7, { numeric_value: 30 }, null)).rejects.toThrow('meanwhile')
+    expect(upsert).not.toHaveBeenCalled()
+    expect(metrics.value).toEqual([theirs])
+    await upsertMetric(7, { numeric_value: 30 }, theirs)
+    expect(upsert).toHaveBeenCalledOnce()
   })
 
   it('creating a definition returns it and refetches the catalog', async () => {
@@ -152,8 +167,8 @@ describe('useCaseMetrics', () => {
     await expect(deleteMetric(7)).rejects.toMatchObject({ code: 'DB_ERROR' })
     expect(listForCase).not.toHaveBeenCalled()
 
-    listForCase.mockResolvedValue(failure)
-    await expect(upsertMetric(7, { numeric_value: 1 })).resolves.toBeUndefined()
+    listForCase.mockResolvedValueOnce([metric(1)]).mockResolvedValue(failure)
+    await expect(upsertMetric(7, { numeric_value: 1 }, metric(1))).resolves.toBeUndefined()
     expect(metrics.value).toEqual([metric(1)])
   })
 })

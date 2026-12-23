@@ -72,6 +72,13 @@ export function loadViewState(key: string): ViewStateSnapshot | null {
   return snapshot
 }
 
+/** Forget every view of the database at `path`: another one was created there. */
+export function forgetViewStates(path: string): void {
+  const all = readAll()
+  const kept = Object.entries(all).filter(([key]) => !key.startsWith(`${path}|`))
+  if (kept.length < Object.keys(all).length) writeAll(Object.fromEntries(kept))
+}
+
 /** Remember `snapshot` for `key` (most recent last); an empty snapshot forgets it. */
 export function saveViewState(key: string, snapshot: ViewStateSnapshot): void {
   const all = readAll()

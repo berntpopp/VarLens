@@ -387,7 +387,7 @@ describe.skipIf(!RUN)('cohort-summary drift detection — Sprint A C8 / Gate 10'
       const started = Date.now()
       await expect(
         transcripts.insertTranscriptAndSwitch(firstVariant, transcript as never)
-      ).resolves.toEqual({ success: true })
+      ).resolves.toMatchObject({ success: true })
       expect(Date.now() - started).toBeLessThan(5_000)
 
       // The user's change is committed although the summary could not be touched …

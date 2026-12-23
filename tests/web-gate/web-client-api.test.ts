@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { createApi } from '../../src/web/client/api'
 import { webUploadLink } from '../../src/shared/utils/web-upload-link'
@@ -314,6 +314,11 @@ async function flushPromises(): Promise<void> {
 }
 
 describe('web client api', () => {
+  beforeEach(() => {
+    // The event stream listens there for the network and the tab to come back.
+    vi.stubGlobal('window', new EventTarget())
+    vi.stubGlobal('document', new EventTarget())
+  })
   afterEach(() => {
     vi.unstubAllGlobals()
     MockEventSource.instances = []

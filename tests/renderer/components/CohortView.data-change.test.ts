@@ -1,7 +1,8 @@
 /**
  * What the cohort view keeps when the data behind it changes: an import or a
  * deleted case reloads the table with the user's filters, genome build and
- * variant type, only another database drops them.
+ * variant type. Another database drops them: App.vue mounts the view anew
+ * (App.database-switch.test.ts).
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, inject, KeepAlive, ref } from 'vue'
@@ -74,7 +75,7 @@ describe('CohortView data changes', () => {
 
   async function dataChanged(revision = database.revision): Promise<void> {
     database.revision = revision
-    database.currentPath = '/data/a.db' // a database can be recreated at the same path
+    database.currentPath = '/data/a.db'
     dataGeneration.value++
     await flushPromises()
     expect(refresh).toHaveBeenCalled()
@@ -109,14 +110,6 @@ describe('CohortView data changes', () => {
     await dataChanged(1)
     expect(filters.filters.value.starredOnly).toBe(true)
     expect(scope()).toEqual(['GRCh37', 'sv'])
-    wrapper.unmount()
-  })
-
-  it('drops filters, build and type with their database, also at the same path', async () => {
-    const wrapper = await mountView(1)
-    await dataChanged(2)
-    expect(filters.filters.value.starredOnly).toBe(false)
-    expect(scope()).toEqual(['GRCh38', 'snv'])
     wrapper.unmount()
   })
 

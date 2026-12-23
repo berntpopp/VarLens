@@ -1,3 +1,4 @@
+import type { GeneRefInfo } from '../../../shared/types/gene-reference'
 import { getWebGeneReferenceDb } from '../web-gene-reference'
 import { unsupportedWebCapability } from './common'
 import type { OverrideHandler } from './types'
@@ -26,7 +27,10 @@ export function buildGeneRefOverrides(): Record<string, OverrideHandler> {
   return {
     'gene-ref:info': {
       handle(_args, _request, reply) {
-        return withGeneRef(reply, 'geneRef.info', () => getWebGeneReferenceDb().getInfo())
+        return withGeneRef(reply, 'geneRef.info', (): GeneRefInfo => ({
+          ...getWebGeneReferenceDb().getInfo(),
+          canUpdate: false
+        }))
       }
     },
 

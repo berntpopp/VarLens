@@ -18,6 +18,7 @@ import {
 import { useAnnotationEvents } from '@renderer/composables/useAnnotationEvents'
 import { onTagsShown } from '@renderer/queries/tag-use'
 import { writeVariantTags } from '@renderer/queries/tags'
+import { followTranscripts } from '@renderer/queries/transcript-use'
 import { queryKeys } from '@renderer/queries/keys'
 import { EVENTS_RESYNC_DOM_EVENT } from '../../../src/shared/ipc/domains/jobs'
 import type { AnnotationChangeEvent } from '../../../src/shared/types/annotation-events'
@@ -201,6 +202,44 @@ describe('tags', () => {
     announce({ kind: 'tag-list' })
     await later()
     expect(invalidated).toHaveBeenCalledWith({ key: queryKeys.tags() })
+  })
+})
+
+describe('transcripts', () => {
+  const entry = (id: string, selected: number) => ({
+    transcript_id: id,
+    is_selected: selected,
+    gene_symbol: `G-${id}`,
+    consequence: 'LOW',
+    func: 'synonymous_variant'
+  })
+  const list = vi.fn()
+  const show = vi.fn()
+  let scope: ReturnType<typeof effectScope>
+  beforeEach(() => {
+    list.mockReset().mockResolvedValue([entry('NM_1', 0), entry('NM_2', 1)])
+    show.mockReset()
+    Object.assign(db.api, { transcripts: { list } })
+    scope = effectScope()
+    scope.run(() => followTranscripts({ isShown: (id) => id === 11, show }))
+  })
+  afterEach(() => scope.stop())
+
+  it('a switch is read once for the variant on screen, and for no other', async () => {
+    for (const variantId of [11, 11, 12]) announce({ caseId: 1, variantId, kind: 'transcript' })
+    await later()
+    expect(list.mock.calls).toEqual([[11]])
+    expect(show).toHaveBeenCalledExactlyOnceWith(
+      11,
+      expect.objectContaining({ transcript: 'NM_2', gene_symbol: 'G-NM_2', consequence: 'LOW' })
+    )
+    expect(outdated()).not.toContain(true)
+  })
+
+  it('one of this tab is not read again', async () => {
+    announce({ caseId: 1, variantId: 11, kind: 'transcript', elsewhere: false })
+    await later()
+    expect(list).not.toHaveBeenCalled()
   })
 })
 

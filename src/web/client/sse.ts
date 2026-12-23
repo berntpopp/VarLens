@@ -8,16 +8,27 @@
  * - While the browser reconnects on its own it sends `Last-Event-ID` and the
  *   server replays what was missed; `events:resync` means it could not.
  * - Any answer other than an event stream (a proxy's 502 during a deploy, 429)
- *   makes the browser give up. We then open a new connection ourselves, with
- *   backoff, and ask listeners to re-poll: nothing is replayed to it.
+ *   makes the browser give up, and a connection that died without a word (sleep,
+ *   another network, a proxy) it does not even notice. The server sends a
+ *   heartbeat every 15 s, so silence tells. We then open a new connection
+ *   ourselves, with backoff, and ask listeners to re-poll: nothing is replayed to
+ *   it. Until something arrives, the user is told that live updates are off.
  * - `session:revoked` (logout, deactivation, password reset) is final. Only a
  *   new subscriber, which there is after the next login, connects again.
  */
-import { EVENTS_RESYNC_DOM_EVENT } from '../../shared/ipc/domains/jobs'
+import {
+  EVENTS_HEARTBEAT,
+  EVENTS_INTERRUPTED_DOM_EVENT,
+  EVENTS_RESYNC_DOM_EVENT
+} from '../../shared/ipc/domains/jobs'
 import { API_BASE } from './transport'
 
 const FIRST_RETRY_MS = 1_000
 const MAX_RETRY_MS = 60_000
+/** Three heartbeats. */
+const SILENCE_MS = 45_000
+/** Back at the tab, one missing heartbeat is enough. */
+const LATE_MS = 20_000
 
 interface Subscription {
   type: string
@@ -27,38 +38,81 @@ interface Subscription {
 const subscriptions = new Set<Subscription>()
 let source: EventSource | null = null
 let retryTimer: ReturnType<typeof setTimeout> | undefined
+let silenceTimer: ReturnType<typeof setTimeout> | undefined
 let failures = 0
+/** When the stream last gave a sign of life, or was opened. */
+let heardAt = 0
+/** A connection ended without a replay: what it missed is read once there is another. */
+let isResyncDue = false
 
 function requestResync(): void {
   window.dispatchEvent(new CustomEvent(EVENTS_RESYNC_DOM_EVENT))
 }
 
+function tellInterrupted(isInterrupted: boolean): void {
+  window.dispatchEvent(new CustomEvent(EVENTS_INTERRUPTED_DOM_EVENT, { detail: isInterrupted }))
+}
+
+function expectHeartbeat(): void {
+  heardAt = Date.now()
+  clearTimeout(silenceTimer)
+  silenceTimer = setTimeout(retryLater, SILENCE_MS)
+}
+
+/** Every event that comes with a connection is preceded by a heartbeat. */
+function heard(): void {
+  expectHeartbeat()
+  failures = 0
+  tellInterrupted(false)
+  if (!isResyncDue) return
+  isResyncDue = false
+  requestResync()
+}
+
 function connect(): void {
-  retryTimer = undefined
+  disconnect()
+  expectHeartbeat()
   const opened = new EventSource(`${API_BASE}/events`, { withCredentials: true })
   source = opened
-  opened.addEventListener('open', () => {
-    if (failures > 0) requestResync()
-    failures = 0
-  })
+  opened.addEventListener(EVENTS_HEARTBEAT, heard)
   opened.addEventListener('events:resync', requestResync)
-  opened.addEventListener('session:revoked', disconnect)
-  opened.addEventListener('error', () => {
-    if (opened.readyState !== EventSource.CLOSED || source !== opened) return
+  opened.addEventListener('session:revoked', () => {
     disconnect()
-    failures += 1
-    const delay = Math.min(FIRST_RETRY_MS * 2 ** (failures - 1), MAX_RETRY_MS)
-    // Spread out: every open tab loses its stream in the same restart.
-    retryTimer = setTimeout(connect, delay * (0.5 + Math.random() / 2))
+    isResyncDue = true
+  })
+  opened.addEventListener('error', () => {
+    if (opened.readyState === EventSource.CLOSED && source === opened) retryLater()
   })
   for (const { type, listener } of subscriptions) opened.addEventListener(type, listener)
 }
 
+function retryLater(): void {
+  disconnect()
+  isResyncDue = true
+  tellInterrupted(true)
+  failures += 1
+  const delay = Math.min(FIRST_RETRY_MS * 2 ** (failures - 1), MAX_RETRY_MS)
+  // Spread out: every open tab loses its stream in the same restart.
+  retryTimer = setTimeout(connect, delay * (0.5 + Math.random() / 2))
+}
+
 function disconnect(): void {
   clearTimeout(retryTimer)
+  clearTimeout(silenceTimer)
   retryTimer = undefined
   source?.close()
   source = null
+}
+
+/** Does not wait for the next attempt, nor for the silence to be noticed. */
+function reconnect(): void {
+  if (source === null && retryTimer === undefined) return // ended, or never begun
+  isResyncDue = true
+  connect()
+}
+const onVisible = (): void => {
+  if (document.visibilityState !== 'visible') return
+  if (retryTimer !== undefined || Date.now() - heardAt > LATE_MS) reconnect()
 }
 
 export function subscribeWebEvent<T>(type: string, callback: (payload: T) => void): () => void {
@@ -68,6 +122,10 @@ export function subscribeWebEvent<T>(type: string, callback: (payload: T) => voi
     callback(JSON.parse(event.data) as T)
   }) as EventListener
   const subscription: Subscription = { type, listener }
+  if (subscriptions.size === 0) {
+    window.addEventListener('online', reconnect)
+    document.addEventListener('visibilitychange', onVisible)
+  }
   subscriptions.add(subscription)
   source?.addEventListener(type, listener)
   if (source === null && retryTimer === undefined) connect()
@@ -75,9 +133,12 @@ export function subscribeWebEvent<T>(type: string, callback: (payload: T) => voi
   return () => {
     if (!subscriptions.delete(subscription)) return
     source?.removeEventListener(type, listener)
-    if (subscriptions.size === 0) {
-      failures = 0
-      disconnect()
-    }
+    if (subscriptions.size > 0) return
+    disconnect()
+    window.removeEventListener('online', reconnect)
+    document.removeEventListener('visibilitychange', onVisible)
+    failures = 0
+    isResyncDue = false
+    tellInterrupted(false)
   }
 }

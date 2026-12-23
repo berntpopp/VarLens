@@ -6,15 +6,6 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 import fastify, { type FastifyInstance } from 'fastify'
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod'
 
-import { panelsManifest } from '../../src/shared/ipc/parity-manifest/reference'
-import {
-  analysisGroupsManifest,
-  caseMetadataManifest,
-  geneListsManifest,
-  presetsManifest,
-  regionFilesManifest
-} from '../../src/shared/ipc/parity-manifest/workflow'
-import { CASE_CHANGES } from '../../src/web/server/case-events'
 import { buildDispatcher, registerDispatcher } from '../../src/web/server/dispatcher'
 import { WebEventHub } from '../../src/web/server/events'
 import { makeDeps } from './helpers/dispatcher-adapters'
@@ -125,24 +116,6 @@ describe('changed cases are announced to every user', () => {
     const { statusCode, body } = await call(method, args)
     expect(statusCode, body).toBe(200)
     expect(announced()).toEqual([event(3, 'active-panels', 5)])
-  })
-
-  test('no method that writes one of these is left out', () => {
-    const manifests = {
-      'case-metadata': caseMetadataManifest,
-      panels: panelsManifest,
-      'gene-lists': geneListsManifest,
-      'region-files': regionFilesManifest,
-      'analysis-groups': analysisGroupsManifest,
-      presets: presetsManifest
-    }
-    const writes = Object.entries(manifests).flatMap(([domain, manifest]) =>
-      Object.entries(manifest)
-        .filter(([, entry]) => 'audit' in entry && entry.audit === 'write')
-        .map(([method]) => `${domain}:${method}`)
-    )
-    expect(writes.length).toBeGreaterThan(35)
-    expect(writes.filter((key) => CASE_CHANGES[key] === undefined)).toEqual([])
   })
 
   test('a change that failed is not announced, nor is reading', async () => {

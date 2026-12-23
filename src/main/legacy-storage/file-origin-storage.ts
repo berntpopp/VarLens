@@ -13,18 +13,20 @@ import { APP_ORIGIN } from '../security/app-protocol'
 import { mainLogger } from '../services/MainLogger'
 import { readLevelDb } from './leveldb-reader'
 
-const KEY_PREFIX = Buffer.from('_file://\0', 'latin1')
+const FILE_ORIGIN = 'file://'
+/** In the app's localStorage, written after the old entries: once it is on disk, so are they. */
+const MOVED_KEY = 'varlens_file_origin_moved'
 
 /** Chromium stores a string as a byte naming its encoding, then its characters. */
 function decodeString(bytes: Buffer): string {
   return bytes.toString(bytes[0] === 0 ? 'utf16le' : 'latin1', 1)
 }
 
-export function readFileOriginStorage(profile: string): Record<string, string> {
+export function readStoredItems(profile: string, origin: string): Record<string, string> {
   const dir = join(profile, 'Local Storage', 'leveldb')
   if (!existsSync(dir)) return {}
   return Object.fromEntries(
-    [...readLevelDb(dir, KEY_PREFIX)].map(([key, value]) => [
+    [...readLevelDb(dir, Buffer.from(`_${origin}\0`, 'latin1'))].map(([key, value]) => [
       decodeString(Buffer.from(key, 'hex')),
       decodeString(value)
     ])
@@ -43,7 +45,8 @@ async function writeAppStorage(stored: Record<string, string>): Promise<void> {
     await webContents.executeJavaScript(`
       for (const [key, value] of ${JSON.stringify(Object.entries(stored))}) {
         if (localStorage.getItem(key) === null) localStorage.setItem(key, value)
-      }`)
+      }
+      localStorage.setItem('${MOVED_KEY}', '1')`)
     webContents.session.flushStorageData()
   } finally {
     webContents.close()
@@ -54,6 +57,10 @@ async function writeAppStorage(stored: Record<string, string>): Promise<void> {
  * Reads the old settings, once per profile. Call it before the app is ready,
  * while Chromium does not have the files open; the function it returns stores
  * them, before the app window loads. A failure is retried on the next start.
+ *
+ * Chromium writes them to disk some seconds later, so only the next start, which
+ * finds them there, ends the move. After that the old entries are never read
+ * again: what an older version stores there later (after a downgrade) is ignored.
  */
 export function takeFileOriginStorage(): () => Promise<void> {
   const profile = app.getPath('sessionData')
@@ -66,7 +73,11 @@ export function takeFileOriginStorage(): () => Promise<void> {
   }
   let stored: Record<string, string>
   try {
-    stored = readFileOriginStorage(profile)
+    if (MOVED_KEY in readStoredItems(profile, APP_ORIGIN)) {
+      writeFileSync(marker, '')
+      return async () => undefined
+    }
+    stored = readStoredItems(profile, FILE_ORIGIN)
   } catch (error) {
     warn(error)
     return async () => undefined
@@ -75,11 +86,12 @@ export function takeFileOriginStorage(): () => Promise<void> {
   return async () => {
     try {
       const count = Object.keys(stored).length
-      if (count > 0) {
-        await writeAppStorage(stored)
-        mainLogger.info(`Moved ${count} stored settings to ${APP_ORIGIN}`, 'app')
+      if (count === 0) {
+        writeFileSync(marker, '')
+        return
       }
-      writeFileSync(marker, '')
+      await writeAppStorage(stored)
+      mainLogger.info(`Moved ${count} stored settings to ${APP_ORIGIN}`, 'app')
     } catch (error) {
       warn(error)
     }

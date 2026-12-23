@@ -7,9 +7,10 @@ import type { useImportStatusStore } from '../stores/importStatusStore'
 import type AppDialogHostType from '../components/AppDialogHost.vue'
 import { invalidateServerData } from '../queries/invalidation'
 import { isActiveJob, useBackgroundJobs } from './useBackgroundJobs'
+import { leaveUrlState } from './useUrlState'
 import { useLiveDataSignal } from './useLiveDataSignal'
 import { leadingTrailingThrottle } from '../utils/leadingTrailingThrottle'
-import { useDatabaseStore } from '../stores/databaseStore'
+import { openDatabaseCheck, useDatabaseStore } from '../stores/databaseStore'
 import { useAuthStore } from '../stores/authStore'
 
 /** At most one in-place refresh per interval while a batch keeps finishing files. */
@@ -24,7 +25,6 @@ interface CaseListActions {
 
 interface UseShellLifecycleOptions {
   api: WindowAPI | undefined
-  currentDatabasePath: Ref<string | null>
   currentDatabaseName: Ref<string>
   incrementDataGeneration: () => void
   resetForDatabaseSwitch: (options?: { keepView?: boolean }) => void
@@ -37,7 +37,6 @@ interface UseShellLifecycleOptions {
 
 export function useShellLifecycle({
   api,
-  currentDatabasePath,
   currentDatabaseName,
   incrementDataGeneration,
   resetForDatabaseSwitch,
@@ -67,56 +66,48 @@ export function useShellLifecycle({
     void caseListRef.value?.softRefreshCases?.()
   }, LIVE_REFRESH_INTERVAL_MS)
 
-  // The path is unknown (null) until the database info has loaded, so its
-  // first value is the startup database being reported, not a switch away from
-  // one: keep the view the URL asked for (deep link / reload of `/cohort`).
-  // Deduplicate against `handleDatabaseSwitched` using the database revision so
-  // switching databases does not run `resetForDatabaseSwitch()` twice (F-42).
-  let databasePathSeen = currentDatabasePath.value !== null
-  let lastResetKey: string | null = null
-  const currentSwitchKey = (): string => {
-    try {
-      const db = useDatabaseStore()
-      return `${db.revision}:${currentDatabasePath.value ?? ''}`
-    } catch {
-      return `0:${currentDatabasePath.value ?? ''}`
-    }
-  }
-  const runResetOnce = (options?: { keepView?: boolean }): void => {
-    const key = currentSwitchKey()
-    if (lastResetKey === key) return
-    lastResetKey = key
-    resetForDatabaseSwitch(options)
-  }
+  // Another database: its ids belong to other cases. All state outside the
+  // components is dropped at once (`sync`); the components that show the
+  // contents of a database are keyed by it (App.vue) and start anew. The first
+  // revision only reports the database that was open all along, so the view the
+  // URL asked for (deep link / reload of `/cohort`) is kept.
+  const database = useDatabaseStore()
+  watch(
+    () => database.revision,
+    (_, before) => {
+      const isStartup = before === 0
+      if (isStartup && database.currentPath === null) return
+      resetForDatabaseSwitch({ keepView: isStartup })
+      if (isStartup) return
+      clearMetadataCache()
+      leaveUrlState()
+      if (!importStore.isActive) importStore.reset()
+    },
+    { flush: 'sync' }
+  )
 
-  watch(currentDatabasePath, () => {
-    runResetOnce({ keepView: !databasePathSeen })
-    databasePathSeen = true
-  })
-
-  const handleDatabaseSwitched = async (): Promise<void> => {
-    runResetOnce()
-    clearMetadataCache()
+  const handleDatabaseSwitched = (): void => {
     try {
       void useAuthStore().checkAccountsEnabled()
     } catch {
       // Pinia may be inactive in isolated unit tests.
     }
-    await caseListRef.value?.refreshCases()
     dialogHostRef.value?.showSnackbar(`Switched to ${currentDatabaseName.value}`, 'success')
   }
   // The startup "reopen last database" option (#575) switches without the picker's event.
   watch(
     () => useDatabaseStore().reopenedAtStartup,
     (reopened) => {
-      if (reopened) void handleDatabaseSwitched()
+      if (reopened) handleDatabaseSwitched()
     }
   )
 
   const handleImportComplete = async (result: SelectedCaseInput): Promise<void> => {
+    const isSameDatabase = openDatabaseCheck()
     void invalidateServerData('data-changed')
     incrementDataGeneration()
     await caseListRef.value?.refreshCases()
+    if (!isSameDatabase()) return
     selectCase(result)
     caseListRef.value?.selectCase(result.caseId)
   }

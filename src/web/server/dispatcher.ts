@@ -215,6 +215,14 @@ export function buildDispatcher(_deps: DispatcherDeps): {
   return { overrides, publicMethods: publicOverrideKeys(overrides) }
 }
 
+/** Writes that store nothing to hand back, but whose contract answers `{ success }`. */
+const ACKNOWLEDGED_WRITES = new Set<StorageWriteTask['type']>([
+  'panels:delete',
+  'panels:setGenes',
+  'panels:activate',
+  'panels:deactivate'
+])
+
 /**
  * Resolve `<domain>:<method>` to the function that serves it: a per-domain
  * override first, then the read / write executor autoroutes. Undefined means
@@ -250,7 +258,8 @@ function resolveInvocation(
       return deps.session.getReadExecutor().execute(task)
     }
     const task = { type: key, params: parsed.data } as StorageWriteTask
-    return deps.session.getWriteExecutor().execute(task)
+    const result = await deps.session.getWriteExecutor().execute(task)
+    return ACKNOWLEDGED_WRITES.has(key) ? { success: true } : result
   }
 }
 

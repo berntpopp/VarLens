@@ -44,6 +44,7 @@ import type { ShortlistConfig, ShortlistResult } from '../../../shared/types/sho
 import type { AnnotationChangeEvent } from '../../../shared/types/api'
 import type { FilterState } from '../../../shared/types/filters'
 import { familiesRead, useChangesElsewhere } from './useChangesElsewhere'
+import { followTranscripts, withTranscript } from '../queries/transcript-use'
 
 const gatesOf = (config: ShortlistConfig): Array<Partial<FilterState>> => [
   config.baseFilters ?? {}, // a stored ranking may lack it
@@ -56,15 +57,20 @@ function rankingReads(
   { kind, global }: AnnotationChangeEvent
 ): boolean {
   if (config === null) return false
-  const isTag = kind === 'tag' || kind === 'tag-list'
-  const gates = gatesOf(config)
-  if (!isTag && global === undefined && config.rankConfig.pinStarredTop === true) return true
-  return gates.some((gate) => {
-    if ((isTag || kind === 'any') && (gate.tagIds?.length ?? 0) > 0) return true
-    if (isTag) return false
-    if (gate.hasCommentOnly === true) return true
-    if (global !== undefined && gate.annotationScope !== 'all') return false
-    return gate.starredOnly === true || (gate.acmgClassifications?.length ?? 0) > 0
+  const is = (...kinds: Array<typeof kind>): boolean => kind === 'any' || kinds.includes(kind)
+  // Every ranking scores the impact.
+  if (is('transcript') && global === undefined) return true
+  if (is('star') && global === undefined && config.rankConfig.pinStarredTop === true) {
+    return true
+  }
+  return gatesOf(config).some((gate) => {
+    const isInScope = global === undefined || gate.annotationScope === 'all'
+    return (
+      (is('tag', 'tag-list') && global === undefined && (gate.tagIds?.length ?? 0) > 0) ||
+      (is('comment') && gate.hasCommentOnly === true) ||
+      (is('star') && isInScope && gate.starredOnly === true) ||
+      (is('acmg') && isInScope && (gate.acmgClassifications?.length ?? 0) > 0)
+    )
   })
 }
 
@@ -126,6 +132,15 @@ export function useShortlistQuery(caseId: Ref<number>) {
         panels: gates.flatMap((gate) => gate.activePanelIds ?? []),
         families: gates.flatMap((gate) => familiesRead(gate.analysisGroupId, modes))
       }
+    }
+  })
+
+  followTranscripts({
+    isShown: (variantId) => result.value?.rows.some((row) => row.id === variantId) === true,
+    show: (variantId, fields) => {
+      if (result.value === null) return
+      const rows = withTranscript(result.value.rows, variantId, fields).map((row) => markRaw(row))
+      result.value = { ...result.value, rows }
     }
   })
 

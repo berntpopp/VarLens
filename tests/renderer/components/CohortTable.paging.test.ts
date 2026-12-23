@@ -617,6 +617,20 @@ describe('CohortTable paging', () => {
       expect(notice().props('outOfDate')).toBe(false)
     })
 
+    it.each<[string, Partial<typeof filtersCtx.filters.value>, string, boolean]>([
+      ['a class, filtered by star', { starredOnly: true }, 'acmg', false],
+      ['a class, filtered by class', { acmgClassifications: ['Benign'] }, 'acmg', true],
+      ['a transcript, filtered by star', { starredOnly: true }, 'transcript', false],
+      ['a transcript, filtered by gene', { geneSymbol: 'TTN' }, 'transcript', true],
+      ['a transcript, filtered by effect', { funcs: ['stop_gained'] }, 'transcript', true]
+    ])('is marked only by what its filters read: %s', async (_name, filters, kind, out) => {
+      await filterBy(filters)
+      await announce({ kind: kind as AnnotationChangeEvent['kind'] })
+      expect(notice().props('outOfDate')).toBe(out)
+      // A list that may stay shows the new gene and effect; a marked one keeps its rows.
+      expect(queries()).toHaveLength(kind === 'transcript' && !out ? 1 : 0)
+    })
+
     it('a list filtered by a tag keeps its rows when tags change', async () => {
       await filterBy({ tagIds: [3] })
       await announce({ kind: 'tag' })

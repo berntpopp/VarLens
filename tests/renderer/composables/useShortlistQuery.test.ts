@@ -281,6 +281,7 @@ describe('useShortlistQuery', () => {
 
   describe('annotations changed elsewhere (web)', () => {
     const star = { caseId: 1, variantId: 1, kind: 'star', elsewhere: true } as const
+    const acmg = { kind: 'acmg' } as const
     const global = { chr: '1', pos: 1, ref: 'A', alt: 'T', genomeBuild: 'GRCh38' }
     beforeEach(() => {
       isWeb.value = true
@@ -307,7 +308,15 @@ describe('useShortlistQuery', () => {
 
     it.each<[string, object, Partial<AnnotationChangeEvent>, boolean]>([
       ['starred rows are pinned', { rankConfig: { pinStarredTop: true } }, {}, true],
-      ['it admits a class', { baseFilters: { acmgClassifications: ['Benign'] } }, {}, true],
+      ['it admits a class', { baseFilters: { acmgClassifications: ['Benign'] } }, acmg, true],
+      [
+        'a star, where it admits a class',
+        { baseFilters: { acmgClassifications: ['Benign'] } },
+        {},
+        false
+      ],
+      ['a class, where stars are pinned', { rankConfig: { pinStarredTop: true } }, acmg, false],
+      ['the impact, which every ranking scores', {}, { kind: 'transcript' }, true],
       ['it admits a tag', { baseFilters: { tagIds: [1] } }, { kind: 'tag' }, true],
       ['annotations play no part', {}, {}, false],
       ['tags do not rank', { rankConfig: { pinStarredTop: true } }, { kind: 'tag' }, false],
