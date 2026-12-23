@@ -22,10 +22,11 @@ describe('web gene panel routes', () => {
       request as never,
       reply as never,
       deps
-    )) as { geneCount: number; assemblies: string[] }
+    )) as { geneCount: number; assemblies: string[]; canUpdate: boolean }
     expect(reply.code).not.toHaveBeenCalled()
     expect(info.geneCount).toBeGreaterThan(1000)
     expect(info.assemblies).toContain('GRCh38')
+    expect(info.canUpdate).toBe(false)
   })
 
   test('panels:validateSymbols resolves approved and unknown symbols', async () => {

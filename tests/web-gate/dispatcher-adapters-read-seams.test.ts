@@ -54,7 +54,9 @@ describe('web dispatcher adapters: read seams', () => {
     expect(result).toEqual({
       path: 'web:postgres',
       name: 'VarLens Web',
-      encrypted: false
+      encrypted: false,
+      unencryptedMigratable: false,
+      keyManaged: false
     })
   })
 

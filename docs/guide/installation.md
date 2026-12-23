@@ -35,3 +35,5 @@ Download the latest release for your platform from the [GitHub Releases page](ht
 ## Updating
 
 VarLens includes an auto-update mechanism. When a new version is available, you will be notified in the application. You can also manually download the latest release from GitHub.
+
+Settings, column layouts and remembered filters are carried over once, on the first starts of the new version. If you go back to an older version, change settings there and update again, those later changes are not carried over; your cases are not affected.

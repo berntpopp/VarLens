@@ -27,9 +27,19 @@ export interface RuntimeContext {
   exportDir: string
 }
 
+/** A difference by design. It is compared too, so a change on either side fails. */
+export interface ExpectedDifference {
+  reason: string
+  /** Splits a result into what both must return alike and what differs. */
+  split: (result: unknown[]) => { shared: unknown; own: unknown }
+  desktop: unknown
+  web: unknown
+}
+
 export interface IpcScenario {
   area: string
   run: (context: RuntimeContext) => Promise<unknown[]>
+  expectedDifference?: ExpectedDifference
 }
 
 export const PRIMARY_CASE_NAME = 'ipc-parity-primary'

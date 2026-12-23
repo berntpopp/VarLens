@@ -1,10 +1,11 @@
 /**
- * Reads the entries of a LevelDB folder that nothing has open: its write-ahead
- * logs and its sorted tables. Read-only, just enough for Chromium's localStorage
- * (see `file-origin-storage.ts`). Format:
+ * Reads the entries of a LevelDB folder that nothing has open: the write-ahead
+ * logs and sorted tables its manifest names. Read-only, just enough for Chromium's
+ * localStorage (see `file-origin-storage.ts`), and as strict as LevelDB: damaged
+ * log records are skipped, a damaged table or manifest is an error. Format:
  * https://github.com/google/leveldb/blob/main/doc/log_format.md, table_format.md
  */
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const LOG_BLOCK_SIZE = 32_768
@@ -88,24 +89,90 @@ function readBatch(record: Buffer, visit: Visit): void {
   }
 }
 
-function readLog(bytes: Buffer, visit: Visit): void {
-  let parts: Buffer[] = []
+const CRC32C_TABLE = Uint32Array.from({ length: 256 }, (_, byte) => {
+  let crc = byte
+  for (let bit = 0; bit < 8; bit++) crc = crc & 1 ? (crc >>> 1) ^ 0x82f63b78 : crc >>> 1
+  return crc
+})
+
+/** The CRC-32C of `bytes`, masked as LevelDB stores it. */
+export function maskedCrc32c(bytes: Buffer): number {
+  let crc = 0xffffffff
+  for (const byte of bytes) crc = CRC32C_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8)
+  crc = ~crc
+  return (((crc >>> 15) | (crc << 17)) + 0xa282ead8) >>> 0
+}
+
+function readLog(
+  bytes: Buffer,
+  onRecord: (record: Buffer) => void,
+  onDamage: () => void = () => undefined
+): void {
+  /** The record being put together; null while skipping the rest of a damaged one. */
+  let parts: Buffer[] | null = null
   for (let block = 0; block < bytes.length; block += LOG_BLOCK_SIZE) {
     const end = Math.min(block + LOG_BLOCK_SIZE, bytes.length)
     let offset = block
     while (offset + LOG_HEADER_SIZE <= end) {
       const start = offset + LOG_HEADER_SIZE
+      const checksum = bytes.readUInt32LE(offset)
       const type = bytes[offset + 6]
       offset = start + bytes.readUInt16LE(offset + 4)
       // Zeros fill unused space; a record past the end is a write that was cut off.
-      if (type === 0 || offset > end) break
-      const isFirst = type === 1 || type === 2
-      const isLast = type === 1 || type === 4
-      if (isFirst) parts = []
-      parts.push(bytes.subarray(start, offset))
-      if (isLast) readBatch(Buffer.concat(parts), visit)
+      if (type === 0 || offset > bytes.length) break
+      if (offset > end || maskedCrc32c(bytes.subarray(start - 1, offset)) !== checksum) {
+        // The length may be wrong too: go on with the next block.
+        onDamage()
+        parts = null
+        break
+      }
+      if (type === 1 || type === 2) parts = []
+      parts?.push(bytes.subarray(start, offset))
+      if (parts !== null && (type === 1 || type === 4)) {
+        onRecord(Buffer.concat(parts))
+        parts = null
+      }
     }
   }
+}
+
+interface LiveFiles {
+  tables: Set<number>
+  /** Logs from this one on are not in a table yet. */
+  firstLog: number
+  previousLog: number
+}
+
+/** The files that hold the current entries. Others are leftovers, perhaps half written. */
+function readManifest(dir: string): LiveFiles {
+  const live: LiveFiles = { tables: new Set(), firstLog: 0, previousLog: 0 }
+  const readEdit = (record: Buffer): void => {
+    const edit = new Cursor(record)
+    const skipText = (): void => void edit.take(edit.varint())
+    while (!edit.done) {
+      const tag = edit.varint()
+      if (tag === 1) skipText()
+      else if (tag === 2) live.firstLog = edit.varint()
+      else if (tag === 3 || tag === 4) edit.varint()
+      else if (tag === 9) live.previousLog = edit.varint()
+      else if (tag >= 5 && tag <= 7) {
+        edit.varint() // the level
+        if (tag === 5) skipText()
+        else if (tag === 6) live.tables.delete(edit.varint())
+        else {
+          live.tables.add(edit.varint())
+          edit.varint() // the file size, then the first and the last key
+          skipText()
+          skipText()
+        }
+      } else throw new Error(`Unknown LevelDB manifest entry ${tag}`)
+    }
+  }
+  const name = readFileSync(join(dir, 'CURRENT'), 'utf8').trim()
+  readLog(readFileSync(join(dir, name)), readEdit, () => {
+    throw new Error('The LevelDB manifest is damaged')
+  })
+  return live
 }
 
 function readBlock(table: Buffer, handle: Cursor): Array<[key: Buffer, value: Buffer]> {
@@ -114,6 +181,9 @@ function readBlock(table: Buffer, handle: Cursor): Array<[key: Buffer, value: Bu
   const stored = new Cursor(table, start).take(size + BLOCK_TRAILER_SIZE)
   const compression = stored[size]
   if (compression > 1) throw new Error(`Unknown LevelDB compression ${compression}`)
+  if (maskedCrc32c(stored.subarray(0, size + 1)) !== stored.readUInt32LE(size + 1)) {
+    throw new Error('A LevelDB table is damaged')
+  }
   const raw = stored.subarray(0, size)
   const block = compression === 1 ? snappyDecompress(raw) : raw
 
@@ -151,6 +221,9 @@ function readTable(bytes: Buffer, visit: Visit): void {
 
 /** The current entries whose key starts with `prefix`, keyed by the rest of the key in hex. */
 export function readLevelDb(dir: string, prefix: Buffer): Map<string, Buffer> {
+  // Without it there is no database, whatever else lies in the folder.
+  if (!existsSync(join(dir, 'CURRENT'))) return new Map()
+  const live = readManifest(dir)
   const newest = new Map<string, { sequence: bigint; value: Buffer | null }>()
   const visit: Visit = (key, sequence, value) => {
     if (!key.subarray(0, prefix.length).equals(prefix)) return
@@ -160,9 +233,15 @@ export function readLevelDb(dir: string, prefix: Buffer): Map<string, Buffer> {
   }
 
   for (const name of readdirSync(dir)) {
-    if (name.endsWith('.log')) readLog(readFileSync(join(dir, name)), visit)
-    else if (name.endsWith('.ldb')) readTable(readFileSync(join(dir, name)), visit)
+    const number = parseInt(name, 10)
+    if (name.endsWith('.log')) {
+      if (number < live.firstLog && number !== live.previousLog) continue
+      readLog(readFileSync(join(dir, name)), (record) => readBatch(record, visit))
+    } else if (/\.(ldb|sst)$/.test(name) && live.tables.delete(number)) {
+      readTable(readFileSync(join(dir, name)), visit)
+    }
   }
+  if (live.tables.size > 0) throw new Error('A LevelDB table is missing')
 
   const entries = new Map<string, Buffer>()
   for (const [key, { value }] of newest) if (value !== null) entries.set(key, value)

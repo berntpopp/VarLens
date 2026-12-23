@@ -59,6 +59,24 @@ describe('build-hpo-similarity-db script', () => {
     )
   })
 
+  it('accepts release files of their real size, above the cap of an API answer', async () => {
+    const small = FILES['phenotype.hpoa']
+    FILES['phenotype.hpoa'] = small + '#\n'.repeat(11 * 1024 * 1024)
+    try {
+      const fetch = stubNetwork('v2026-09-01')
+      const answer = fetch.getMockImplementation()!
+      fetch.mockImplementation(async (url) => {
+        const { body } = await answer(url)
+        const size = Buffer.byteLength(FILES[url.split('/').pop() ?? ''] ?? '')
+        return new Response(body, size > 0 ? { headers: { 'content-length': `${size}` } } : {})
+      })
+      const result = await buildHpoDbCli(['--out', join(dir, 'hpo.db')], {})
+      expect(result.status.installed).toBe(true)
+    } finally {
+      FILES['phenotype.hpoa'] = small
+    }
+  })
+
   it('downgrades only on an explicit --tag', async () => {
     const out = join(dir, 'hpo.db')
     stubNetwork('v2026-10-01')

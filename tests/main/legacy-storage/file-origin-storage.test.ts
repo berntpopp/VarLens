@@ -1,17 +1,27 @@
 /**
  * The localStorage of a version that was served from file:// (#745). The
- * fixture is what Chromium 43's Electron wrote for that origin over two
- * sessions: compressed tables and a log, with overwritten and removed keys.
+ * fixture is what Chromium 43's Electron wrote for that origin over
+ * eight sessions: compressed tables, a log and the manifest that names them, with
+ * overwritten and removed keys.
  */
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  readFileOriginStorage,
+  readStoredItems,
   takeFileOriginStorage
 } from '../../../src/main/legacy-storage/file-origin-storage'
+import { maskedCrc32c } from '../../../src/main/legacy-storage/leveldb-reader'
 
 const electron = vi.hoisted(() => ({
   profile: '',
@@ -43,6 +53,9 @@ const STORED = {
   varlens_user_settings_v1: '{"themePreference":"dark"}'
 }
 
+/** What the page holds afterwards. */
+const MOVED = { ...STORED, varlens_file_origin_moved: '1' }
+
 let leveldb: string
 
 beforeEach(() => {
@@ -52,6 +65,21 @@ beforeEach(() => {
   leveldb = join(electron.profile, 'Local Storage', 'leveldb')
 })
 afterEach(() => rmSync(electron.profile, { recursive: true, force: true }))
+
+const readOldItems = (): Record<string, string> => readStoredItems(electron.profile, 'file://')
+const marker = (): string => join(electron.profile, 'renderer-storage-migrated')
+const fileWith = (ending: string): string =>
+  join(
+    leveldb,
+    readdirSync(leveldb).find((name) => name.endsWith(ending))!
+  )
+
+/** Changes one bit in the middle of a file. */
+function flipBit(path: string): void {
+  const bytes = readFileSync(path)
+  bytes[bytes.length >> 1] ^= 1
+  writeFileSync(path, bytes)
+}
 
 function writeOldProfile(): void {
   mkdirSync(leveldb, { recursive: true })
@@ -67,8 +95,8 @@ function varint(value: number): Buffer {
 }
 
 /** A LevelDB log with one entry, split over blocks of 32 KiB as LevelDB does. */
-function logWithEntry(key: string, value: string): Buffer {
-  const storedKey = Buffer.from(`_file://\0\u0001${key}`, 'latin1')
+function logWithEntry(origin: string, key: string, value: string): Buffer {
+  const storedKey = Buffer.from(`_${origin}\0\u0001${key}`, 'latin1')
   const storedValue = Buffer.from(`\u0001${value}`, 'latin1')
   const batch = Buffer.concat([
     Buffer.alloc(12),
@@ -86,6 +114,7 @@ function logWithEntry(key: string, value: string): Buffer {
     const header = Buffer.alloc(7)
     header.writeUInt16LE(data.length, 4)
     header[6] = start === 0 ? (isLast ? 1 : 2) : isLast ? 4 : 3
+    header.writeUInt32LE(maskedCrc32c(Buffer.concat([header.subarray(6), data])))
     parts.push(header, data)
   }
   return Buffer.concat(parts)
@@ -104,23 +133,39 @@ function storedInPage(current: Record<string, string> = {}): Record<string, stri
 describe('file:// localStorage', () => {
   it('reads the current values Chromium wrote', () => {
     writeOldProfile()
-    expect(readFileOriginStorage(electron.profile)).toEqual(STORED)
+    expect(readOldItems()).toEqual(STORED)
   })
 
-  it('stores them under app:// once, and keeps newer values', async () => {
+  it('stores them under app:// and keeps newer values', async () => {
     writeOldProfile()
     await takeFileOriginStorage()()
     expect(electron.loadURL).toHaveBeenCalledWith('app://varlens/favicon.svg')
-    expect(storedInPage({ latin: 'newer' })).toEqual({ ...STORED, latin: 'newer' })
+    expect(storedInPage({ latin: 'newer' })).toEqual({ ...MOVED, latin: 'newer' })
+  })
 
+  it('ends the move only when a later start finds it on disk', async () => {
+    writeOldProfile()
+    await takeFileOriginStorage()()
+    expect(existsSync(marker())).toBe(false)
+
+    // Killed before Chromium wrote anything: the next start stores them again.
     electron.scripts = []
     await takeFileOriginStorage()()
+    expect(storedInPage()).toEqual(MOVED)
+
+    // Written: whatever was changed or removed since stays that way.
+    electron.scripts = []
+    const written = logWithEntry('app://varlens', 'varlens_file_origin_moved', '1')
+    writeFileSync(join(leveldb, '000099.log'), written)
+    await takeFileOriginStorage()()
     expect(electron.scripts).toEqual([])
+    expect(existsSync(marker())).toBe(true)
   })
 
   it('opens no page for a new profile', async () => {
     await takeFileOriginStorage()()
     expect(electron.loadURL).not.toHaveBeenCalled()
+    expect(existsSync(marker())).toBe(true)
   })
 
   it('tries again on the next start after a failure', async () => {
@@ -130,15 +175,32 @@ describe('file:// localStorage', () => {
     expect(electron.scripts).toEqual([])
 
     await takeFileOriginStorage()()
-    expect(storedInPage()).toEqual(STORED)
+    expect(storedInPage()).toEqual(MOVED)
   })
 
-  it('starts the app without the settings when the files are damaged', async () => {
+  it.each(['.ldb', 'MANIFEST-000001'])(
+    'leaves the settings alone when %s is damaged',
+    async (name) => {
+      writeOldProfile()
+      flipBit(fileWith(name))
+      await takeFileOriginStorage()()
+      expect(electron.loadURL).not.toHaveBeenCalled()
+      expect(existsSync(marker())).toBe(false)
+    }
+  )
+
+  it('skips a damaged log record, as Chromium does', () => {
     writeOldProfile()
-    const table = readdirSync(leveldb).find((name) => name.endsWith('.ldb'))!
-    writeFileSync(join(leveldb, table), 'damaged')
-    await takeFileOriginStorage()()
-    expect(electron.loadURL).not.toHaveBeenCalled()
+    flipBit(fileWith('.log'))
+    // The state before the last session, whose changes are that one record.
+    expect(readOldItems()).toMatchObject({ gone: 'old', latin: 'alt 6' })
+  })
+
+  it('ignores tables that the manifest does not name', () => {
+    writeOldProfile()
+    const half = readFileSync(fileWith('.ldb')).subarray(0, 4000)
+    writeFileSync(join(leveldb, '000098.ldb'), half)
+    expect(readOldItems()).toEqual(STORED)
   })
 
   it('keeps what was changed between a failed start and the retry', async () => {
@@ -148,37 +210,36 @@ describe('file:// localStorage', () => {
 
     await takeFileOriginStorage()()
     const changed = { varlens_user_settings_v1: '{"themePreference":"light"}', empty: 'now set' }
-    expect(storedInPage({ ...changed })).toEqual({ ...STORED, ...changed })
+    expect(storedInPage({ ...changed })).toEqual({ ...MOVED, ...changed })
   })
 
   it('starts without the settings while a file cannot be read, and moves them later', async () => {
     writeOldProfile()
     // Reading a folder fails like a file that another program has locked.
-    const locked = join(leveldb, '999999.ldb')
+    const locked = join(leveldb, '999999.log')
     mkdirSync(locked)
     await takeFileOriginStorage()()
     expect(electron.loadURL).not.toHaveBeenCalled()
 
     rmSync(locked, { recursive: true })
     await takeFileOriginStorage()()
-    expect(storedInPage()).toEqual(STORED)
+    expect(storedInPage()).toEqual(MOVED)
   })
 
   it('reads a store as large as Chromium allows', () => {
     const value = 'x'.repeat(10 * 1024 * 1024)
     mkdirSync(leveldb, { recursive: true })
-    writeFileSync(join(leveldb, '000003.log'), logWithEntry('layout', value))
-    expect(readFileOriginStorage(electron.profile)).toEqual({ layout: value })
+    writeFileSync(join(leveldb, 'CURRENT'), 'MANIFEST-000001\n')
+    writeFileSync(join(leveldb, 'MANIFEST-000001'), '')
+    writeFileSync(join(leveldb, '000003.log'), logWithEntry('file://', 'layout', value))
+    expect(readOldItems()).toEqual({ layout: value })
   })
 
   it('ignores a write that was cut off', () => {
     writeOldProfile()
-    const log = join(
-      leveldb,
-      readdirSync(leveldb).find((name) => name.endsWith('.log'))!
-    )
+    const log = fileWith('.log')
     writeFileSync(log, readFileSync(log).subarray(0, -1))
     // The log held the last session's final changes in one record.
-    expect(Object.keys(readFileOriginStorage(electron.profile))).toContain('gone')
+    expect(Object.keys(readOldItems())).toContain('gone')
   })
 })
