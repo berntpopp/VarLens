@@ -174,6 +174,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onUnmounted } from 'vue'
+import type { BatchImportOutcome } from '../../../../shared/types/batch-import'
 import type { VcfSampleSelection } from '../../../../shared/types/vcf'
 import { useApiService } from '../../composables/useApiService'
 import { useImportSourceStep } from '../../composables/useImportSourceStep'
@@ -196,7 +197,7 @@ const importStore = useImportStatusStore()
 
 const emit = defineEmits<{
   'import-complete': [result: { caseId: number; variantCount: number; caseName: string }]
-  'batch-import-complete': [result: { totalImported: number }]
+  'batch-import-complete': [result: BatchImportOutcome]
 }>()
 
 const vcfPreviewStep = ref<InstanceType<typeof VcfPreviewStep> | null>(null)
@@ -242,7 +243,14 @@ const { startVcfImport, startImport, cancelImport } = useImportWizardRun({
   importStore,
   state,
   zipCleanup,
-  onImported: (totalImported) => emit('batch-import-complete', { totalImported })
+  onImported: (totalImported) =>
+    emit('batch-import-complete', {
+      totalImported,
+      ...(summary.value.cancelled && {
+        notImported: summary.value.details.filter((d) => d.status === 'cancelled').length,
+        unseen: !dialog.value
+      })
+    })
 })
 
 watch(stripText, zipCleanup.scheduleDuplicateRecheck)
@@ -277,9 +285,13 @@ const reopen = (): void => {
   dialog.value = true
 }
 
+/** Closed during the import: a summary that came afterwards was not seen yet. */
+let leftRunning = false
+
 const show = (): void => {
-  if (importStore.isActive) {
-    reopen()
+  if (importStore.isActive || (leftRunning && step.value === 4)) {
+    importStore.dialogOpen = true
+    dialog.value = true
     return
   }
   abandonZipImport('next wizard open')
@@ -288,6 +300,7 @@ const show = (): void => {
 }
 
 watch(dialog, (open) => {
+  leftRunning = !open && step.value === 3
   if (!open && step.value !== 3) {
     abandonZipImport('dialog dismissal')
   }

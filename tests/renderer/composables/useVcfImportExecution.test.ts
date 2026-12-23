@@ -5,7 +5,10 @@ import { describe, expect, it, vi } from 'vitest'
 import { useVcfImportExecution } from '../../../src/renderer/src/composables/useVcfImportExecution'
 import type { BatchResult, WindowAPI } from '../../../src/shared/types/api'
 
-function runWith(answers: object[]): {
+function runWith(
+  answers: object[],
+  isCancellationRequested: () => boolean = () => false
+): {
   start: ReturnType<typeof vi.fn>
   summary: { value: BatchResult }
   importComplete: ReturnType<typeof vi.fn>
@@ -50,15 +53,43 @@ function runWith(answers: object[]): {
     authority: {
       begin: () => 1,
       isTerminal: () => false,
-      isCancellationRequested: () => false,
-      completeCancelled: vi.fn()
+      isCancellationRequested
     },
     onImported
   })
   return { start, summary, importComplete, onImported, run: startVcfImport }
 }
 
+const outcomes = (summary: BatchResult): Record<string, string> =>
+  Object.fromEntries(summary.details.map(({ fileName, status }) => [fileName, status]))
+
 describe('useVcfImportExecution', () => {
+  it.each([
+    ['stops the running sample', { caseId: 0, variantCount: 0 }, 'cancelled', 1],
+    ['comes too late for the running sample', { caseId: 8, variantCount: 5 }, 'success', 2]
+  ])('a cancel in the wizard that %s keeps what was imported', async (_, second, s2, cases) => {
+    const calls: { start?: ReturnType<typeof vi.fn> } = {}
+    const { start, summary, onImported, run } = runWith(
+      [{ caseId: 7, variantCount: 12 }, second],
+      () => (calls.start?.mock.calls.length ?? 0) >= 2
+    )
+    calls.start = start
+    await run()
+
+    expect(start).toHaveBeenCalledTimes(2)
+    expect(summary.value).toMatchObject({ cancelled: true, succeeded: cases, failed: 0 })
+    expect(outcomes(summary.value)).toEqual({ S1: 'success', S2: s2, S3: 'cancelled' })
+    expect(onImported).toHaveBeenCalledWith(cases)
+  })
+
+  it('starts no further sample when the server says the cancel came too late', async () => {
+    const { start, summary, run } = runWith([{ caseId: 7, variantCount: 12, cancelled: true }])
+    await run()
+
+    expect(start).toHaveBeenCalledTimes(1)
+    expect(outcomes(summary.value)).toEqual({ S1: 'success', S2: 'cancelled', S3: 'cancelled' })
+  })
+
   it('reports an import cancelled elsewhere as cancelled and starts no further sample', async () => {
     // Background tasks, an admin or a shutdown: the answer is a result without a case.
     const { start, summary, importComplete, onImported, run } = runWith([
@@ -70,7 +101,7 @@ describe('useVcfImportExecution', () => {
 
     expect(start).toHaveBeenCalledTimes(2)
     expect(summary.value).toMatchObject({ cancelled: true, succeeded: 1, failed: 0 })
-    expect(summary.value.details.map(({ fileName }) => fileName)).toEqual(['S1'])
+    expect(outcomes(summary.value)).toEqual({ S1: 'success', S2: 'cancelled', S3: 'cancelled' })
     expect(importComplete).toHaveBeenCalledWith(expect.objectContaining({ cancelled: true }))
     // The first sample is a case now: the case list has to show it.
     expect(onImported).toHaveBeenCalledWith(1)

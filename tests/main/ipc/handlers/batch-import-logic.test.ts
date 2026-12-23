@@ -562,15 +562,14 @@ describe('startBatchImport — Sprint A D3 (iii) / Gate 12', () => {
       filePath: `/data/${name}.json`,
       fileName: `${name}.json`,
       caseName: name,
-      status: 'skipped' as const,
-      error: 'Cancelled by user'
+      status: 'cancelled' as const
     })
     w.emit({
       type: 'complete',
       results: {
         succeeded: 1,
         failed: 0,
-        skipped: 2,
+        skipped: 0,
         cancelled: true,
         details: [
           {
@@ -585,9 +584,15 @@ describe('startBatchImport — Sprint A D3 (iii) / Gate 12', () => {
         ]
       }
     })
-    await promise
+    const result = await promise
 
     expect(files).toEqual([{ index: 0, status: 'success' }])
+    // The summary names them all the same.
+    expect(result.details.map((d) => [d.caseName, d.status])).toEqual([
+      ['a', 'success'],
+      ['b', 'cancelled'],
+      ['c', 'cancelled']
+    ])
   })
 
   it('(d) onComplete: emits the final batch result to callbacks.onComplete', async () => {

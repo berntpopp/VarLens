@@ -486,13 +486,100 @@ describe('ImportWizard IPC safety', () => {
       await Promise.resolve()
       expect(store.phase).toBe('importing')
 
+      const runId = startedBatchRunId(mockApi)
+      const fileDone = mockApi.batchImport.onFileComplete.mock.calls[0][0]
+      const done = { index: 0, totalFiles: 2, fileName: 'a.json', caseName: 'a' }
+      fileDone({ ...done, runId, status: 'success', caseId: 3, variantCount: 9 })
+      fileDone({ ...done, runId: 'someone-else', status: 'success', caseId: 4 })
+
       await vm.cancelImport()
       pendingStart.reject(new Error('worker stopped after cancellation'))
       await importRun
 
       expect(store.phase).toBe('cancelled')
-      expect(vm.summary.cancelled).toBe(true)
+      expect(vm.summary).toMatchObject({ cancelled: true, succeeded: 1 })
+      expect(vm.summary.details).toMatchObject([{ caseName: 'a', variantCount: 9 }])
+      expect(vm.cancelError).toBe('worker stopped after cancellation')
+      expect(wrapper.emitted('batch-import-complete')).toEqual([
+        [{ totalImported: 1, notImported: 0, unseen: true }]
+      ])
       expect(vm.step).toBe(4)
+      wrapper.unmount()
+    })
+
+    it('shows the summary of a cancelled batch the app shell heard of first', async () => {
+      const mockApi = createMockApi()
+      const pendingStart = deferred<BatchResult>()
+      mockApi.batchImport.start.mockReturnValue(pendingStart.promise)
+      window.api = mockApi
+
+      const pinia = createPinia()
+      const wrapper = mount(ImportWizard, { global: { plugins: [pinia, vuetify] } })
+      const vm = wrapper.vm as unknown as ImportWizardVm
+      const importRun = vm.startImport()
+      await Promise.resolve()
+      const base = { filePath: '/f.json', fileName: 'f.json' }
+      const result: BatchResult = {
+        succeeded: 1,
+        failed: 0,
+        skipped: 0,
+        cancelled: true,
+        details: [
+          { ...base, caseName: 'S1', status: 'success', variantCount: 4 },
+          { ...base, caseName: 'S2', status: 'cancelled' }
+        ]
+      }
+      // useShellLifecycle listens to the same event and updates the store.
+      useImportStatusStore(pinia).importComplete({ ...result, details: [] })
+      const onComplete = mockApi.batchImport.onComplete.mock.calls[0][0]
+      onComplete({ ...result, runId: startedBatchRunId(mockApi) })
+      pendingStart.resolve(result)
+      await importRun
+
+      expect(vm.step).toBe(4)
+      expect(vm.summary).toEqual(result)
+      expect(wrapper.emitted('batch-import-complete')).toEqual([
+        [{ totalImported: 1, notImported: 1, unseen: true }]
+      ])
+      wrapper.unmount()
+    })
+
+    it('shows the summary of an import cancelled in the background at the next opening, once', async () => {
+      const mockApi = createMockApi()
+      const pendingStart = deferred<{ caseId: number; variantCount: number }>()
+      mockApi.import.start
+        .mockResolvedValueOnce({ caseId: 1, variantCount: 5 })
+        .mockReturnValueOnce(pendingStart.promise)
+      window.api = mockApi
+
+      const wrapper = mount(ImportWizard, { global: { plugins: [createPinia(), vuetify] } })
+      const vm = wrapper.vm as unknown as ImportWizardVm
+      vm.show()
+      await flushPromises()
+      vm.isVcfImport = true
+      vm.vcfFilePath = '/trio.vcf'
+      vm.vcfSelectedSamples = ['S1', 'S2', 'S3']
+      const importRun = vm.startVcfImport()
+      await flushPromises()
+      vm.state.dialog.value = false
+      await flushPromises()
+
+      // The answer to a cancel from the background tasks or by an admin.
+      pendingStart.resolve({ caseId: 0, variantCount: 0 })
+      await importRun
+      expect(wrapper.emitted('batch-import-complete')).toEqual([
+        [{ totalImported: 1, notImported: 2, unseen: true }]
+      ])
+
+      vm.show()
+      await flushPromises()
+      expect(vm.step).toBe(4)
+      expect(vm.summary.details.map((d) => d.status)).toEqual(['success', 'cancelled', 'cancelled'])
+
+      vm.state.dialog.value = false
+      await flushPromises()
+      vm.show()
+      expect(vm.step).toBe(1)
       wrapper.unmount()
     })
 
@@ -528,7 +615,8 @@ describe('ImportWizard IPC safety', () => {
 
       expect(store.phase).toBe('cancelled')
       expect(vm.step).toBe(4)
-      expect(vm.summary.details).toEqual([])
+      // The old sample was imported before the cancel took effect.
+      expect(vm.summary.details).toMatchObject([{ caseName: 'Old case', status: 'success' }])
       wrapper.unmount()
     })
 

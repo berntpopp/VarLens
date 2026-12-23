@@ -189,7 +189,8 @@ export class SqliteImportExecutor implements StorageImportExecutor {
           onComplete: (msg) => {
             this.workerClient = null
 
-            if (msg.results.cancelled === true) {
+            // A cancel during the session end comes too late: the case exists.
+            if (msg.results.cancelled === true && capturedCaseId === 0) {
               resolve({
                 caseId: 0,
                 variantCount: 0,
@@ -215,6 +216,7 @@ export class SqliteImportExecutor implements StorageImportExecutor {
                 skipped: capturedSkipped,
                 errors: capturedSkipReasons,
                 elapsed: capturedElapsed,
+                ...(msg.results.cancelled === true ? { cancelled: true } : {}),
                 ...capturedReport
               })
             } else if (detail?.status === 'skipped') {

@@ -29,7 +29,13 @@ export interface UpdaterAPI {
 }
 
 import type { ImportDataReport, ZipExtraction } from './import'
-import type { BatchImportStartOptions, DuplicateCheckResult, DuplicateChoice } from './batch-import'
+import type {
+  BatchFileStatus,
+  BatchImportStartOptions,
+  BatchResult,
+  DuplicateCheckResult,
+  DuplicateChoice
+} from './batch-import'
 import type { CapabilityDocument } from '../ipc/capability-document'
 
 // Import database and import types for reuse
@@ -305,17 +311,6 @@ export interface ExportAPI {
 export type DatabaseAPI = DatabaseDomainContract
 
 // Batch import types
-export type BatchFileStatus = 'pending' | 'importing' | 'success' | 'failed' | 'skipped'
-
-export interface BatchFileDetail extends ImportDataReport {
-  filePath: string
-  fileName: string
-  status: BatchFileStatus
-  caseName?: string
-  variantCount?: number
-  error?: string
-}
-
 export interface BatchProgress {
   currentIndex: number // 0-based index of current file
   totalFiles: number // Total files in batch
@@ -348,14 +343,6 @@ export interface BatchFileComplete extends ImportDataReport {
   caseId?: number
   variantCount?: number
   error?: string
-}
-
-export interface BatchResult {
-  succeeded: number
-  failed: number
-  skipped: number
-  cancelled: boolean
-  details: BatchFileDetail[]
 }
 
 export interface BatchProgressEvent extends BatchProgress {

@@ -58,6 +58,11 @@
       "assignedTo": null
     },
     {
+      "file": "src/main/database/fts-trigger-management.ts",
+      "callerFunction": "migrateVariantTermsFts",
+      "assignedTo": null
+    },
+    {
       "file": "src/main/database/GeneListRepository.ts",
       "callerFunction": "importBedFile",
       "assignedTo": "insertChunk"
