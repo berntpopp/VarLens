@@ -3,7 +3,7 @@
  * Persisted to localStorage so choices survive across sessions.
  */
 
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { logService } from '../services/LogService'
 import { formatError } from '../utils/ipc-result'
@@ -18,6 +18,7 @@ import {
   IMPORT_FIELD_PROFILE_LIMITS,
   type ImportFieldProfile
 } from '../../../shared/config/import-fields.config'
+import { useDatabaseStore } from './databaseStore'
 
 const KEEP_UNKNOWN_VALUES = new Set(['all', 'selected', 'none'])
 
@@ -89,10 +90,11 @@ interface PersistedSettings {
   /** 'system' follows prefers-color-scheme (see utils/theme-preference.ts). */
   themePreference: ThemePreference
   /**
-   * Shortlist preset the Shortlist tab preselects; null = the first in the list.
-   * ponytail: one id for every database; after switching databases it may name
-   * another preset with the same id. Key it by database if that bites.
+   * Shortlist preset the Shortlist tab preselects, by database path: the same
+   * id is another preset in another database. None = the first in the list.
    */
+  defaultShortlistPresetIds: Record<string, number>
+  /** As stored before it was kept by database: it goes to the one it was chosen in. */
   defaultShortlistPresetId: number | null
   /** Default import field profile (spec §16): which annotation fields imports keep. */
   importFieldProfile: ImportFieldProfile
@@ -110,6 +112,7 @@ const DEFAULTS: PersistedSettings = {
   prefetchEnabled: true,
   defaultCaseTab: 'shortlist',
   themePreference: DEFAULT_THEME_PREFERENCE,
+  defaultShortlistPresetIds: {},
   defaultShortlistPresetId: null,
   importFieldProfile: DEFAULT_IMPORT_FIELD_PROFILE,
   reopenLastDatabase: false,
@@ -152,10 +155,37 @@ export const useSettingsStore = defineStore('settings', () => {
   const prefetchEnabled = ref(persisted.prefetchEnabled)
   const defaultCaseTab = ref<DefaultCaseTab>(persisted.defaultCaseTab)
   const themePreference = ref<ThemePreference>(persisted.themePreference)
-  const defaultShortlistPresetId = ref<number | null>(persisted.defaultShortlistPresetId)
+  const defaultShortlistPresetIds = ref(persisted.defaultShortlistPresetIds)
   const importFieldProfile = ref<ImportFieldProfile>(persisted.importFieldProfile)
   const reopenLastDatabase = ref(persisted.reopenLastDatabase)
   const lastDatabasePath = ref<string | null>(persisted.lastDatabasePath)
+
+  const database = useDatabaseStore()
+  function setDefaultShortlistPreset(path: string, id: number | null): void {
+    const ids = { ...defaultShortlistPresetIds.value }
+    if (id === null) delete ids[path]
+    else ids[path] = id
+    defaultShortlistPresetIds.value = ids
+  }
+  /** Of the open database. */
+  const defaultShortlistPresetId = computed<number | null>({
+    get: () => defaultShortlistPresetIds.value[database.currentPath ?? ''] ?? null,
+    set: (id) => setDefaultShortlistPreset(database.currentPath ?? '', id)
+  })
+  /** Another database was created at this path. */
+  const forgetDatabase = (path: string): void => setDefaultShortlistPreset(path, null)
+
+  // The database last opened by the user, else the startup one, once it is known.
+  let unassignedPresetId = persisted.defaultShortlistPresetId
+  watch(
+    () => database.currentPath,
+    (path) => {
+      if (path === null || unassignedPresetId === null) return
+      setDefaultShortlistPreset(persisted.lastDatabasePath ?? path, unassignedPresetId)
+      unassignedPresetId = null
+    },
+    { immediate: true, flush: 'sync' }
+  )
 
   // Auto-persist on change
   watch(
@@ -167,7 +197,7 @@ export const useSettingsStore = defineStore('settings', () => {
       prefetchEnabled,
       defaultCaseTab,
       themePreference,
-      defaultShortlistPresetId,
+      defaultShortlistPresetIds,
       importFieldProfile,
       reopenLastDatabase,
       lastDatabasePath
@@ -181,7 +211,8 @@ export const useSettingsStore = defineStore('settings', () => {
         prefetchEnabled: prefetchEnabled.value,
         defaultCaseTab: defaultCaseTab.value,
         themePreference: themePreference.value,
-        defaultShortlistPresetId: defaultShortlistPresetId.value,
+        defaultShortlistPresetIds: defaultShortlistPresetIds.value,
+        defaultShortlistPresetId: unassignedPresetId,
         importFieldProfile: importFieldProfile.value,
         reopenLastDatabase: reopenLastDatabase.value,
         lastDatabasePath: lastDatabasePath.value
@@ -200,6 +231,7 @@ export const useSettingsStore = defineStore('settings', () => {
     defaultShortlistPresetId,
     importFieldProfile,
     reopenLastDatabase,
-    lastDatabasePath
+    lastDatabasePath,
+    forgetDatabase
   }
 })
