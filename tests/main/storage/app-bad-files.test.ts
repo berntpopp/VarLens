@@ -25,6 +25,7 @@ const NOT_AN_ARRAY = 'Selected JSON import value must be an array'
 const UTF16 = 'The file is UTF-16 text. Save it as UTF-8 and import it again.'
 const NOT_JSON = 'Failed to parse the file. Please check the file format.'
 const DAMAGED = 'The compressed file is damaged or incomplete. Copy or download it again.'
+const TOO_LONG = 'The input contains a value that is too long to be stored.'
 const UNSTORABLE = 'The input contains a character that cannot be stored. Remove it and try again.'
 
 const VCF =
@@ -75,6 +76,11 @@ const UNSTORABLE_GENES: Array<[file: string, gene: string, text: string]> = [
 ]
 /** Too long for an index entry, which holds a prefix of it. */
 const LONG_GENE = randomBytes(6000).toString('base64')
+/** Below the 1 MB that the VCF parser takes for INFO, above what a tsvector holds. */
+const MANY_WORDS = Array.from({ length: 90_000 }, (_, i) => `WORD${i}`).join('&')
+const REPEAT_VCF =
+  VCF.split('\n').slice(0, 2).join('\n') +
+  `\nchr1\t9000\t.\tN\t<STR40>\t50\tPASS\tSVTYPE=STR;END=9100;REF=10;RU=CAG;VARID=HTT;REPID=HTT;Disease=${MANY_WORDS}\tGT\t0/1\n`
 const withGene = (gene: string): string =>
   `{"variants":[{"chr":"chr1","pos":1,"ref":"A","alt":"G","gene_symbol":"${gene}"}]}`
 
@@ -160,6 +166,12 @@ describe.each(APP_BACKENDS)('a bad file says what is wrong with it: %s', (name, 
     if (isWeb) expect(error).toMatchObject({ code: 'INVALID_PARAMETERS', userMessage: text })
     else expect(error).toBe('imported')
   })
+
+  it('a repeat with more words than a full-text entry holds', async () => {
+    const error = await importError(write('many-words.vcf', REPEAT_VCF), 'many-words')
+    if (isWeb) expect(error).toMatchObject({ code: 'INVALID_PARAMETERS', userMessage: TOO_LONG })
+    else expect(error).toBe('imported')
+  }, 60_000)
 
   it('imports a gene symbol longer than an index entry', async () => {
     const file = write('long-gene.json', withGene(LONG_GENE))
