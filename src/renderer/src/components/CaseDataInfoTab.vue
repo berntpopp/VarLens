@@ -64,13 +64,11 @@
       </v-col>
     </v-row>
 
-    <CommentConflictNotice
-      v-for="{ field, stored } in conflicts"
-      :key="field"
-      :what="DATA_INFO_LABELS[field]"
-      :stored="nameOf(field, stored)"
-      @replace="replaceConflict(field)"
-      @keep="keepStored(field)"
+    <DataInfoConflicts
+      :conflicts="shownConflicts"
+      :fields="['platform', 'platform_details']"
+      @replace="replaceConflict"
+      @keep="keepStored"
     />
 
     <!-- External IDs -->
@@ -94,6 +92,13 @@
       @open-region-file-import="openRegionFileImport"
     />
 
+    <DataInfoConflicts
+      :conflicts="shownConflicts"
+      :fields="['af_filter', 'quality_filter', 'gene_list_id', 'region_file_id']"
+      @replace="replaceConflict"
+      @keep="keepStored"
+    />
+
     <!-- Notes -->
     <div class="text-subtitle-2 text-medium-emphasis mb-2">
       <v-icon size="small" class="mr-1" :icon="mdiNoteTextOutline" />
@@ -109,6 +114,13 @@
       rows="2"
       auto-grow
       @blur="save"
+    />
+
+    <DataInfoConflicts
+      :conflicts="shownConflicts"
+      :fields="['data_notes']"
+      @replace="replaceConflict"
+      @keep="keepStored"
     />
 
     <!-- Gene List Editor Dialog -->
@@ -127,7 +139,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
-import CommentConflictNotice from './CommentConflictNotice.vue'
+import DataInfoConflicts from './case-data-info/DataInfoConflicts.vue'
 import { useQuery } from '@pinia/colada'
 import ExternalIdsEditor from './case-data-info/ExternalIdsEditor.vue'
 import GeneListEditorDialog from './case-data-info/GeneListEditorDialog.vue'
@@ -137,11 +149,7 @@ import RegionFileImportDialog from './case-data-info/RegionFileImportDialog.vue'
 import { mdiChip, mdiFileImportOutline, mdiNoteTextOutline } from '@mdi/js'
 import { NotSentError } from '../composables/annotation-messages'
 import { requireSeenValue, type SeenComments } from '../composables/useCommentDraft'
-import {
-  DATA_INFO_LABELS,
-  useDataInfoForm,
-  type DataInfoField
-} from '../composables/useDataInfoForm'
+import { useDataInfoForm, type DataInfoField } from '../composables/useDataInfoForm'
 import { useSaveErrorSnack } from '../composables/useSaveErrorSnack'
 import { unwrapIpcResult } from '../../../shared/types/errors'
 import { isInternalCaseExternalIdType } from '../../../shared/filters/case-filter-snapshot'
@@ -251,6 +259,9 @@ function nameOf(field: DataInfoField, stored: string | null): string | null {
   if (field !== 'gene_list_id' && field !== 'region_file_id') return stored
   return items[field].find((item) => String(item.value) === stored)?.text ?? stored
 }
+const shownConflicts = computed(() =>
+  conflicts.value.map(({ field, stored }) => ({ field, stored: nameOf(field, stored) }))
+)
 
 /** Run an external-id write for the current case, then refetch its data. True when written. */
 async function writeExternalId(
