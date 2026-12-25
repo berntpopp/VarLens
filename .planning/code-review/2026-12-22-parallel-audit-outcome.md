@@ -59,6 +59,7 @@ All P1 findings are fixed, with regression tests. The P2 and P3 findings are fix
 - Postgres migration 0043 locks the variant tables while it builds indexes (2.3 to 3.9 s for 434,000 rows). Alleles and gene lists of any length can be imported.
 - SQLite migrations v62 (order of the cohort), v63 (end of deletions) and v64 (search index of consequence terms and transcripts) run on first open: 1.3 s for 420,000 variants.
 - Postgres migrations 0044 (end of deletions) and 0045 (gene lists of any length) run at the first start of the server: 1.2 s for 434,000 variants.
+- SQLite migration v65 and Postgres migration 0046 add the index of the compound-het filters: 11 ms and 3 s for 1.7 million variants. The first cohort search fills it in the background (12 s and 13 s; about a minute for 5 million variants).
 - Postgres sorts text bytewise.
 - PgBouncer needs three entries in `ignore_startup_parameters`, see `docs/postgresql-hosted-workspaces.md`.
 
@@ -75,7 +76,7 @@ All P1 findings are fixed, with regression tests. The P2 and P3 findings are fix
 
 | Item | Reason |
 |---|---|
-| Compound-het filters in large cohorts take several seconds on PostgreSQL | Every carrier has to be compared with the parents |
+| Counting CH or CH? together with a filter on an INFO field takes 1.5 to 4 s in a cohort of 1.7 million variants | The INFO text of every carrier has to be read. The INFO filter alone takes 9 s to count on PostgreSQL, 1.5 s on SQLite. The page takes about 1 s, and without an INFO filter page and count of CH and CH? take under 1 s (index in SQLite v65 / Postgres 0046) |
 | Counts of a text search are 20 to 220 ms slower on 1 million rows (PostgreSQL) | Price of finding gene lists of any length |
 | A Gene Burden tab that is already open does not notice a run started in another tab | Shown after a reload |
 | A region filter does not use an `end` given in a JSON file | As before; the end is computed from the reference bases |

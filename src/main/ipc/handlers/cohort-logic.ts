@@ -10,9 +10,15 @@ import { Worker } from 'worker_threads'
 import { resolve } from 'node:path'
 import { mainLogger } from '../../services/MainLogger'
 import type { CohortService } from '../../database/cohort'
+import { compoundHetIndexNeedsFill } from '../../database/compound-het-index'
 import type { DatabaseService } from '../../database/DatabaseService'
 import type { DbPool } from '../../database/DbPool'
-import type { RebuildWorkerResponse, RebuildPhase } from '../../workers/rebuild-summary-worker'
+import type {
+  RebuildPhase,
+  RebuildWorkerRequest,
+  RebuildWorkerResponse
+} from '../../workers/rebuild-summary-worker'
+import { fillCompoundHetIndexFor } from '../../storage/compound-het-fill'
 import type { StorageSession } from '../../storage/session'
 import { AssociationEngine } from '../../statistics/AssociationEngine'
 import { jobRunner } from '../../services/jobs/runner'
@@ -117,7 +123,8 @@ export function spawnRebuildWorker(
 function runRebuildWorker(
   dbPath: string,
   encryptionKey?: string,
-  onProgress?: (data: CohortRebuildProgressData) => void
+  onProgress?: (data: CohortRebuildProgressData) => void,
+  task?: RebuildWorkerRequest['task']
 ): Promise<void> {
   return new Promise<void>((promiseResolve: () => void, promiseReject: (err: Error) => void) => {
     const workerPath = resolve(__dirname, 'rebuild-summary-worker.js')
@@ -166,7 +173,7 @@ function runRebuildWorker(
       }
     })
 
-    worker.postMessage({ dbPath, encryptionKey })
+    worker.postMessage({ dbPath, encryptionKey, task } satisfies RebuildWorkerRequest)
   })
 }
 
@@ -230,6 +237,21 @@ export async function getCohortSummaryStatusViaSession(
   return await getSession().getReadExecutor().execute({ type: 'cohort:summaryStatus', params: [] })
 }
 
+/** Starts filling the compound-het index when a case or a family is missing. */
+async function prepareCompoundHetIndex(
+  params: ValidatedCohortSearchParams,
+  db: DatabaseService
+): Promise<void> {
+  const path = db.getPath()
+  if (path === ':memory:' || !compoundHetIndexNeedsFill(db.database)) return
+  await fillCompoundHetIndexFor(params, path, () =>
+    trackDatabaseWorker(
+      'compound-het index',
+      runRebuildWorker(path, db.getEncryptionKey(), undefined, 'compound_het_index')
+    )
+  )
+}
+
 /**
  * Query cohort variants with optional panel filtering.
  */
@@ -244,6 +266,7 @@ export async function queryCohortVariants(
     return getCohortVariantsViaSession(params, () => postgresSession)
   }
 
+  await prepareCompoundHetIndex(params, getDb())
   const pool = getDbPool?.()
 
   let result: ReturnType<CohortService['getCohortVariants']>

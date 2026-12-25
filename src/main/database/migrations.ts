@@ -29,11 +29,12 @@ import { dropRedundantIndexes } from './redundant-index-migration'
 import { migrateVariantTermsFts } from './fts-trigger-management'
 import { acmgLabelCaseSql, acmgRankCaseSql } from '../../shared/config/severity.config'
 import { migrateSequenceEnds } from './sequence-end-migration'
+import { migrateCompoundHetIndex } from './compound-het-index-migration'
 import { RECOUNT_UNIQUE_VARIANTS_SQL } from '../../shared/sql/cohort-summary-rebuild'
 import { DEFAULT_TAGS } from '../../shared/config/default-tags.config'
 
 /** Schema version a fully migrated SQLite database reports in PRAGMA user_version. */
-export const LATEST_SQLITE_SCHEMA_VERSION = 64
+export const LATEST_SQLITE_SCHEMA_VERSION = 65
 
 /**
  * Run schema migrations based on PRAGMA user_version
@@ -101,6 +102,7 @@ export const LATEST_SQLITE_SCHEMA_VERSION = 64
  * - 61: missing numbers of JSON imports stored as text become NULL (numeric-text-migration.ts)
  * - 63: end_pos of variants with several reference bases (#744; mirrors PG 0044)
  * - 64: variant_terms_fts, the search index of consequence terms and transcripts
+ * - 65: compound_het_slots / _carriers, the cohort's compound-het index (mirrors PG 0046)
  *
  * @param db - better-sqlite3-multiple-ciphers Database instance
  */
@@ -2251,6 +2253,8 @@ export function runMigrations(db: Database.Database): void {
     migrateVariantTermsFts(db)
     db.exec('PRAGMA user_version = 64')
   }
+
+  if (currentVersion < 65) migrateCompoundHetIndex(db)
 
   // Not a version: derived summary keys that drifted on real data are restored on every open.
   repairSummaryKeys(db)

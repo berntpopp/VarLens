@@ -253,7 +253,7 @@ function addTrioInheritanceFilters(
   }
   if (modes.includes('autosomal_recessive')) conditions.push(autosomalRecessiveSql(trio, 'v'))
   if (modes.includes('compound_het')) {
-    conditions.push(`(v.id IN (${compoundHetPairIdsSql(trio, qualifyingRowsSql())}))`)
+    conditions.push(`(v.id IN (${compoundHetPairIdsSql(trio, qualifyingRowsSql(), 'postgres')}))`)
   }
   if (modes.includes('autosomal_dominant')) conditions.push(autosomalDominantSql(trio, 'v'))
   if (modes.includes('x_recessive')) conditions.push(xRecessiveSql(trio, 'v'))

@@ -163,6 +163,50 @@ export function randomCohort(seed: number): ModelCohort {
   return { cases, members: randomFamilies(random, cases), variants, global }
 }
 
+/**
+ * A random cohort whose children inherited most of their variants from one parent: left to
+ * chance, only one cohort in 25 has a gene with a pair from both.
+ */
+export function randomFamilyCohort(seed: number): ModelCohort {
+  const cohort = randomCohort(seed)
+  const random = randomSource(seed + 500_000)
+  let variants = [...cohort.variants]
+  const at = (v: ModelVariant, caseId: number | undefined): ModelVariant[] =>
+    variants.filter(
+      (o) => o.caseId === caseId && o.chr === v.chr && o.pos === v.pos && o.alt === v.alt
+    )
+  for (const child of cohort.members.filter((m) => m.role === 'proband' || m.role === 'sibling')) {
+    const parent = (role: string): number | undefined =>
+      cohort.members.find((m) => m.group === child.group && m.role === role)?.caseId
+    for (const variant of variants.filter((v) => v.caseId === child.caseId)) {
+      if (random.chance(0.25)) continue
+      const [giver, other] = random.chance(0.5) ? ['father', 'mother'] : ['mother', 'father']
+      const without = at(variant, parent(other))
+      const carriers = at(variant, parent(giver))
+      variants = variants
+        .filter((v) => !without.includes(v))
+        .map((v) =>
+          v === variant || carriers.includes(v) ? { ...v, gt: random.pick(['0/1', '0|1']) } : v
+        )
+      const caseId = parent(giver)
+      if (caseId === undefined || carriers.length > 0) continue
+      const id = Math.max(...variants.map((v) => v.id)) + 1
+      variants.push({ ...variant, id, caseId, gt: '0/1', tags: [], own: null })
+    }
+  }
+  return { ...cohort, variants }
+}
+
+/** The cohort without a case. */
+export function withoutCase(cohort: ModelCohort, caseId: number): ModelCohort {
+  return {
+    ...cohort,
+    cases: cohort.cases.filter((c) => c.id !== caseId),
+    members: cohort.members.filter((m) => m.caseId !== caseId),
+    variants: cohort.variants.filter((v) => v.caseId !== caseId)
+  }
+}
+
 const MODES = [
   'homozygous',
   'heterozygous',

@@ -230,6 +230,11 @@ const MIGRATION_FILES: readonly MigrationFile[] = [
     version: '0045',
     name: 'bounded_search_document',
     fileName: '0045_bounded_search_document.sql'
+  },
+  {
+    version: '0046',
+    name: 'compound_het_index',
+    fileName: '0046_compound_het_index.sql'
   }
 ]
 

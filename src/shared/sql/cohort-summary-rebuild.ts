@@ -20,6 +20,22 @@ import {
 
 const SUMMARY_KEY = ['chr', 'pos', 'ref', 'alt', 'variant_type', 'genome_build'] as const
 
+/** Summary rows that are deleted and written again keep their rowid, which the compound-het index names. */
+export const KEPT_SUMMARY_IDS_TABLE_SQL = `
+  CREATE TEMP TABLE IF NOT EXISTS kept_summary_ids (
+    chr TEXT, pos INTEGER, ref TEXT, alt TEXT, variant_type TEXT, genome_build TEXT, id INTEGER,
+    PRIMARY KEY (${SUMMARY_KEY.join(', ')})
+  );
+`
+/** Notes the rowids of the summary rows that meet the condition appended to it. */
+export const KEEP_SUMMARY_IDS_SQL = `
+  INSERT INTO temp.kept_summary_ids
+  SELECT ${SUMMARY_KEY.join(', ')}, rowid FROM cohort_variant_summary WHERE `
+const KEPT_ID_SQL = `(SELECT k.id FROM temp.kept_summary_ids k WHERE ${SUMMARY_KEY.map(
+  (column) => `k.${column} IS d.${column}`
+).join(' AND ')}),
+    `
+
 /**
  * INSERT-SELECT that (re)computes cohort_variant_summary rows from `variants`.
  * `variantFilter` is appended after the `JOIN cases` of the per-case step
@@ -35,17 +51,19 @@ const SUMMARY_KEY = ['chr', 'pos', 'ref', 'alt', 'variant_type', 'genome_build']
  * `cohort_frequency` is deliberately not written (it stays NULL): readers
  * derive it from carrier_count and the build's case count — see
  * src/main/database/cohort-frequency-sql.ts.
+ *
+ * With `keepIds` a row that {@link KEEP_SUMMARY_IDS_SQL} noted gets its rowid back.
  */
-export function variantSummaryInsertSql(variantFilter = ''): string {
+export function variantSummaryInsertSql(variantFilter = '', keepIds = false): string {
   return `
   INSERT INTO cohort_variant_summary (
-    chr, pos, ref, alt, ${REPRESENTATIVE_COLUMNS.join(', ')},
+    ${keepIds ? 'rowid, ' : ''}chr, pos, ref, alt, ${REPRESENTATIVE_COLUMNS.join(', ')},
     carrier_count, het_count, hom_count,
     has_star, has_comment, acmg_best,
     variant_key, variant_type, genome_build
   )
   SELECT
-    d.chr, d.pos, d.ref, d.alt, ${representativeColumnList('d')},
+    ${keepIds ? KEPT_ID_SQL : ''}d.chr, d.pos, d.ref, d.alt, ${representativeColumnList('d')},
     d.carrier_count, d.het_count, d.hom_count,
     CASE WHEN va.starred = 1 THEN 1 ELSE 0 END,
     CASE WHEN va.global_comment IS NOT NULL AND va.global_comment != '' THEN 1 ELSE 0 END,
@@ -84,7 +102,13 @@ export function variantSummaryInsertSql(variantFilter = ''): string {
 `
 }
 
-export const REBUILD_VARIANT_SUMMARY_SQL = `
+/** Empties the compound-het index: it names summary rows by rowid, and a rebuild numbers them anew. */
+export const RESET_COMPOUND_HET_INDEX_SQL = `
+  DELETE FROM compound_het_slots;
+  DELETE FROM compound_het_carriers;
+`
+
+export const REBUILD_VARIANT_SUMMARY_SQL = `${RESET_COMPOUND_HET_INDEX_SQL}
   DELETE FROM cohort_variant_summary;
 ${variantSummaryInsertSql()}`
 

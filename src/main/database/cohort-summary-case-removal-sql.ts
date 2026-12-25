@@ -17,7 +17,11 @@ import {
   summaryColumnsOverWindow,
   transcriptOrderBy
 } from '../../shared/sql/cohort-representative'
-import { perCaseAnnotationFlagsSql } from '../../shared/sql/cohort-summary-rebuild'
+import {
+  KEEP_SUMMARY_IDS_SQL,
+  KEPT_SUMMARY_IDS_TABLE_SQL,
+  perCaseAnnotationFlagsSql
+} from '../../shared/sql/cohort-summary-rebuild'
 import {
   carrierRowSql,
   HET_GT_SQL as HET,
@@ -25,7 +29,7 @@ import {
   resolvedGtSql
 } from '../../shared/sql/genotype-dosage'
 
-export const CASE_REMOVAL_TEMP_TABLES_SQL = `
+export const CASE_REMOVAL_TEMP_TABLES_SQL = `${KEPT_SUMMARY_IDS_TABLE_SQL}
   CREATE TEMP TABLE IF NOT EXISTS removed_case_rows (
     chr TEXT, pos INTEGER, ref TEXT, alt TEXT, variant_type TEXT, genome_build TEXT,
     ${REPRESENTATIVE_COLUMNS.join(', ')}, het INTEGER, hom INTEGER
@@ -48,6 +52,7 @@ export const CASE_REMOVAL_TEMP_TABLES_SQL = `
 `
 
 export const CLEAR_TEMP_TABLES_SQL = `
+  DELETE FROM temp.kept_summary_ids;
   DELETE FROM temp.removed_case_rows;
   DELETE FROM temp.removed_case_recompute;
   DELETE FROM temp.removed_case_gene_rows;
@@ -104,6 +109,8 @@ const MARK_RECOMPUTE_SQL = `
 const RECOMPUTE_FILTER = `
       WHERE (v.chr, v.pos, v.ref, v.alt) IN
         (SELECT chr, pos, ref, alt FROM temp.removed_case_recompute)`
+const RECOMPUTED_ROWS =
+  '(chr, pos, ref, alt) IN (SELECT chr, pos, ref, alt FROM temp.removed_case_recompute)'
 
 export interface RemovalStatements {
   caseBuild: Statement
@@ -111,6 +118,7 @@ export interface RemovalStatements {
   captureGeneRows: Statement
   captureGeneCoords: Statement
   markRecompute: Statement
+  keepRecomputeIds: Statement
   deleteRecomputeRows: Statement
   decrementRows: Statement
   dropEmptyRows: Statement
@@ -123,7 +131,7 @@ export interface RemovalStatements {
 
 export function prepareRemovalStatements(
   db: DatabaseType,
-  variantSummaryInsertSql: (filter: string) => string
+  variantSummaryInsertSql: (filter: string, keepIds: boolean) => string
 ): RemovalStatements {
   return {
     caseBuild: db.prepare('SELECT genome_build FROM cases WHERE id = ?'),
@@ -142,10 +150,8 @@ export function prepareRemovalStatements(
          AND ${CARRIER_ROW}`
     ),
     markRecompute: db.prepare(MARK_RECOMPUTE_SQL),
-    deleteRecomputeRows: db.prepare(
-      `DELETE FROM cohort_variant_summary
-       WHERE (chr, pos, ref, alt) IN (SELECT chr, pos, ref, alt FROM temp.removed_case_recompute)`
-    ),
+    keepRecomputeIds: db.prepare(`${KEEP_SUMMARY_IDS_SQL}${RECOMPUTED_ROWS}`),
+    deleteRecomputeRows: db.prepare(`DELETE FROM cohort_variant_summary WHERE ${RECOMPUTED_ROWS}`),
     decrementRows: db.prepare(
       `UPDATE cohort_variant_summary AS s SET
          carrier_count = s.carrier_count - 1,
@@ -155,7 +161,7 @@ export function prepareRemovalStatements(
        WHERE ${SUMMARY_KEY_JOIN}`
     ),
     dropEmptyRows: db.prepare('DELETE FROM cohort_variant_summary WHERE carrier_count <= 0'),
-    insertRecomputeRows: db.prepare(variantSummaryInsertSql(RECOMPUTE_FILTER)),
+    insertRecomputeRows: db.prepare(variantSummaryInsertSql(RECOMPUTE_FILTER, true)),
     // The recompute writes flags from variant_annotations only; the remaining
     // cases' per-case stars / comments / ACMG calls are folded in like the rebuild does.
     applyRecomputedPerCaseFlags: db.prepare(perCaseAnnotationFlagsSql(RECOMPUTE_FILTER)),

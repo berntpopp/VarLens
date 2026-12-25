@@ -2004,10 +2004,6 @@ exports[`VariantFilterBuilder characterization (compiled SQL + parameters) > com
     "Pathogenic",
     2,
     0.5,
-    4,
-    4,
-    4,
-    4,
     2,
     2,
     "snv",
@@ -2063,6 +2059,7 @@ exports[`VariantFilterBuilder characterization (compiled SQL + parameters) > com
     0.5,
     2,
     4,
+    4,
   ],
   "prepareError": null,
   "sql": "select "variants".*, CAST(CAST((SELECT s.carrier_count FROM cohort_variant_summary s
@@ -2106,36 +2103,11 @@ exports[`VariantFilterBuilder characterization (compiled SQL + parameters) > com
         MIN(t.origin) OVER (PARTITION BY t.gene_symbol) AS first_origin,
         MAX(t.origin) OVER (PARTITION BY t.gene_symbol) AS last_origin
       FROM (
-        SELECT p.id, p.gene_symbol,
-          CASE
-            WHEN EXISTS (
-          SELECT 1 FROM analysis_group_members agm
-          INNER JOIN variants par
-            ON par.case_id = agm.case_id
-           AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
-          WHERE agm.group_id = ? AND agm.role = 'father' AND par.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1','1/1','1|1','1')
-        ) AND NOT EXISTS (
-          SELECT 1 FROM analysis_group_members agm
-          INNER JOIN variants par
-            ON par.case_id = agm.case_id
-           AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
-          WHERE agm.group_id = ? AND agm.role = 'mother' AND (par.gt_num IS NULL OR par.gt_num NOT IN ('0/0','0|0','0'))
-        ) THEN 'father'
-            WHEN EXISTS (
-          SELECT 1 FROM analysis_group_members agm
-          INNER JOIN variants par
-            ON par.case_id = agm.case_id
-           AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
-          WHERE agm.group_id = ? AND agm.role = 'mother' AND par.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1','1/1','1|1','1')
-        ) AND NOT EXISTS (
-          SELECT 1 FROM analysis_group_members agm
-          INNER JOIN variants par
-            ON par.case_id = agm.case_id
-           AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
-          WHERE agm.group_id = ? AND agm.role = 'father' AND (par.gt_num IS NULL OR par.gt_num NOT IN ('0/0','0|0','0'))
-        ) THEN 'mother'
-          END AS origin
-        FROM ((select "variants"."id", "variants"."case_id", "variants"."gene_symbol", "variants"."gt_num", "variants"."chr", "variants"."pos", "variants"."ref", "variants"."alt" from "variants" left join (SELECT c.genome_build AS build, 'small' AS vclass, COUNT(*) AS total
+        SELECT p.id, p.gene_symbol, CASE WHEN MAX(CASE WHEN agm.role = 'father' AND par.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1','1/1','1|1','1') THEN 1 ELSE 0 END) = 1
+              AND MAX(CASE WHEN agm.role = 'mother' AND (par.gt_num IS NULL OR par.gt_num NOT IN ('0/0','0|0','0')) THEN 1 ELSE 0 END) = 0 THEN 'father'
+            WHEN MAX(CASE WHEN agm.role = 'mother' AND par.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1','1/1','1|1','1') THEN 1 ELSE 0 END) = 1
+              AND MAX(CASE WHEN agm.role = 'father' AND (par.gt_num IS NULL OR par.gt_num NOT IN ('0/0','0|0','0')) THEN 1 ELSE 0 END) = 0 THEN 'mother' END AS origin
+        FROM (SELECT p.* FROM ((select "variants"."id", "variants"."case_id", "variants"."gene_symbol", "variants"."gt_num", "variants"."chr", "variants"."pos", "variants"."ref", "variants"."alt" from "variants" left join (SELECT c.genome_build AS build, 'small' AS vclass, COUNT(*) AS total
           FROM cases c
           WHERE c.import_status = 'ready' AND EXISTS (
             SELECT 1 FROM variants cv
@@ -2169,20 +2141,24 @@ exports[`VariantFilterBuilder characterization (compiled SQL + parameters) > com
     WHERE s.chr = variants.chr AND s.pos = variants.pos AND s.ref = variants.ref
       AND s.alt = variants.alt AND s.variant_type || '' = variants.variant_type
       AND s.genome_build || '' = bt.build) AS REAL) / NULLIF(bt.total, 0) AS REAL), 0) <= ? and (id IN (SELECT rowid FROM variants_fts WHERE variants_fts MATCH ? UNION SELECT rowid FROM variant_terms_fts WHERE variant_terms_fts MATCH ? UNION SELECT rowid FROM variant_sv_fts WHERE variant_sv_fts MATCH ? UNION SELECT rowid FROM variant_str_fts WHERE variant_str_fts MATCH ?) OR id IN (SELECT rowid FROM variants_fts WHERE variants_fts MATCH ? UNION SELECT rowid FROM variant_terms_fts WHERE variant_terms_fts MATCH ? UNION SELECT rowid FROM variant_sv_fts WHERE variant_sv_fts MATCH ? UNION SELECT rowid FROM variant_str_fts WHERE variant_str_fts MATCH ?)) and "variants"."chr" in (?, ?) and "variants"."pos" = ? and "variants"."ref" = ? and "variants"."alt" = ? and "id" in (select "variant_id" from "variant_tags" where "case_id" = ? and "tag_id" in (?)) and ((variants.chr = ? AND variants.pos <= ? AND COALESCE(variants.end_pos, variants.pos) >= ?) or (variants.chr = ? AND variants.pos <= ? AND COALESCE(variants.end_pos, variants.pos) >= ?) or (variants.chr = ? AND variants.pos <= ? AND COALESCE(variants.end_pos, variants.pos) >= ?) or (variants.chr = ? AND variants.pos <= ? AND COALESCE(variants.end_pos, variants.pos) >= ?)) and "id" in (select "variant_id" from "case_variant_annotations" where "case_id" = ? and "starred" = ? union select "v2"."id" as "variant_id" from "variants" as "v2" inner join "cases" as "c2" on "c2"."id" = "v2"."case_id" inner join "variant_annotations" as "va" on "va"."chr" = "v2"."chr" and "va"."pos" = "v2"."pos" and "va"."ref" = "v2"."ref" and "va"."alt" = "v2"."alt" and "va"."genome_build" = "c2"."genome_build" where "va"."starred" = ? and "v2"."case_id" = ?) and "id" in (select "variant_id" from "case_variant_annotations" where "case_id" = ? and "per_case_comment" is not null and "per_case_comment" != ? union select "v2"."id" as "variant_id" from "variants" as "v2" inner join "cases" as "c2" on "c2"."id" = "v2"."case_id" inner join "variant_annotations" as "va" on "va"."chr" = "v2"."chr" and "va"."pos" = "v2"."pos" and "va"."ref" = "v2"."ref" and "va"."alt" = "v2"."alt" and "va"."genome_build" = "c2"."genome_build" where "va"."global_comment" is not null and "va"."global_comment" != ? and "v2"."case_id" = ?) and "id" in (select "variant_id" from "case_variant_annotations" where "case_id" = ? and "acmg_classification" in (?) union select "v2"."id" as "variant_id" from "variants" as "v2" inner join "cases" as "c2" on "c2"."id" = "v2"."case_id" inner join "variant_annotations" as "va" on "va"."chr" = "v2"."chr" and "va"."pos" = "v2"."pos" and "va"."ref" = "v2"."ref" and "va"."alt" = "v2"."alt" and "va"."genome_build" = "c2"."genome_build" where "va"."acmg_classification" in (?) and "v2"."case_id" = ?) and ("variants"."gnomad_af" is null or "variants"."gnomad_af" <= ?))) p
-        WHERE p.case_id = ?
-          AND p.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1')
-          AND p.gene_symbol IS NOT NULL
-          AND NOT EXISTS (
+          WHERE p.case_id = ?
+            AND p.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1')
+            AND p.gene_symbol IS NOT NULL
+            AND NOT EXISTS (
             SELECT 1 FROM analysis_group_members agm
             WHERE agm.group_id = ? AND agm.role IN ('father', 'mother')
               AND NOT EXISTS (
                 SELECT 1 FROM cases rc
                 WHERE rc.id = agm.case_id AND rc.import_status = 'ready'
               )
-          )
+          )) p
+        CROSS JOIN analysis_group_members agm ON agm.group_id = ? AND agm.role IN ('father', 'mother')
+        CROSS JOIN variants par ON par.case_id = agm.case_id AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
+        GROUP BY p.id, p.gene_symbol
       ) t
+      WHERE t.origin IS NOT NULL
     ) o
-    WHERE o.origin IS NOT NULL AND o.first_origin <> o.last_origin))) order by cnv.copy_number ASC NULLS LAST, variants.pos DESC NULLS LAST, id ASC",
+    WHERE o.first_origin <> o.last_origin))) order by cnv.copy_number ASC NULLS LAST, variants.pos DESC NULLS LAST, id ASC",
 }
 `;
 
@@ -2236,10 +2212,6 @@ exports[`VariantFilterBuilder characterization (compiled SQL + parameters) > com
     2,
     "Pathogenic",
     0.5,
-    4,
-    4,
-    4,
-    4,
     2,
     2,
     "snv",
@@ -2289,6 +2261,7 @@ exports[`VariantFilterBuilder characterization (compiled SQL + parameters) > com
     0.5,
     2,
     4,
+    4,
   ],
   "prepareError": null,
   "sql": "select "variants".*, CAST(CAST((SELECT s.carrier_count FROM cohort_variant_summary s
@@ -2332,36 +2305,11 @@ exports[`VariantFilterBuilder characterization (compiled SQL + parameters) > com
         MIN(t.origin) OVER (PARTITION BY t.gene_symbol) AS first_origin,
         MAX(t.origin) OVER (PARTITION BY t.gene_symbol) AS last_origin
       FROM (
-        SELECT p.id, p.gene_symbol,
-          CASE
-            WHEN EXISTS (
-          SELECT 1 FROM analysis_group_members agm
-          INNER JOIN variants par
-            ON par.case_id = agm.case_id
-           AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
-          WHERE agm.group_id = ? AND agm.role = 'father' AND par.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1','1/1','1|1','1')
-        ) AND NOT EXISTS (
-          SELECT 1 FROM analysis_group_members agm
-          INNER JOIN variants par
-            ON par.case_id = agm.case_id
-           AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
-          WHERE agm.group_id = ? AND agm.role = 'mother' AND (par.gt_num IS NULL OR par.gt_num NOT IN ('0/0','0|0','0'))
-        ) THEN 'father'
-            WHEN EXISTS (
-          SELECT 1 FROM analysis_group_members agm
-          INNER JOIN variants par
-            ON par.case_id = agm.case_id
-           AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
-          WHERE agm.group_id = ? AND agm.role = 'mother' AND par.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1','1/1','1|1','1')
-        ) AND NOT EXISTS (
-          SELECT 1 FROM analysis_group_members agm
-          INNER JOIN variants par
-            ON par.case_id = agm.case_id
-           AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
-          WHERE agm.group_id = ? AND agm.role = 'father' AND (par.gt_num IS NULL OR par.gt_num NOT IN ('0/0','0|0','0'))
-        ) THEN 'mother'
-          END AS origin
-        FROM ((select "variants"."id", "variants"."case_id", "variants"."gene_symbol", "variants"."gt_num", "variants"."chr", "variants"."pos", "variants"."ref", "variants"."alt" from "variants" left join (SELECT c.genome_build AS build, 'small' AS vclass, COUNT(*) AS total
+        SELECT p.id, p.gene_symbol, CASE WHEN MAX(CASE WHEN agm.role = 'father' AND par.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1','1/1','1|1','1') THEN 1 ELSE 0 END) = 1
+              AND MAX(CASE WHEN agm.role = 'mother' AND (par.gt_num IS NULL OR par.gt_num NOT IN ('0/0','0|0','0')) THEN 1 ELSE 0 END) = 0 THEN 'father'
+            WHEN MAX(CASE WHEN agm.role = 'mother' AND par.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1','1/1','1|1','1') THEN 1 ELSE 0 END) = 1
+              AND MAX(CASE WHEN agm.role = 'father' AND (par.gt_num IS NULL OR par.gt_num NOT IN ('0/0','0|0','0')) THEN 1 ELSE 0 END) = 0 THEN 'mother' END AS origin
+        FROM (SELECT p.* FROM ((select "variants"."id", "variants"."case_id", "variants"."gene_symbol", "variants"."gt_num", "variants"."chr", "variants"."pos", "variants"."ref", "variants"."alt" from "variants" left join (SELECT c.genome_build AS build, 'small' AS vclass, COUNT(*) AS total
           FROM cases c
           WHERE c.import_status = 'ready' AND EXISTS (
             SELECT 1 FROM variants cv
@@ -2395,20 +2343,24 @@ exports[`VariantFilterBuilder characterization (compiled SQL + parameters) > com
     WHERE s.chr = variants.chr AND s.pos = variants.pos AND s.ref = variants.ref
       AND s.alt = variants.alt AND s.variant_type || '' = variants.variant_type
       AND s.genome_build || '' = bt.build) AS REAL) / NULLIF(bt.total, 0) AS REAL), 0) <= ? and (id IN (SELECT rowid FROM variants_fts WHERE variants_fts MATCH ? UNION SELECT rowid FROM variant_terms_fts WHERE variant_terms_fts MATCH ? UNION SELECT rowid FROM variant_sv_fts WHERE variant_sv_fts MATCH ? UNION SELECT rowid FROM variant_str_fts WHERE variant_str_fts MATCH ?) OR id IN (SELECT rowid FROM variants_fts WHERE variants_fts MATCH ? UNION SELECT rowid FROM variant_terms_fts WHERE variant_terms_fts MATCH ? UNION SELECT rowid FROM variant_sv_fts WHERE variant_sv_fts MATCH ? UNION SELECT rowid FROM variant_str_fts WHERE variant_str_fts MATCH ?)) and "variants"."chr" in (?, ?) and "variants"."pos" = ? and "variants"."ref" = ? and "variants"."alt" = ? and "id" in (select "variant_id" from "variant_tags" where "case_id" = ? and "tag_id" in (?)) and ((variants.chr = ? AND variants.pos <= ? AND COALESCE(variants.end_pos, variants.pos) >= ?) or (variants.chr = ? AND variants.pos <= ? AND COALESCE(variants.end_pos, variants.pos) >= ?) or (variants.chr = ? AND variants.pos <= ? AND COALESCE(variants.end_pos, variants.pos) >= ?) or (variants.chr = ? AND variants.pos <= ? AND COALESCE(variants.end_pos, variants.pos) >= ?)) and "id" in (select "variant_id" from "case_variant_annotations" where "case_id" = ? and "starred" = ?) and "id" in (select "variant_id" from "case_variant_annotations" where "case_id" = ? and "per_case_comment" is not null and "per_case_comment" != ?) and "id" in (select "variant_id" from "case_variant_annotations" where "case_id" = ? and "acmg_classification" in (?)) and ("variants"."gnomad_af" is null or "variants"."gnomad_af" <= ?))) p
-        WHERE p.case_id = ?
-          AND p.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1')
-          AND p.gene_symbol IS NOT NULL
-          AND NOT EXISTS (
+          WHERE p.case_id = ?
+            AND p.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1')
+            AND p.gene_symbol IS NOT NULL
+            AND NOT EXISTS (
             SELECT 1 FROM analysis_group_members agm
             WHERE agm.group_id = ? AND agm.role IN ('father', 'mother')
               AND NOT EXISTS (
                 SELECT 1 FROM cases rc
                 WHERE rc.id = agm.case_id AND rc.import_status = 'ready'
               )
-          )
+          )) p
+        CROSS JOIN analysis_group_members agm ON agm.group_id = ? AND agm.role IN ('father', 'mother')
+        CROSS JOIN variants par ON par.case_id = agm.case_id AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
+        GROUP BY p.id, p.gene_symbol
       ) t
+      WHERE t.origin IS NOT NULL
     ) o
-    WHERE o.origin IS NOT NULL AND o.first_origin <> o.last_origin))) order by cnv.copy_number ASC NULLS LAST, variants.pos DESC NULLS LAST, id ASC",
+    WHERE o.first_origin <> o.last_origin))) order by cnv.copy_number ASC NULLS LAST, variants.pos DESC NULLS LAST, id ASC",
 }
 `;
 
@@ -2462,10 +2414,6 @@ exports[`VariantFilterBuilder characterization (compiled SQL + parameters) > com
     2,
     "Pathogenic",
     0.5,
-    4,
-    4,
-    4,
-    4,
     2,
     2,
     "snv",
@@ -2515,6 +2463,7 @@ exports[`VariantFilterBuilder characterization (compiled SQL + parameters) > com
     0.5,
     2,
     4,
+    4,
   ],
   "prepareError": null,
   "sql": "select "variants".*, CAST(CAST((SELECT s.carrier_count FROM cohort_variant_summary s
@@ -2558,36 +2507,11 @@ exports[`VariantFilterBuilder characterization (compiled SQL + parameters) > com
         MIN(t.origin) OVER (PARTITION BY t.gene_symbol) AS first_origin,
         MAX(t.origin) OVER (PARTITION BY t.gene_symbol) AS last_origin
       FROM (
-        SELECT p.id, p.gene_symbol,
-          CASE
-            WHEN EXISTS (
-          SELECT 1 FROM analysis_group_members agm
-          INNER JOIN variants par
-            ON par.case_id = agm.case_id
-           AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
-          WHERE agm.group_id = ? AND agm.role = 'father' AND par.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1','1/1','1|1','1')
-        ) AND NOT EXISTS (
-          SELECT 1 FROM analysis_group_members agm
-          INNER JOIN variants par
-            ON par.case_id = agm.case_id
-           AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
-          WHERE agm.group_id = ? AND agm.role = 'mother' AND (par.gt_num IS NULL OR par.gt_num NOT IN ('0/0','0|0','0'))
-        ) THEN 'father'
-            WHEN EXISTS (
-          SELECT 1 FROM analysis_group_members agm
-          INNER JOIN variants par
-            ON par.case_id = agm.case_id
-           AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
-          WHERE agm.group_id = ? AND agm.role = 'mother' AND par.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1','1/1','1|1','1')
-        ) AND NOT EXISTS (
-          SELECT 1 FROM analysis_group_members agm
-          INNER JOIN variants par
-            ON par.case_id = agm.case_id
-           AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
-          WHERE agm.group_id = ? AND agm.role = 'father' AND (par.gt_num IS NULL OR par.gt_num NOT IN ('0/0','0|0','0'))
-        ) THEN 'mother'
-          END AS origin
-        FROM ((select "variants"."id", "variants"."case_id", "variants"."gene_symbol", "variants"."gt_num", "variants"."chr", "variants"."pos", "variants"."ref", "variants"."alt" from "variants" left join (SELECT c.genome_build AS build, 'small' AS vclass, COUNT(*) AS total
+        SELECT p.id, p.gene_symbol, CASE WHEN MAX(CASE WHEN agm.role = 'father' AND par.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1','1/1','1|1','1') THEN 1 ELSE 0 END) = 1
+              AND MAX(CASE WHEN agm.role = 'mother' AND (par.gt_num IS NULL OR par.gt_num NOT IN ('0/0','0|0','0')) THEN 1 ELSE 0 END) = 0 THEN 'father'
+            WHEN MAX(CASE WHEN agm.role = 'mother' AND par.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1','1/1','1|1','1') THEN 1 ELSE 0 END) = 1
+              AND MAX(CASE WHEN agm.role = 'father' AND (par.gt_num IS NULL OR par.gt_num NOT IN ('0/0','0|0','0')) THEN 1 ELSE 0 END) = 0 THEN 'mother' END AS origin
+        FROM (SELECT p.* FROM ((select "variants"."id", "variants"."case_id", "variants"."gene_symbol", "variants"."gt_num", "variants"."chr", "variants"."pos", "variants"."ref", "variants"."alt" from "variants" left join (SELECT c.genome_build AS build, 'small' AS vclass, COUNT(*) AS total
           FROM cases c
           WHERE c.import_status = 'ready' AND EXISTS (
             SELECT 1 FROM variants cv
@@ -2621,20 +2545,24 @@ exports[`VariantFilterBuilder characterization (compiled SQL + parameters) > com
     WHERE s.chr = variants.chr AND s.pos = variants.pos AND s.ref = variants.ref
       AND s.alt = variants.alt AND s.variant_type || '' = variants.variant_type
       AND s.genome_build || '' = bt.build) AS REAL) / NULLIF(bt.total, 0) AS REAL), 0) <= ? and (id IN (SELECT rowid FROM variants_fts WHERE variants_fts MATCH ? UNION SELECT rowid FROM variant_terms_fts WHERE variant_terms_fts MATCH ? UNION SELECT rowid FROM variant_sv_fts WHERE variant_sv_fts MATCH ? UNION SELECT rowid FROM variant_str_fts WHERE variant_str_fts MATCH ?) OR id IN (SELECT rowid FROM variants_fts WHERE variants_fts MATCH ? UNION SELECT rowid FROM variant_terms_fts WHERE variant_terms_fts MATCH ? UNION SELECT rowid FROM variant_sv_fts WHERE variant_sv_fts MATCH ? UNION SELECT rowid FROM variant_str_fts WHERE variant_str_fts MATCH ?)) and "variants"."chr" in (?, ?) and "variants"."pos" = ? and "variants"."ref" = ? and "variants"."alt" = ? and "id" in (select "variant_id" from "variant_tags" where "case_id" = ? and "tag_id" in (?)) and ((variants.chr = ? AND variants.pos <= ? AND COALESCE(variants.end_pos, variants.pos) >= ?) or (variants.chr = ? AND variants.pos <= ? AND COALESCE(variants.end_pos, variants.pos) >= ?) or (variants.chr = ? AND variants.pos <= ? AND COALESCE(variants.end_pos, variants.pos) >= ?) or (variants.chr = ? AND variants.pos <= ? AND COALESCE(variants.end_pos, variants.pos) >= ?)) and "id" in (select "variant_id" from "case_variant_annotations" where "case_id" = ? and "starred" = ?) and "id" in (select "variant_id" from "case_variant_annotations" where "case_id" = ? and "per_case_comment" is not null and "per_case_comment" != ?) and "id" in (select "variant_id" from "case_variant_annotations" where "case_id" = ? and "acmg_classification" in (?)) and ("variants"."gnomad_af" is null or "variants"."gnomad_af" <= ?))) p
-        WHERE p.case_id = ?
-          AND p.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1')
-          AND p.gene_symbol IS NOT NULL
-          AND NOT EXISTS (
+          WHERE p.case_id = ?
+            AND p.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1')
+            AND p.gene_symbol IS NOT NULL
+            AND NOT EXISTS (
             SELECT 1 FROM analysis_group_members agm
             WHERE agm.group_id = ? AND agm.role IN ('father', 'mother')
               AND NOT EXISTS (
                 SELECT 1 FROM cases rc
                 WHERE rc.id = agm.case_id AND rc.import_status = 'ready'
               )
-          )
+          )) p
+        CROSS JOIN analysis_group_members agm ON agm.group_id = ? AND agm.role IN ('father', 'mother')
+        CROSS JOIN variants par ON par.case_id = agm.case_id AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
+        GROUP BY p.id, p.gene_symbol
       ) t
+      WHERE t.origin IS NOT NULL
     ) o
-    WHERE o.origin IS NOT NULL AND o.first_origin <> o.last_origin))) order by cnv.copy_number ASC NULLS LAST, variants.pos DESC NULLS LAST, id ASC",
+    WHERE o.first_origin <> o.last_origin))) order by cnv.copy_number ASC NULLS LAST, variants.pos DESC NULLS LAST, id ASC",
 }
 `;
 
@@ -4566,13 +4494,10 @@ exports[`VariantFilterBuilder characterization (compiled SQL + parameters) > inh
     2,
     7,
     7,
-    7,
-    7,
-    7,
-    7,
     2,
     2,
     2,
+    7,
     7,
   ],
   "prepareError": null,
@@ -4727,36 +4652,11 @@ exports[`VariantFilterBuilder characterization (compiled SQL + parameters) > inh
         MIN(t.origin) OVER (PARTITION BY t.gene_symbol) AS first_origin,
         MAX(t.origin) OVER (PARTITION BY t.gene_symbol) AS last_origin
       FROM (
-        SELECT p.id, p.gene_symbol,
-          CASE
-            WHEN EXISTS (
-          SELECT 1 FROM analysis_group_members agm
-          INNER JOIN variants par
-            ON par.case_id = agm.case_id
-           AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
-          WHERE agm.group_id = ? AND agm.role = 'father' AND par.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1','1/1','1|1','1')
-        ) AND NOT EXISTS (
-          SELECT 1 FROM analysis_group_members agm
-          INNER JOIN variants par
-            ON par.case_id = agm.case_id
-           AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
-          WHERE agm.group_id = ? AND agm.role = 'mother' AND (par.gt_num IS NULL OR par.gt_num NOT IN ('0/0','0|0','0'))
-        ) THEN 'father'
-            WHEN EXISTS (
-          SELECT 1 FROM analysis_group_members agm
-          INNER JOIN variants par
-            ON par.case_id = agm.case_id
-           AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
-          WHERE agm.group_id = ? AND agm.role = 'mother' AND par.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1','1/1','1|1','1')
-        ) AND NOT EXISTS (
-          SELECT 1 FROM analysis_group_members agm
-          INNER JOIN variants par
-            ON par.case_id = agm.case_id
-           AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
-          WHERE agm.group_id = ? AND agm.role = 'father' AND (par.gt_num IS NULL OR par.gt_num NOT IN ('0/0','0|0','0'))
-        ) THEN 'mother'
-          END AS origin
-        FROM ((select "variants"."id", "variants"."case_id", "variants"."gene_symbol", "variants"."gt_num", "variants"."chr", "variants"."pos", "variants"."ref", "variants"."alt" from "variants" left join (SELECT c.genome_build AS build, 'small' AS vclass, COUNT(*) AS total
+        SELECT p.id, p.gene_symbol, CASE WHEN MAX(CASE WHEN agm.role = 'father' AND par.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1','1/1','1|1','1') THEN 1 ELSE 0 END) = 1
+              AND MAX(CASE WHEN agm.role = 'mother' AND (par.gt_num IS NULL OR par.gt_num NOT IN ('0/0','0|0','0')) THEN 1 ELSE 0 END) = 0 THEN 'father'
+            WHEN MAX(CASE WHEN agm.role = 'mother' AND par.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1','1/1','1|1','1') THEN 1 ELSE 0 END) = 1
+              AND MAX(CASE WHEN agm.role = 'father' AND (par.gt_num IS NULL OR par.gt_num NOT IN ('0/0','0|0','0')) THEN 1 ELSE 0 END) = 0 THEN 'mother' END AS origin
+        FROM (SELECT p.* FROM ((select "variants"."id", "variants"."case_id", "variants"."gene_symbol", "variants"."gt_num", "variants"."chr", "variants"."pos", "variants"."ref", "variants"."alt" from "variants" left join (SELECT c.genome_build AS build, 'small' AS vclass, COUNT(*) AS total
           FROM cases c
           WHERE c.import_status = 'ready' AND EXISTS (
             SELECT 1 FROM variants cv
@@ -4787,20 +4687,24 @@ exports[`VariantFilterBuilder characterization (compiled SQL + parameters) > inh
             WHERE cv.case_id = c.id AND cv.variant_type IN ('str')
           )
           GROUP BY c.genome_build) as "bt" on bt.build = (SELECT genome_build FROM cases WHERE id = ?) AND bt.vclass = CASE WHEN variants.variant_type IN ('snv', 'indel') THEN 'small' WHEN variants.variant_type IN ('sv') THEN 'sv' WHEN variants.variant_type IN ('cnv') THEN 'cnv' WHEN variants.variant_type IN ('str') THEN 'str' ELSE variants.variant_type END where "variants"."case_id" = ?)) p
-        WHERE p.case_id = ?
-          AND p.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1')
-          AND p.gene_symbol IS NOT NULL
-          AND NOT EXISTS (
+          WHERE p.case_id = ?
+            AND p.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1')
+            AND p.gene_symbol IS NOT NULL
+            AND NOT EXISTS (
             SELECT 1 FROM analysis_group_members agm
             WHERE agm.group_id = ? AND agm.role IN ('father', 'mother')
               AND NOT EXISTS (
                 SELECT 1 FROM cases rc
                 WHERE rc.id = agm.case_id AND rc.import_status = 'ready'
               )
-          )
+          )) p
+        CROSS JOIN analysis_group_members agm ON agm.group_id = ? AND agm.role IN ('father', 'mother')
+        CROSS JOIN variants par ON par.case_id = agm.case_id AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
+        GROUP BY p.id, p.gene_symbol
       ) t
+      WHERE t.origin IS NOT NULL
     ) o
-    WHERE o.origin IS NOT NULL AND o.first_origin <> o.last_origin)))",
+    WHERE o.first_origin <> o.last_origin)))",
 }
 `;
 
@@ -4906,13 +4810,10 @@ exports[`VariantFilterBuilder characterization (compiled SQL + parameters) > inh
     2,
     7,
     7,
-    7,
-    7,
-    7,
-    7,
     2,
     2,
     2,
+    7,
     7,
   ],
   "prepareError": null,
@@ -5026,36 +4927,11 @@ exports[`VariantFilterBuilder characterization (compiled SQL + parameters) > inh
         MIN(t.origin) OVER (PARTITION BY t.gene_symbol) AS first_origin,
         MAX(t.origin) OVER (PARTITION BY t.gene_symbol) AS last_origin
       FROM (
-        SELECT p.id, p.gene_symbol,
-          CASE
-            WHEN EXISTS (
-          SELECT 1 FROM analysis_group_members agm
-          INNER JOIN variants par
-            ON par.case_id = agm.case_id
-           AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
-          WHERE agm.group_id = ? AND agm.role = 'father' AND par.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1','1/1','1|1','1')
-        ) AND NOT EXISTS (
-          SELECT 1 FROM analysis_group_members agm
-          INNER JOIN variants par
-            ON par.case_id = agm.case_id
-           AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
-          WHERE agm.group_id = ? AND agm.role = 'mother' AND (par.gt_num IS NULL OR par.gt_num NOT IN ('0/0','0|0','0'))
-        ) THEN 'father'
-            WHEN EXISTS (
-          SELECT 1 FROM analysis_group_members agm
-          INNER JOIN variants par
-            ON par.case_id = agm.case_id
-           AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
-          WHERE agm.group_id = ? AND agm.role = 'mother' AND par.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1','1/1','1|1','1')
-        ) AND NOT EXISTS (
-          SELECT 1 FROM analysis_group_members agm
-          INNER JOIN variants par
-            ON par.case_id = agm.case_id
-           AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
-          WHERE agm.group_id = ? AND agm.role = 'father' AND (par.gt_num IS NULL OR par.gt_num NOT IN ('0/0','0|0','0'))
-        ) THEN 'mother'
-          END AS origin
-        FROM ((select "variants"."id", "variants"."case_id", "variants"."gene_symbol", "variants"."gt_num", "variants"."chr", "variants"."pos", "variants"."ref", "variants"."alt" from "variants" left join (SELECT c.genome_build AS build, 'small' AS vclass, COUNT(*) AS total
+        SELECT p.id, p.gene_symbol, CASE WHEN MAX(CASE WHEN agm.role = 'father' AND par.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1','1/1','1|1','1') THEN 1 ELSE 0 END) = 1
+              AND MAX(CASE WHEN agm.role = 'mother' AND (par.gt_num IS NULL OR par.gt_num NOT IN ('0/0','0|0','0')) THEN 1 ELSE 0 END) = 0 THEN 'father'
+            WHEN MAX(CASE WHEN agm.role = 'mother' AND par.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1','1/1','1|1','1') THEN 1 ELSE 0 END) = 1
+              AND MAX(CASE WHEN agm.role = 'father' AND (par.gt_num IS NULL OR par.gt_num NOT IN ('0/0','0|0','0')) THEN 1 ELSE 0 END) = 0 THEN 'mother' END AS origin
+        FROM (SELECT p.* FROM ((select "variants"."id", "variants"."case_id", "variants"."gene_symbol", "variants"."gt_num", "variants"."chr", "variants"."pos", "variants"."ref", "variants"."alt" from "variants" left join (SELECT c.genome_build AS build, 'small' AS vclass, COUNT(*) AS total
           FROM cases c
           WHERE c.import_status = 'ready' AND EXISTS (
             SELECT 1 FROM variants cv
@@ -5086,20 +4962,24 @@ exports[`VariantFilterBuilder characterization (compiled SQL + parameters) > inh
             WHERE cv.case_id = c.id AND cv.variant_type IN ('str')
           )
           GROUP BY c.genome_build) as "bt" on bt.build = (SELECT genome_build FROM cases WHERE id = ?) AND bt.vclass = CASE WHEN variants.variant_type IN ('snv', 'indel') THEN 'small' WHEN variants.variant_type IN ('sv') THEN 'sv' WHEN variants.variant_type IN ('cnv') THEN 'cnv' WHEN variants.variant_type IN ('str') THEN 'str' ELSE variants.variant_type END where "variants"."case_id" = ?)) p
-        WHERE p.case_id = ?
-          AND p.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1')
-          AND p.gene_symbol IS NOT NULL
-          AND NOT EXISTS (
+          WHERE p.case_id = ?
+            AND p.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1')
+            AND p.gene_symbol IS NOT NULL
+            AND NOT EXISTS (
             SELECT 1 FROM analysis_group_members agm
             WHERE agm.group_id = ? AND agm.role IN ('father', 'mother')
               AND NOT EXISTS (
                 SELECT 1 FROM cases rc
                 WHERE rc.id = agm.case_id AND rc.import_status = 'ready'
               )
-          )
+          )) p
+        CROSS JOIN analysis_group_members agm ON agm.group_id = ? AND agm.role IN ('father', 'mother')
+        CROSS JOIN variants par ON par.case_id = agm.case_id AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
+        GROUP BY p.id, p.gene_symbol
       ) t
+      WHERE t.origin IS NOT NULL
     ) o
-    WHERE o.origin IS NOT NULL AND o.first_origin <> o.last_origin)))",
+    WHERE o.first_origin <> o.last_origin)))",
 }
 `;
 
@@ -5534,13 +5414,10 @@ exports[`VariantFilterBuilder characterization (compiled SQL + parameters) > inh
   "parameters": [
     2,
     2,
-    7,
-    7,
-    7,
-    7,
     2,
     2,
     2,
+    7,
     7,
   ],
   "prepareError": null,
@@ -5582,36 +5459,11 @@ exports[`VariantFilterBuilder characterization (compiled SQL + parameters) > inh
         MIN(t.origin) OVER (PARTITION BY t.gene_symbol) AS first_origin,
         MAX(t.origin) OVER (PARTITION BY t.gene_symbol) AS last_origin
       FROM (
-        SELECT p.id, p.gene_symbol,
-          CASE
-            WHEN EXISTS (
-          SELECT 1 FROM analysis_group_members agm
-          INNER JOIN variants par
-            ON par.case_id = agm.case_id
-           AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
-          WHERE agm.group_id = ? AND agm.role = 'father' AND par.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1','1/1','1|1','1')
-        ) AND NOT EXISTS (
-          SELECT 1 FROM analysis_group_members agm
-          INNER JOIN variants par
-            ON par.case_id = agm.case_id
-           AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
-          WHERE agm.group_id = ? AND agm.role = 'mother' AND (par.gt_num IS NULL OR par.gt_num NOT IN ('0/0','0|0','0'))
-        ) THEN 'father'
-            WHEN EXISTS (
-          SELECT 1 FROM analysis_group_members agm
-          INNER JOIN variants par
-            ON par.case_id = agm.case_id
-           AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
-          WHERE agm.group_id = ? AND agm.role = 'mother' AND par.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1','1/1','1|1','1')
-        ) AND NOT EXISTS (
-          SELECT 1 FROM analysis_group_members agm
-          INNER JOIN variants par
-            ON par.case_id = agm.case_id
-           AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
-          WHERE agm.group_id = ? AND agm.role = 'father' AND (par.gt_num IS NULL OR par.gt_num NOT IN ('0/0','0|0','0'))
-        ) THEN 'mother'
-          END AS origin
-        FROM ((select "variants"."id", "variants"."case_id", "variants"."gene_symbol", "variants"."gt_num", "variants"."chr", "variants"."pos", "variants"."ref", "variants"."alt" from "variants" left join (SELECT c.genome_build AS build, 'small' AS vclass, COUNT(*) AS total
+        SELECT p.id, p.gene_symbol, CASE WHEN MAX(CASE WHEN agm.role = 'father' AND par.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1','1/1','1|1','1') THEN 1 ELSE 0 END) = 1
+              AND MAX(CASE WHEN agm.role = 'mother' AND (par.gt_num IS NULL OR par.gt_num NOT IN ('0/0','0|0','0')) THEN 1 ELSE 0 END) = 0 THEN 'father'
+            WHEN MAX(CASE WHEN agm.role = 'mother' AND par.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1','1/1','1|1','1') THEN 1 ELSE 0 END) = 1
+              AND MAX(CASE WHEN agm.role = 'father' AND (par.gt_num IS NULL OR par.gt_num NOT IN ('0/0','0|0','0')) THEN 1 ELSE 0 END) = 0 THEN 'mother' END AS origin
+        FROM (SELECT p.* FROM ((select "variants"."id", "variants"."case_id", "variants"."gene_symbol", "variants"."gt_num", "variants"."chr", "variants"."pos", "variants"."ref", "variants"."alt" from "variants" left join (SELECT c.genome_build AS build, 'small' AS vclass, COUNT(*) AS total
           FROM cases c
           WHERE c.import_status = 'ready' AND EXISTS (
             SELECT 1 FROM variants cv
@@ -5642,20 +5494,24 @@ exports[`VariantFilterBuilder characterization (compiled SQL + parameters) > inh
             WHERE cv.case_id = c.id AND cv.variant_type IN ('str')
           )
           GROUP BY c.genome_build) as "bt" on bt.build = (SELECT genome_build FROM cases WHERE id = ?) AND bt.vclass = CASE WHEN variants.variant_type IN ('snv', 'indel') THEN 'small' WHEN variants.variant_type IN ('sv') THEN 'sv' WHEN variants.variant_type IN ('cnv') THEN 'cnv' WHEN variants.variant_type IN ('str') THEN 'str' ELSE variants.variant_type END where "variants"."case_id" = ?)) p
-        WHERE p.case_id = ?
-          AND p.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1')
-          AND p.gene_symbol IS NOT NULL
-          AND NOT EXISTS (
+          WHERE p.case_id = ?
+            AND p.gt_num IN ('0/1','1/0','0|1','1|0','1/.','./1','1|.','.|1')
+            AND p.gene_symbol IS NOT NULL
+            AND NOT EXISTS (
             SELECT 1 FROM analysis_group_members agm
             WHERE agm.group_id = ? AND agm.role IN ('father', 'mother')
               AND NOT EXISTS (
                 SELECT 1 FROM cases rc
                 WHERE rc.id = agm.case_id AND rc.import_status = 'ready'
               )
-          )
+          )) p
+        CROSS JOIN analysis_group_members agm ON agm.group_id = ? AND agm.role IN ('father', 'mother')
+        CROSS JOIN variants par ON par.case_id = agm.case_id AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
+        GROUP BY p.id, p.gene_symbol
       ) t
+      WHERE t.origin IS NOT NULL
     ) o
-    WHERE o.origin IS NOT NULL AND o.first_origin <> o.last_origin)))",
+    WHERE o.first_origin <> o.last_origin)))",
 }
 `;
 

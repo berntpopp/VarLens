@@ -25,6 +25,7 @@
 import { comparedColumnSql } from '../../../shared/sql/unsigned-columns'
 import type { PoolClient } from 'pg'
 import { alleleKeySql } from './allele-key-sql'
+import { clearCompoundHetIndex } from './compound-het-index-job'
 import { quoteIdentifier } from './identifiers'
 import { refreshAnnotationFlags } from './cohort-annotation-flags-sql'
 import {
@@ -148,6 +149,7 @@ export class PostgresCohortSummaryRepository {
     // cohort reader until the rebuild commits. With DELETE, readers keep the
     // previous rows (MVCC) and autovacuum reclaims the old versions.
     await client.query(`DELETE FROM ${tbl('cohort_variant_summary')}`)
+    await clearCompoundHetIndex(client, schema)
 
     const chunks = planRebuildChunks(
       await readChromosomeRanges(client, tbl),

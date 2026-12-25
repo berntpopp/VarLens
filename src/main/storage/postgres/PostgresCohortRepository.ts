@@ -19,6 +19,11 @@ import {
   requireCurrentCohortSummary,
   type CohortReadWarnings
 } from './cohort-read-freshness'
+import {
+  planCompoundHetSearch,
+  prepareCompoundHetIndex,
+  readableCompoundHetIndex
+} from './compound-het-index-job'
 import { quoteIdentifier } from './identifiers'
 import { toNullableNumber, toNullableString, toNumber } from './row-values'
 import { cohortAnnotationExportColumns, withAnnotationCells } from './postgres-annotation-export'
@@ -29,6 +34,7 @@ import { querySummaryPage } from './postgres-cohort-summary-page'
 import { carrierTotalsSql, summaryVersionSql } from './postgres-carrier-totals'
 import { buildSummaryExportSql, buildSummaryQueryParts } from './postgres-cohort-summary-query'
 import { SUMMARY_FREQUENCY_SQL, summaryBuildTotalsJoin } from './postgres-carrier-frequency-sql'
+import { inReadSnapshot } from './transaction'
 import {
   PostgresPanelIntervalResolver,
   type PanelIntervalLookup
@@ -40,6 +46,7 @@ import {
   COHORT_SUMMARY_FILTER_COLUMNS
 } from '../../../shared/filters/cohort-column-filter-keys'
 import { cohortCarriersSql } from '../../../shared/sql/cohort-call-sql'
+import { compoundHetModes } from '../../../shared/sql/compound-het-index-sql'
 import {
   attachCohortPhenotype,
   cohortPhenotypePageParams,
@@ -201,7 +208,9 @@ export class PostgresCohortRepository {
   async queryVariantsWithStaleness(
     params: CohortSearchParams
   ): Promise<CohortPaginatedResult & { warnings?: CohortReadWarnings }> {
-    const { warnings } = await prepareCohortRead({ pool: this.pool, schema: this.schema })
+    const scope = { pool: this.pool, schema: this.schema }
+    const { warnings } = await prepareCohortRead(scope)
+    await prepareCompoundHetIndex(scope, params)
     const result = await this.queryVariants(params)
     return warnings === undefined ? result : { ...result, warnings }
   }
@@ -219,18 +228,25 @@ export class PostgresCohortRepository {
     params: CohortSearchParams,
     totalCases: number
   ): Promise<CohortPaginatedResult | null> {
-    return querySummaryPage(
-      {
-        pool: this.pool as Pool,
-        schema: this.schema,
-        table: this.tbl('cohort_variant_summary'),
-        tbl: (table) => this.tbl(table),
-        carrierTotals: await carrierTotalsSql(this.pool, this.schema),
-        toVariant: (row) => this.toCohortVariant(row, totalCases)
-      },
-      params,
-      totalCases
-    )
+    const ctx = {
+      schema: this.schema,
+      table: this.tbl('cohort_variant_summary'),
+      tbl: (table: string) => this.tbl(table),
+      carrierTotals: await carrierTotalsSql(this.pool, this.schema),
+      toVariant: (row: Record<string, unknown>) => this.toCohortVariant(row, totalCases)
+    }
+    if (compoundHetModes(params.inheritance_modes).length === 0) {
+      return querySummaryPage({ ...ctx, pool: this.pool, compoundHet: null }, params, totalCases)
+    }
+    return inReadSnapshot(this.pool, async (client) => {
+      const compoundHet = await readableCompoundHetIndex(
+        client,
+        this.schema,
+        params.inheritance_modes
+      )
+      if (compoundHet !== null) await planCompoundHetSearch(client, params.inheritance_modes)
+      return querySummaryPage({ ...ctx, pool: client, compoundHet }, params, totalCases)
+    })
   }
 
   async getSummary(): Promise<CohortSummary> {

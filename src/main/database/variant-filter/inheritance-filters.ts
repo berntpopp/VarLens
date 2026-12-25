@@ -131,7 +131,7 @@ function compoundHetCondition(
   const rows = qualifying
     .clearSelect()
     .select(QUALIFYING_ROW_COLUMNS.map((column) => `variants.${column}` as const))
-  const [before, after] = compoundHetPairIdsSql(TRIO_CONTEXT, QUALIFYING_MARK).split(
+  const [before, after] = compoundHetPairIdsSql(TRIO_CONTEXT, QUALIFYING_MARK, 'sqlite').split(
     QUALIFYING_MARK
   )
   return sql`(variants.id IN (${bound(before, cid, gid)}(${rows})${bound(after, cid, gid)}))`

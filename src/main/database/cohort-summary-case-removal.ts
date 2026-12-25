@@ -83,6 +83,7 @@ export function openCaseSummaryRemoval(db: DatabaseType): CaseSummaryRemoval | n
     },
     afterDelete() {
       s.markRecompute.run()
+      s.keepRecomputeIds.run()
       s.deleteRecomputeRows.run()
       s.decrementRows.run()
       s.dropEmptyRows.run()

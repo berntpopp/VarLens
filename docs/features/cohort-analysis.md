@@ -97,9 +97,13 @@ On a large cohort some inheritance filters take seconds. Measured with 8 trios, 
 
 | Filter | Desktop: page, then count | VarLens Web: page, then count |
 | --- | --- | --- |
-| DN | 2 s, 2 s | 3 s, counted with the page |
-| CH | 3 s, 3 s | 4 s, counted with the page |
-| CH? | 2.5 s, 2.5 s | 3 s, 5.5 s |
-| DN, AR, CH and XLR together | 5.5 s, 6 s | 6.5 s, 10 s |
+| CH | 0.4 s, 0.3 s | 0.5 s, 0.3 s |
+| CH? | 0.5 s, 0.3 s | 0.6 s, 0.4 s |
+| DN | 2 s, 2 s | 1 s, counted with the page |
+| DN, AR, CH and XLR together | 3.5 s, 3 s | 0.4 s, 3 s |
+
+With 24 trios and 5 million stored variants, CH and CH? take 1 to 2 seconds. Together with a filter on an INFO field of the VCF, the page takes about 1 second with 8 trios and 1.5 to 3.5 seconds with 24. The count takes 1.5 to 4 seconds and 4 to 14 seconds, because it reads that text for every carrier.
+
+CH and CH? use an index that VarLens builds in the background. The first cohort search after an import or after a change to a family brings it up to date. That takes 10 to 20 seconds for 1.7 million stored variants and about a minute for 5 million; you can go on working meanwhile. A CH or CH? search waits for it up to 15 seconds. If the index is not ready by then, the search reads the variants themselves: the result is the same, but it takes longer.
 
 With DN, CH, CH? or AD the next page is read only when you open it. The rows are shown as soon as they are there; the count follows. If counting fails, the table shows **Count not available** and keeps its rows. VarLens Web stops a query after 30 seconds unless `VARLENS_PG_STATEMENT_TIMEOUT_MS` sets another limit.

@@ -162,17 +162,6 @@ export function withUnfinishedMembers<T extends { id: number }>(
   })
 }
 
-/** A row of the group's `role` parent at the variant of row `p` whose genotype meets `condition`. */
-function parentRowSql(ctx: TrioSqlContext, role: 'father' | 'mother', condition: string): string {
-  return `EXISTS (
-          SELECT 1 FROM ${ctx.members} agm
-          INNER JOIN ${ctx.variants} par
-            ON par.case_id = agm.case_id
-           AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
-          WHERE agm.group_id = ${ctx.groupParam} AND agm.role = '${role}' AND ${condition}
-        )`
-}
-
 /** Ranks of X, Y and MT in {@link chrRankSql}: every spelling, with or without `chr`. */
 const NON_AUTOSOME_RANKS = ['X', 'Y', 'MT'].map(chromosomeRank).join(', ')
 
@@ -443,30 +432,60 @@ export function xHemizygousSql(row: string, caseMetadata: string, maleOnly = fal
  * and uncovered sites are not stored), and a de novo variant in trans with an
  * inherited one is not found.
  */
-export function compoundHetPairIdsSql(ctx: TrioSqlContext, qualifyingRows?: string): string {
-  const carries = (role: 'father' | 'mother'): string =>
-    parentRowSql(ctx, role, `par.gt_num IN ${ALT_GT_SQL}`)
-  const notReference = (role: 'father' | 'mother'): string =>
-    parentRowSql(ctx, role, notReferenceGtSql('par.gt_num'))
-  const source = qualifyingRows ?? ctx.variants
+export function compoundHetPairIdsSql(
+  ctx: TrioSqlContext,
+  qualifyingRows: string,
+  dialect: SqlDialect
+): string {
+  const sqlite = dialect === 'sqlite'
+  const parents = `agm.group_id = ${ctx.groupParam} AND agm.role IN ('father', 'mother')`
+  const hetRows = `SELECT p.* FROM ${qualifyingRows} p${
+    sqlite ? '' : ' CROSS JOIN unnest((SELECT ARRAY[1])) several'
+  }
+          WHERE p.case_id = ${ctx.caseParam}
+            AND p.gt_num IN ${HET_GT_SQL}
+            AND p.gene_symbol IS NOT NULL
+            AND ${membersReadySql(ctx)}`
+  // SQLite looks up the rows of each parent. PostgreSQL reads them once, each query on its
+  // own (OFFSET 0). Expecting a single variant of the proband, it would do so for each of
+  // them, however many there are; from `unnest` it expects ten.
+  const join = sqlite
+    ? `(${hetRows}) p
+        CROSS JOIN ${ctx.members} agm ON ${parents}
+        CROSS JOIN ${ctx.variants} par ON par.case_id = agm.case_id AND ${sameLocusSql('par', 'p')}`
+    : `(${hetRows} OFFSET 0) p
+        JOIN (
+          SELECT agm.role, v.* FROM ${ctx.members} agm CROSS JOIN LATERAL (
+            SELECT v.chr, v.pos, v.ref, v.alt, v.gt_num FROM ${ctx.variants} v
+            WHERE v.case_id = agm.case_id OFFSET 0
+          ) v WHERE ${parents} OFFSET 0
+        ) agm ON ${sameLocusSql('agm', 'p')}`
   return `SELECT o.id FROM (
       SELECT t.id, t.origin,
         MIN(t.origin) OVER (PARTITION BY t.gene_symbol) AS first_origin,
         MAX(t.origin) OVER (PARTITION BY t.gene_symbol) AS last_origin
       FROM (
-        SELECT p.id, p.gene_symbol,
-          CASE
-            WHEN ${carries('father')} AND NOT ${notReference('mother')} THEN 'father'
-            WHEN ${carries('mother')} AND NOT ${notReference('father')} THEN 'mother'
-          END AS origin
-        FROM ${source} p
-        WHERE p.case_id = ${ctx.caseParam}
-          AND p.gt_num IN ${HET_GT_SQL}
-          AND p.gene_symbol IS NOT NULL
-          AND ${membersReadySql(ctx)}
+        SELECT p.id, p.gene_symbol, ${originSql(sqlite ? 'par' : 'agm')} AS origin
+        FROM ${join}
+        GROUP BY p.id, p.gene_symbol
       ) t
+      WHERE t.origin IS NOT NULL
     ) o
-    WHERE o.origin IS NOT NULL AND o.first_origin <> o.last_origin`
+    WHERE o.first_origin <> o.last_origin`
+}
+
+const sameLocusSql = (a: string, b: string): string =>
+  `${a}.chr = ${b}.chr AND ${a}.pos = ${b}.pos AND ${a}.ref = ${b}.ref AND ${a}.alt = ${b}.alt`
+
+/** From which parent a variant is, over the rows `par` that the parents `agm` have there. */
+function originSql(par = 'par'): string {
+  const any = (role: 'father' | 'mother', condition: string): string =>
+    `MAX(CASE WHEN agm.role = '${role}' AND ${condition} THEN 1 ELSE 0 END)`
+  const from = (role: 'father' | 'mother', other: 'father' | 'mother'): string =>
+    `WHEN ${any(role, `${par}.gt_num IN ${ALT_GT_SQL}`)} = 1
+              AND ${any(other, notReferenceGtSql(`${par}.gt_num`))} = 0 THEN '${role}'`
+  return `CASE ${from('father', 'mother')}
+            ${from('mother', 'father')} END`
 }
 
 /**
@@ -486,25 +505,18 @@ export function compoundHetPairIdsOfFamiliesSql(
   const grouped = [...new Set(['id', 'case_id', 'group_id', 'gene_symbol', ...columns])]
     .map((column) => `p.${column}`)
     .join(', ')
-  const any = (role: 'father' | 'mother', condition: string): string =>
-    `MAX(CASE WHEN agm.role = '${role}' AND ${condition} THEN 1 ELSE 0 END)`
-  const from = (role: 'father' | 'mother', other: 'father' | 'mother'): string =>
-    `WHEN ${any(role, `par.gt_num IN ${ALT_GT_SQL}`)} = 1
-              AND ${any(other, notReferenceGtSql('par.gt_num'))} = 0 THEN '${role}'`
   return `SELECT ${of('o')} FROM (
       SELECT ${of('t')},
         MIN(t.origin) OVER (PARTITION BY t.case_id, t.group_id, t.gene_symbol) AS first_origin,
         MAX(t.origin) OVER (PARTITION BY t.case_id, t.group_id, t.gene_symbol) AS last_origin
       FROM (
-        SELECT ${grouped},
-          CASE ${from('father', 'mother')}
-            ${from('mother', 'father')} END AS origin
+        SELECT ${grouped}, ${originSql()} AS origin
         FROM ${hetRows} p
         ${join} ${tables.members} agm
           ON agm.group_id = p.group_id AND agm.role IN ('father', 'mother')
         ${join} ${tables.variants} par
           ON par.case_id = agm.case_id
-         AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
+         AND ${sameLocusSql('par', 'p')}
         GROUP BY ${grouped}
       ) t
       WHERE t.origin IS NOT NULL

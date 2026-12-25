@@ -156,7 +156,8 @@ async function openPostgres(): Promise<Backend> {
     new PostgresMigrationRunner(
       pool,
       schema,
-      POSTGRES_MIGRATIONS.filter(({ version }) => version <= last)
+      // The summary code the test seeds with writes the tables of 0046.
+      POSTGRES_MIGRATIONS.filter(({ version }) => version <= last || version === '0046')
     ).migrate()
   await migrateTo('0043')
   let caseId = 0
