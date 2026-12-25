@@ -89,7 +89,7 @@ describe('while the compound-het index is filled', () => {
       const states = vi.fn()
       manager.onDriveState = states
       const stopped = vi.fn()
-      void fillCompoundHetIndexFor(SEARCH, a, (stop) => {
+      void fillCompoundHetIndexFor(SEARCH, a, 0, (stop) => {
         stop.addEventListener('abort', stopped)
         return new Promise((done) => (endStatement = done))
       })
