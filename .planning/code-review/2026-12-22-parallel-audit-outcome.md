@@ -59,7 +59,7 @@ All P1 findings are fixed, with regression tests. The P2 and P3 findings are fix
 - Postgres migration 0043 locks the variant tables while it builds indexes (2.3 to 3.9 s for 434,000 rows). Alleles and gene lists of any length can be imported.
 - SQLite migrations v62 (order of the cohort), v63 (end of deletions) and v64 (search index of consequence terms and transcripts) run on first open: 1.3 s for 420,000 variants.
 - Postgres migrations 0044 (end of deletions) and 0045 (gene lists of any length) run at the first start of the server: 1.2 s for 434,000 variants.
-- SQLite migration v65 and Postgres migration 0046 add the index of the compound-het filters: 11 ms and 3 s for 1.7 million variants. The first cohort search fills it in the background (12 s and 13 s; about a minute for 5 million variants). Opening another database, a password change, an encryption and quitting stop that; it goes on later.
+- SQLite migration v65 and Postgres migration 0046 add the index of the compound-het filters: 11 ms and 3 s for 1.7 million variants. It fills in the background as soon as it has to: 18 s and 47 s for 1.7 million variants, 56 s and 158 s for 5 million, 1 to 3 s after the import of one exome. It does so in small steps, so that a save waits less than half a second. Opening another database, a password change, an encryption and quitting stop that; it goes on later. If an earlier version of the app or the server writes to the database, the index notices and is filled anew.
 - Postgres sorts text bytewise.
 - PgBouncer needs three entries in `ignore_startup_parameters`, see `docs/postgresql-hosted-workspaces.md`.
 
