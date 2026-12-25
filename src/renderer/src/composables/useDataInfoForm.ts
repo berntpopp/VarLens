@@ -75,10 +75,14 @@ export function useDataInfoForm(
         underWay.clear()
       }
       const isNew = formCaseId.value !== id
-      for (const draft of Object.values(drafts)) {
+      for (const field of FIELDS) {
+        const draft = drafts[field]
         if (!isNew && !draft.isUntouched.value) continue
         const typed = draft.text.value
         draft.open()
+        // Back at the stored value, with a save on its way that the user knows of.
+        const sent = underWay.get(field)
+        if (sent !== undefined) draft.markSeen(sent.text)
         // The user's own save: what is typed stays, also a space at its end.
         if (!isNew && normalizedComment(typed) === draft.value.value) draft.text.value = typed
       }

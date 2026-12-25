@@ -112,10 +112,17 @@ describe('the platform, whose list stays open while it saves itself', () => {
     expect(wrapper.text()).not.toContain('changed meanwhile')
   })
 
-  it('stores the old value again when the user goes back to it before the answer', async () => {
+  it.each([
+    ['', false],
+    [' and the data info is read again', true]
+  ])('stores the old value when the user goes back to it before the answer%s', async (_, reads) => {
     const answer = holdSave()
     await typeAndPause('Exo', 1)
     platform().vm.$emit('update:modelValue', 'Panel')
+    if (reads) {
+      info = { ...info, data_notes: 'by another user' }
+      await wrapper.vm.$.appContext.app.runWithContext(() => invalidateServerData('data-changed'))
+    }
     // The pause ends, and with it the last occasion to save, before the answer.
     await new Promise((resolve) => setTimeout(resolve, 700))
     answer.release()
