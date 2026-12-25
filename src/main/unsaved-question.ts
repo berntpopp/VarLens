@@ -10,6 +10,8 @@ import { describeWorkLostAtQuit } from './services/jobs/running-work'
 
 /** How long saves on their way may take before the user is asked. */
 const SAVE_LIMIT_MS = 5_000
+/** How long keys and clicks on their way when the user answered may still arrive. */
+const STRAY_INPUT_MS = 1_000
 /** How often to look whether the question is still the right one. */
 const LOOK_MS = 250
 
@@ -142,8 +144,9 @@ async function ask(window: BrowserWindow | null, question: Question): Promise<bo
 /** The user goes on working in the window: what is unsaved from here on may be something new. */
 function forgetAtNextInput(window: BrowserWindow): void {
   const { webContents } = window
+  const answeredAt = Date.now()
   const onInput = (_event: unknown, { type }: InputEvent): void => {
-    if (!/Down|char|Start|Tap/.test(type)) return
+    if (!/Down|char|Start|Tap/.test(type) || Date.now() - answeredAt < STRAY_INPUT_MS) return
     accepted.delete(window)
     webContents.off('input-event', onInput)
   }

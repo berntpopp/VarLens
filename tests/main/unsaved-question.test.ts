@@ -134,7 +134,12 @@ describe('the question about unsaved changes', () => {
     await pass(5_000)
     choose(1)
     expect(await answer).toBe(true)
+    // A click that was on its way with the answer is no new work.
+    window.webContents.emit('input-event', {}, { type: 'mouseDown' })
+    expect(await mayQuit()).toBe(true)
+    expect(electron.dialog.showMessageBox).toHaveBeenCalledOnce()
     // On macOS an update may take minutes until it is ready.
+    await pass(1_000)
     window.webContents.emit('input-event', {}, { type: 'rawKeyDown' })
     const later = mayQuit()
     await pass(5_000)
