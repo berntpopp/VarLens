@@ -83,8 +83,12 @@ export function rowsLeftSql(tables: CompoundHetTables): string {
 type SlotKind = 'alone' | 'child'
 const kindOf = ({ group_id }: UnfilledSlot): SlotKind => (group_id === 0 ? 'alone' : 'child')
 
-/** How many variants one step reads. */
-export type StepSize = Record<SlotKind, number>
+/**
+ * How many variants one step reads, and how many rows of the index or the summary a
+ * statement goes over. SQLite cannot be interrupted in one, and whoever closes the database
+ * waits for it.
+ */
+export type StepSize = Record<SlotKind, number> & { rows: number }
 
 export interface CompoundHetBatch<T> {
   slots: T[]
@@ -242,6 +246,7 @@ export interface CompoundHetStep {
 }
 
 const FIRST_VARIANTS = 20_000
+const ROWS_PER_STATEMENT = 50_000
 const [MIN_VARIANTS, MAX_VARIANTS] = [2_000, 200_000]
 /** Hold the lock for so long: a save that waits for it is then not noticed. */
 const LOCK_AIM_MS = 250
@@ -258,7 +263,7 @@ export async function runCompoundHetSteps(
   pauseMs: number,
   stop?: AbortSignal
 ): Promise<boolean> {
-  const size: StepSize = { alone: FIRST_VARIANTS, child: FIRST_VARIANTS }
+  const size: StepSize = { alone: FIRST_VARIANTS, child: FIRST_VARIANTS, rows: ROWS_PER_STATEMENT }
   for (let steps = 0; ; steps++) {
     const { done, stored, busy } = await step(size)
     if (done) return steps > 0

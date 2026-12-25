@@ -293,9 +293,15 @@ export class PostgresStorageSession implements StorageSession {
 
   async close(): Promise<void> {
     this.stopWatching()
-    const { release } = holdCompoundHetFill(this.schema)
-    await this.postgresReadExecutor.close()
-    await this.pool.end().finally(release)
+    const { stopped, release } = holdCompoundHetFill(this.schema)
+    // It is stopped through the pool.
+    await stopped
+    try {
+      await this.postgresReadExecutor.close()
+      await this.pool.end()
+    } finally {
+      release()
+    }
   }
 
   async health(): Promise<StorageHealth> {

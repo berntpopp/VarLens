@@ -50,12 +50,6 @@ import { isCohortSummaryStale } from './cohort-summary-case-removal'
 
 const TABLES: CompoundHetTables = { dialect: 'sqlite', table: (name) => name }
 
-/**
- * No statement reads more rows than this: SQLite cannot be interrupted in one, and whoever
- * closes the database waits for it.
- */
-const ROWS_PER_STATEMENT = 50_000
-
 /** Bit aggregates that SQLite lacks; every connection that reads or fills the index needs them. */
 export function registerBitAggregates(db: DatabaseType): void {
   db.aggregate<number>('bits_or', {
@@ -147,7 +141,7 @@ function forgetChanged(db: DatabaseType): void {
  * Takes the bits of forgotten slots off the next genes of the index; after the last one, the
  * slots themselves. `filled_chr` of such a slot is the gene that it has reached.
  */
-function removeForgotten(db: DatabaseType): void {
+function removeForgotten(db: DatabaseType, rows: number): void {
   const forgotten = 'compound_het_slots WHERE case_id IS NULL'
   const isNew = exists(db, `${forgotten} AND filled_chr IS NULL`)
   const after = isNew
@@ -157,7 +151,7 @@ function removeForgotten(db: DatabaseType): void {
   const to = db
     .prepare(
       `SELECT b.gene_symbol FROM compound_het_carriers b WHERE ${part}
-       ORDER BY b.gene_symbol LIMIT 1 OFFSET ${ROWS_PER_STATEMENT - 1}`
+       ORDER BY b.gene_symbol LIMIT 1 OFFSET ${rows - 1}`
     )
     .pluck()
     .get(after === null ? {} : { after }) as string | undefined
@@ -215,12 +209,12 @@ function readVariants(db: DatabaseType, size: StepSize) {
 
 type IndexKey = [gene: string, word: number, summaryId: number]
 
-/** The index rows with a twin that are not marked. */
-function findTwins(db: DatabaseType): IndexKey[] {
+/** Index rows with a twin that are not marked: all of them, or one more than `rows`. */
+function findTwins(db: DatabaseType, rows: number): IndexKey[] {
   const ids = new Set<number>()
   let after: string | null = null
   for (let from: object = {}, isLast = false; !isLast;) {
-    const endSql = partEndSql('cohort_variant_summary v WHERE 1 = 1', after, ROWS_PER_STATEMENT)
+    const endSql = partEndSql('cohort_variant_summary v WHERE 1 = 1', after, rows)
     const end = db.prepare(endSql).get(from) as { chr: string; pos: number } | undefined
     isLast = end === undefined
     const to = isLast ? null : '@toChr, @toPos'
@@ -236,19 +230,18 @@ function findTwins(db: DatabaseType): IndexKey[] {
     .raw()
   const keys: IndexKey[] = []
   for (const key of unmarked.iterate() as IterableIterator<IndexKey>) {
-    if (ids.has(key[2]) && keys.push(key) > ROWS_PER_STATEMENT) break
+    if (ids.has(key[2]) && keys.push(key) > rows) break
   }
   return keys
 }
 
 /** Marks the twins, and takes the filled slots into use. */
-function finish(db: DatabaseType, twins: readonly IndexKey[]): void {
+function finish(db: DatabaseType, twins: readonly IndexKey[], rows: number): void {
   const mark = db.prepare(
     'UPDATE compound_het_carriers SET twin = 1 WHERE gene_symbol = ? AND word = ? AND summary_id = ?'
   )
   for (const key of twins) mark.run(...key)
-  // There may be more of them.
-  if (twins.length > ROWS_PER_STATEMENT) return
+  if (twins.length > rows) return
   db.exec(`UPDATE compound_het_slots SET stage = ${SLOT_IN_USE}
     WHERE stage = ${SLOT_FILLED} AND case_id IS NOT NULL`)
 }
@@ -276,19 +269,19 @@ export async function fillCompoundHetIndexStep(
 ): Promise<CompoundHetStep> {
   const planned = nextKind(db)
   if (planned === null) return { done: true }
-  const twins = planned === 'filled' ? findTwins(db) : []
+  const twins = planned === 'filled' ? findTwins(db, size.rows) : []
   let step: CompoundHetStep = { done: false }
   await locked(() => {
     const start = performance.now()
     const kind = nextKind(db)
     if (kind === 'changed') forgetChanged(db)
-    else if (kind === 'forgotten') removeForgotten(db)
+    else if (kind === 'forgotten') removeForgotten(db, size.rows)
     else if (kind === 'unfilled') {
       const batch = readVariants(db, size)
       if (batch !== undefined) {
         step = { done: false, stored: { batch, lockedMs: performance.now() - start } }
       }
-    } else if (kind === 'filled' && planned === 'filled') finish(db, twins)
+    } else if (kind === 'filled' && planned === 'filled') finish(db, twins, size.rows)
   })
   return step
 }

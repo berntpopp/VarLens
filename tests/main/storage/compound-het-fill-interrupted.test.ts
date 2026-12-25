@@ -6,11 +6,12 @@
  */
 import { randomBytes } from 'node:crypto'
 
-import { Pool } from 'pg'
+import { Pool, type PoolClient } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { DatabaseService } from '../../../src/main/database'
 import { fillCompoundHetIndexStep } from '../../../src/main/database/compound-het-index'
+import { lockSummaryForWrite } from '../../../src/main/storage/postgres/cohort-summary-lock'
 import { fillCompoundHetIndexStep as fillPostgresIndexStep } from '../../../src/main/storage/postgres/compound-het-index-job'
 import { POSTGRES_MIGRATIONS } from '../../../src/main/storage/postgres/migrations/definitions'
 import { PostgresMigrationRunner } from '../../../src/main/storage/postgres/migrations/PostgresMigrationRunner'
@@ -22,7 +23,7 @@ const PG_URL =
   process.env.VARLENS_PG_URL ??
   'postgres://varlens:varlens_dev_password@127.0.0.1:55432/varlens_dev'
 
-const SIZE = { alone: 9, child: 7 }
+const SIZE = { alone: 9, child: 7, rows: 25 }
 
 /** Two trios with 40 variants a person; every tenth is there under a second type as well. */
 const cohortSql = (cases: string, variants: string): string[] => {
@@ -164,6 +165,32 @@ describe.skipIf(!RUN)(
       expect(kills).toBeGreaterThan(5)
       expect((await pool.query(contentSql('id'))).rows).toEqual(whole)
     }, 60_000)
+
+    it.each([
+      ['waits for the lock', async (c: PoolClient) => lockSummaryForWrite(c, schema)],
+      ['runs a statement', async (c: PoolClient) => c.query('LOCK TABLE compound_het_slots')]
+    ])('at once, also while it %s', async (_, block) => {
+      await pool.query(NUMBERED_ANEW)
+      const other = await pool.connect()
+      await other.query('BEGIN')
+      await block(other)
+      const stop = new AbortController()
+      const fill = fillPostgresIndexStep({ pool: servers[0], schema }, SIZE, stop.signal)
+      const settled = fill.then(
+        () => undefined,
+        () => undefined
+      )
+      await new Promise((resolve) => setTimeout(resolve, 600))
+      const stopping = Date.now()
+      stop.abort()
+      // The one in the way goes only after a while.
+      const inTheWay = setTimeout(() => void other.query('ROLLBACK'), 3_000)
+      await settled
+      expect(Date.now() - stopping).toBeLessThan(1_000)
+      clearTimeout(inTheWay)
+      await other.query('ROLLBACK')
+      other.release()
+    })
 
     it('also when two servers fill it at once, and one gives up', async () => {
       await pool.query(NUMBERED_ANEW)

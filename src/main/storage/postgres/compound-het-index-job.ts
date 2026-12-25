@@ -56,8 +56,6 @@ const STATEMENT_TIMEOUT_MS = 30 * 60 * 1000
 const CANCEL_INTERVAL_MS = 50
 /** An import or a rebuild holds the lock: the step gives up its transaction after a while. */
 const LOCK_WAIT_MS = 5_000
-/** Index rows deleted under one hold of the lock. */
-const ROWS_PER_DELETE = 100_000
 
 const tablesOf = (schema: string): CompoundHetTables => ({
   dialect: 'postgres',
@@ -107,13 +105,16 @@ interface Job {
 }
 
 /** Forgets the slots of the cases and families noted as changed, and their notes. */
-async function forgetChanged({ client, tables, changes, slots, carriers }: Job): Promise<void> {
+async function forgetChanged(
+  { client, tables, changes, slots, carriers }: Job,
+  rowsPerStep: number
+): Promise<void> {
   const isNew = await client.query(`SELECT 1 FROM ${changes} WHERE case_id < 0 LIMIT 1`)
   if (isNew.rows.length > 0) {
     // The ids of the summary rows are new: nothing in the index is of use.
     await client.query(`DELETE FROM ${slots}`)
     const deleted = await client.query(
-      `DELETE FROM ${carriers} WHERE ctid = ANY(ARRAY(SELECT ctid FROM ${carriers} LIMIT ${ROWS_PER_DELETE}))`
+      `DELETE FROM ${carriers} WHERE ctid = ANY(ARRAY(SELECT ctid FROM ${carriers} LIMIT ${rowsPerStep}))`
     )
     if (deleted.rowCount === 0) await client.query(`DELETE FROM ${changes}`)
     return
@@ -134,13 +135,16 @@ async function forgetChanged({ client, tables, changes, slots, carriers }: Job):
  * Takes the bits of forgotten slots off the next rows of the index; after the last one, the
  * slots themselves. `filled_pos` of such a slot is the summary row that it has reached.
  */
-async function removeForgotten({ client, tables, slots, carriers }: Job): Promise<void> {
+async function removeForgotten(
+  { client, tables, slots, carriers }: Job,
+  rowsPerStep: number
+): Promise<void> {
   // Whatever the statistics say: a scan of the whole index would keep the lock for seconds.
   await client.query('SET LOCAL enable_seqscan = off')
   const { rows } = await client.query<{ after: string; to: string | null }>(
     `SELECT p.after, (
        SELECT b.summary_id FROM ${carriers} b WHERE b.summary_id > p.after
-       ORDER BY b.summary_id LIMIT 1 OFFSET ${ROWS_PER_DELETE - 1}
+       ORDER BY b.summary_id LIMIT 1 OFFSET ${rowsPerStep - 1}
      ) AS to
      FROM (SELECT MIN(COALESCE(filled_pos, 0)) AS after FROM ${slots} WHERE case_id IS NULL) p`
   )
@@ -237,8 +241,15 @@ async function readVariants(job: Job, unfilled: UnfilledSlot[], size: StepSize):
 }
 
 /** Marks the twins, and takes the filled slots into use. */
-async function finish({ client, tables, carriers, slots }: Job): Promise<Prepared> {
-  const { rows } = await client.query<{ id: string }>(twinSummaryIdsSql(tables))
+async function finish(
+  { client, tables, carriers, slots }: Job,
+  rowsPerStep: number
+): Promise<Prepared> {
+  const { rows } = await client.query<{ id: string }>(
+    `SELECT t.id FROM (${twinSummaryIdsSql(tables)}) t
+     WHERE EXISTS (SELECT 1 FROM ${carriers} b WHERE b.summary_id = t.id AND b.twin = 0)
+     LIMIT ${rowsPerStep + 1}`
+  )
   const apply = async (): Promise<void> => {
     if (rows.length > 0) {
       await client.query(
@@ -246,6 +257,7 @@ async function finish({ client, tables, carriers, slots }: Job): Promise<Prepare
         [rows.map((row) => row.id)]
       )
     }
+    if (rows.length > rowsPerStep) return
     await client.query(
       `UPDATE ${slots} SET stage = ${SLOT_IN_USE} WHERE stage = ${SLOT_FILLED} AND case_id IS NOT NULL`
     )
@@ -262,8 +274,8 @@ async function prepareStep(job: Job, size: StepSize): Promise<Prepared | null> {
        EXISTS (SELECT 1 FROM ${slots} WHERE stage = ${SLOT_FILLED}) AS filled`
   )
   const [{ changed, forgotten, filled }] = rows
-  if (changed) return { apply: () => forgetChanged(job) }
-  if (forgotten) return { apply: () => removeForgotten(job) }
+  if (changed) return { apply: () => forgetChanged(job, size.rows) }
+  if (forgotten) return { apply: () => removeForgotten(job, size.rows) }
   const unfilled = await client.query<Record<keyof UnfilledSlot, string>>(unfilledSlotsSql(tables))
   if (unfilled.rows.length > 0) {
     const all = unfilled.rows.map((row) => ({
@@ -274,7 +286,7 @@ async function prepareStep(job: Job, size: StepSize): Promise<Prepared | null> {
     }))
     return readVariants(job, all, size)
   }
-  return filled ? finish(job) : null
+  return filled ? finish(job, size.rows) : null
 }
 
 /** One step of filling the index, in one transaction (compound-het-fill-sql.ts). */
@@ -325,7 +337,7 @@ export async function fillCompoundHetIndexStep(
     const { rows: before } = await client.query(`SELECT 1 FROM ${job.changes} LIMIT 1`)
     const step = await prepareStep(job, size)
     if (step === null) return await end({ done: true })
-    if (!(await lockSummaryForWriteWithin(client, schema, LOCK_WAIT_MS))) {
+    if (!(await lockSummaryForWriteWithin(client, schema, LOCK_WAIT_MS, stop))) {
       return await end({ done: false, busy: true })
     }
     const lockedAt = performance.now()

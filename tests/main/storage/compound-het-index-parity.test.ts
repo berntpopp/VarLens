@@ -394,8 +394,13 @@ describe('compound het with and without the index — SQLite', () => {
       },
       fill: async (variants = VARIANTS_PER_STEP) => {
         const locked = async (work: () => void): Promise<void> => db.transaction(work)()
-        return !(await fillCompoundHetIndexStep(db, { alone: variants, child: variants }, locked))
-          .done
+        return !(
+          await fillCompoundHetIndexStep(
+            db,
+            { alone: variants, child: variants, rows: variants },
+            locked
+          )
+        ).done
       },
       readable: async () => readableCompoundHetIndex(db, COMPOUND_HET_MODES),
       cohortView: (params) => service.cohort.getCohortVariants(params),
@@ -472,7 +477,12 @@ describe.skipIf(!RUN)('compound het with and without the index — PostgreSQL', 
       deleteCase: (caseId) => new PostgresCaseLifecycleRepository(pool, schema).deleteCase(caseId),
       previousVersion: () => backend.rebuild(),
       fill: async (variants = VARIANTS_PER_STEP) =>
-        !(await fillPostgresIndexStep({ pool, schema }, { alone: variants, child: variants })).done,
+        !(
+          await fillPostgresIndexStep(
+            { pool, schema },
+            { alone: variants, child: variants, rows: variants }
+          )
+        ).done,
       readable: () => readablePostgresIndex(client, schema, COMPOUND_HET_MODES),
       cohortView: (params) => cohort.queryVariants(params),
       caseView: async (filter) => (await variants.queryVariants(filter, 1000, 0)).data
