@@ -6,6 +6,7 @@ import { expect, test, type ElectronApplication, type Page } from '@playwright/t
 import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { showOpenDatabase } from './helpers/electron-app'
 import {
   becomes,
   isAsked,
@@ -15,6 +16,7 @@ import {
   withHangingDrive
 } from './helpers/hanging-drive'
 import { stubOpenDialog, stubSaveDialog } from './helpers/seeded-app'
+import { PASSPHRASE } from './helpers/two-databases'
 
 test.setTimeout(170_000)
 
@@ -37,17 +39,18 @@ const count = (path: string, table: string): unknown => {
 const CSQ =
   '##INFO=<ID=CSQ,Number=.,Type=String,Description="Format: Allele|Consequence|IMPACT|SYMBOL|Feature">'
 
-/** Starts to import `rows` heterozygous variants of one gene as the case gamma. */
+/** Starts to import `rows` heterozygous variants, by default of one gene, as the case gamma. */
 async function startImport(
   app: ElectronApplication,
   page: Page,
   dir: string,
-  rows: number
+  rows: number,
+  geneOf = (_row: number): string => 'PAIR'
 ): Promise<void> {
-  const info = 'CSQ=T|missense_variant|MODERATE|PAIR|T_PAIR'
+  const info = (row: number): string => `CSQ=T|missense_variant|MODERATE|${geneOf(row)}|T_1`
   const lines = Array.from(
     { length: rows },
-    (_, i) => `chr1\t${i + 1}\t.\tA\tT\t9\t.\t${info}\tGT\t0/1`
+    (_, i) => `chr1\t${i + 1}\t.\tA\tT\t9\t.\t${info(i)}\tGT\t0/1`
   )
   const vcf = join(dir, 'gamma.vcf')
   const columns = 'CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tgamma'
@@ -121,6 +124,96 @@ test('while an import runs, opening another database names it, and quitting asks
     await isOver
     expect(output.join('').match(/QUESTION/g)).toHaveLength(1)
     expect(count(driveFile, GAMMA_IS_READY)).toBe(0)
+  })
+})
+
+const RUNNING = {
+  'a deletion of cases': {
+    hangs: 'writes',
+    start: (page: Page, caseId: number) =>
+      page.evaluate((id) => {
+        void window.api.cases.startDelete({ mode: 'ids', ids: [id] })
+      }, caseId)
+  },
+  // SQLite has the file in memory, so this cannot be made to hang: it has a gene for each row.
+  'an association analysis': {
+    hangs: null,
+    start: (page: Page, caseId: number) =>
+      page.evaluate((id) => {
+        void window.api.cohort.runAssociation({
+          groupA_ids: [id],
+          groupB_ids: [id + 1],
+          primary_test: 'logistic_burden',
+          weight_scheme: 'uniform',
+          covariates: [],
+          filters: {}
+        })
+      }, caseId)
+  },
+  'an export': {
+    hangs: 'renames',
+    start: (page: Page) =>
+      page.evaluate(() => {
+        void window.api.export.cohort({}, { format: 'xlsx' })
+      })
+  }
+} as const
+
+for (const [name, { hangs, start }] of Object.entries(RUNNING)) {
+  test(`quitting asks about ${name}, and what is stored stays`, async () => {
+    await withHangingDrive(async ({ app, page, dir, caseId, driveFile, hang, comeBack }) => {
+      await startImport(app, page, dir, hangs === null ? 90_000 : 2, (row) => `GENE${row}`)
+      await expect.poll(() => count(driveFile, GAMMA_IS_READY), { timeout: 60_000 }).toBe(1)
+      const target = join(dir, 'drive', 'out.xlsx')
+      await stubSaveDialog(app, target)
+      await watchQuestion(app, 1)
+      const question = isAsked(app)
+      if (hangs !== null) hang(hangs)
+      await start(page, caseId)
+      await expect
+        .poll(() => page.evaluate(() => window.api.jobs.list().then((all) => JSON.stringify(all))))
+        .toContain('"running"')
+      const isOver = quit(app)
+      expect(await question).toContain(`not finished with ${name}`)
+      expect(await isOver).toBeLessThan(25_000)
+      expect(existsSync(target)).toBe(false)
+      comeBack()
+      expect(count(driveFile, 'cases')).toBe(2)
+    })
+  })
+}
+
+test('the password of an encrypted database can be changed while its index is filled', async () => {
+  await withHangingDrive(async ({ app, page, dir, localFile, hang, comeBack }) => {
+    const file = join(dir, 'drive', 'c.db')
+    const next = `${PASSPHRASE}-next`
+    await stubSaveDialog(app, file)
+    await page.evaluate(
+      async ([path, key]) => {
+        await window.api.database.selectSaveLocation('c.db')
+        await window.api.database.create(path, key)
+      },
+      [file, PASSPHRASE] as const
+    )
+    await showOpenDatabase(page)
+    await startImport(app, page, dir, 2)
+    await expect
+      .poll(() => page.evaluate(() => window.api.cases.list().then((all) => JSON.stringify(all))))
+      .toMatch(/"gamma".*"ready"/)
+
+    hang('writes')
+    const found = search(page)
+    await page.waitForTimeout(1_000)
+    const changing = page.evaluate((key) => window.api.database.rekey(key), next)
+    expect(await found).toMatchObject({ total_count: 2 })
+    comeBack()
+    expect(await changing).toMatchObject({ success: true })
+
+    expect(await search(page)).toMatchObject({ total_count: 2 })
+    await open(page, localFile)
+    expect(await open(page, file, PASSPHRASE)).toMatchObject({ success: false })
+    expect(await open(page, file, next)).toMatchObject({ success: true })
+    expect(await search(page)).toMatchObject({ total_count: 2 })
   })
 })
 
