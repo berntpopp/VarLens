@@ -31,6 +31,19 @@ that you typed stays in its field. VarLens then goes on by itself; save the text
 have to wait: choose **Open another database**. If a save was already on its way, VarLens may not know
 whether it reached the file, and says so.
 
+If you quit or close the window while something is not saved yet, VarLens waits a few seconds and
+then asks. Choose **Back to VarLens** to look at it, or **Quit anyway** to give it up. As soon as
+everything is saved, the question disappears and VarLens quits by itself.
+
+A few things to know when a drive does not answer:
+
+- If VarLens reports that a file was not deleted, it is not deleted later either. If the drive had
+  already begun, the message says that the deletion may still be finished.
+- If the notice stays although the drive is back, quit and start VarLens again.
+- After you quit, a VarLens process can stay in the list of running programs, because the operating
+  system does not end a program that waits for a drive. It does nothing more to your data. It
+  disappears when the drive answers again; otherwise, disconnect the drive or restart the computer.
+
 Click the **VarLens** title text to return to the home screen.
 
 ## Sidebar (Left)
