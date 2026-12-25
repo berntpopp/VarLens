@@ -1,6 +1,5 @@
 import { Worker } from 'worker_threads'
 import { resolve } from 'path'
-import { closeSync, fchmodSync, fstatSync, openSync, rmSync, statSync } from 'node:fs'
 import type {
   ExportMainMessage,
   ExportWorkerMessage,
@@ -8,8 +7,21 @@ import type {
 } from '../../shared/types/export-worker'
 import type { CaseExportFilters } from '../../shared/export/filter-summary'
 import type { CohortSearchParams } from '../../shared/types/cohort'
+import { onDrive } from '../services/drive/drive-files'
+import { keepAsStuck } from '../services/drive/stuck-threads'
 import { mainLogger } from '../services/MainLogger'
-import { defaultExportTempFilePath, isDevicePath } from './export-pipeline'
+import { defaultExportTempFilePath } from './export-pipeline'
+
+/** How long the end of an export is waited for; a drive that does not answer takes longer. */
+const END_LIMIT_MS = 2_000
+
+/** One export, from the reservation of its temporary file to the end of its thread. */
+interface Run {
+  hooks: ExportWorkerHooks
+  worker: Worker | null
+  /** Null while there is none to remove. */
+  tempFilePath: string | null
+}
 
 /** Outcome hooks shared by every export kind. */
 export interface ExportWorkerHooks {
@@ -42,9 +54,7 @@ export interface CohortExportWorkerParams extends ExportWorkerHooks {
 }
 
 export class ExportWorkerClient {
-  private worker: Worker | null = null
-  private hooks: ExportWorkerHooks | null = null
-  private currentTempFilePath: string | null = null
+  private run: Run | null = null
   private readonly workerPath: string
 
   constructor(workerPath?: string) {
@@ -52,7 +62,7 @@ export class ExportWorkerClient {
   }
 
   get isRunning(): boolean {
-    return this.worker !== null
+    return this.run !== null
   }
 
   /** Variant export (pre-compiled SQL → CSV/XLSX). */
@@ -91,101 +101,73 @@ export class ExportWorkerClient {
   }
 
   private launch(message: ExportMainMessage, hooks: ExportWorkerHooks): void {
-    if (this.worker !== null) {
-      throw new Error('Export worker is already running')
-    }
+    if (this.run !== null) throw new Error('Export worker is already running')
+    this.run = { hooks, worker: null, tempFilePath: null }
+    void this.begin(this.run, message)
+  }
 
-    const isDevice = isDevicePath(message.outputFilePath)
-    let tempFilePath: string | undefined
-    let tempFilePrecreated: { dev: number; ino: number } | undefined
-
-    if (!isDevice) {
-      tempFilePath = message.tempFilePath ?? defaultExportTempFilePath(message.outputFilePath)
-      let targetMode = 0o600
-      try {
-        targetMode = statSync(message.outputFilePath).mode & 0o777
-      } catch {
-        // Destination does not exist yet; default to 0o600
-      }
-      try {
-        const fd = openSync(tempFilePath, 'wx', targetMode)
-        this.currentTempFilePath = tempFilePath
-        try {
-          fchmodSync(fd, targetMode)
-          const stat = fstatSync(fd)
-          tempFilePrecreated = { dev: stat.dev, ino: stat.ino }
-        } finally {
-          closeSync(fd)
-        }
-      } catch (err) {
-        this.cleanupTempFile()
-        hooks.onError((err as Error).message)
-        return
-      }
-    }
-
-    this.hooks = hooks
-
+  private async begin(run: Run, message: ExportMainMessage): Promise<void> {
+    const { outputFilePath } = message
+    const tempFilePath = message.tempFilePath ?? defaultExportTempFilePath(outputFilePath)
     try {
-      const worker = new Worker(this.workerPath)
-      this.worker = worker
-
-      worker.on('message', (msg: ExportWorkerMessage) => {
-        if (this.worker !== worker) return
-        switch (msg.type) {
-          case 'progress':
-            hooks.onProgress(msg.current, msg.total)
-            break
-          case 'complete':
-            this.currentTempFilePath = null
-            this.cleanup()
-            hooks.onComplete({
-              filePath: msg.filePath,
-              rowCount: msg.rowCount,
-              ...(msg.truncated === true ? { truncated: true, totalCount: msg.totalCount } : {})
-            })
-            break
-          case 'error':
-            this.cleanup()
-            hooks.onError(msg.error)
-            break
-        }
-      })
-
-      worker.on('error', (err: Error) => {
-        if (this.worker !== worker) return
-        mainLogger.error(`Export worker error: ${err.message}`, 'ExportWorkerClient')
-        this.cleanup()
-        hooks.onError(err.message)
-      })
-
-      worker.on('exit', (code) => {
-        if (this.worker !== worker) return
-        if (code !== 0) {
-          mainLogger.error(`Export worker exited with code ${code}`, 'ExportWorkerClient')
-          this.cleanup()
-          hooks.onError(`Export worker exited with code ${code}`)
-        }
-      })
-
-      worker.postMessage({
+      const reserved = await onDrive({ task: 'reserveExportFile' }, outputFilePath, tempFilePath)
+      if (reserved !== null) run.tempFilePath = tempFilePath
+      if (this.run !== run) return await discard(run) // Cancelled meanwhile.
+      run.worker = this.spawn(run)
+      run.worker.postMessage({
         ...message,
-        ...(tempFilePath !== undefined ? { tempFilePath, tempFilePrecreated } : {})
+        ...(reserved !== null ? { tempFilePath, tempFilePrecreated: reserved } : {})
       })
-    } catch (err) {
-      if (this.worker !== null) {
-        try {
-          void this.worker.terminate()
-        } catch {
-          // ignore
-        }
-        this.worker = null
-      }
-      this.hooks = null
-      this.cleanupTempFile()
-      hooks.onError(err instanceof Error ? err.message : String(err))
-      return
+    } catch (error) {
+      if (this.run !== run) return
+      await this.end(run)
+      run.hooks.onError(error instanceof Error ? error.message : String(error))
     }
+  }
+
+  private spawn(run: Run): Worker {
+    const { hooks } = run
+    const worker = new Worker(this.workerPath)
+    const fail = (error: string): void => {
+      if (this.run !== run) return
+      void this.end(run)
+      hooks.onError(error)
+    }
+
+    worker.on('message', (msg: ExportWorkerMessage) => {
+      if (this.run !== run) return
+      switch (msg.type) {
+        case 'progress':
+          hooks.onProgress(msg.current, msg.total)
+          break
+        case 'complete':
+          run.tempFilePath = null
+          void this.end(run)
+          hooks.onComplete({
+            filePath: msg.filePath,
+            rowCount: msg.rowCount,
+            ...(msg.truncated === true ? { truncated: true, totalCount: msg.totalCount } : {})
+          })
+          break
+        case 'error':
+          fail(msg.error)
+          break
+      }
+    })
+
+    worker.on('error', (err: Error) => {
+      if (this.run === run) {
+        mainLogger.error(`Export worker error: ${err.message}`, 'ExportWorkerClient')
+      }
+      fail(err.message)
+    })
+
+    worker.on('exit', (code) => {
+      if (this.run !== run || code === 0) return
+      mainLogger.error(`Export worker exited with code ${code}`, 'ExportWorkerClient')
+      fail(`Export worker exited with code ${code}`)
+    })
+    return worker
   }
 
   /**
@@ -193,75 +175,42 @@ export class ExportWorkerClient {
    * build run synchronously inside the worker, so termination (not a
    * message) is the cancellation mechanism.
    */
-  cancel(): void {
-    const hooks = this.hooks
-    if (this.worker === null) return
-    this.cleanup()
-    hooks?.onCancelled?.()
+  async cancel(): Promise<void> {
+    const { run } = this
+    if (run === null) return
+    const isOver = this.end(run)
+    run.hooks.onCancelled?.()
+    await isOver
   }
 
-  private cleanupTempFile(): void {
-    const tempPath = this.currentTempFilePath
-    this.currentTempFilePath = null
-    if (tempPath !== null) {
-      try {
-        rmSync(tempPath, { force: true })
-      } catch {
-        // ignore cleanup errors
-      }
-    }
-  }
-
-  private cleanup(): void {
-    this.hooks = null
-    const worker = this.worker
-    const tempToClean = this.currentTempFilePath
-    this.worker = null
-    this.currentTempFilePath = null
-    if (worker !== null) {
-      worker
-        .terminate()
-        .catch((err: Error) => {
-          // Worker may already be terminated (e.g. after 'exit' event)
-          mainLogger.warn(`Export worker terminate failed: ${err.message}`, 'ExportWorkerClient')
-        })
-        .finally(() => {
-          if (tempToClean !== null) {
-            try {
-              rmSync(tempToClean, { force: true })
-            } catch {
-              // ignore cleanup errors
-            }
-          }
-        })
-    } else if (tempToClean !== null) {
-      try {
-        rmSync(tempToClean, { force: true })
-      } catch {
-        // ignore cleanup errors
-      }
-    }
+  /** Resolves when nothing is left of the export, or when its drive takes too long for that. */
+  private async end(run: Run): Promise<void> {
+    if (this.run === run) this.run = null
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const limit = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, END_LIMIT_MS)
+    })
+    await Promise.race([discard(run), limit])
+    clearTimeout(timer)
   }
 
   async destroy(): Promise<void> {
-    this.hooks = null
-    const worker = this.worker
-    const tempToClean = this.currentTempFilePath
-    this.worker = null
-    this.currentTempFilePath = null
-    if (tempToClean !== null) {
-      try {
-        rmSync(tempToClean, { force: true })
-      } catch {
-        // ignore
-      }
-    }
-    if (worker !== null) {
-      try {
-        await worker.terminate()
-      } catch {
-        // ignore
-      }
-    }
+    if (this.run !== null) await this.end(this.run)
+  }
+}
+
+/** Takes for ever when the drive never answers again. */
+async function discard({ worker, tempFilePath }: Run): Promise<void> {
+  const isOver = keepAsStuck()
+  try {
+    await worker?.terminate()
+    if (tempFilePath !== null) await onDrive({ task: 'removeFile' }, tempFilePath)
+  } catch (error) {
+    mainLogger.warn(
+      `Failed to clean up after an export: ${error instanceof Error ? error.message : String(error)}`,
+      'ExportWorkerClient'
+    )
+  } finally {
+    isOver()
   }
 }

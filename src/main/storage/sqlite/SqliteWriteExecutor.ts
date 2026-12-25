@@ -2,6 +2,12 @@ import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { DatabaseService } from '../../database/DatabaseService'
 import type { StorageWriteExecutor, StorageWriteTask } from '../write-executor'
+import {
+  runSessionWrite,
+  type SessionWrite,
+  type SessionWriteArgs,
+  type SessionWriteResult
+} from '../../database/session-writes'
 import { executeSqliteWriteTask } from './sqlite-write-dispatch'
 import { WriteWorkerClient } from './WriteWorkerClient'
 import {
@@ -39,6 +45,10 @@ function defaultWorkerPath(): string | null {
  */
 export class SqliteWriteExecutor implements StorageWriteExecutor {
   private writeTail: Promise<void> = Promise.resolve()
+  /** Fails a write that is still waiting for its turn; it is not done later either. */
+  private readonly waiting = new Set<(error: Error) => void>()
+  /** While the drive of the database does not answer: every write fails with it at once. */
+  private refusal: Error | null = null
   private readonly worker: WriteWorkerClient | null
 
   constructor(
@@ -76,13 +86,70 @@ export class SqliteWriteExecutor implements StorageWriteExecutor {
     )
   }
 
-  private enqueue<T>(run: () => Promise<T>): Promise<T> {
-    const result = this.writeTail.then(run)
-    this.writeTail = result.then(
-      () => undefined,
-      () => undefined
+  /** A write of the main process itself; use `writeDb`. */
+  executeSessionWrite<T extends SessionWrite>(
+    name: T,
+    args: SessionWriteArgs<T>
+  ): Promise<SessionWriteResult<T>> {
+    return this.enqueue(async () =>
+      this.worker !== null
+        ? ((await this.worker.runWrite(
+            name,
+            args as SessionWriteArgs<SessionWrite>
+          )) as SessionWriteResult<T>)
+        : runSessionWrite(this.databaseService, name, args)
     )
-    return result
+  }
+
+  private enqueue<T>(run: () => Promise<T>): Promise<T> {
+    if (this.refusal !== null) return Promise.reject(this.refusal)
+    return new Promise<T>((done, fail) => {
+      this.waiting.add(fail)
+      this.writeTail = this.writeTail.then(async () => {
+        if (!this.waiting.delete(fail)) return
+        await run().then(done, fail)
+      })
+    })
+  }
+
+  /**
+   * The drive does not answer. What was not sent to the writer thread yet fails with
+   * `error` and is never done; the one write that was sent stays unanswered until the
+   * drive, or `giveUp`, answers it.
+   */
+  refuse(error: Error): void {
+    this.refusal = error
+    for (const fail of this.waiting) fail(error)
+    this.waiting.clear()
+  }
+
+  /**
+   * Of the write that hung when the drive was lost: until it is answered. After `limitMs` it
+   * fails with `unsaved` and is not done any more, unless it is being stored just then.
+   */
+  async whenHungWriteIsOver(unsaved: Error, limitMs: number): Promise<void> {
+    if (this.refusal === null) return
+    const timer = setTimeout(() => this.worker?.giveUpUnsaved(unsaved), limitMs)
+    await this.writeTail
+    clearTimeout(timer)
+  }
+
+  /**
+   * The drive answers again. Later writes come after the one that hung, and get a
+   * connection of their own: the old one may be broken for good.
+   */
+  resume(): void {
+    this.refusal = null
+    this.writeTail = this.writeTail.then(() => this.worker?.close())
+  }
+
+  /**
+   * Without waiting for a thread that hangs: nobody may write here any more. The promise is
+   * of a write that is being stored just now, see `WriteWorkerClient.giveUp`.
+   */
+  giveUp(unsaved: Error, unconfirmed: Error): Promise<void> | null {
+    this.refuse(unsaved)
+    return this.worker?.giveUp(unsaved, unconfirmed) ?? null
   }
 
   /**

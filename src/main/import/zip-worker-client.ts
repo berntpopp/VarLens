@@ -1,6 +1,8 @@
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { Worker } from 'worker_threads'
+import { whileDriveAnswers } from '../services/drive/drive-watch'
+import { keepAsStuck } from '../services/drive/stuck-threads'
 import { workerErrorToError } from '../storage/import-worker-errors'
 import { ZipExtractor, type ZipExtractionResult } from './ZipExtractor'
 import type { ZipWorkerRequest, ZipWorkerResponse } from './zip-worker-protocol'
@@ -46,8 +48,9 @@ function runZipTask(request: ZipWorkerRequest): Promise<boolean | ZipExtractionR
   const workerPath = resolveWorkerPath()
   if (workerPath === null) return runInProcess(request)
 
-  return new Promise((resolvePromise, reject) => {
+  const answer = new Promise<boolean | ZipExtractionResult>((resolvePromise, reject) => {
     const worker = new Worker(workerPath)
+    worker.once('exit', keepAsStuck())
     let settled = false
     const settle = (fn: () => void): void => {
       if (settled) return
@@ -72,6 +75,7 @@ function runZipTask(request: ZipWorkerRequest): Promise<boolean | ZipExtractionR
     )
     worker.postMessage(request)
   })
+  return whileDriveAnswers(request.zipPath, answer)
 }
 
 export async function isZipEncryptedOffThread(zipPath: string): Promise<boolean> {

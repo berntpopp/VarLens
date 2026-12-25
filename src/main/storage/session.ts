@@ -21,6 +21,13 @@ export interface StorageSession {
   needsStartupRebuild(): boolean
   /** Resolves once every connection of the session uses the new key; rejects with nothing changed. */
   rekey(newPassword: string): Promise<void>
-  close(): Promise<void>
+  /** `waitForReads`: the same data is opened again, so nobody should learn of it. */
+  close(options?: { waitForReads: boolean }): Promise<void>
+  /** Only of a file, whose drive may stop answering; see SqliteStorageSession. */
+  driveLost?(error: Error): void
+  whenHungWriteIsOver?(): Promise<void>
+  driveIsBack?(): void
+  /** The promise is of a change that is stored just now and cannot be stopped any more. */
+  giveUp?(error: Error): Promise<void> | null
   health(): Promise<StorageHealth>
 }

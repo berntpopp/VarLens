@@ -8,6 +8,7 @@
 import type { Database as DatabaseType } from 'better-sqlite3-multiple-ciphers'
 import { DATABASE_CONFIG } from '../../shared/config'
 import { quoteSqlLiteral } from './journal-mode'
+import { applyMmapSize } from './mmap-size'
 
 /**
  * Apply the encryption key (must be the FIRST pragma) and the standard
@@ -26,7 +27,7 @@ export function applyConnectionPragmas(db: DatabaseType, encryptionKey?: string)
   db.pragma(`busy_timeout = ${DATABASE_CONFIG.BUSY_TIMEOUT_MS}`)
   db.pragma(`cache_size = ${DATABASE_CONFIG.CACHE_SIZE_KB}`)
   db.pragma('temp_store = MEMORY')
-  db.pragma(`mmap_size = ${DATABASE_CONFIG.MMAP_SIZE_BYTES}`)
+  applyMmapSize(db)
   db.pragma(`analysis_limit = ${DATABASE_CONFIG.ANALYSIS_LIMIT}`)
   db.pragma('journal_size_limit = 6144000') // 6 MB — prevents WAL bloat
 }

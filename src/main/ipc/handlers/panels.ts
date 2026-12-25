@@ -25,8 +25,8 @@ import { getGeneReferenceDb } from '../../database/geneReferenceLoader'
 import { PanelAppClient } from '../../services/api/PanelAppClient'
 import { StringDbClient } from '../../services/api/StringDbClient'
 import { dialog } from 'electron'
-import { writeFile } from 'fs/promises'
 import { assertNotDatabaseFile } from '../../security/database-path-allowlist'
+import { onDriveWhileItAnswers } from '../../services/drive/drive-watch'
 import {
   listPanels,
   getPanelWithGenes,
@@ -34,8 +34,7 @@ import {
   getActivePanelsForCase,
   validateSymbols,
   autocomplete,
-  searchPanelApp,
-  generateBedContent
+  searchPanelApp
 } from './panels-logic'
 import {
   importPanelAppForSession,
@@ -46,7 +45,7 @@ import {
 /**
  * Panel and gene reference IPC handlers
  */
-export function registerPanelHandlers({ ipcMain, getDb, getDbManager }: HandlerDependencies): void {
+export function registerPanelHandlers({ ipcMain, getDbManager }: HandlerDependencies): void {
   // ============================================================
   // Panel CRUD
   // ============================================================
@@ -344,10 +343,7 @@ export function registerPanelHandlers({ ipcMain, getDb, getDbManager }: HandlerD
       // Generate BED content (pure logic)
       const geneRef = getGeneReferenceDb()
       const session = getDbManager().getCurrentSession()
-      const bed =
-        session.capabilities.backend === 'postgres'
-          ? await generateBedContentForSession(session, panelId, assembly, paddingBp, geneRef)
-          : generateBedContent(panelId, assembly, paddingBp, getDb, geneRef)
+      const bed = await generateBedContentForSession(session, panelId, assembly, paddingBp, geneRef)
 
       // Show save dialog (Electron-specific, stays in handler)
       const { canceled, filePath } = await dialog.showSaveDialog({
@@ -362,10 +358,10 @@ export function registerPanelHandlers({ ipcMain, getDb, getDbManager }: HandlerD
       if (canceled || !filePath) {
         return { success: false, path: undefined, cancelled: true }
       }
-      assertNotDatabaseFile(filePath, getDbManager)
+      await assertNotDatabaseFile(filePath, getDbManager)
 
       // Write BED file (I/O stays in handler)
-      await writeFile(filePath, bed.lines.join('\n') + '\n', 'utf-8')
+      await onDriveWhileItAnswers('writeTextFile', filePath, bed.lines.join('\n') + '\n')
 
       mainLogger.info(
         `Exported BED file for panel "${bed.panelName}" (${bed.geneCount} genes)`,

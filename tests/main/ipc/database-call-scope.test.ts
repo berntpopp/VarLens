@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { bindIpcCallsToDatabase } from '../../../src/main/ipc/database-call-scope'
 import { wrapHandler } from '../../../src/main/ipc/errorHandler'
 import { DatabaseManager } from '../../../src/main/services/DatabaseManager'
+import { DriveNotAnsweringError } from '../../../src/main/services/drive/drive-files'
 import { RecentDatabasesService } from '../../../src/main/services/RecentDatabasesService'
 import { DATABASE_CONFIG } from '../../../src/shared/config'
 
@@ -75,6 +76,23 @@ describe('bindIpcCallsToDatabase', () => {
     expect(await late).toMatchObject({ code: 'CONFLICT' })
     expect(manager.getCurrent().getPath()).toBe(file('a.db'))
     expect(existsSync(file('b.db'))).toBe(false)
+  })
+
+  it('refuses what needs the database while its drive does not answer, and keeps nothing', async () => {
+    const refusal = new DriveNotAnsweringError(file('a.db'))
+    const drive = vi.spyOn(manager, 'getDrive').mockReturnValue({ state: 'lost', refusal })
+    for (const channel of ['tags:create', 'cases:list']) {
+      expect(await call(channel, id())).toMatchObject({
+        userMessage: 'The drive with "a.db" does not answer. Check the connection and try again.'
+      })
+    }
+    // These help the user out of it.
+    expect(await call('database:info')).toBe(id())
+    expect(await call('database:create', id(), file('b.db'))).toBeUndefined()
+
+    drive.mockRestore()
+    await call('cases:list')
+    expect(received).toHaveBeenCalledOnce()
   })
 
   describe('a call that may write', () => {

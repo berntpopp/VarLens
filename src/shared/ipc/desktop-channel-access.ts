@@ -150,6 +150,11 @@ export function needsNoDatabase(channel: string): boolean {
   return isPreAuthChannel(channel) || NO_DATABASE_CHANNELS.has(channel)
 }
 
+/** Stops something that may hang, so it must not wait for anything itself. */
+export function isCancelChannel(channel: string): boolean {
+  return needsNoDatabase(channel) && /cancel/i.test(channel)
+}
+
 /** Whether a call must name the session it is meant for. Unknown channels must. */
 export function mayWriteToDatabase(channel: string): boolean {
   if (channel === 'auth:changePassword') return true

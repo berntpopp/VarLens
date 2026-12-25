@@ -12,20 +12,21 @@
  * sessions continue through the existing append pipeline
  * (`startMultiFileImportSqlite`).
  */
-import { statSync } from 'node:fs'
 import { basename } from 'node:path'
+import { DRIVE_LIMIT_MS, onDrive } from '../../services/drive/drive-files'
 import { mainLogger } from '../../services/MainLogger'
 import { importDataReport, mergeUnrankedClinvar } from '../../import/unranked-clinvar'
 import { ConflictError } from '../errors'
 import { API_CONFIG } from '../../../shared/config/api.config'
 import type { DatabaseService } from '../../database/DatabaseService'
+import { readDb, writeDb } from '../../database/read-db'
 import {
   createCohortStaleAnnouncer,
   settleAfterWorkerImport,
   type EmitCohortStale
 } from './cohort-summary-settle'
 import { errorForLog } from '../error-for-log'
-import { assertGenomeBuildMatches, resolveCaseSample } from '../../import/vcf/vcf-header-parser'
+import { assertGenomeBuildMatches } from '../../import/vcf/vcf-header-parser'
 import type {
   StorageImportFileFilters,
   StorageImportVcfOptions
@@ -308,15 +309,14 @@ async function startMultiFileImportSqlite(
   // A failed file rejects above: without a case the import was cancelled.
   if (firstResult.caseId === 0) {
     await settleAfterWorkerImport(getDb, callbacks.onCohortStale, stale)
-    const elapsed = Date.now() - startTime
-    return { caseId: 0, totalVariants: 0, totalSkipped: 0, files: [], elapsed }
+    return nothingImported(startTime)
   }
 
   firstFileCancelled = firstResult.cancelled === true
   const caseId = firstResult.caseId
   const fileResults: MultiFileImportFileResult[] = []
 
-  recordImportFile(db, caseId, firstFile, firstResult.variantCount)
+  await recordImportFile(db, caseId, firstFile, firstResult.variantCount)
 
   fileResults.push({
     filePath: firstFile.filePath,
@@ -337,14 +337,13 @@ async function startMultiFileImportSqlite(
   // headers declare does not get the other files rejected.
   let lockedGenomeBuild: string | null =
     (files.length > 1
-      ? await detectGenomeBuildFromFile(firstFile.filePath).catch(() => null)
+      ? await detectGenomeBuildFromFile(firstFile.filePath, signal).catch(() => null)
       : null) ??
     vcfOptions?.genomeBuild ??
     null
   if (lockedGenomeBuild === null) {
     try {
-      const caseRow = db.cases.getCase(caseId)
-      lockedGenomeBuild = caseRow.genome_build ?? null
+      lockedGenomeBuild = (await readDb(db, 'cases:genomeBuild', caseId)) ?? null
     } catch {
       lockedGenomeBuild = null
     }
@@ -359,12 +358,12 @@ async function startMultiFileImportSqlite(
     try {
       assertGenomeBuildMatches(
         lockedGenomeBuild,
-        await detectGenomeBuildFromFile(spec.filePath),
+        await detectGenomeBuildFromFile(spec.filePath, signal),
         spec.filePath
       )
       appended.push({ spec, index: i })
     } catch (error) {
-      outcomes.set(i, appendFailure(spec, error))
+      if (!isCancelled()) outcomes.set(i, appendFailure(spec, error))
     }
   }
 
@@ -390,14 +389,14 @@ async function startMultiFileImportSqlite(
         createWorkerClient:
           executor instanceof SqliteImportExecutor ? executor.createWorkerClient : undefined
       })
-      results.forEach((result, n) => {
+      for (const [n, result] of results.entries()) {
         const { spec, index } = appended[n]
-        if (result.cancelled === true) return
+        if (result.cancelled === true) continue
         if (result.error !== undefined) {
           outcomes.set(index, appendFailure(spec, result.error))
-          return
+          continue
         }
-        recordImportFile(db, caseId, spec, result.variantCount)
+        await recordImportFile(db, caseId, spec, result.variantCount)
         totalVariants += result.variantCount
         totalSkipped += result.skipped
         unrankedLists.push(result.unrankedClinvar)
@@ -409,7 +408,7 @@ async function startMultiFileImportSqlite(
           variantType: spec.variantType,
           variantCount: result.variantCount
         })
-      })
+      }
     } catch (error) {
       for (const { spec, index } of appended) {
         if (!outcomes.has(index)) outcomes.set(index, appendFailure(spec, error))
@@ -439,6 +438,14 @@ async function startMultiFileImportSqlite(
   }
 }
 
+const nothingImported = (startTime: number): MultiFileImportResult => ({
+  caseId: 0,
+  totalVariants: 0,
+  totalSkipped: 0,
+  files: [],
+  elapsed: Date.now() - startTime
+})
+
 /** A file's warnings, naming the file when the case has several. */
 function fileWarnings(
   spec: MultiFileImportSpec,
@@ -459,17 +466,17 @@ function appendFailure(spec: MultiFileImportSpec, error: unknown): MultiFileImpo
 }
 
 /** Per-file provenance of a multi-file case (best effort). */
-function recordImportFile(
+async function recordImportFile(
   db: DatabaseService,
   caseId: number,
   spec: MultiFileImportSpec,
   variantCount: number
-): void {
+): Promise<void> {
   try {
-    db.cases.insertImportFile({
+    await writeDb(db, 'import-file:record', {
       case_id: caseId,
       file_path: spec.filePath,
-      file_size: statSync(spec.filePath).size,
+      file_size: await onDrive({ task: 'fileSize', limitMs: DRIVE_LIMIT_MS }, spec.filePath),
       variant_type: spec.variantType,
       caller: spec.caller,
       variant_count: variantCount,
@@ -516,7 +523,15 @@ export async function startMultiFileImport(
       executor.cancel()
     },
     async () => {
-      const selectedSample = await resolveCaseSample(files[0]?.filePath, vcfOptions?.selectedSample)
+      const startTime = Date.now()
+      const { signal } = controller
+      const { resolveCaseSample } = await import('./import-logic-append')
+      const selectedSample = await resolveCaseSample(
+        files[0]?.filePath,
+        vcfOptions?.selectedSample,
+        signal
+      )
+      if (signal.aborted) return nothingImported(startTime)
       if (selectedSample !== undefined) vcfOptions = { ...vcfOptions, selectedSample }
       if (session.capabilities.backend === 'postgres') {
         const storageFilters =
@@ -547,7 +562,7 @@ export async function startMultiFileImport(
         getSession,
         getDb,
         callbacks,
-        controller.signal,
+        signal,
         filtersPayload
       )
     }

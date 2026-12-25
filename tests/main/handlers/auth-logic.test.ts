@@ -33,14 +33,14 @@ describe('auth-logic', () => {
   })
 
   describe('isAccountsEnabled', () => {
-    it('returns false when no users exist', () => {
-      const result = authLogic.isAccountsEnabled(getDb)
+    it('returns false when no users exist', async () => {
+      const result = await authLogic.isAccountsEnabled(getDb)
       expect(result).toBe(false)
     })
 
     it('returns true after creating first user', async () => {
       await db.auth.createFirstUser('admin', 'Admin User', 'password123')
-      const result = authLogic.isAccountsEnabled(getDb)
+      const result = await authLogic.isAccountsEnabled(getDb)
       expect(result).toBe(true)
     })
   })
@@ -131,15 +131,15 @@ describe('auth-logic', () => {
   })
 
   describe('listUsers (admin check)', () => {
-    it('throws when not authenticated', () => {
-      expect(() => authLogic.listUsers(getDb)).toThrow('Only admins can list users')
+    it('throws when not authenticated', async () => {
+      await expect(authLogic.listUsers(getDb)).rejects.toThrow('Only admins can list users')
     })
 
     it('returns users when admin', async () => {
       await db.auth.createFirstUser('admin', 'Admin User', 'password123')
       await authLogic.login('admin', 'password123', getDb)
 
-      const users = authLogic.listUsers(getDb) as Array<{ username: string }>
+      const users = (await authLogic.listUsers(getDb)) as Array<{ username: string }>
       expect(users.length).toBe(1)
       expect(users[0].username).toBe('admin')
     })

@@ -1,12 +1,11 @@
 import { dialog } from 'electron'
-import { lstatSync } from 'node:fs'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import type { z } from 'zod'
 import { wrapHandler } from '../errorHandler'
 import { InvalidParametersError } from '../errors'
 import type { HandlerDependencies } from '../types'
 import { safeEmit } from '../utils/safeEmit'
-import { loadSettings, saveSettings } from '../utils/settings-io'
+import { importDialogFolder, loadSettings, saveSettings } from '../utils/settings-io'
 import {
   addAllowedImportPath,
   isStrictlyEnrolledPath,
@@ -23,18 +22,11 @@ import {
   ImportVcfPreviewParamsSchema,
   ImportJsonPreviewParamsSchema
 } from '../../../shared/ipc/domains/import-schemas'
-import {
-  startImport,
-  cancelImport,
-  getVcfPreview,
-  getVcfMultiPreview,
-  startMultiFileImport
-} from './import-logic'
+import { startImport, cancelImport, startMultiFileImport } from './import-logic'
 import type { ImportCallbacks, MultiFileImportSpec } from './import-logic'
+import { onDriveWhileItAnswers } from '../../services/drive/drive-watch'
 import type { StorageSession } from '../../storage/session'
-import type { VcfMultiPreviewResult } from '../../../shared/types/import'
 import { IMPORTABLE_VARIANT_EXTENSIONS } from '../../../shared/utils/importable-file'
-import { getJsonFieldPreview } from '../../import/json-preview'
 
 /**
  * Serializable filter payload sent from the renderer over IPC: a BED file
@@ -52,35 +44,33 @@ function throwUnallowedImportPath(channel: string, filePath: string, label = 'fi
 function isSupportedDroppedVcf(filePath: string): boolean {
   if (!isAbsolute(filePath) || resolve(filePath) !== filePath) return false
   const lower = filePath.toLowerCase()
-  if (!lower.endsWith('.vcf') && !lower.endsWith('.vcf.gz')) return false
-  return isRegularFile(filePath)
+  return lower.endsWith('.vcf') || lower.endsWith('.vcf.gz')
 }
 
-function isRegularFile(filePath: string): boolean {
-  try {
-    return lstatSync(filePath).isFile()
-  } catch {
-    return false
-  }
+/** Those of `filePaths` that are files, after they are enrolled. */
+async function enrollRegularFiles(filePaths: string[]): Promise<string[]> {
+  if (filePaths.length === 0) return []
+  const files = await onDriveWhileItAnswers('regularFiles', filePaths)
+  for (const filePath of files) await addAllowedImportPath(filePath)
+  return files
 }
 
-function enrollTrustedSiblingBeds(
-  preview: VcfMultiPreviewResult,
+async function enrollTrustedSiblingBeds(
+  siblingBedFiles: string[],
   selectedVcfPaths: string[]
-): void {
+): Promise<void> {
   const selectedDirectories = new Set(selectedVcfPaths.map((filePath) => dirname(filePath)))
-  for (const bedFile of preview.siblingBedFiles) {
-    const lower = bedFile.toLowerCase()
-    if (
-      isAbsolute(bedFile) &&
-      resolve(bedFile) === bedFile &&
-      selectedDirectories.has(dirname(bedFile)) &&
-      (lower.endsWith('.bed') || lower.endsWith('.bed.gz')) &&
-      isRegularFile(bedFile)
-    ) {
-      addAllowedImportPath(bedFile)
-    }
-  }
+  await enrollRegularFiles(
+    siblingBedFiles.filter((bedFile) => {
+      const lower = bedFile.toLowerCase()
+      return (
+        isAbsolute(bedFile) &&
+        resolve(bedFile) === bedFile &&
+        selectedDirectories.has(dirname(bedFile)) &&
+        (lower.endsWith('.bed') || lower.endsWith('.bed.gz'))
+      )
+    })
+  )
 }
 
 /** Shared callbacks that wire logic-layer events to renderer via safeEmit. */
@@ -103,7 +93,7 @@ export function registerImportHandlers({
 
       const result = await dialog.showOpenDialog({
         title: 'Select Variant File',
-        defaultPath: settings.lastImportDirectory,
+        defaultPath: await importDialogFolder(settings),
         properties: ['openFile'],
         filters: [
           { name: 'Variant Files', extensions: [...IMPORTABLE_VARIANT_EXTENSIONS] },
@@ -119,7 +109,7 @@ export function registerImportHandlers({
 
       const filePath = result.filePaths[0]
       for (const p of result.filePaths) {
-        addAllowedImportPath(p)
+        await addAllowedImportPath(p)
       }
       await saveSettings({ ...settings, lastImportDirectory: dirname(filePath) })
 
@@ -137,7 +127,7 @@ export function registerImportHandlers({
         }
 
         const [validatedPath, validatedCaseName, validatedOptions] = parsed.data
-        if (!isStrictlyEnrolledPath(validatedPath)) {
+        if (!(await isStrictlyEnrolledPath(validatedPath))) {
           throwUnallowedImportPath('import:start', validatedPath)
         }
         return startImport(
@@ -177,22 +167,18 @@ export function registerImportHandlers({
 
         const [validatedCaseName, validatedFiles, validatedOptions, validatedFiltersPayload] =
           parsed.data
-        validatedFiles.forEach((file, index) => {
-          if (!isStrictlyEnrolledPath(file.filePath)) {
-            throwUnallowedImportPath(
-              'import:startMultiFile',
-              file.filePath,
-              `files[${index}].filePath`
-            )
+        for (const [index, { filePath }] of validatedFiles.entries()) {
+          if (!(await isStrictlyEnrolledPath(filePath))) {
+            throwUnallowedImportPath('import:startMultiFile', filePath, `files[${index}].filePath`)
           }
-        })
+        }
 
         const bedFile = validatedFiltersPayload?.bedFile
         if (
           bedFile !== undefined &&
           bedFile !== null &&
           bedFile !== '' &&
-          !isStrictlyEnrolledPath(bedFile)
+          !(await isStrictlyEnrolledPath(bedFile))
         ) {
           throwUnallowedImportPath('import:startMultiFile', bedFile, 'filtersPayload.bedFile')
         }
@@ -226,10 +212,10 @@ export function registerImportHandlers({
       }
 
       const [validatedPath] = parsed.data
-      if (!isStrictlyEnrolledPath(validatedPath)) {
+      if (!(await isStrictlyEnrolledPath(validatedPath))) {
         throwUnallowedImportPath('import:vcfPreview', validatedPath)
       }
-      return getVcfPreview(validatedPath)
+      return onDriveWhileItAnswers('vcfPreview', validatedPath)
     })
   })
 
@@ -242,10 +228,10 @@ export function registerImportHandlers({
         )
       }
       const [validatedPath] = parsed.data
-      if (!isStrictlyEnrolledPath(validatedPath)) {
+      if (!(await isStrictlyEnrolledPath(validatedPath))) {
         throwUnallowedImportPath('import:jsonPreview', validatedPath)
       }
-      return getJsonFieldPreview(validatedPath)
+      return onDriveWhileItAnswers('jsonPreview', validatedPath)
     })
   })
 
@@ -259,13 +245,13 @@ export function registerImportHandlers({
       }
 
       const [validatedPaths] = parsed.data
-      validatedPaths.forEach((filePath, index) => {
-        if (!isStrictlyEnrolledPath(filePath)) {
+      for (const [index, filePath] of validatedPaths.entries()) {
+        if (!(await isStrictlyEnrolledPath(filePath))) {
           throwUnallowedImportPath('import:vcfMultiPreview', filePath, `filePaths[${index}]`)
         }
-      })
-      const preview = (await getVcfMultiPreview(validatedPaths)) as VcfMultiPreviewResult
-      enrollTrustedSiblingBeds(preview, validatedPaths)
+      }
+      const preview = await onDriveWhileItAnswers('vcfMultiPreview', validatedPaths)
+      await enrollTrustedSiblingBeds(preview.siblingBedFiles, validatedPaths)
       return preview
     })
   })
@@ -300,9 +286,7 @@ export function registerImportHandlers({
           'import:enrollDroppedFiles: missing trusted preload enrollment token'
         )
       }
-      const enrolledPaths = payload.filePaths.filter(isSupportedDroppedVcf)
-      for (const filePath of enrolledPaths) addAllowedImportPath(filePath)
-      return enrolledPaths
+      return enrollRegularFiles(payload.filePaths.filter(isSupportedDroppedVcf))
     })
   })
 
@@ -312,7 +296,7 @@ export function registerImportHandlers({
 
       const result = await dialog.showOpenDialog({
         title: 'Select VCF Files',
-        defaultPath: settings.lastImportDirectory,
+        defaultPath: await importDialogFolder(settings),
         properties: ['openFile', 'multiSelections'],
         filters: [
           { name: 'VCF Files', extensions: ['vcf', 'gz'] },
@@ -326,7 +310,7 @@ export function registerImportHandlers({
 
       await saveSettings({ ...settings, lastImportDirectory: dirname(result.filePaths[0]) })
       for (const p of result.filePaths) {
-        addAllowedImportPath(p)
+        await addAllowedImportPath(p)
       }
       return result.filePaths
     })
@@ -338,7 +322,7 @@ export function registerImportHandlers({
 
       const result = await dialog.showOpenDialog({
         title: 'Select BED Region File',
-        defaultPath: settings.lastImportDirectory,
+        defaultPath: await importDialogFolder(settings),
         properties: ['openFile'],
         filters: [
           { name: 'BED Files', extensions: ['bed', 'gz'] },
@@ -354,7 +338,7 @@ export function registerImportHandlers({
       // (matches the behavior of import:selectFile / import:selectFiles).
       await saveSettings({ ...settings, lastImportDirectory: dirname(result.filePaths[0]) })
       for (const p of result.filePaths) {
-        addAllowedImportPath(p)
+        await addAllowedImportPath(p)
       }
       return result.filePaths[0]
     })

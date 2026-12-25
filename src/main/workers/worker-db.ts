@@ -15,6 +15,7 @@ import {
   indexFtsRowsAbove,
   rebuildAllFtsIndexes
 } from '../database/fts-trigger-management'
+import { applyMmapSize } from '../database/mmap-size'
 import { assertNotHexLiteralKey } from '../database/sqlcipher-key-guard'
 import {
   REBUILD_VARIANT_SUMMARY_SQL,
@@ -57,7 +58,7 @@ export function openWorkerDatabase(dbPath: string, encryptionKey?: string): Data
   // shortcut: SQLite3MC < 2.6.0 does not encrypt disk temp files; keep MEMORY when encrypted (#614).
   const isEncrypted = encryptionKey !== undefined && encryptionKey !== ''
   db.pragma(isEncrypted ? 'temp_store = MEMORY' : 'temp_store = DEFAULT')
-  db.pragma(`mmap_size = ${DATABASE_CONFIG.MMAP_SIZE_BYTES}`)
+  applyMmapSize(db)
   db.pragma('wal_autocheckpoint = 0')
   // Bounds the ANALYZE / PRAGMA optimize at session end, as on the main connection.
   db.pragma(`analysis_limit = ${DATABASE_CONFIG.ANALYSIS_LIMIT}`)

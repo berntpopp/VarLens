@@ -16,14 +16,17 @@ import Database from 'better-sqlite3-multiple-ciphers'
 import { DATABASE_CONFIG } from '../../shared/config'
 import { createRepositories } from '../database/createRepositories'
 import { assertNotHexLiteralKey } from '../database/sqlcipher-key-guard'
+import { runSessionWrite } from '../database/session-writes'
 import { encodeWorkerError } from '../database/worker-error-codec'
 import { executeSqliteWriteTask } from '../storage/sqlite/sqlite-write-dispatch'
 import { applyAuthWrite } from '../services/auth/auth-writes'
+import { mayBegin } from '../services/drive/change-gate'
 import { runWithRequestContext } from '../security/request-context'
-import type {
-  WriteWorkerData,
-  WriteWorkerRequest,
-  WriteWorkerResponse
+import {
+  isCommitGated,
+  type WriteWorkerData,
+  type WriteWorkerRequest,
+  type WriteWorkerResponse
 } from './write-worker-protocol'
 
 /**
@@ -36,7 +39,7 @@ export const WRITE_WORKER_BUSY_TIMEOUT_MS = 60_000
 if (!parentPort) throw new Error('Must be run as worker thread')
 
 const port = parentPort
-const { dbPath, encryptionKey } = workerData as WriteWorkerData
+const { dbPath, encryptionKey, gate } = workerData as WriteWorkerData
 
 if (encryptionKey !== undefined && encryptionKey !== '') {
   assertNotHexLiteralKey(encryptionKey)
@@ -65,14 +68,9 @@ port.on('message', (request: WriteWorkerRequest) => {
   tail = tail.then(async () => {
     let response: WriteWorkerResponse
     try {
-      const result =
-        'auth' in request
-          ? applyAuthWrite(db, request.auth)
-          : request.actor !== undefined
-            ? await runWithRequestContext({ actor: request.actor, runtime: 'desktop' }, () =>
-                executeSqliteWriteTask(repos, request.task)
-              )
-            : await executeSqliteWriteTask(repos, request.task)
+      const result = isCommitGated(request)
+        ? await commitUnlessGivenUp(() => run(request))
+        : await run(request)
       response = { id: request.id, ok: true, result }
     } catch (error) {
       response = { id: request.id, ok: false, error: encodeWorkerError(error) }
@@ -80,6 +78,34 @@ port.on('message', (request: WriteWorkerRequest) => {
     port.postMessage(response)
   })
 })
+
+async function run(request: WriteWorkerRequest): Promise<unknown> {
+  if ('auth' in request) return applyAuthWrite(db, request.auth)
+  if ('write' in request) {
+    return runSessionWrite({ ...repos, database: db }, request.write, request.args)
+  }
+  const execute = (): Promise<unknown> => executeSqliteWriteTask(repos, request.task)
+  if (request.actor === undefined) return execute()
+  return runWithRequestContext({ actor: request.actor, runtime: 'desktop' }, execute)
+}
+
+/**
+ * A write that hung with its drive must not come after a newer one. So it takes the lock of
+ * the database before it reads anything, and is only committed if main did not give it up
+ * meanwhile. If it did so too late, the newer write waits for the lock.
+ */
+async function commitUnlessGivenUp(write: () => Promise<unknown>): Promise<unknown> {
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const result = await write()
+    if (!mayBegin(gate)) throw new Error('Nobody waits for this write any more')
+    db.exec('COMMIT')
+    return result
+  } catch (error) {
+    if (db.inTransaction) db.exec('ROLLBACK')
+    throw error
+  }
+}
 
 port.on('close', () => {
   db.close()

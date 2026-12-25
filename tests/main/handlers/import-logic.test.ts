@@ -259,6 +259,7 @@ describe('import-logic VCF + multi-file routing', () => {
     await expect(
       startImport('/abs/second.vcf', 'Second', undefined, () => session as never, {})
     ).rejects.toThrow(/already in progress/i)
+    await vi.waitFor(() => expect(importMultiFile).toHaveBeenCalled())
     cancelImport()
 
     expect(cancel).toHaveBeenCalledOnce()
@@ -271,6 +272,27 @@ describe('import-logic VCF + multi-file routing', () => {
       elapsed: 1
     })
     await pending
+  })
+
+  it('ends at once when it is cancelled before the header of the first file is read', async () => {
+    const importMultiFile = vi.fn()
+    const executor = { importSingleFile: vi.fn(), importMultiFile, cancel: vi.fn() }
+    const session = {
+      capabilities: { backend: 'postgres' },
+      getImportExecutor: () => executor
+    }
+    const pending = startMultiFileImport(
+      'Multi case',
+      [{ filePath: '/abs/a.vcf', variantType: 'snv-indel', caller: null, annotationFormat: null }],
+      undefined,
+      () => session as never,
+      (() => ({})) as never,
+      {}
+    )
+    cancelImport()
+
+    expect(await pending).toMatchObject({ caseId: 0, files: [] })
+    expect(importMultiFile).not.toHaveBeenCalled()
   })
 
   it('translates ImportFiltersPayload (bedFile) to StorageImportFileFilters (bedFilePath) on PG path', async () => {

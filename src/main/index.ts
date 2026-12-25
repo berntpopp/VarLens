@@ -1,3 +1,4 @@
+import './thread-pool'
 import {
   app,
   dialog,
@@ -31,10 +32,14 @@ import { installWebContentsSecurityGuards } from './security/web-contents-guard'
 import { beginDatabaseStartup, completeDatabaseStartup } from './database/startup-gate'
 import { openDefaultDatabaseAfterWindow, startSqliteHousekeeping } from './startup-sequence'
 import { triggerStartupRebuildIfNeeded } from './ipc/handlers/cohort'
-import { installQuitCleanup } from './quit-cleanup'
+import { safeEmit } from './ipc/utils/safeEmit'
+import { installQuitCleanup, QUIT_CLEANUP_TIMEOUT_MS, type StuckThreads } from './quit-cleanup'
+import { isAnyThreadStuck } from './services/drive/stuck-threads'
+import { askBeforeClosing, mayQuit } from './unsaved-question'
 import { sweepStaleZipTempDirs } from './import/TempDirectoryManager'
 import { cleanupAllZipExtractions } from './ipc/handlers/batch-import-logic'
 import { cancelActiveExport } from './ipc/handlers/export-logic'
+import { cancelImport } from './ipc/handlers/import-logic'
 import { jobRunner } from './services/jobs/runner'
 import { desktopApiFetch, setApiFetch } from './services/api/http-fetch'
 import { netRequestFetch } from './services/api/net-request-fetch'
@@ -129,6 +134,8 @@ function createWindow(): BrowserWindow {
       mainWindow.webContents.openDevTools()
     }
   })
+
+  askBeforeClosing(mainWindow)
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     // Renderer-added domains (`shell:updateUserDomains`) must never reach
@@ -326,6 +333,7 @@ if (gotTheLock !== true) {
         initDatabaseManagerSafe()
       },
       onSettled: () => {
+        getDatabaseManager().onDriveState = (state) => safeEmit('database:driveState', state)
         completeDatabaseStartup()
         markMilestone('database-ready')
       },
@@ -356,10 +364,11 @@ if (gotTheLock !== true) {
   // Hold the quit until active workers are cancelled, the database is closed,
   // and decrypted ZIP extractions are removed (in that order so workers don't
   // read deleted temp files).
-  installQuitCleanup(app, async () => {
+  const cleanUp = async (): Promise<void> => {
     const activeJobs = jobRunner
       .list()
       .filter((j) => j.status === 'running' || j.status === 'queued')
+    cancelImport()
     await Promise.allSettled([
       ...activeJobs.map((j) => jobRunner.cancel(j.id)),
       cancelActiveExport()
@@ -367,7 +376,18 @@ if (gotTheLock !== true) {
     await jobRunner.waitForIdle(2_500)
     await closeDatabaseManager()
     cleanupAllZipExtractions()
-  })
+  }
+  const stuckThreads: StuckThreads = {
+    isAny: isAnyThreadStuck,
+    hideWindows: () => BrowserWindow.getAllWindows().forEach((window) => window.hide()),
+    endWithoutThem: () => {
+      mainLogger.warn('A thread still waits for a drive; ending without it', 'app')
+      session.defaultSession.flushStorageData()
+      // Electron waits for its threads after this event, for ever.
+      app.once('quit', () => process.kill(process.pid, 'SIGKILL'))
+    }
+  }
+  installQuitCleanup(app, cleanUp, QUIT_CLEANUP_TIMEOUT_MS, stuckThreads, mayQuit)
 
   // Quit when all windows are closed, except on macOS. There, it's common
   // for applications and their menu bar to stay active until the user quits

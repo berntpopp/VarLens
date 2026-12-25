@@ -65,12 +65,12 @@ describe('extractZip — enrolls extracted files for the strict path-authority g
     expect(result.errors).toEqual([])
     expect(result.files.length).toBe(2)
     for (const extractedFile of result.files) {
-      expect(isStrictlyEnrolledPath(extractedFile)).toBe(true)
+      expect(await isStrictlyEnrolledPath(extractedFile)).toBe(true)
     }
 
     cleanupZipTemp(result.extractionId)
     for (const extractedFile of result.files) {
-      expect(isStrictlyEnrolledPath(extractedFile)).toBe(false)
+      expect(await isStrictlyEnrolledPath(extractedFile)).toBe(false)
     }
   })
 
@@ -94,18 +94,18 @@ describe('extractZip — enrolls extracted files for the strict path-authority g
     expect(first.extractionId).not.toBe(second.extractionId)
     expect(first.files).toHaveLength(1)
     expect(second.files).toHaveLength(1)
-    expect(isStrictlyEnrolledPath(first.files[0])).toBe(true)
-    expect(isStrictlyEnrolledPath(second.files[0])).toBe(true)
+    expect(await isStrictlyEnrolledPath(first.files[0])).toBe(true)
+    expect(await isStrictlyEnrolledPath(second.files[0])).toBe(true)
 
     cleanupZipTemp(first.extractionId)
 
-    expect(isStrictlyEnrolledPath(first.files[0])).toBe(false)
-    expect(isStrictlyEnrolledPath(second.files[0])).toBe(true)
+    expect(await isStrictlyEnrolledPath(first.files[0])).toBe(false)
+    expect(await isStrictlyEnrolledPath(second.files[0])).toBe(true)
 
     // A stale cleanup capability is idempotent and cannot revoke another
     // extraction's enrollment.
     cleanupZipTemp(first.extractionId)
-    expect(isStrictlyEnrolledPath(second.files[0])).toBe(true)
+    expect(await isStrictlyEnrolledPath(second.files[0])).toBe(true)
   })
 
   it('does not let cleanup of a completed extraction disturb another extraction in flight', async () => {
@@ -155,13 +155,13 @@ describe('extractZip — enrolls extracted files for the strict path-authority g
     await secondStarted
 
     cleanupZipTemp(first.extractionId)
-    expect(isStrictlyEnrolledPath(first.files[0])).toBe(false)
+    expect(await isStrictlyEnrolledPath(first.files[0])).toBe(false)
 
     releaseSecond()
     const second = await secondPromise
     extractionIds.add(second.extractionId)
     expect(second.errors).toEqual([])
     expect(second.files).toHaveLength(1)
-    expect(isStrictlyEnrolledPath(second.files[0])).toBe(true)
+    expect(await isStrictlyEnrolledPath(second.files[0])).toBe(true)
   })
 })

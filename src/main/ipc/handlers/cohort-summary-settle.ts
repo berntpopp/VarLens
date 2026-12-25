@@ -22,6 +22,7 @@ import { mainLogger } from '../../services/MainLogger'
 import { formatErrorMessage } from '../../../shared/errors/format-error-message'
 import { spawnRebuildWorker } from './cohort-logic'
 import type { DatabaseService } from '../../database/DatabaseService'
+import { readDb, readStartupState } from '../../database/read-db'
 
 /** Payload of the `cohort:summaryRebuilt` event (phase fields: rebuild progress). */
 export interface CohortStaleEvent {
@@ -40,7 +41,7 @@ export type RebuildCohortSummary = typeof spawnRebuildWorker
 /** Drop the cohort filter metadata cached from the summary tables. */
 export function invalidateCohortReadCaches(db: DatabaseService): void {
   try {
-    db.cohort.invalidateColumnMetaCache()
+    db.invalidateColumnMetaCache()
   } catch (e) {
     mainLogger.warn(
       `Failed to invalidate cohort column metadata: ${formatErrorMessage(e, 'unknown error')}`,
@@ -54,9 +55,9 @@ export function invalidateCohortReadCaches(db: DatabaseService): void {
  * import session that never reached its orderly end. An unreadable state is
  * reported as current — there is nothing a rebuild could do about it here.
  */
-export function cohortSummaryNeedsRebuild(db: DatabaseService): boolean {
+export async function cohortSummaryNeedsRebuild(db: DatabaseService): Promise<boolean> {
   try {
-    return db.cohortSummary.getStatus().is_stale || db.needsStartupRebuild()
+    return (await readDb(db, 'cohort:isStale')) || (await readStartupState(db)).needsRebuild
   } catch (e) {
     mainLogger.warn(
       `Failed to read cohort summary status: ${formatErrorMessage(e, 'unknown error')}`,
@@ -130,7 +131,7 @@ export async function settleCohortSummaryAfterImport(
   announcer?: CohortStaleAnnouncer
 ): Promise<void> {
   invalidateCohortReadCaches(db)
-  if (cohortSummaryNeedsRebuild(db)) {
+  if (await cohortSummaryNeedsRebuild(db)) {
     // Not a second "stale" for a renderer that already shows the banner.
     const notify: EmitCohortStale | undefined =
       announcer?.announced() === true

@@ -41,7 +41,7 @@ afterEach(() => {
 })
 
 /** Collect lines from a capped stream via readline, resolving with lines or rejecting with the stream's error. */
-function collectLines(
+async function collectLines(
   filePath: string,
   opts?: {
     maxLineBytes?: number
@@ -50,8 +50,8 @@ function collectLines(
     minCompressionRatioBytes?: number
   }
 ) {
+  const { stream } = await createCappedLineStream(filePath, opts)
   return new Promise<string[]>((resolve, reject) => {
-    const { stream } = createCappedLineStream(filePath, opts)
     const rl = createInterface({ input: stream, crlfDelay: Infinity })
     const lines: string[] = []
     let settled = false
@@ -76,9 +76,9 @@ function collectLines(
 }
 
 /** Count a large capped stream without retaining every decompressed line. */
-function countLines(filePath: string): Promise<number> {
+async function countLines(filePath: string): Promise<number> {
+  const { stream } = await createCappedLineStream(filePath)
   return new Promise<number>((resolve, reject) => {
-    const { stream } = createCappedLineStream(filePath)
     const rl = createInterface({ input: stream, crlfDelay: Infinity })
     let count = 0
     let settled = false

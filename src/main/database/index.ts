@@ -89,6 +89,7 @@ export function getDatabaseService() {
  */
 export async function closeDatabaseManager(): Promise<void> {
   if (databaseManager) {
+    databaseManager.cancelSwitch()
     await databaseManager.close()
     databaseManager = null
   }

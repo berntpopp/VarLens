@@ -17,6 +17,7 @@ import { DATABASE_CONFIG } from '../../shared/config'
 import type { CaseDeletePhase } from '../../shared/types/case-delete-job'
 import { ensureSecondaryFtsTriggers } from '../database/fts-trigger-management'
 import { createFTSTriggers } from '../database/schema'
+import { applyMmapSize } from '../database/mmap-size'
 import { assertNotHexLiteralKey } from '../database/sqlcipher-key-guard'
 import { MARK_STALE_SQL } from '../../shared/sql/cohort-summary-rebuild'
 import { rebuildCohortSummaryCancellable } from './cancellable-summary-rebuild'
@@ -164,7 +165,7 @@ function openDatabase(dbPath: string, encryptionKey?: string): DatabaseType {
   db.pragma(`cache_size = ${DATABASE_CONFIG.CACHE_SIZE_KB}`)
   const isEncrypted = encryptionKey !== undefined && encryptionKey !== ''
   db.pragma(isEncrypted ? 'temp_store = MEMORY' : 'temp_store = DEFAULT')
-  db.pragma(`mmap_size = ${DATABASE_CONFIG.MMAP_SIZE_BYTES}`)
+  applyMmapSize(db)
   db.pragma('journal_size_limit = 67108864')
 
   return db

@@ -31,34 +31,38 @@ describe('migration v46: summaries counted before the no-call rule are rebuilt',
     service.variants.insertVariantsBatch(carrier, [makeVariant({ ...SV, gt_num: '0/1' })])
     service.cohortSummary.rebuild()
     // The summary as the previous version wrote it: the no-call counted too.
-    service.db.exec('UPDATE cohort_variant_summary SET carrier_count = 2')
-    service.db.exec('PRAGMA user_version = 45')
+    service.database.exec('UPDATE cohort_variant_summary SET carrier_count = 2')
+    service.database.exec('PRAGMA user_version = 45')
   })
 
   afterEach(() => service.close())
 
   const svRows = (): unknown[] =>
-    service.db.prepare('SELECT carrier_count FROM cohort_variant_summary WHERE pos = 5000').all()
+    service.database
+      .prepare('SELECT carrier_count FROM cohort_variant_summary WHERE pos = 5000')
+      .all()
 
   it('is the latest schema version and flags the populated summary stale', () => {
-    runMigrations(service.db)
-    expect(service.db.pragma('user_version', { simple: true })).toBe(LATEST_SQLITE_SCHEMA_VERSION)
+    runMigrations(service.database)
+    expect(service.database.pragma('user_version', { simple: true })).toBe(
+      LATEST_SQLITE_SCHEMA_VERSION
+    )
     expect(
-      service.db.prepare("SELECT value FROM cohort_summary_meta WHERE key = 'is_stale'").get()
+      service.database.prepare("SELECT value FROM cohort_summary_meta WHERE key = 'is_stale'").get()
     ).toEqual({ value: '1' })
   })
 
   it('a case delete after the migration takes carrier_count to 0 and removes the row', async () => {
-    runMigrations(service.db)
+    runMigrations(service.database)
     // As the delete worker does: a stale summary is rebuilt, not patched.
-    const summary = openSummaryRemovalForDelete(service.db, false)
+    const summary = openSummaryRemovalForDelete(service.database, false)
     expect(summary).toBeNull()
-    await deleteCasesIncrementally(service.db, [carrier], {
+    await deleteCasesIncrementally(service.database, [carrier], {
       summary,
       isCancelled: () => false,
       onProgress: () => undefined
     })
-    await rebuildCohortSummaryCancellable(service.db, () => false)
+    await rebuildCohortSummaryCancellable(service.database, () => false)
     expect(svRows()).toEqual([])
   })
 })

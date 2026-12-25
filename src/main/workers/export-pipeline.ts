@@ -8,20 +8,8 @@
  */
 import { randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
-import {
-  accessSync,
-  closeSync,
-  constants,
-  createWriteStream,
-  existsSync,
-  fchmodSync,
-  fstatSync,
-  lstatSync,
-  openSync,
-  rmSync,
-  statSync
-} from 'node:fs'
-import { rename } from 'node:fs/promises'
+import { constants, createWriteStream, type WriteStream } from 'node:fs'
+import { access, lstat, open, rename, rm, stat, type FileHandle } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 
@@ -29,30 +17,27 @@ export function defaultExportTempFilePath(outputFilePath: string): string {
   return join(dirname(outputFilePath), `.varlens-export-${randomUUID()}.part`)
 }
 
-export function isDevicePath(filePath: string): boolean {
+export async function isDevicePath(filePath: string): Promise<boolean> {
   if (/^(?:\\\\\.\\|NUL$)/i.test(filePath)) return true
   try {
-    const st = statSync(filePath, { throwIfNoEntry: false })
-    return (
-      st !== undefined &&
-      (st.isCharacterDevice() || st.isBlockDevice() || st.isFIFO() || st.isSocket())
-    )
+    const st = await stat(filePath)
+    return st.isCharacterDevice() || st.isBlockDevice() || st.isFIFO() || st.isSocket()
   } catch {
     return false
   }
 }
 
-export function prepareExportFilePath(
+export async function prepareExportFilePath(
   outputFilePath: string,
   customTempFilePath?: string
-): {
+): Promise<{
   tempFilePath: string
   isDevice: boolean
-} {
-  if (existsSync(outputFilePath)) {
-    accessSync(outputFilePath, constants.W_OK)
-  }
-  const isDevice = isDevicePath(outputFilePath)
+}> {
+  await access(outputFilePath, constants.W_OK).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error
+  })
+  const isDevice = await isDevicePath(outputFilePath)
   const tempFilePath = isDevice
     ? outputFilePath
     : (customTempFilePath ?? defaultExportTempFilePath(outputFilePath))
@@ -203,6 +188,7 @@ export interface StreamToExportFileOptions {
   customTempFilePath?: string
   tempFilePrecreated?: { dev: number; ino: number }
   encoding?: BufferEncoding
+  signal?: AbortSignal
 }
 
 /**
@@ -214,31 +200,28 @@ export async function streamToExportFile(
   source: Iterable<unknown> | AsyncIterable<unknown>,
   options: StreamToExportFileOptions
 ): Promise<void> {
-  const { outputFilePath, customTempFilePath, tempFilePrecreated, encoding } = options
-  const { tempFilePath, isDevice } = prepareExportFilePath(outputFilePath, customTempFilePath)
+  const { outputFilePath, customTempFilePath, tempFilePrecreated, encoding, signal } = options
+  const { tempFilePath, isDevice } = await prepareExportFilePath(outputFilePath, customTempFilePath)
 
-  let fd: number | null = null
+  let file: FileHandle | null = null
   let createdTempFile = false
-  let stream: ReturnType<typeof createWriteStream> | null = null
+  let stream: WriteStream | null = null
 
   try {
     if (isDevice) {
       stream = createWriteStream(tempFilePath, encoding !== undefined ? { encoding } : undefined)
     } else {
-      let targetMode = 0o600
-      try {
-        targetMode = statSync(outputFilePath).mode & 0o777
-      } catch {
-        // Destination does not exist yet; default to 0o600
-      }
+      const targetMode = await stat(outputFilePath).then(
+        ({ mode }) => mode & 0o777,
+        () => 0o600 // Destination does not exist yet
+      )
 
       if (tempFilePrecreated !== undefined) {
-        if (lstatSync(tempFilePath).isSymbolicLink()) {
+        if ((await lstat(tempFilePath)).isSymbolicLink()) {
           throw new Error('Refusing to write to unexpected or replaced temporary export file')
         }
-        const openFlags = constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0)
-        fd = openSync(tempFilePath, openFlags)
-        const st = fstatSync(fd)
+        file = await open(tempFilePath, constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0))
+        const st = await file.stat()
         if (
           !st.isFile() ||
           st.dev !== tempFilePrecreated.dev ||
@@ -246,42 +229,24 @@ export async function streamToExportFile(
         ) {
           throw new Error('Refusing to write to unexpected or replaced temporary export file')
         }
-        createdTempFile = true
-        fchmodSync(fd, targetMode)
       } else {
-        fd = openSync(tempFilePath, 'wx', targetMode)
-        createdTempFile = true
-        fchmodSync(fd, targetMode)
+        file = await open(tempFilePath, 'wx', targetMode)
       }
+      createdTempFile = true
+      await file.chmod(targetMode)
 
-      stream = createWriteStream(tempFilePath, {
-        fd,
-        autoClose: true,
-        ...(encoding !== undefined ? { encoding } : {})
-      })
+      stream = file.createWriteStream(encoding !== undefined ? { encoding } : undefined)
     }
 
-    await pipeline(Readable.from(source), stream)
+    await pipeline(Readable.from(source), stream, { signal })
+    signal?.throwIfAborted()
     if (!isDevice) {
       await rename(tempFilePath, outputFilePath)
     }
   } catch (error) {
-    if (stream !== null) {
-      stream.destroy()
-    } else if (fd !== null) {
-      try {
-        closeSync(fd)
-      } catch {
-        // ignore
-      }
-    }
-    if (createdTempFile && !isDevice) {
-      try {
-        rmSync(tempFilePath, { force: true })
-      } catch {
-        // ignore
-      }
-    }
+    if (stream !== null) stream.destroy()
+    else await file?.close().catch(() => undefined)
+    if (createdTempFile) await rm(tempFilePath, { force: true }).catch(() => undefined)
     throw error
   }
 }

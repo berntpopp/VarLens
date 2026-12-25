@@ -14,7 +14,7 @@ describe('SqliteImportExecutor', () => {
         ({
           getPath: () => '/tmp/test.varlens',
           getEncryptionKey: () => undefined,
-          cohort: { invalidateColumnMetaCache: vi.fn() }
+          invalidateColumnMetaCache: vi.fn()
         }) as never,
       createWorkerClient: () => ({ start, cancel: vi.fn() }) as never
     })
@@ -56,7 +56,7 @@ describe('SqliteImportExecutor', () => {
         ({
           getPath: () => '/tmp/test.varlens',
           getEncryptionKey: () => undefined,
-          cohort: { invalidateColumnMetaCache: vi.fn() }
+          invalidateColumnMetaCache: vi.fn()
         }) as never,
       createWorkerClient: () => ({ start, cancel: vi.fn() }) as never
     })
@@ -98,7 +98,7 @@ describe('SqliteImportExecutor', () => {
           getPath: () => '/tmp/test.varlens',
           getEncryptionKey: () => 'secret',
 
-          cohort: { invalidateColumnMetaCache }
+          invalidateColumnMetaCache
         }) as never,
       createWorkerClient: () => worker as never
     })
@@ -231,7 +231,7 @@ describe('SqliteImportExecutor', () => {
         ({
           getPath: () => '/tmp/test.varlens',
           getEncryptionKey: () => undefined,
-          cohort: { invalidateColumnMetaCache: vi.fn() }
+          invalidateColumnMetaCache: vi.fn()
         }) as never,
       createWorkerClient: () => ({ isRunning: false, start, cancel: vi.fn() }) as never
     })

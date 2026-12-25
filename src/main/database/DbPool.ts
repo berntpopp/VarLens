@@ -11,17 +11,22 @@
  *   await pool.destroy()
  *
  * Shortlist ranking and HPO prewarm run on a separate one-worker pool, the
- * only thread that loads the HPO index (see `SCORER_TASKS`).
+ * only thread that loads the HPO index (see `SCORER_TASKS`). The small reads that
+ * main needs before each call have a worker of their own too, so that they do not wait
+ * behind long queries; one alone answers in the order in which it was asked.
  *
  * An operation that needs the database file to itself (re-key) brackets its
  * work with `await pool.suspend()` / `pool.resume(key)`.
  */
 
+import { existsSync } from 'fs'
 import { resolve } from 'path'
 import os from 'os'
 import type { MessagePort } from 'worker_threads'
 import type { DbTask, DbTaskType } from '../../shared/types/db-task'
 import { DATABASE_CONFIG } from '../../shared/config'
+import { leaveBehind } from '../services/drive/stuck-threads'
+import type { SessionRead, SessionReadArgs, SessionReadResult } from './session-reads'
 import { fromTransportableWorkerError } from './worker-error-codec'
 
 // Use require() to load piscina — avoids Vite's static import analysis
@@ -58,6 +63,15 @@ const SCORER_TASKS: ReadonlySet<DbTaskType> = new Set([
   'hpo:explainGene'
 ])
 
+/** Reads by name that may take longer: they run with the other queries. */
+const LONG_READS: ReadonlySet<SessionRead> = new Set([
+  'audit:query',
+  'cases:duplicates',
+  'cohort:resolvePanels',
+  'startup:state',
+  'variants:compileExport'
+])
+
 type PiscinaConstructor = new (opts: DbPoolInitOptions) => PiscinaInstance
 
 let PiscinaClass: PiscinaConstructor | null = null
@@ -78,6 +92,11 @@ interface Suspension {
 export class DbPool {
   private pool: PiscinaInstance | null = null
   private scorerPool: PiscinaInstance | null = null
+  private smallReadsPool: PiscinaInstance | null = null
+  /** Set when the workers are given up: what their calls are answered with. */
+  private era: { givenUpWith?: Error } = {}
+  /** While the drive of the database does not answer: every read fails with it at once. */
+  refusal: Error | null = null
   private initOptions: DbPoolInitOptions | null = null
   private suspension: Suspension | null = null
   private readonly inFlight = new Set<Promise<unknown>>()
@@ -105,7 +124,7 @@ export class DbPool {
       geneRefDbPath?: string
     }
   ): void {
-    if (this.pool !== null || this.scorerPool !== null) {
+    if (this.pool !== null || this.scorerPool !== null || this.smallReadsPool !== null) {
       throw new Error('DbPool has live workers — call destroy() before init()')
     }
 
@@ -136,20 +155,12 @@ export class DbPool {
    */
   async run<T>(task: DbTask, ports: readonly MessagePort[] = []): Promise<T> {
     while (this.suspension !== null) await this.suspension.released
+    if (this.refusal !== null) throw this.refusal
 
     if (this.initOptions === null) throw new Error('DbPool not initialized — call init() first')
 
-    const Piscina = getPiscina()
-    const options = this.initOptions
-    const pool = SCORER_TASKS.has(task.type)
-      ? (this.scorerPool ??= new Piscina({
-          ...options,
-          minThreads: 1,
-          maxThreads: 1,
-          workerData: { ...options.workerData, hpoScorer: true }
-        }))
-      : (this.pool ??= new Piscina(options))
-
+    const era = this.era
+    const pool = this.poolFor(task, this.initOptions)
     const result = pool.run(task, { transferList: ports })
     this.inFlight.add(result)
     const forget = (): void => void this.inFlight.delete(result)
@@ -157,8 +168,45 @@ export class DbPool {
     // Restore typed errors (user-facing filter errors, NotFoundError, …) that
     // the worker encoded for the structured-clone hop.
     return (result as Promise<T>).catch((error: unknown) => {
-      throw fromTransportableWorkerError(error)
+      throw era.givenUpWith ?? fromTransportableWorkerError(error)
     })
+  }
+
+  private poolFor(task: DbTask, options: DbPoolInitOptions): PiscinaInstance {
+    const Piscina = getPiscina()
+    if (SCORER_TASKS.has(task.type)) {
+      return (this.scorerPool ??= new Piscina({
+        ...options,
+        minThreads: 1,
+        maxThreads: 1,
+        workerData: { ...options.workerData, hpoScorer: true }
+      }))
+    }
+    if (task.type === 'read' && !LONG_READS.has(task.params[0] as SessionRead)) {
+      return (this.smallReadsPool ??= new Piscina({ ...options, minThreads: 1, maxThreads: 1 }))
+    }
+    return (this.pool ??= new Piscina(options))
+  }
+
+  /** False in unit tests, which run the sources: they have no worker to ask. */
+  hasWorkers(): boolean {
+    return this.initOptions !== null && existsSync(this.initOptions.filename)
+  }
+
+  /** A read of session-reads.ts; use `readDb`. */
+  read<T extends SessionRead>(name: T, args: SessionReadArgs<T>): Promise<SessionReadResult<T>> {
+    return this.run<SessionReadResult<T>>({ type: 'read', params: [name, args] })
+  }
+
+  /**
+   * The drive of the database does not answer: its workers hang and cannot be ended.
+   * Fails their calls with `error` and forgets them; the next call starts new ones.
+   */
+  giveUpWorkers(error: Error): void {
+    this.era.givenUpWith = error
+    this.era = {}
+    this.inFlight.clear()
+    leaveBehind({ terminate: () => this.destroyWorkers() })
   }
 
   /**
@@ -202,9 +250,10 @@ export class DbPool {
   }
 
   private async destroyWorkers(): Promise<void> {
-    const pools = [this.pool, this.scorerPool]
+    const pools = [this.pool, this.scorerPool, this.smallReadsPool]
     this.pool = null
     this.scorerPool = null
+    this.smallReadsPool = null
     await Promise.all(pools.map((pool) => pool?.destroy()))
   }
 

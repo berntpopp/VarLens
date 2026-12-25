@@ -261,7 +261,7 @@ describe.skipIf(!RUN)('variant filter backend parity — issue #447', () => {
       'desktop export': outcome(async () => {
         const prepared = await prepareVariantExport(() => sqlite, sqliteCaseId, sqliteFilter())
         if (!('compiled' in prepared)) throw new Error(prepared.error ?? 'export refused')
-        const rows = sqlite.db
+        const rows = sqlite.database
           .prepare(prepared.compiled.sql)
           .all(...(prepared.compiled.parameters as unknown[])) as ParityFixtureVariant[]
         expect(prepared.count).toBe(rows.length)
@@ -287,9 +287,9 @@ describe.skipIf(!RUN)('variant filter backend parity — issue #447', () => {
     const pgParams = (): CohortSearchParams => structuredClone(withPanels(base, pgPanels()))
     return {
       'desktop cohort': outcome(() => {
-        const repos = (sqlite as unknown as { _repos: Repositories })._repos
+        const repos = (sqlite as unknown as { open: { repos: Repositories } }).open.repos
         const result = dispatchTask(
-          { db: sqlite.db, repos, geneRefDb: geneRef as unknown as GeneReferenceDb },
+          { db: sqlite.database, repos, geneRefDb: geneRef as unknown as GeneReferenceDb },
           {
             type: 'cohort:variants',
             params: [structuredClone(withPanels(base, sqlitePanels()))]
@@ -605,10 +605,10 @@ describe.skipIf(!RUN)('variant filter backend parity — issue #447', () => {
       )
     })
     const cohortFrequencies = async (genomeBuild: string) => {
-      const repos = (sqlite as unknown as { _repos: Repositories })._repos
+      const repos = (sqlite as unknown as { open: { repos: Repositories } }).open.repos
       const params = { genome_build: genomeBuild, limit: 1000, offset: 0 }
       const desktop = dispatchTask(
-        { db: sqlite.db, repos, geneRefDb: geneRef as unknown as GeneReferenceDb },
+        { db: sqlite.database, repos, geneRefDb: geneRef as unknown as GeneReferenceDb },
         { type: 'cohort:variants', params: [params] } as never
       ) as { data: Array<Record<string, unknown>> }
       const web = await new PostgresCohortRepository(pool, schema).queryVariants(params)
@@ -665,7 +665,9 @@ describe.skipIf(!RUN)('variant filter backend parity — issue #447', () => {
     // any path returns.
     const where = `chr = '${A.inGene.chr}' AND pos = ${A.inGene.pos} AND genome_build = 'GRCh38'`
     const setStored = async (value: string): Promise<void> => {
-      sqlite.db.exec(`UPDATE cohort_variant_summary SET cohort_frequency = ${value} WHERE ${where}`)
+      sqlite.database.exec(
+        `UPDATE cohort_variant_summary SET cohort_frequency = ${value} WHERE ${where}`
+      )
       await pool.query(
         `UPDATE "${schema}".cohort_variant_summary SET cohort_frequency = ${value} WHERE ${where}`
       )
@@ -1004,7 +1006,7 @@ describe.skipIf(!RUN)('variant filter backend parity — issue #447', () => {
 
     const star = `INSERT INTO case_variant_annotations (case_id, variant_id, starred, created_at, updated_at)`
     const where = `chr = '${A.otherChr.chr}' AND pos = ${A.otherChr.pos}`
-    sqlite.db.exec(
+    sqlite.database.exec(
       `${star} SELECT case_id, id, 1, 0, 0 FROM variants WHERE case_id = ${sqliteCaseIds[0]} AND ${where}`
     )
     await pool.query(
@@ -1017,7 +1019,7 @@ describe.skipIf(!RUN)('variant filter backend parity — issue #447', () => {
     try {
       await expectAll(shortlistPaths(0, { starredOnly: true }), ok([A.otherChr]))
     } finally {
-      sqlite.db.exec('DELETE FROM case_variant_annotations')
+      sqlite.database.exec('DELETE FROM case_variant_annotations')
       await pool.query(`DELETE FROM "${schema}".case_variant_annotations`)
     }
   }, 120_000)

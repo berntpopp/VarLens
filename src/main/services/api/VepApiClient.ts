@@ -12,7 +12,7 @@
 import Bottleneck from 'bottleneck'
 import { bareContig } from '../../../shared/utils/contig'
 import { canonicalGenomeBuildId } from '../../../shared/config/genome-builds.config'
-import { ApiCache } from './ApiCache'
+import type { ResponseCache } from './ApiCache'
 import {
   VepResponseSchema,
   type VepResponse,
@@ -108,13 +108,13 @@ export interface ExtractedScores {
 }
 
 export class VepApiClient {
-  private cache: ApiCache | null
+  private cache: ResponseCache | null
   private limiter: Bottleneck
   private abortController: AbortController | undefined
   private readonly baseUrl = 'https://rest.ensembl.org'
   private readonly baseUrlGrch37 = 'https://grch37.rest.ensembl.org'
 
-  constructor(cache: ApiCache | null) {
+  constructor(cache: ResponseCache | null) {
     this.cache = cache
 
     // Configure Bottleneck for VEP rate limits
@@ -193,7 +193,7 @@ export class VepApiClient {
       return this.toResult(VepResponseSchema.parse(fixture), null)
     }
 
-    const cached = this.cachedAnnotation(chr, pos, ref, alt, build)
+    const cached = await this.cachedAnnotation(chr, pos, ref, alt, build)
     if (cached !== null) return cached
 
     // Cancel any pending request
@@ -309,15 +309,15 @@ export class VepApiClient {
    * The stored annotation of a variant, or null when there is none. The same
    * result shape as a fresh lookup; the IPC handler uses it while offline.
    */
-  cachedAnnotation(
+  async cachedAnnotation(
     chr: string,
     pos: number,
     ref: string,
     alt: string,
     genomeBuild?: string
-  ): VepFetchResult | null {
+  ): Promise<VepFetchResult | null> {
     const cacheKey = vepCacheKey(chr, pos, ref, alt, genomeBuild)
-    const cached = this.cache?.get(cacheKey)
+    const cached = await this.cache?.get(cacheKey)
     if (!cached) return null
 
     try {
@@ -385,7 +385,7 @@ export class VepApiClient {
    * Clear all cached VEP responses
    * For settings page "Clear VEP cache" button
    */
-  clearCache(): void {
-    this.cache?.clearByPrefix('vep:')
+  async clearCache(): Promise<void> {
+    await this.cache?.clearByPrefix('vep:')
   }
 }

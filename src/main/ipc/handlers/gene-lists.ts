@@ -10,6 +10,8 @@ import {
   BedImportSchema
 } from '../../../shared/types/ipc-schemas'
 import { mainLogger } from '../../services/MainLogger'
+import { withLocalCopy } from '../../services/drive/local-copy'
+import { MAX_BED_FILTER_DECOMPRESSED_BYTES } from '../../import/vcf/bed-filter'
 import { isStrictlyEnrolledPath } from '../../security/import-path-allowlist'
 
 /**
@@ -126,12 +128,9 @@ export function registerGeneListHandlers({
           params: [validated.data.listId, validated.data.genes],
           expected: expectedArgument('gene-lists:setGenes', expected)
         })
-        if (session.capabilities.backend === 'postgres') {
-          return await session
-            .getReadExecutor()
-            .execute({ type: 'gene-lists:getGenes', params: [validated.data.listId] })
-        }
-        return getDb().geneLists.getGeneListGenes(validated.data.listId)
+        return await session
+          .getReadExecutor()
+          .execute({ type: 'gene-lists:getGenes', params: [validated.data.listId] })
       })
     }
   )
@@ -204,17 +203,21 @@ export function registerGeneListHandlers({
         throw new Error('Invalid BED import parameters')
       }
 
-      if (!isStrictlyEnrolledPath(validated.data.filePath)) {
+      if (!(await isStrictlyEnrolledPath(validated.data.filePath))) {
         throw new InvalidParametersError(
           `region-files:importBed: filePath is not in the allowed import paths: ${validated.data.filePath}`,
           'The selected file is not in an allowed location.'
         )
       }
       const session = getDbManager().getCurrentSession()
-      return await session.getWriteExecutor().execute({
-        type: 'region-files:importBed',
-        params: [validated.data.fileId, validated.data.filePath, { rejectMalformedRows: false }]
-      })
+      const { fileId: id, filePath: bedPath } = validated.data
+      // The import holds the write connection until it has read the file.
+      return await withLocalCopy(bedPath, MAX_BED_FILTER_DECOMPRESSED_BYTES, (copy) =>
+        session.getWriteExecutor().execute({
+          type: 'region-files:importBed',
+          params: [id, copy, { rejectMalformedRows: false }]
+        })
+      )
     })
   })
 }

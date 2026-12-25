@@ -13,7 +13,7 @@ import Bottleneck from 'bottleneck'
 import { bareContig } from '../../../shared/utils/contig'
 import { canonicalGenomeBuildId } from '../../../shared/config/genome-builds.config'
 import { z } from 'zod'
-import { ApiCache } from './ApiCache'
+import type { ResponseCache } from './ApiCache'
 import { mainLogger } from '../MainLogger'
 import { API_CONFIG } from '../../../shared/config'
 import { apiFetch } from './http-fetch'
@@ -153,11 +153,11 @@ export interface MyVariantFetchError {
 export type MyVariantResult = MyVariantFetchResult | MyVariantFetchError
 
 export class MyVariantApiClient {
-  private cache: ApiCache
+  private cache: ResponseCache
   private limiter: Bottleneck
   private readonly baseUrl = 'https://myvariant.info/v1'
 
-  constructor(cache: ApiCache) {
+  constructor(cache: ResponseCache) {
     this.cache = cache
 
     // Courtesy rate limiting - 10 req/sec
@@ -186,7 +186,7 @@ export class MyVariantApiClient {
     const hgvs = buildMyVariantHgvs(chr, pos, ref, alt)
     const cacheKey = myVariantCacheKey(assembly, hgvs)
 
-    const cached = this.cachedScores(chr, pos, ref, alt, assembly)
+    const cached = await this.cachedScores(chr, pos, ref, alt, assembly)
     if (cached !== null) return cached
 
     try {
@@ -307,15 +307,15 @@ export class MyVariantApiClient {
   }
 
   /** The stored scores of a variant, or null; same result shape as a fresh lookup. */
-  cachedScores(
+  async cachedScores(
     chr: string,
     pos: number,
     ref: string,
     alt: string,
     assembly: 'hg38' | 'hg19' = 'hg38'
-  ): MyVariantFetchResult | null {
+  ): Promise<MyVariantFetchResult | null> {
     const cacheKey = myVariantCacheKey(assembly, buildMyVariantHgvs(chr, pos, ref, alt))
-    const cached = this.cache.get(cacheKey)
+    const cached = await this.cache.get(cacheKey)
     if (!cached) return null
 
     try {
@@ -335,7 +335,7 @@ export class MyVariantApiClient {
     }
   }
 
-  clearCache(): void {
-    this.cache.clearByPrefix('myvariant:')
+  async clearCache(): Promise<void> {
+    await this.cache.clearByPrefix('myvariant:')
   }
 }

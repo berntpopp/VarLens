@@ -10,6 +10,7 @@ import type { Repositories } from '../database/createRepositories'
 import type { GeneReferenceDb } from '../database/GeneReferenceDb'
 import type { Database as DatabaseType } from 'better-sqlite3-multiple-ciphers'
 import type { DbTask } from '../../shared/types/db-task'
+import { runSessionRead, type SessionRead, type SessionReadArgs } from '../database/session-reads'
 import { AssociationDataBuilder } from '../database/AssociationDataBuilder'
 import type { VariantFilters } from '../statistics/types'
 import type { VariantFilter } from '../database/types'
@@ -51,6 +52,13 @@ export function dispatchTask(deps: DispatchDependencies, task: DbTask): unknown 
 
   try {
     switch (type) {
+      case 'read':
+        return runSessionRead(
+          { db: { ...repos, database: db }, geneReference: () => geneRefDb },
+          params[0] as SessionRead,
+          params[1] as SessionReadArgs<SessionRead>
+        )
+
       // ── Variants ──────────────────────────────────────────
       case 'variants:query': {
         const filter = params[0] as PanelAwareFilter & VariantFilter

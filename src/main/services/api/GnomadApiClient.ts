@@ -9,7 +9,7 @@
  */
 
 import Bottleneck from 'bottleneck'
-import { ApiCache } from './ApiCache'
+import type { ResponseCache } from './ApiCache'
 import { GnomadResponseSchema, ClinVarResponseSchema } from './schemas/protein-response'
 import type {
   GnomadFetchResult,
@@ -67,10 +67,10 @@ query ClinVarVariantsInGene($geneSymbol: String!, $referenceGenome: ReferenceGen
 `
 
 export class GnomadApiClient {
-  private cache: ApiCache
+  private cache: ResponseCache
   private limiter: Bottleneck
 
-  constructor(cache: ApiCache) {
+  constructor(cache: ResponseCache) {
     this.cache = cache
 
     // gnomAD blocks after ~10 rapid queries — use 6000ms spacing, 1 concurrent
@@ -94,7 +94,7 @@ export class GnomadApiClient {
     const cacheKey = `gnomad:${geneSymbol}:${genome}:${dataset}`
 
     // Check cache first
-    const cached = this.cache.get(cacheKey)
+    const cached = await this.cache.get(cacheKey)
     if (cached) {
       try {
         const raw = GnomadResponseSchema.parse(JSON.parse(cached.data))
@@ -267,7 +267,7 @@ export class GnomadApiClient {
     const cacheKey = `clinvar:${geneSymbol}:${genome}`
 
     // Check cache first
-    const cached = this.cache.get(cacheKey)
+    const cached = await this.cache.get(cacheKey)
     if (cached) {
       try {
         const raw = ClinVarResponseSchema.parse(JSON.parse(cached.data))
@@ -410,8 +410,8 @@ export class GnomadApiClient {
   /**
    * Clear all cached gnomAD responses
    */
-  clearCache(): void {
-    this.cache.clearByPrefix('gnomad:')
-    this.cache.clearByPrefix('clinvar:')
+  async clearCache(): Promise<void> {
+    await this.cache.clearByPrefix('gnomad:')
+    await this.cache.clearByPrefix('clinvar:')
   }
 }

@@ -36,11 +36,12 @@ export interface JsonArrayStreamOptions {
 }
 
 /** Stream the elements of the array at `path` as `{ key, value }`, or as `mapper` output. */
-export function createJsonArrayStream(
+export async function createJsonArrayStream(
   filePath: string,
   path: readonly string[],
   { budget = createJsonRecordBudget(), once, onOtherPath, mapper }: JsonArrayStreamOptions = {}
-): Readable {
+): Promise<Readable> {
+  const source = await createDecompressedStream(filePath)
   const filter = (stack: ReadonlyArray<string | number | null>): boolean => {
     if (stack.length === path.length && path.every((key, index) => stack[index] === key)) {
       return true
@@ -60,7 +61,7 @@ export function createJsonArrayStream(
   // aborts these stages when compose no longer listens to them: uncaught, that
   // error would end the worker. Real errors reach the consumer through compose.
   for (const stage of [mapper, output]) stage?.on('error', () => undefined)
-  return compose(createDecompressedStream(filePath), tokens, budget, output)
+  return compose(source, tokens, budget, output)
 }
 
 /** Where the variants of a JSON file are, and the header of a columnar one. */
