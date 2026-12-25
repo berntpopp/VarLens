@@ -1,5 +1,5 @@
 import { isAbsolute, resolve } from 'node:path'
-import { readPathFacts, type PathFacts } from './path-facts'
+import type { PathFacts } from './path-facts'
 
 type PathEnrollment = Pick<PathFacts, 'realPath' | 'realParent'>
 
@@ -8,15 +8,15 @@ type PathEnrollment = Pick<PathFacts, 'realPath' | 'realParent'>
  * Existing symlinks are pinned to the target selected at enrollment time;
  * a later retarget therefore invalidates the capability.
  *
- * `facts` are read from the disk here unless the caller already has them, which it must
- * for a path that may be on a network drive.
+ * It does not read the disk itself: the path may be on a network drive, so the caller
+ * asks for the facts with `onDrive`.
  */
 export class PathAuthorityStore {
   private readonly enrollments = new Map<string, PathEnrollment>()
 
-  add(filePath: string, facts?: PathFacts): void {
+  add(filePath: string, facts: PathFacts): void {
     const lexicalPath = resolve(filePath)
-    const { realPath, realParent } = facts ?? readPathFacts(lexicalPath)
+    const { realPath, realParent } = facts
     this.enrollments.set(lexicalPath, { realPath, realParent })
   }
 
@@ -28,7 +28,7 @@ export class PathAuthorityStore {
     return isAbsolute(filePath) && this.enrollments.has(resolve(filePath))
   }
 
-  isAuthorized(filePath: string, facts?: PathFacts): boolean {
+  isAuthorized(filePath: string, current: PathFacts): boolean {
     if (!isAbsolute(filePath)) return false
     const lexicalPath = resolve(filePath)
     if (lexicalPath !== filePath) return false
@@ -36,7 +36,6 @@ export class PathAuthorityStore {
     const enrollment = this.enrollments.get(lexicalPath)
     if (enrollment === undefined) return false
 
-    const current = facts ?? readPathFacts(lexicalPath)
     if (enrollment.realPath !== null) return current.realPath === enrollment.realPath
 
     // Save dialogs can enroll a path before the file exists. Once created,

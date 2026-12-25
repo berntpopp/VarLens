@@ -69,7 +69,7 @@ export function registerExportHandlers({
           `Invalid export:revealInFolder params: ${validated.error.message}`
         )
       }
-      if (!isAllowedExportRevealPath(validated.data)) {
+      if (!(await isAllowedExportRevealPath(validated.data))) {
         throw new InvalidParametersError(
           'export:revealInFolder: path has no successful export authority',
           'The exported file is no longer available to reveal.'
@@ -166,7 +166,7 @@ export function registerExportHandlers({
                   validated.data.filters.variant_type
                 )
               : await exportPostgresVariants(rows, outputFilePath, exportCallbacks)
-          if (result.success) addAllowedExportRevealPath(outputFilePath)
+          if (result.success) await addAllowedExportRevealPath(outputFilePath)
           return result
         }
 
@@ -182,7 +182,7 @@ export function registerExportHandlers({
           outputFilePath,
           exportCallbacks
         )
-        if (result.success) addAllowedExportRevealPath(outputFilePath)
+        if (result.success) await addAllowedExportRevealPath(outputFilePath)
         return result
       })
     }
@@ -249,12 +249,12 @@ export function registerExportHandlers({
           params: [validated.data]
         })) as AsyncIterable<Record<string, unknown>>
         const result = await exportPostgresCohort(rows, outputFilePath, exportCallbacks)
-        if (result.success) addAllowedExportRevealPath(outputFilePath)
+        if (result.success) await addAllowedExportRevealPath(outputFilePath)
         return result
       }
 
       const result = await exportCohort(getDb, validated.data, outputFilePath, exportCallbacks)
-      if (result.success) addAllowedExportRevealPath(outputFilePath)
+      if (result.success) await addAllowedExportRevealPath(outputFilePath)
       return result
     })
   })

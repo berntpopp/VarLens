@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, parse, resolve } from 'node:path'
 import { ErrorCode, isIpcError } from '../../../../src/shared/types/errors'
@@ -13,10 +13,6 @@ vi.mock('electron', () => ({
   dialog: {
     showOpenDialog: vi.fn()
   }
-}))
-
-vi.mock('fs/promises', () => ({
-  readdir: vi.fn()
 }))
 
 vi.mock('../../../../src/main/import', () => ({
@@ -43,6 +39,7 @@ vi.mock('../../../../src/main/ipc/handlers/batch-import-logic', () => ({
 }))
 
 vi.mock('../../../../src/main/ipc/utils/settings-io', () => ({
+  importDialogFolder: vi.fn().mockResolvedValue(undefined),
   loadSettings: vi.fn().mockResolvedValue({}),
   saveSettings: vi.fn().mockResolvedValue(undefined)
 }))
@@ -50,7 +47,6 @@ vi.mock('../../../../src/main/ipc/utils/settings-io', () => ({
 vi.mock('../../../../src/main/ipc/utils/safeEmit', () => ({ safeEmit }))
 
 import { dialog } from 'electron'
-import { readdir } from 'fs/promises'
 import { registerBatchImportHandlers } from '../../../../src/main/ipc/handlers/batch-import'
 import { saveSettings } from '../../../../src/main/ipc/utils/settings-io'
 import {
@@ -69,6 +65,16 @@ import {
 type HandlerCallback = (event: unknown, ...args: unknown[]) => Promise<unknown>
 
 const EXTERNAL_ROOT = join(parse(process.cwd()).root, 'varlens-external')
+
+/** A folder with empty files of these names; one that ends in a slash is a folder itself. */
+function makeFolder(...names: string[]): string {
+  const folder = mkdtempSync(join(tmpdir(), 'varlens-batch-folder-'))
+  for (const name of names) {
+    if (name.endsWith('/')) mkdirSync(join(folder, name))
+    else writeFileSync(join(folder, name), '')
+  }
+  return folder
+}
 
 function makeIpcMain(): { handle: ReturnType<typeof vi.fn> } {
   return { handle: vi.fn() }
@@ -140,7 +146,7 @@ describe('batch-import IPC handlers', () => {
       const ipcMain = makeIpcMain()
       registerBatchImportHandlers(makeDeps(ipcMain) as never)
       const filePath = join(EXTERNAL_ROOT, 'case1.json')
-      addAllowedImportPath(filePath)
+      await addAllowedImportPath(filePath)
 
       const result = await invokeHandler(ipcMain, 'batch-import:checkDuplicates', [filePath])
 
@@ -152,7 +158,7 @@ describe('batch-import IPC handlers', () => {
       const ipcMain = makeIpcMain()
       registerBatchImportHandlers(makeDeps(ipcMain) as never)
       const filePath = resolve(__dirname, '../../../test-data/vcf/single-sample.vcf.gz')
-      addAllowedImportPath(filePath)
+      await addAllowedImportPath(filePath)
       const item = { filePath, fileName: 'single-sample.vcf.gz', caseName: 's', isDuplicate: false }
       vi.mocked(checkDuplicateFiles).mockResolvedValue({ files: [item], duplicateCount: 0 })
 
@@ -177,7 +183,7 @@ describe('batch-import IPC handlers', () => {
       registerBatchImportHandlers(makeDeps(ipcMain) as never)
       const filePath = join(mkdtempSync(join(tmpdir(), 'varlens-batch-samples-')), 'family.json')
       writeFileSync(filePath, '{"metadata":{},"samples":{"S1":{"variants":[]},"S2":{}}}')
-      addAllowedImportPath(filePath)
+      await addAllowedImportPath(filePath)
       const item = { filePath, fileName: 'family.json', caseName: 'family', isDuplicate: false }
       vi.mocked(checkDuplicateFiles).mockResolvedValue({ files: [item], duplicateCount: 0 })
 
@@ -214,7 +220,7 @@ describe('batch-import IPC handlers', () => {
       const ipcMain = makeIpcMain()
       registerBatchImportHandlers(makeDeps(ipcMain) as never)
       const filePath = join(EXTERNAL_ROOT, 'case1.json')
-      addAllowedImportPath(filePath)
+      await addAllowedImportPath(filePath)
 
       const result = await invokeHandler(
         ipcMain,
@@ -232,7 +238,7 @@ describe('batch-import IPC handlers', () => {
       const ipcMain = makeIpcMain()
       registerBatchImportHandlers(makeDeps(ipcMain) as never)
       const filePath = join(EXTERNAL_ROOT, 'case1.json')
-      addAllowedImportPath(filePath)
+      await addAllowedImportPath(filePath)
 
       const result = await invokeHandler(
         ipcMain,
@@ -268,7 +274,7 @@ describe('batch-import IPC handlers', () => {
       const ipcMain = makeIpcMain()
       registerBatchImportHandlers(makeDeps(ipcMain) as never)
       const filePath = join(EXTERNAL_ROOT, 'case1.json')
-      addAllowedImportPath(filePath)
+      await addAllowedImportPath(filePath)
 
       const args = [[filePath], 'skip', undefined, 'run-fallback'] as const
       const bad = await invokeHandler(ipcMain, 'batch-import:start', ...args, 'hg99')
@@ -282,7 +288,7 @@ describe('batch-import IPC handlers', () => {
       const ipcMain = makeIpcMain()
       registerBatchImportHandlers(makeDeps(ipcMain) as never)
       const filePath = join(EXTERNAL_ROOT, 'case1.json')
-      addAllowedImportPath(filePath)
+      await addAllowedImportPath(filePath)
 
       const result = await invokeHandler(
         ipcMain,
@@ -379,7 +385,7 @@ describe('batch-import IPC handlers', () => {
       const ipcMain = makeIpcMain()
       registerBatchImportHandlers(makeDeps(ipcMain) as never)
       const zipPath = join(EXTERNAL_ROOT, 'batch.zip')
-      addAllowedImportPath(zipPath)
+      await addAllowedImportPath(zipPath)
 
       const result = await invokeHandler(ipcMain, 'batch-import:testZipPassword', zipPath, 'pw')
 
@@ -418,7 +424,7 @@ describe('batch-import IPC handlers', () => {
       const ipcMain = makeIpcMain()
       registerBatchImportHandlers(makeDeps(ipcMain) as never)
       const zipPath = join(EXTERNAL_ROOT, 'batch.zip')
-      addAllowedImportPath(zipPath)
+      await addAllowedImportPath(zipPath)
 
       const result = await invokeHandler(ipcMain, 'batch-import:extractZip', zipPath)
 
@@ -477,7 +483,6 @@ describe('batch-import IPC handlers', () => {
         canceled: false,
         filePaths: [join(EXTERNAL_ROOT, 'unreadable')]
       } as never)
-      vi.mocked(readdir).mockRejectedValueOnce(new Error('EACCES: permission denied'))
 
       const result = await invokeHandler(ipcMain, 'batch-import:selectFolder')
 
@@ -488,28 +493,25 @@ describe('batch-import IPC handlers', () => {
     it('enrolls plain and compressed VCF and JSON files from a scanned folder, skipping index files', async () => {
       const ipcMain = makeIpcMain()
       registerBatchImportHandlers(makeDeps(ipcMain) as never)
-      const folder = join(EXTERNAL_ROOT, 'mixed')
+      const folder = makeFolder(
+        'a.vcf',
+        'B.VCF',
+        'c.vcf.gz',
+        'd.json',
+        'e.json.gz',
+        'c.vcf.gz.tbi',
+        'c.vcf.gz.csi',
+        'notes.txt',
+        'nested.vcf/'
+      )
       vi.mocked(dialog.showOpenDialog).mockResolvedValueOnce({
         canceled: false,
         filePaths: [folder]
       } as never)
-      const file = (name: string): unknown => ({ name, isFile: () => true })
-      vi.mocked(readdir).mockResolvedValueOnce([
-        file('a.vcf'),
-        file('B.VCF'),
-        file('c.vcf.gz'),
-        file('d.json'),
-        file('e.json.gz'),
-        file('c.vcf.gz.tbi'),
-        file('c.vcf.gz.csi'),
-        file('notes.txt'),
-        { name: 'nested.vcf', isFile: () => false }
-      ] as never)
-
       const result = await invokeHandler(ipcMain, 'batch-import:selectFolder')
 
-      expect(result).toEqual(
-        ['a.vcf', 'B.VCF', 'c.vcf.gz', 'd.json', 'e.json.gz'].map((name) => join(folder, name))
+      expect([...(result as string[])].sort()).toEqual(
+        ['B.VCF', 'a.vcf', 'c.vcf.gz', 'd.json', 'e.json.gz'].map((name) => join(folder, name))
       )
     })
 
@@ -544,9 +546,8 @@ describe('batch-import IPC handlers', () => {
 
       vi.mocked(dialog.showOpenDialog).mockResolvedValueOnce({
         canceled: false,
-        filePaths: [join(EXTERNAL_ROOT, 'empty')]
+        filePaths: [makeFolder()]
       } as never)
-      vi.mocked(readdir).mockResolvedValueOnce([])
       expect(await invokeHandler(ipcMain, 'batch-import:selectFolder')).toEqual([])
     })
 
@@ -574,11 +575,11 @@ describe('batch-import IPC handlers', () => {
         filePaths: [filePath]
       } as never)
 
-      expect(isStrictlyEnrolledPath(filePath)).toBe(false)
+      expect(await isStrictlyEnrolledPath(filePath)).toBe(false)
       const result = await invokeHandler(ipcMain, 'batch-import:selectFiles')
 
       expect(result).toEqual([filePath])
-      expect(isStrictlyEnrolledPath(filePath)).toBe(true)
+      expect(await isStrictlyEnrolledPath(filePath)).toBe(true)
     })
 
     it('enrolls the zip picked via batch-import:selectZip', async () => {
@@ -590,30 +591,29 @@ describe('batch-import IPC handlers', () => {
         filePaths: [zipPath]
       } as never)
 
-      expect(isStrictlyEnrolledPath(zipPath)).toBe(false)
+      expect(await isStrictlyEnrolledPath(zipPath)).toBe(false)
       await invokeHandler(ipcMain, 'batch-import:selectZip')
 
-      expect(isStrictlyEnrolledPath(zipPath)).toBe(true)
+      expect(await isStrictlyEnrolledPath(zipPath)).toBe(true)
     })
 
     it('enrolls files discovered when a folder is selected via batch-import:selectFolder', async () => {
       const ipcMain = makeIpcMain()
       registerBatchImportHandlers(makeDeps(ipcMain) as never)
-      const folderPath = join(EXTERNAL_ROOT, 'cases')
+      const folderPath = makeFolder('case1.json')
       const discoveredFile = join(folderPath, 'case1.json')
       const undiscoveredSibling = join(folderPath, 'case2.json')
       vi.mocked(dialog.showOpenDialog).mockResolvedValue({
         canceled: false,
         filePaths: [folderPath]
       } as never)
-      vi.mocked(readdir).mockResolvedValue([{ name: 'case1.json', isFile: () => true }] as never)
 
-      expect(isStrictlyEnrolledPath(discoveredFile)).toBe(false)
+      expect(await isStrictlyEnrolledPath(discoveredFile)).toBe(false)
       const result = await invokeHandler(ipcMain, 'batch-import:selectFolder')
 
       expect(result).toEqual([discoveredFile])
-      expect(isStrictlyEnrolledPath(discoveredFile)).toBe(true)
-      expect(isStrictlyEnrolledPath(undiscoveredSibling)).toBe(false)
+      expect(await isStrictlyEnrolledPath(discoveredFile)).toBe(true)
+      expect(await isStrictlyEnrolledPath(undiscoveredSibling)).toBe(false)
     })
   })
 

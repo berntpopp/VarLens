@@ -24,8 +24,8 @@ import { getGeneReferenceDb } from '../../database/geneReferenceLoader'
 import { PanelAppClient } from '../../services/api/PanelAppClient'
 import { StringDbClient } from '../../services/api/StringDbClient'
 import { dialog } from 'electron'
-import { writeFile } from 'fs/promises'
 import { assertNotDatabaseFile } from '../../security/database-path-allowlist'
+import { onDriveWhileItAnswers } from '../../services/drive/drive-watch'
 import {
   listPanels,
   getPanelWithGenes,
@@ -353,7 +353,7 @@ export function registerPanelHandlers({ ipcMain, getDbManager }: HandlerDependen
       await assertNotDatabaseFile(filePath, getDbManager)
 
       // Write BED file (I/O stays in handler)
-      await writeFile(filePath, bed.lines.join('\n') + '\n', 'utf-8')
+      await onDriveWhileItAnswers('writeTextFile', filePath, bed.lines.join('\n') + '\n')
 
       mainLogger.info(
         `Exported BED file for panel "${bed.panelName}" (${bed.geneCount} genes)`,

@@ -1,6 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { DatabaseSwitchCancelledError } from '../database/errors'
-import { DriveNotAnsweringError } from './drive/drive-files'
 import { whileDriveAnswers } from './drive/drive-watch'
 
 interface Switch {
@@ -51,6 +50,6 @@ export class CancellableSwitches {
   unlessGivenUp<T>(dbPath: string, work: Promise<T>): Promise<T> {
     const running = this.scope.getStore()
     if (running !== undefined) return Promise.race([work, running.whenCancelled])
-    return whileDriveAnswers(dbPath, work, () => new DriveNotAnsweringError(dbPath))
+    return whileDriveAnswers(dbPath, work)
   }
 }

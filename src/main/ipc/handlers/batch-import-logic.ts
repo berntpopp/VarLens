@@ -373,7 +373,7 @@ export async function testZipPassword(
 export async function extractZip(
   zipPath: string,
   password?: string,
-  onExtractedFile?: (filePath: string) => void,
+  onExtractedFile?: (filePath: string) => Promise<void>,
   onRemoveExtractedFile?: (filePath: string) => void
 ): Promise<ZipExtraction> {
   const manager = new TempDirectoryManager()
@@ -406,7 +406,7 @@ export async function extractZip(
       extraction.revokeEnrollment = onRemoveExtractedFile
       for (const extractedFile of result.extractedFiles) {
         extraction.enrolledPaths.push(extractedFile)
-        onExtractedFile(extractedFile)
+        await onExtractedFile(extractedFile)
       }
     }
 

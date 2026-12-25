@@ -38,24 +38,25 @@ const idle: Worker[] = []
 let running = 0
 
 type Tasks = typeof DRIVE_FILE_TASKS
+type Result<T extends DriveFileTask> = Awaited<ReturnType<Tasks[T]>>
 type Answer = { result?: unknown; error?: EncodedWorkerError }
 
 /**
- * Runs `task` outside the main thread. The first argument of each is a path. With
+ * Runs `task` outside the main thread. The first argument of each is a path, or several. With
  * `limitMs` it rejects with DriveNotAnsweringError after that time; the operation itself
  * cannot be stopped then and may still be done later.
  */
 export function onDrive<T extends DriveFileTask>(
   { task, limitMs }: { task: T; limitMs?: number },
   ...args: Parameters<Tasks[T]>
-): Promise<ReturnType<Tasks[T]>> {
+): Promise<Result<T>> {
   const workerPath = resolve(__dirname, 'file-worker.js')
   if (!existsSync(workerPath)) {
     // Unit tests run the sources, where no bundle is.
-    const run = DRIVE_FILE_TASKS[task] as (...args: unknown[]) => ReturnType<Tasks[T]>
+    const run = DRIVE_FILE_TASKS[task] as (...args: unknown[]) => Result<T>
     return Promise.resolve().then(() => run(...args))
   }
-  const path = String(args[0])
+  const path = [args[0]].flat()[0]
   if (running >= MAX_THREADS) return Promise.reject(new DriveNotAnsweringError(path))
 
   const worker = idle.pop() ?? new Worker(workerPath)
@@ -65,14 +66,14 @@ export function onDrive<T extends DriveFileTask>(
   let timer: ReturnType<typeof setTimeout> | undefined
   let isAlive = true
 
-  const answer = new Promise<ReturnType<Tasks[T]>>((done, fail) => {
+  const answer = new Promise<Result<T>>((done, fail) => {
     const died = (error: Error): void => {
       isAlive = false
       fail(error)
     }
     const listeners = {
       message: ({ result, error }: Answer): void => {
-        if (error === undefined) done(result as ReturnType<Tasks[T]>)
+        if (error === undefined) done(result as Result<T>)
         else fail(decodeWorkerError(error))
         // Not `removeAllListeners`: Worker has listeners of its own, and is deaf without them.
         for (const [event, listener] of Object.entries(listeners)) worker.off(event, listener)

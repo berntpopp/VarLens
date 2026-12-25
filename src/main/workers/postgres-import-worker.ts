@@ -1,6 +1,5 @@
 import { parentPort, workerData } from 'node:worker_threads'
 import { basename } from 'node:path'
-import { statSync } from 'node:fs'
 import type { Readable } from 'node:stream'
 import { Client, type ClientConfig } from 'pg'
 
@@ -47,6 +46,7 @@ import {
 } from '../storage/postgres/postgres-import-fence'
 import { DATABASE_CONFIG } from '../../shared/config'
 import { createBoundedBatcher, getRecordBytes, resolveBatchSize } from '../import/bounded-batcher'
+import { abandonSources, isAbandoned, resetSources, sourceStats } from '../import/source-file'
 import { detectFormat as defaultDetectFormat } from '../import/format-detection'
 import type { FormatInfo } from '../import/types'
 import { createMapperPipeline as defaultCreateMapperPipeline } from './import-pipeline'
@@ -106,7 +106,7 @@ export interface RunImportDeps {
     onSkip?: (reason: string) => void,
     fields?: FieldProfileResolver
   ) => Promise<Readable>
-  statFile: (filePath: string) => { size: number }
+  statFile: (filePath: string) => { size: number } | Promise<{ size: number }>
   isCancellationRequested?: () => boolean
   /** Byte budget per batch; defaults to DATABASE_CONFIG.BATCH_INSERT_MAX_BYTES. */
   maxBatchBytes?: number
@@ -130,7 +130,7 @@ export const defaultDeps: RunImportDeps = {
   createClient: (config) => new Client(config),
   detectFormat: defaultDetectFormat,
   createMapperPipeline: defaultCreateMapperPipeline,
-  statFile: (path: string) => ({ size: statSync(path).size }),
+  statFile: sourceStats,
   createVcfMappedStream: async (filePath, options) =>
     streamMappedVcfRows(
       filePath,
@@ -141,6 +141,17 @@ export const defaultDeps: RunImportDeps = {
       options.fields,
       createGeneFiller(geneRefDbPath, options.genomeBuild)
     )
+}
+
+async function sizeForProvenance(deps: RunImportDeps, filePath: string): Promise<number> {
+  const stats = Promise.resolve(filePath).then(deps.statFile)
+  return (await stats.catch(() => null))?.size ?? 0
+}
+
+/** A cancel also ends what waits for the file (source-file.ts). */
+function failureMessage(error: unknown): string {
+  if (isAbandoned(error)) return POSTGRES_IMPORT_CANCELLATION_MESSAGE
+  return error instanceof Error ? error.message : String(error)
 }
 
 function recordParseSkip(args: { reason: string; errors: string[]; prefix?: string }): void {
@@ -283,12 +294,7 @@ export async function runImport(
             fallback: start.vcfOptions?.fallbackGenomeBuild
           })
           const vcfFileName = basename(filePath)
-          let vcfFileSize = 0
-          try {
-            vcfFileSize = deps.statFile(filePath).size
-          } catch {
-            // ignore — used only for provenance
-          }
+          const vcfFileSize = await sizeForProvenance(deps, filePath)
 
           const repo = new PostgresVcfImportRepository(start.schema)
           provisionalImport = await fenced(() =>
@@ -444,12 +450,7 @@ export async function runImport(
       beganTransaction = true
 
       const fileName = basename(filePath)
-      let fileSize = 0
-      try {
-        fileSize = deps.statFile(filePath).size
-      } catch {
-        // ignore — used only for provenance
-      }
+      const fileSize = await sizeForProvenance(deps, filePath)
 
       const repo = new PostgresJsonImportRepository(start.schema)
 
@@ -628,12 +629,7 @@ export async function runImport(
           let currentFileProvisional: PostgresProvisionalImport | null = null
           try {
             const fileName = basename(fileSpec.filePath)
-            let fileSize = 0
-            try {
-              fileSize = deps.statFile(fileSpec.filePath).size
-            } catch {
-              // ignore — used only for provenance
-            }
+            const fileSize = await sizeForProvenance(deps, fileSpec.filePath)
             let fileCaseId: number
             if (caseId === 0) {
               provisionalImport = await fenced(() =>
@@ -767,7 +763,7 @@ export async function runImport(
                 { cause: rollbackErr }
               )
             }
-            const message = err instanceof Error ? err.message : String(err)
+            const message = failureMessage(err)
             if (message === POSTGRES_IMPORT_CANCELLATION_MESSAGE) break
             const typed = classifyWorkerError(err)
             fileResults.push({
@@ -851,7 +847,7 @@ export async function runImport(
       `postgres-import-worker: unknown mode: ${String((start as { mode: string }).mode)}`
     )
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err)
+    const message = failureMessage(err)
     if (beganTransaction) {
       try {
         await client.query('ROLLBACK')
@@ -923,10 +919,12 @@ if (parentPort) {
   port.on('message', (msg: PostgresImportWorkerInboundMessage) => {
     if (msg.type === 'cancel') {
       cancelled = true
+      abandonSources()
       return
     }
     if (msg.type === 'start') {
       cancelled = false
+      resetSources()
       void runImport(defaultDeps, msg, (out) => port.postMessage(out))
     }
   })

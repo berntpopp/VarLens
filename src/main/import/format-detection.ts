@@ -35,8 +35,8 @@ export class FormatDetectionLimitError extends Error {
  * VCF files start with "##fileformat=VCFv4"
  */
 async function isVcfFile(filePath: string): Promise<boolean> {
+  const { stream } = await createCappedLineStream(filePath)
   return new Promise((resolve, reject) => {
-    const { stream } = createCappedLineStream(filePath)
     const rl = createInterface({ input: stream, crlfDelay: Infinity })
     let settled = false
 
@@ -92,9 +92,10 @@ async function detectFileFormat(filePath: string): Promise<FormatInfo> {
       return { format: 'vcf', caseKey: '' }
     }
   }
+  const source = await createDecompressedStream(filePath)
   return new Promise((resolve, reject) => {
     const stream = compose(
-      createDecompressedStream(filePath),
+      source,
       parser.asStream({ packKeys: false, packStrings: false, packNumbers: false })
     )
 
@@ -290,9 +291,10 @@ async function detectFileFormat(filePath: string): Promise<FormatInfo> {
  * Extract the first sample ID from an object format file.
  */
 export async function extractFirstSampleId(filePath: string): Promise<string> {
+  const source = await createDecompressedStream(filePath)
   return new Promise((resolve, reject) => {
     const stream = compose(
-      createDecompressedStream(filePath),
+      source,
       parser.asStream({ packKeys: false, packStrings: false, packNumbers: false })
     )
 
@@ -418,5 +420,6 @@ export async function createDataPipeline(filePath: string): Promise<{
   stream: Readable
 }> {
   const formatInfo = await detectFormat(filePath)
-  return { formatInfo, stream: createJsonArrayStream(filePath, jsonVariantPaths(formatInfo).data) }
+  const stream = await createJsonArrayStream(filePath, jsonVariantPaths(formatInfo).data)
+  return { formatInfo, stream }
 }

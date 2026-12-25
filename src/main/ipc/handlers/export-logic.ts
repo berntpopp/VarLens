@@ -8,6 +8,7 @@
 import { extname } from 'node:path'
 import { mainLogger } from '../../services/MainLogger'
 import { jobRunner } from '../../services/jobs/runner'
+import { keepAsStuck } from '../../services/drive/stuck-threads'
 import type { JobContext } from '../../services/jobs/JobRunner'
 import { ExportWorkerClient } from '../../workers/export-worker-client'
 import { COHORT_EXPORT_COLUMNS } from '../../workers/cohort-export'
@@ -193,10 +194,25 @@ export function exportVariants(
   )
 }
 
-class ExportCancelledError extends Error {
-  constructor(readonly rowCount: number) {
-    super('Export cancelled')
-    this.name = 'ExportCancelledError'
+/** How long a cancelled export may take to remove its unfinished file. */
+const CANCEL_LIMIT_MS = 2_000
+
+/** `writing`, but only that long after a cancel: its drive may not answer any more. */
+async function untilCancelled(writing: Promise<void>, signal: AbortSignal): Promise<void> {
+  const isOver = keepAsStuck()
+  writing.then(isOver, isOver)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const isLate = new Promise<never>((_, reject) => {
+    const wait = (): void => {
+      timer = setTimeout(() => reject(signal.reason as Error), CANCEL_LIMIT_MS)
+    }
+    if (signal.aborted) wait()
+    else signal.addEventListener('abort', wait, { once: true })
+  })
+  try {
+    await Promise.race([writing, isLate])
+  } finally {
+    clearTimeout(timer)
   }
 }
 
@@ -206,22 +222,14 @@ async function exportRowsToCsv(
   columns: readonly ExportColumn[],
   callbacks: ExportCallbacks,
   label: string,
-  signal?: AbortSignal
+  signal: AbortSignal
 ): Promise<ExportResult> {
   let rowCount = 0
 
-  const isAborted = (): boolean => signal?.aborted === true
-
   async function* csvLines(): AsyncGenerator<string> {
-    if (isAborted()) {
-      throw new ExportCancelledError(0)
-    }
     yield `${columns.map((column) => csvEscape(column.header)).join(',')}\r\n`
 
     for await (const row of rows) {
-      if (isAborted()) {
-        throw new ExportCancelledError(rowCount)
-      }
       const line = columns
         .map((column) => csvEscape(formatCellValue(column.key, row[column.key])))
         .join(',')
@@ -235,12 +243,13 @@ async function exportRowsToCsv(
   }
 
   try {
-    await streamToExportFile(csvLines(), { outputFilePath, encoding: 'utf8' })
+    const writing = streamToExportFile(csvLines(), { outputFilePath, encoding: 'utf8', signal })
+    await untilCancelled(writing, signal)
     logExportComplete(label, rowCount, outputFilePath)
     return { success: true, filePath: outputFilePath, rowCount }
   } catch (error) {
-    if (error instanceof ExportCancelledError) {
-      mainLogger.info(`${label} cancelled after ${error.rowCount} rows`, 'export')
+    if (signal.aborted) {
+      mainLogger.info(`${label} cancelled after ${rowCount} rows`, 'export')
       return CANCELLED_RESULT
     }
     // Typed, user-facing: reported as it is rather than as a failed export.

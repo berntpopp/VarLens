@@ -5,7 +5,9 @@
  * the cohort summary once at the session end (workers/import-append.ts).
  */
 import type { DatabaseService } from '../../database/DatabaseService'
-import { parseVcfHeader } from '../../import/vcf/vcf-header-parser'
+import type { onDrive } from '../../services/drive/drive-files'
+import { onDriveWhileItAnswers } from '../../services/drive/drive-watch'
+import { unlessAborted } from '../../utils/unless-aborted'
 import { ImportWorkerClient } from '../../workers/import-worker-client'
 import { trackDatabaseWorker } from '../../services/jobs/database-activity'
 import { importDataReport } from '../../import/unranked-clinvar'
@@ -122,12 +124,34 @@ export function appendFilesInWorker(p: AppendFilesParams): Promise<AppendedFile[
  * Used by the multi-file session to enforce a per-case genome build lock:
  * if a subsequent file declares a different build than the case was created
  * with, the file is refused before any variants are inserted.
- *
- * Delegates to the shared `parseVcfHeader`, which is already routed through
- * the capped reader (giant-line + decompression-bomb guards) -- see
- * stream-utils.ts for the cap rationale.
  */
-export async function detectGenomeBuildFromFile(filePath: string): Promise<string | null> {
-  const { header } = await parseVcfHeader(filePath)
-  return header.genomeBuild ?? null
+export const detectGenomeBuildFromFile = async (
+  filePath: string,
+  signal?: AbortSignal
+): Promise<string | null> => (await readHeader(filePath, signal)).genomeBuild
+
+/** Until the import is cancelled or the drive with the file is lost. */
+function readHeader(
+  filePath: string,
+  signal?: AbortSignal
+): ReturnType<typeof onDrive<'vcfHeader'>> {
+  const header = onDriveWhileItAnswers('vcfHeader', filePath)
+  return signal === undefined ? header : unlessAborted(signal, header)
+}
+
+/**
+ * The sample every file of one multi-file import is read for: the requested
+ * one, else the first sample of the first file. Left to itself each file falls
+ * back to its own first column, which need not be the same person.
+ */
+export async function resolveCaseSample(
+  firstFilePath: string | undefined,
+  requested: string | undefined,
+  signal: AbortSignal
+): Promise<string | undefined> {
+  if (requested !== undefined && requested !== '') return requested
+  if (firstFilePath === undefined) return undefined
+  // An unreadable first file fails in the import itself, with its own error.
+  const header = await readHeader(firstFilePath, signal).catch(() => undefined)
+  return header?.samples[0]
 }

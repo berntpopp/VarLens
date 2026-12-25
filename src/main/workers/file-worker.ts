@@ -1,5 +1,5 @@
 /**
- * Runs file operations next to a database outside the Electron main thread
+ * Runs operations on files of the user outside the Electron main thread
  * (`drive-files.ts`): each may take for ever when the file is on a network drive that
  * does not answer. A thread that hangs is left alone, and another one is started.
  */
@@ -11,10 +11,10 @@ if (!parentPort) throw new Error('Must be run as worker thread')
 
 const port = parentPort
 
-port.on('message', ({ task, args }: { task: DriveFileTask; args: unknown[] }) => {
+port.on('message', async ({ task, args }: { task: DriveFileTask; args: unknown[] }) => {
   try {
     const run = DRIVE_FILE_TASKS[task] as (...args: unknown[]) => unknown
-    port.postMessage({ result: run(...args) })
+    port.postMessage({ result: await run(...args) })
   } catch (error) {
     port.postMessage({ error: encodeWorkerError(error) })
   }

@@ -5,6 +5,7 @@ import {
   whileDriveAnswers,
   type DriveState
 } from '../../../../src/main/services/drive/drive-watch'
+import * as driveFiles from '../../../../src/main/services/drive/drive-files'
 
 const HANGS = new Promise<never>(() => undefined)
 
@@ -116,5 +117,24 @@ describe('whileDriveAnswers', () => {
     await expect(whileDriveAnswers('/x', Promise.resolve(1), notAnswering)).resolves.toBe(1)
     const failed = Promise.reject(new Error('own'))
     await expect(whileDriveAnswers('/x', failed, notAnswering)).rejects.toThrow('own')
+  })
+
+  it('gives up when the drive of one of several files is lost', async () => {
+    vi.useFakeTimers()
+    const asked = vi
+      .spyOn(driveFiles, 'onDrive')
+      .mockImplementation((async (_: unknown, path: string) =>
+        path.startsWith('/dead/') ? HANGS : undefined) as never)
+    try {
+      const outcome = whileDriveAnswers(['/local/a', '/local/b', '/dead/c'], HANGS).catch(String)
+      await vi.advanceTimersByTimeAsync(2_000)
+      // Once for each folder.
+      expect(asked.mock.calls.map(([, path]) => path)).toEqual(['/local/b', '/dead/c'])
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(await outcome).toContain('The drive does not answer')
+    } finally {
+      asked.mockRestore()
+      vi.useRealTimers()
+    }
   })
 })

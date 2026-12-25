@@ -26,7 +26,7 @@ import {
   type EmitCohortStale
 } from './cohort-summary-settle'
 import { errorForLog } from '../error-for-log'
-import { assertGenomeBuildMatches, resolveCaseSample } from '../../import/vcf/vcf-header-parser'
+import { assertGenomeBuildMatches } from '../../import/vcf/vcf-header-parser'
 import type {
   StorageImportFileFilters,
   StorageImportVcfOptions
@@ -309,8 +309,7 @@ async function startMultiFileImportSqlite(
   // A failed file rejects above: without a case the import was cancelled.
   if (firstResult.caseId === 0) {
     await settleAfterWorkerImport(getDb, callbacks.onCohortStale, stale)
-    const elapsed = Date.now() - startTime
-    return { caseId: 0, totalVariants: 0, totalSkipped: 0, files: [], elapsed }
+    return nothingImported(startTime)
   }
 
   firstFileCancelled = firstResult.cancelled === true
@@ -338,7 +337,7 @@ async function startMultiFileImportSqlite(
   // headers declare does not get the other files rejected.
   let lockedGenomeBuild: string | null =
     (files.length > 1
-      ? await detectGenomeBuildFromFile(firstFile.filePath).catch(() => null)
+      ? await detectGenomeBuildFromFile(firstFile.filePath, signal).catch(() => null)
       : null) ??
     vcfOptions?.genomeBuild ??
     null
@@ -359,12 +358,12 @@ async function startMultiFileImportSqlite(
     try {
       assertGenomeBuildMatches(
         lockedGenomeBuild,
-        await detectGenomeBuildFromFile(spec.filePath),
+        await detectGenomeBuildFromFile(spec.filePath, signal),
         spec.filePath
       )
       appended.push({ spec, index: i })
     } catch (error) {
-      outcomes.set(i, appendFailure(spec, error))
+      if (!isCancelled()) outcomes.set(i, appendFailure(spec, error))
     }
   }
 
@@ -438,6 +437,14 @@ async function startMultiFileImportSqlite(
     ...(warnings.length > 0 ? { warnings } : {})
   }
 }
+
+const nothingImported = (startTime: number): MultiFileImportResult => ({
+  caseId: 0,
+  totalVariants: 0,
+  totalSkipped: 0,
+  files: [],
+  elapsed: Date.now() - startTime
+})
 
 /** A file's warnings, naming the file when the case has several. */
 function fileWarnings(
@@ -516,7 +523,15 @@ export async function startMultiFileImport(
       executor.cancel()
     },
     async () => {
-      const selectedSample = await resolveCaseSample(files[0]?.filePath, vcfOptions?.selectedSample)
+      const startTime = Date.now()
+      const { signal } = controller
+      const { resolveCaseSample } = await import('./import-logic-append')
+      const selectedSample = await resolveCaseSample(
+        files[0]?.filePath,
+        vcfOptions?.selectedSample,
+        signal
+      )
+      if (signal.aborted) return nothingImported(startTime)
       if (selectedSample !== undefined) vcfOptions = { ...vcfOptions, selectedSample }
       if (session.capabilities.backend === 'postgres') {
         const storageFilters =
@@ -547,7 +562,7 @@ export async function startMultiFileImport(
         getSession,
         getDb,
         callbacks,
-        controller.signal,
+        signal,
         filtersPayload
       )
     }

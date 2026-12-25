@@ -3,8 +3,10 @@
  * again. It asks the drive in a thread of its own (drive-files.ts) every two seconds;
  * the main process only counts how long the answer takes.
  */
+import { dirname } from 'node:path'
 import type { DatabaseDriveState } from '../../../shared/ipc/domains/database'
-import { onDrive } from './drive-files'
+import type { DRIVE_FILE_TASKS, DriveFileTask } from './drive-file-tasks'
+import { DriveNotAnsweringError, onDrive } from './drive-files'
 
 export type DriveState = DatabaseDriveState
 
@@ -99,23 +101,31 @@ export class DriveWatch {
   }
 }
 
-/** `work` on a file, or DriveNotAnsweringError when its drive is lost before that is done. */
+/** `work` on files, or an error when the drive of one is lost before that is done. */
 export async function whileDriveAnswers<T>(
-  path: string,
+  files: string | string[],
   work: Promise<T>,
-  notAnswering: () => Error
+  notAnswering: (path: string) => Error = (path) => new DriveNotAnsweringError(path)
 ): Promise<T> {
-  let watch: DriveWatch | undefined
+  const ofEachFolder = new Map([files].flat().map((path) => [dirname(path), path]))
+  const watches: DriveWatch[] = []
   const isLost = new Promise<never>((_, fail) => {
-    watch = new DriveWatch(path, {
-      onChange: (state) => {
-        if (state === 'lost') fail(notAnswering())
+    for (const path of ofEachFolder.values()) {
+      const onChange = (state: DriveState): void => {
+        if (state === 'lost') fail(notAnswering(path))
       }
-    })
+      watches.push(new DriveWatch(path, { onChange }))
+    }
   })
   try {
     return await Promise.race([work, isLost])
   } finally {
-    watch?.stop()
+    for (const watch of watches) watch.stop()
   }
 }
+
+/** Runs `task` for as long as that takes, but gives up when the drive is lost meanwhile. */
+export const onDriveWhileItAnswers = <T extends DriveFileTask>(
+  task: T,
+  ...args: Parameters<(typeof DRIVE_FILE_TASKS)[T]>
+): ReturnType<typeof onDrive<T>> => whileDriveAnswers(args[0], onDrive({ task }, ...args))

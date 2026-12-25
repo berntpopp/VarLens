@@ -416,7 +416,7 @@ export async function streamInsertVcf(
 
   // Shared capped reader guards against a giant single line and a
   // decompression bomb -- see stream-utils.ts for the cap rationale.
-  const { stream } = createCappedLineStream(filePath)
+  const { stream } = await createCappedLineStream(filePath)
   // Keep error ownership through destroy(); compose emits ABORT_ERR when a
   // header-budget failure settles before the file naturally ends.
   stream.on('error', () => undefined)

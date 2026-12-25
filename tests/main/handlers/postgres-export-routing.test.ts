@@ -63,7 +63,7 @@ describe('postgres export IPC routing', () => {
     const { registerExportHandlers } = await import('../../../src/main/ipc/handlers/export')
     registerExportHandlers({
       ipcMain: ipcMain as never,
-      getDb: (() => {
+      getDb: (async () => {
         throw new Error('getDb should not be called for postgres export:variants')
       }) as never,
       getDbManager: (() => ({
@@ -77,11 +77,11 @@ describe('postgres export IPC routing', () => {
       getDbPool: (() => null) as never
     })
 
-    expect(isStrictlyEnrolledPath(outputPath)).toBe(false)
+    expect(await isStrictlyEnrolledPath(outputPath)).toBe(false)
     const handler = handlers.get('export:variants')
     await handler!(undefined, 5, { gene_symbol: 'BRCA1' }, 'Postgres Case')
-    expect(isStrictlyEnrolledPath(outputPath)).toBe(false)
-    expect(isAllowedExportRevealPath(outputPath)).toBe(true)
+    expect(await isStrictlyEnrolledPath(outputPath)).toBe(false)
+    expect(await isAllowedExportRevealPath(outputPath)).toBe(true)
 
     const revealHandler = handlers.get('export:revealInFolder')
     const revealResult = await revealHandler!(undefined, outputPath)
@@ -91,7 +91,7 @@ describe('postgres export IPC routing', () => {
 
   it('does not let import path authority reveal a file through the export capability', async () => {
     const importPath = '/some/custom/mount/imported.vcf'
-    addAllowedImportPath(importPath)
+    await addAllowedImportPath(importPath)
     const handlers = new Map<string, (...args: unknown[]) => Promise<unknown>>()
     const ipcMain = {
       handle: vi.fn((channel: string, handler: (...args: unknown[]) => Promise<unknown>) => {

@@ -22,7 +22,7 @@ import {
   planCaseContigNaming,
   type ContigRename
 } from '../../../shared/genome/contig-naming-plan'
-import { readVcfHeaderLines } from '../../import/vcf/read-vcf-header'
+import { onDriveWhileItAnswers } from '../../services/drive/drive-watch'
 import { mainLogger } from '../../services/MainLogger'
 import { quoteIdentifier } from './identifiers'
 import { renameCaseWithAnnotations } from './postgres-contig-rename'
@@ -99,7 +99,7 @@ async function planOneCase(client: QueryClient, schema: string): Promise<boolean
     : planCaseContigNaming({
         genomeBuild,
         contigs,
-        headerLines: await readVcfHeaderLines(row.file_path)
+        headerLines: await onDriveWhileItAnswers('vcfHeaderLines', row.file_path ?? '')
       })
   if (plan.action === 'rename') {
     await client.query(`UPDATE ${tbl('contig_naming_pending')} SET pairs = $2 WHERE case_id = $1`, [

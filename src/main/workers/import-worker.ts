@@ -2,7 +2,6 @@ import { resetImportDataReport, takeImportDataReport } from '../import/import-da
 import { emptyReplacementError, noteRowSkipped, takeImportWarnings } from '../import/import-outcome'
 import { parentPort, workerData } from 'worker_threads'
 import type { Database as DatabaseType } from 'better-sqlite3-multiple-ciphers'
-import { statSync } from 'node:fs'
 import { basename } from 'node:path'
 
 import type { ImportDataReport } from '../../shared/types/import'
@@ -14,6 +13,7 @@ import type {
 import { DATABASE_CONFIG } from '../../shared/config'
 import { replacementCaseName } from '../../shared/utils/case-name'
 import { detectFormat } from '../import/format-detection'
+import { abandonSources, isAbandoned, resetSources, sourceStats } from '../import/source-file'
 import { loadImportFilters } from '../import/vcf/import-filters'
 import { parseVcfHeader } from '../import/vcf/vcf-header-parser'
 import { resolveImportGenomeBuild } from '../import/vcf/resolve-genome-build'
@@ -238,7 +238,7 @@ export async function runImportSession(
           continue
         }
         // Validate file existence and accessibility before touching database or deleting existing case (F02)
-        const fileStat = statSync(file.filePath)
+        const fileStat = await sourceStats(file.filePath)
         if (!fileStat.isFile()) {
           throw new Error(`File is not a regular file: ${file.filePath}`)
         }
@@ -391,6 +391,10 @@ export async function runImportSession(
           throw importError
         }
       } catch (error) {
+        if (isAbandoned(error)) {
+          skipCancelled()
+          continue
+        }
         const errorMsg = error instanceof Error ? error.message : String(error)
         const errorStack = error instanceof Error ? error.stack : undefined
 
@@ -496,11 +500,13 @@ if (parentPort) {
   port.on('message', async (msg: MainMessage) => {
     if (msg.type === 'cancel') {
       cancelled = true
+      abandonSources()
       return
     }
 
     if (msg.type === 'start') {
       cancelled = false
+      resetSources()
       await runImportSession(msg, port, () => cancelled)
     }
   })

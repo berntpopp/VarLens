@@ -356,7 +356,7 @@ describe('database path-authority gate', () => {
     })
 
     it('rejects a path enrolled only through the import path allowlist', async () => {
-      addAllowedImportPath(UNAUTHORIZED_PATH)
+      await addAllowedImportPath(UNAUTHORIZED_PATH)
       const ipcMain = makeIpcMain()
       registerDatabaseHandlers(makeDeps(ipcMain) as never)
 

@@ -1,5 +1,5 @@
 /**
- * What `file-worker.ts` does with files, by name. All of it is synchronous, so none of
+ * What `file-worker.ts` does with files, by name. Most of it is synchronous, so none of
  * it may be called in the Electron main process; ask with `onDrive` instead.
  *
  * Nothing here opens a database file that VarLens has open: on Linux and macOS closing it
@@ -31,6 +31,7 @@ import { removeRekeyLeftovers } from '../../database/rekeyed-copy'
 import { isNotADatabaseError } from '../../database/sqlite-error'
 import { InvalidParametersError } from '../../ipc/errors'
 import { readPathFacts, tryRealpath } from '../../security/path-facts'
+import { USER_FILE_TASKS } from './user-file-tasks'
 
 const COMPANIONS = ['-wal', '-shm']
 
@@ -38,6 +39,8 @@ const COMPANIONS = ['-wal', '-shm']
 export type Leftover = { suffix: string; reason: string }
 
 export const DRIVE_FILE_TASKS = {
+  ...USER_FILE_TASKS,
+
   /**
    * Asks the drive itself: what the computer remembers of a file (`stat`) would also be
    * answered for a while after the server is gone. Fails when the folder is gone.

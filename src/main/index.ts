@@ -1,3 +1,4 @@
+import './thread-pool'
 import {
   app,
   dialog,
@@ -37,6 +38,7 @@ import { isAnyThreadStuck } from './services/drive/stuck-threads'
 import { sweepStaleZipTempDirs } from './import/TempDirectoryManager'
 import { cleanupAllZipExtractions } from './ipc/handlers/batch-import-logic'
 import { cancelActiveExport } from './ipc/handlers/export-logic'
+import { cancelImport } from './ipc/handlers/import-logic'
 import { jobRunner } from './services/jobs/runner'
 import { desktopApiFetch, setApiFetch } from './services/api/http-fetch'
 import { netRequestFetch } from './services/api/net-request-fetch'
@@ -363,6 +365,7 @@ if (gotTheLock !== true) {
     const activeJobs = jobRunner
       .list()
       .filter((j) => j.status === 'running' || j.status === 'queued')
+    cancelImport()
     await Promise.allSettled([
       ...activeJobs.map((j) => jobRunner.cancel(j.id)),
       cancelActiveExport()
