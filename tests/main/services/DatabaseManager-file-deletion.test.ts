@@ -152,6 +152,30 @@ describe('deleting a database file', () => {
     expect(keys.removeKey).toHaveBeenCalledWith('key-of-a')
   })
 
+  it.each(['another file', 'the open one'])(
+    'is not done to %s by a cancelled creation that waited for the one before',
+    async (which) => {
+      const c = join(folder, 'real', 'c.db')
+      const existing = which === 'another file' ? b : c
+      // It closes the session of `a`, whose index fill is not over: the next one waits.
+      const first = manager.runSwitch(() => manager.createDatabase(c))
+      await vi.waitFor(() => expect(manager.getCurrentPath()).toBe(c))
+      const second = manager.runSwitch(() => manager.createDatabase(existing))
+      second.catch(() => undefined)
+      await tick()
+      manager.cancelSwitch()
+      endFill()
+      await first
+      await expect(second).rejects.toThrow()
+      await manager.close()
+      // Runs once nothing works on the file any more.
+      const isThere = async (): Promise<boolean> => existsSync(existing)
+      await expect(vi.waitFor(() => manager.whileFileIsDeleted(existing, isThere))).resolves.toBe(
+        true
+      )
+    }
+  )
+
   it('leaves a backup alone that is open or being opened', async () => {
     endFill()
     const backup = `${a}.plaintext-backup-1`

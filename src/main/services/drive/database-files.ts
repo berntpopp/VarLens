@@ -25,6 +25,11 @@ interface Reservation {
   files: string[]
 }
 
+/** One creation of a database: what became of its file, once the worker has begun. */
+export interface Creation {
+  opening?: ReturnType<typeof migrateSqliteOffThread>
+}
+
 const withCompanions = (path: string): string[] =>
   ['', ...DATABASE_CONFIG.SIDECAR_SUFFIXES].map((suffix) => comparablePath(path + suffix))
 
@@ -36,30 +41,30 @@ const withCompanions = (path: string): string[] =>
 export class DatabaseFiles {
   private readonly reservations = new Set<Reservation>()
   private readonly bySession = new WeakMap<StorageSession, Reservation>()
-  private lastOpening: ReturnType<typeof migrateSqliteOffThread> | null = null
 
   constructor(
     private readonly switches: CancellableSwitches,
     private readonly leftWork: LeftWork
   ) {}
 
-  /** Opens and migrates the file in a worker. Only with `mayCreate` one that is not there. */
-  async open(path: string, key?: string, mayCreate = false): Promise<StorageSession> {
-    this.lastOpening = null
+  /** Opens and migrates the file in a worker. Only for a `creation` one that is not there. */
+  async open(path: string, key?: string, creation?: Creation): Promise<StorageSession> {
+    let opening: Creation['opening']
     const own = await this.use(path)
     try {
       await this.whenLeftAlone(path)
       // One that is taken back under another path was not waited for.
       this.assertFree(own, ['delete', 'undo'])
-      this.lastOpening = migrateSqliteOffThread(path, key, mayCreate)
-      const migration = await this.switches.unlessGivenUp(path, this.lastOpening)
+      opening = migrateSqliteOffThread(path, key, creation !== undefined)
+      if (creation !== undefined) creation.opening = opening
+      const migration = await this.switches.unlessGivenUp(path, opening)
       if (migration.error !== undefined) throw migration.error
       const session = createSqliteStorageSession(path, key, {}, migration.ran)
       this.bySession.set(session, own)
       return session
     } catch (error) {
       // A worker that nobody waits for any more has the file open all the same.
-      void Promise.resolve(this.lastOpening).finally(() => this.release(own))
+      void Promise.resolve(opening).finally(() => this.release(own))
       throw error
     }
   }
@@ -115,9 +120,8 @@ export class DatabaseFiles {
   }
 
   /** After a creation that was cancelled: its key goes too, so nobody could open the file. */
-  takeBack(path: string): void {
-    const opening = this.lastOpening
-    if (opening === null) return
+  takeBack(path: string, { opening }: Creation): void {
+    if (opening === undefined) return
     const own: Reservation = {
       name: basename(path),
       purpose: 'undo',

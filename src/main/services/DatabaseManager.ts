@@ -19,7 +19,7 @@ import { ErrorCode } from '../../shared/types/errors'
 import { CancellableSwitches } from './cancellable-switches'
 import { RecentDatabasesService, type RecentDatabase } from './RecentDatabasesService'
 import { mainLogger } from './MainLogger'
-import { DatabaseFiles } from './drive/database-files'
+import { DatabaseFiles, type Creation } from './drive/database-files'
 import { DriveNotAnsweringError, onDrive } from './drive/drive-files'
 import { DriveWatch, touch, type DriveState } from './drive/drive-watch'
 import { LeftWork } from './drive/left-work'
@@ -148,10 +148,11 @@ export class DatabaseManager {
 
   private async createDatabaseUnlocked(dbPath: string, key?: string): Promise<void> {
     await this.assertIdle('create a database')
+    const creation: Creation = {}
     try {
-      await this.switchDatabaseUnlocked(dbPath, key, true)
+      await this.switchDatabaseUnlocked(dbPath, key, creation)
     } catch (error) {
-      if (error instanceof DatabaseSwitchCancelledError) this.files.takeBack(dbPath)
+      if (error instanceof DatabaseSwitchCancelledError) this.files.takeBack(dbPath, creation)
       if (error instanceof AppError) throw error
       throw new DatabaseError(
         `Failed to create database at ${dbPath}`,
@@ -182,7 +183,7 @@ export class DatabaseManager {
   private async switchDatabaseUnlocked(
     newPath: string,
     key?: string,
-    mayCreate = false
+    creation?: Creation
   ): Promise<void> {
     await this.assertIdle('open another database')
     try {
@@ -191,7 +192,7 @@ export class DatabaseManager {
         const isOver = this.currentSession?.whenHungWriteIsOver?.() ?? Promise.resolve()
         await this.switches.unlessGivenUp(newPath, isOver)
       }
-      await this.openInstead(newPath, key, mayCreate)
+      await this.openInstead(newPath, key, creation)
     } catch (error) {
       if (
         error instanceof WrongPasswordError ||
@@ -207,8 +208,8 @@ export class DatabaseManager {
     }
   }
 
-  private async openInstead(dbPath: string, key?: string, mayCreate = false): Promise<void> {
-    const session = await this.files.open(dbPath, key, mayCreate)
+  private async openInstead(dbPath: string, key?: string, creation?: Creation): Promise<void> {
+    const session = await this.files.open(dbPath, key, creation)
     try {
       await this.replaceSession(session, dbPath)
     } catch (error) {
