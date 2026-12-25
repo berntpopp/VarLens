@@ -26,6 +26,8 @@ export interface ExportCohortStartMessage {
   outputFilePath: string
   tempFilePath?: string
   tempFilePrecreated?: { dev: number; ino: number }
+  /** Asked before the finished file is moved into place (main/services/drive/change-gate.ts). */
+  gate?: Int32Array
 }
 
 export type ExportVariantsStartMessage = {
@@ -39,6 +41,8 @@ export type ExportVariantsStartMessage = {
   outputFilePath: string
   tempFilePath?: string
   tempFilePrecreated?: { dev: number; ino: number }
+  /** Asked before the finished file is moved into place (main/services/drive/change-gate.ts). */
+  gate?: Int32Array
   caseName: string
   /** The filters as the user set them, for the info sheet and the column set */
   filters: CaseExportFilters

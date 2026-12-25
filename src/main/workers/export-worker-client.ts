@@ -7,6 +7,7 @@ import type {
 } from '../../shared/types/export-worker'
 import type { CaseExportFilters } from '../../shared/export/filter-summary'
 import type { CohortSearchParams } from '../../shared/types/cohort'
+import { giveUpChange, newChangeGate, type ChangeGate } from '../services/drive/change-gate'
 import { onDrive } from '../services/drive/drive-files'
 import { keepAsStuck } from '../services/drive/stuck-threads'
 import { mainLogger } from '../services/MainLogger'
@@ -21,6 +22,9 @@ interface Run {
   worker: Worker | null
   /** Null while there is none to remove. */
   tempFilePath: string | null
+  /** Told before the finished file is moved into place. */
+  gate: ChangeGate
+  isOver: AbortController
 }
 
 /** Outcome hooks shared by every export kind. */
@@ -28,8 +32,11 @@ export interface ExportWorkerHooks {
   onProgress: (current: number, total: number) => void
   onComplete: (result: ExportCompletion) => void
   onError: (error: string) => void
-  /** Fired instead of onComplete/onError when {@link ExportWorkerClient.cancel} ran. */
-  onCancelled?: () => void
+  /**
+   * Fired instead of onComplete/onError when {@link ExportWorkerClient.cancel} ran.
+   * `mayBeFinished`: too late to stop it, but its drive does not answer.
+   */
+  onCancelled?: (mayBeFinished: boolean) => void
 }
 
 export interface ExportWorkerCallbacks extends ExportWorkerHooks {
@@ -102,7 +109,8 @@ export class ExportWorkerClient {
 
   private launch(message: ExportMainMessage, hooks: ExportWorkerHooks): void {
     if (this.run !== null) throw new Error('Export worker is already running')
-    this.run = { hooks, worker: null, tempFilePath: null }
+    const isOver = new AbortController()
+    this.run = { hooks, worker: null, tempFilePath: null, gate: newChangeGate(), isOver }
     void this.begin(this.run, message)
   }
 
@@ -116,6 +124,7 @@ export class ExportWorkerClient {
       run.worker = this.spawn(run)
       run.worker.postMessage({
         ...message,
+        gate: run.gate,
         ...(reserved !== null ? { tempFilePath, tempFilePrecreated: reserved } : {})
       })
     } catch (error) {
@@ -178,25 +187,36 @@ export class ExportWorkerClient {
   async cancel(): Promise<void> {
     const { run } = this
     if (run === null) return
+    const mayBeFinished = !giveUpChange(run.gate)
+    if (mayBeFinished) {
+      // It is only moved into place now, which is over in no time unless the drive hangs.
+      await withinLimit(new Promise((done) => run.isOver.signal.addEventListener('abort', done)))
+      if (this.run !== run) return
+    }
     const isOver = this.end(run)
-    run.hooks.onCancelled?.()
-    await isOver
+    run.hooks.onCancelled?.(mayBeFinished)
+    if (!mayBeFinished) await isOver
   }
 
   /** Resolves when nothing is left of the export, or when its drive takes too long for that. */
   private async end(run: Run): Promise<void> {
     if (this.run === run) this.run = null
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const limit = new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, END_LIMIT_MS)
-    })
-    await Promise.race([discard(run), limit])
-    clearTimeout(timer)
+    run.isOver.abort()
+    await withinLimit(discard(run))
   }
 
   async destroy(): Promise<void> {
     if (this.run !== null) await this.end(this.run)
   }
+}
+
+async function withinLimit(work: Promise<unknown>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const limit = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, END_LIMIT_MS)
+  })
+  await Promise.race([work, limit])
+  clearTimeout(timer)
 }
 
 /** Takes for ever when the drive never answers again. */
