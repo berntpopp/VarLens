@@ -53,6 +53,7 @@ interface ScopedPool {
 
 /** What a step reads without the lock may legitimately take this long. */
 const STATEMENT_TIMEOUT_MS = 30 * 60 * 1000
+const CANCEL_INTERVAL_MS = 50
 /** An import or a rebuild holds the lock: the step gives up its transaction after a while. */
 const LOCK_WAIT_MS = 5_000
 /** Index rows deleted under one hold of the lock. */
@@ -295,12 +296,16 @@ export async function fillCompoundHetIndexStep(
   }
   let failure: Error | undefined
   const { processID } = client as { processID?: number }
+  let cancelling: NodeJS.Timeout | undefined
   const cancel = (): void => {
-    // The statement may take seconds, and whoever closes the database waits for it.
+    // The statement may take seconds, and whoever closes the database waits for it. Again
+    // until the step is over: between two statements there is nothing to cancel.
     failure = new Error('stopped')
     pool.query('SELECT pg_cancel_backend($1)', [processID]).catch(() => undefined)
+    cancelling = setTimeout(cancel, CANCEL_INTERVAL_MS)
   }
   stop?.addEventListener('abort', cancel, { once: true })
+  if (stop?.aborted === true) cancel()
   const end = async (result: CompoundHetStep, statement = 'ROLLBACK'): Promise<CompoundHetStep> => {
     await client.query(statement)
     return result
@@ -337,6 +342,7 @@ export async function fillCompoundHetIndexStep(
     throw error
   } finally {
     stop?.removeEventListener('abort', cancel)
+    clearTimeout(cancelling)
     restoreQueryTimeout()
     // Not used again after `stop`, which may reach it late.
     client.release(failure)

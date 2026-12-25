@@ -107,7 +107,7 @@ With 24 trios and 5 million stored variants, CH and CH? take 1 to 2 seconds. Tog
 CH and CH? use an index that VarLens builds in the background, without waiting for a search. It starts within seconds after a database is opened, a case is imported or deleted, or a family is changed. You can go on working meanwhile.
 
 - **The first time**, and after the cohort summary was rebuilt, everything is indexed. For 1.7 million stored variants that takes about 20 seconds on the desktop and 50 seconds in VarLens Web; for 5 million, 1 minute and 3 minutes.
-- **After an import, a deletion or a change to a family**, only what changed is indexed. One more exome in a cohort of 8 or 24 trios takes 1 to 3 seconds. A deletion or a changed family takes 2 to 3 seconds with 8 trios and 5 to 6 seconds with 24.
+- **After an import, a deletion or a change to a family**, only what changed is indexed. One more exome in a cohort of 8 or 24 trios takes 1 to 4 seconds. A deletion or a changed family takes 2 to 3 seconds with 8 trios and 5 to 11 seconds with 24.
 
 If you close the database meanwhile, the index goes on from there the next time. A CH or CH? search waits up to 3 seconds if little is left to index. Otherwise it reads the variants themselves at once: the result is the same, but it takes longer.
 
