@@ -80,7 +80,7 @@
           v-if="editingGeneList"
           color="error"
           variant="text"
-          :disabled="savingGeneList"
+          :disabled="savingGeneList || !isConflictRead"
           @click="deleteCurrentGeneList"
         >
           Delete list
@@ -92,7 +92,12 @@
         <v-btn
           color="primary"
           variant="flat"
-          :disabled="!geneListName.trim() || unknownSymbols.length > 0 || genesMissing"
+          :disabled="
+            !geneListName.trim() ||
+            unknownSymbols.length > 0 ||
+            genesMissing ||
+            record.conflict.value !== null
+          "
           :loading="savingGeneList"
           @click="saveGeneList"
         >
@@ -107,6 +112,7 @@
 import { ref, computed, watch } from 'vue'
 import CommentConflictNotice from '../CommentConflictNotice.vue'
 import { useApiService } from '../../composables/useApiService'
+import { useReadPause } from '../../composables/useReadPause'
 import { useRecordDraft } from '../../composables/useRecordDraft'
 import { createOnce } from '../../composables/createOnce'
 import { useDialogClose } from '../../composables/useDialogClose'
@@ -265,6 +271,9 @@ const record = useRecordDraft<string[]>({
   entered: () => geneListGenesText.value
 })
 
+/** Deleting the list deletes what the notice shows, so not before it can be read. */
+const isConflictRead = useReadPause(() => record.conflict.value)
+
 function replaceStored(): Promise<void> {
   record.markSeen()
   return saveGeneList()
@@ -324,7 +333,7 @@ async function deleteCurrentGeneList(): Promise<void> {
   const listId = editingGeneList.value
   if (listId == null || !api) return
   try {
-    await record.save(
+    await record.remove(
       async (expected) => unwrapIpcResult(await api.geneLists.delete(listId, expected)),
       'Its genes were changed meanwhile. Check them and delete it again.'
     )

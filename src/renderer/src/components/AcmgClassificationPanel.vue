@@ -163,36 +163,17 @@
     />
 
     <!-- Confirm step: evidence edits stay a draft until applied -->
-    <div
+    <AcmgApplyBar
       v-if="pending !== null"
-      class="acmg-apply-bar d-flex align-center flex-wrap ga-2 mt-3 pa-2"
-      role="region"
-      aria-label="Unsaved ACMG changes"
-      data-testid="acmg-apply-bar"
-    >
-      <span class="text-body-small flex-grow-1">
-        <strong v-if="conflict !== null" class="d-block" role="alert" data-testid="acmg-conflict">
-          {{ conflict }}
-        </strong>
-        <strong>Unsaved:</strong> {{ pendingSummary }}
-        <span v-if="classChange !== null" class="d-block" data-testid="acmg-class-change">
-          {{ classChange }}
-        </span>
-      </span>
-      <v-btn size="small" variant="text" data-testid="acmg-discard" @click="discardPending">
-        {{ conflict === null ? 'Discard' : 'Keep what is stored' }}
-      </v-btn>
-      <v-btn
-        size="small"
-        color="primary"
-        variant="flat"
-        data-testid="acmg-apply"
-        :disabled="overrideReasonMissing"
-        @click="applyPending"
-      >
-        {{ conflict === null ? 'Apply classification' : 'Replace with mine' }}
-      </v-btn>
-    </div>
+      :summary="pendingSummary"
+      :class-change="classChange"
+      :conflict="conflict"
+      :can-replace="isConflictRead"
+      :incomplete="overrideReasonMissing"
+      @apply="applyPending()"
+      @replace="applyPending(true)"
+      @discard="discardPending"
+    />
 
     <!-- Asked before the selection moves off a variant with an unsaved draft -->
     <v-dialog
@@ -210,6 +191,14 @@
           <strong v-if="classChange !== null" class="d-block mt-2">{{ classChange }}</strong>
         </v-card-text>
         <v-card-actions>
+          <v-btn
+            v-if="conflict !== null"
+            data-testid="acmg-leave-replace"
+            :disabled="!isConflictRead"
+            @click="answerLeave('replace')"
+          >
+            Replace with mine
+          </v-btn>
           <v-spacer />
           <v-btn data-testid="acmg-leave-cancel" @click="answerLeave('cancel')">Cancel</v-btn>
           <v-btn data-testid="acmg-leave-discard" @click="answerLeave('discard')">Discard</v-btn>
@@ -217,6 +206,7 @@
             color="primary"
             variant="flat"
             data-testid="acmg-leave-apply"
+            :disabled="conflict !== null"
             @click="answerLeave('apply')"
           >
             Apply
@@ -238,6 +228,7 @@ import {
   summarizeAcmgDraft
 } from '../utils/acmg/acmg-undo'
 import { useAcmgDraftConflict } from '../composables/useAcmgDraftConflict'
+import { useReadPause } from '../composables/useReadPause'
 import { useUnsavedText } from '../composables/useTypedText'
 import { ACMG_STRENGTH_COLORS, type AcmgClassification } from '../../../shared/config/domain.config'
 import type { AcmgCode, EvidenceStrength, AcmgEvidenceCode } from '../utils/acmg/types'
@@ -250,6 +241,7 @@ import {
 import type { VariantAnnotationData } from '../utils/acmg/acmg-suggestions'
 import { useAcmgEvidence } from '../composables/useAcmgEvidence'
 import { OVERRIDE_REASON_REQUIRED } from '../../../shared/acmg/acmg-evidence'
+import AcmgApplyBar from './acmg/AcmgApplyBar.vue'
 import AcmgSummaryBar from './acmg/AcmgSummaryBar.vue'
 import AcmgEvidenceGrid from './acmg/AcmgEvidenceGrid.vue'
 import { mdiChevronDown } from '@mdi/js'
@@ -432,6 +424,7 @@ const classChange = computed(() =>
 const isSaving = ref(false)
 const drafted = () => (pending.value === null ? undefined : effectiveClassification.value)
 const { conflict, noteStored } = useAcmgDraftConflict(props, drafted, isSaving)
+const isConflictRead = useReadPause(() => conflict.value)
 
 function emitChange(): void {
   if (pending.value === null) noteStored()
@@ -449,10 +442,11 @@ const isStored = (draft: AcmgDraft): boolean =>
   draft.classification === props.storedClassification &&
   evidenceFingerprint(draft.evidenceJson) === evidenceFingerprint(props.evidenceJson)
 
-async function applyPending(): Promise<void> {
+/** `replace`: also what somebody else stored since the draft was begun. */
+async function applyPending(replace = false): Promise<void> {
   emitChange()
   const draft = pending.value
-  if (draft === null || isSaving.value) return
+  if (draft === null || isSaving.value || (conflict.value !== null && !replace)) return
   if (overrideReasonMissing.value) {
     appState?.showSnack(OVERRIDE_REASON_REQUIRED, 'error')
     return
@@ -518,15 +512,15 @@ function settleLeave(leave: boolean): void {
   resolveLeave = null
 }
 
-async function answerLeave(answer: 'apply' | 'discard' | 'cancel'): Promise<void> {
+async function answerLeave(answer: 'apply' | 'replace' | 'discard' | 'cancel'): Promise<void> {
   const resolve = resolveLeave
   if (resolve === null) return // already answered (double click)
   // Taken before the save: its evidence reload must not settle the prompt early.
   resolveLeave = null
   leavePrompt.value = false
   try {
-    if (answer === 'apply') await applyPending()
-    else if (answer === 'discard') discardPending()
+    if (answer === 'discard') discardPending()
+    else if (answer !== 'cancel') await applyPending(answer === 'replace')
   } catch {
     appState?.showSnack('Failed to save ACMG classification', 'error')
   } finally {
@@ -589,11 +583,5 @@ defineExpose({
 <style scoped>
 .acmg-classification-panel {
   font-size: 0.8125rem;
-}
-
-.acmg-apply-bar {
-  border: 1px solid rgb(var(--v-theme-primary));
-  border-radius: 4px;
-  background: color-mix(in srgb, rgb(var(--v-theme-primary)) 8%, rgb(var(--v-theme-surface)));
 }
 </style>

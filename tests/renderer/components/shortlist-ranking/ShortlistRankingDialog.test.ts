@@ -10,6 +10,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
+import { refusalOf } from '../../helpers/guarded-save'
 import type { FilterPreset } from '../../../../src/shared/types/filter-presets'
 import type { ShortlistConfig } from '../../../../src/shared/types/shortlist'
 import { VARVIS_EVIDENCE_TEMPLATE } from '../../../../src/shared/config/evidence-rulesets/varvis-template'
@@ -125,6 +126,22 @@ describe('ShortlistRankingDialog', () => {
       expect.objectContaining({ description: [null] })
     )
     expect(w.find('[data-testid="ranking-saved"]').text()).toContain('My lab')
+  })
+
+  it('offers no Save, also not by keyboard, while another version is stored', async () => {
+    const w = await mountDialog(3)
+    await w.find('[data-problem-key="topN"] input').setValue('25')
+    updatePreset.mockRejectedValue(refusalOf({ name: ['My lab'] }, { name: 'Theirs' }))
+    presets.value = presets.value.map((p) => (p.id === 3 ? { ...p, name: 'Theirs' } : p))
+    await w.find('[data-testid="ranking-save"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="comment-conflict"]').text()).toContain('Theirs')
+    expect(w.find('[data-testid="ranking-save"]').attributes('disabled')).toBeDefined()
+    await w
+      .find('[data-testid="shortlist-ranking-dialog"]')
+      .trigger('keydown', { key: 's', ctrlKey: true })
+    await flushPromises()
+    expect(updatePreset).toHaveBeenCalledOnce()
   })
 
   it('takes the gnomAD AF in percent, with a comma or a point, and saves the fraction', async () => {

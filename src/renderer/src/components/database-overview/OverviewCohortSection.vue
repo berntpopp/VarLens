@@ -98,13 +98,16 @@
                 @replace="replaceStored(descriptionDraft, storedGroup?.description)"
                 @keep="descriptionDraft.open()"
               />
+              <div v-if="listedGroup === undefined" class="text-warning mb-3" role="alert">
+                This group was deleted meanwhile and can no longer be saved.
+              </div>
               <div class="d-flex ga-2">
                 <v-btn
                   color="primary"
                   variant="flat"
                   size="small"
                   :loading="cohortSaving"
-                  :disabled="!isCohortFormValid"
+                  :disabled="!isCohortFormValid || hasConflict || listedGroup === undefined"
                   @click="saveCohortEdit"
                 >
                   Save
@@ -201,10 +204,10 @@ const expanded = ref(true)
 
 // Cohort edit state
 const editingCohort = ref<OverviewCohortGroup | null>(null)
+/** The edited group in the list; undefined once somebody deleted it. */
+const listedGroup = computed(() => props.cohortGroups.find((g) => g.id === editingCohort.value?.id))
 /** The edited group as it is stored now; as it was, once somebody deleted it. */
-const storedGroup = computed(
-  () => props.cohortGroups.find((g) => g.id === editingCohort.value?.id) ?? editingCohort.value
-)
+const storedGroup = computed(() => listedGroup.value ?? editingCohort.value)
 const nameDraft = useCommentDraft(() => storedGroup.value?.name ?? null)
 const descriptionDraft = useCommentDraft(() => storedGroup.value?.description ?? null)
 const cohortEditForm = reactive({ name: nameDraft.text, description: descriptionDraft.text })
@@ -251,6 +254,9 @@ const cohortNameError = computed(() => {
   return ''
 })
 
+/** While a field was changed meanwhile, only its notice's buttons work. */
+const hasConflict = computed(() => nameDraft.isConflict.value || descriptionDraft.isConflict.value)
+
 const isCohortFormValid = computed(() => {
   return cohortEditForm.name.trim() !== '' && cohortNameError.value === ''
 })
@@ -271,7 +277,7 @@ function cancelCohortEdit(): void {
 
 function replaceStored(draft: typeof nameDraft, stored: string | null | undefined): void {
   draft.markSeen(stored ?? null)
-  void saveCohortEdit()
+  if (!hasConflict.value) void saveCohortEdit() // else the other field has to be decided too
 }
 
 /** Save cohort edit */

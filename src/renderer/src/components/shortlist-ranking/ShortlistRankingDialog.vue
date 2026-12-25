@@ -4,7 +4,7 @@
  * the left, the evidence-ranking editor on the right, problems and Save in
  * the footer. Logic lives in `useShortlistRankingEditor`; the sections inject it.
  */
-import { nextTick, provide, ref, watch } from 'vue'
+import { computed, nextTick, provide, ref, watch } from 'vue'
 import {
   mdiAlertCircleOutline,
   mdiClose,
@@ -109,6 +109,15 @@ async function save(): Promise<void> {
   }
 }
 
+/** While another version is stored, only the notice's buttons work. */
+const canSave = computed(
+  () =>
+    !readOnly.value &&
+    dirty.value &&
+    problems.value.length === 0 &&
+    editor.record.conflict.value === null
+)
+
 function replaceStored(): Promise<void> {
   editor.record.markSeen()
   return save()
@@ -133,7 +142,7 @@ function addGroup(): void {
 function onKeydown(event: KeyboardEvent): void {
   if ((event.ctrlKey || event.metaKey) && event.key === 's') {
     event.preventDefault()
-    if (!readOnly.value && dirty.value && problems.value.length === 0) void save()
+    if (canSave.value) void save()
   }
 }
 
@@ -377,7 +386,7 @@ async function jumpTo(problem: EvidenceProblem): Promise<void> {
           v-if="!readOnly && draft"
           color="primary"
           variant="flat"
-          :disabled="!dirty || problems.length > 0"
+          :disabled="!canSave"
           :loading="saving"
           data-testid="ranking-save"
           @click="save"

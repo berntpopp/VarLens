@@ -40,6 +40,7 @@ import { logService } from '../../../src/renderer/src/services/LogService'
 import { invalidateServerData } from '../../../src/renderer/src/queries/invalidation'
 import { readChangedCaseData } from '../../../src/renderer/src/queries/cases'
 import { createQueryPinia, queryPlugins } from '../helpers/with-queries'
+import { untilRead } from '../helpers/read-pause'
 
 const vuetify = createVuetify({ components, directives })
 
@@ -593,6 +594,7 @@ describe('CaseDataInfoTab while another user edits the same case', () => {
       expect(conflict().text()).toContain('The stored quality filter changed meanwhile.')
       expect(conflict().text()).toContain('DP > 10')
 
+      await untilRead()
       await click('Replace with my value')
       expect(stored.quality_filter).toBe('GQ > 20')
       expect(conflict().exists()).toBe(false)
@@ -603,6 +605,7 @@ describe('CaseDataInfoTab while another user edits the same case', () => {
     const { mocks, field, storeElsewhere, click, conflict } = await open()
     await field('Quality filter').setValue('GQ > 20')
     await storeElsewhere({ quality_filter: 'DP > 10' })
+    await untilRead()
     await click('Keep the stored value')
     expect(field('Quality filter').element.value).toBe('DP > 10')
     expect(conflict().exists()).toBe(false)
@@ -625,6 +628,7 @@ describe('CaseDataInfoTab while another user edits the same case', () => {
     expect(mocks.upsertExternalId.mock.lastCall?.[3]).toEqual({ id_value: [null] })
     expect(field('Value').element.value).toBe('mine')
     expect(conflict().text()).toContain('theirs')
+    await untilRead()
     await click('Replace with my value')
     expect(mocks.upsertExternalId.mock.lastCall?.[3]).toEqual({ id_value: [null, 'theirs'] })
     expect(conflict().exists()).toBe(false)

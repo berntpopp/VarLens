@@ -23,6 +23,7 @@ import { AppStateKey, createAppState } from '@renderer/composables/useAppState'
 import type { AnnotationScope } from '../../../src/shared/types/annotations'
 import { installCapabilities } from '../helpers/capabilities'
 import { AnnotationDatabase, outdateCase } from '../helpers/annotation-database'
+import { untilRead } from '../helpers/read-pause'
 
 const VARIANT = { id: 42, chr: '1', pos: 5, ref: 'A', alt: 'G' }
 let db: AnnotationDatabase
@@ -155,6 +156,7 @@ it.each([true, false])(
     expect(document.body.querySelector('[data-testid="comment-conflict"]')?.textContent).toContain(
       'newer'
     )
+    await untilRead()
     element('button', /Replace with my text/)!.click()
     await flushPromises()
     await typeAndSave('mine')

@@ -37,6 +37,7 @@ import OverviewCohortSection from '../../../src/renderer/src/components/database
 import { logService } from '../../../src/renderer/src/services/LogService'
 import type { ExpectedValues } from '../../../src/shared/types/expected-values'
 import { refusalOf } from '../helpers/guarded-save'
+import { untilRead } from '../helpers/read-pause'
 import type { OverviewCohortGroup } from '../../../src/shared/types/database-overview'
 
 const vuetify = createVuetify({ components, directives })
@@ -170,6 +171,7 @@ describe('OverviewCohortSection — cohort edit/delete IpcResult unwrapping', ()
     expect(vm.cohortEditForm).toEqual({ name: 'Mine', description: '' })
     const conflict = () => wrapper.find('[data-testid="comment-conflict"]')
     expect(conflict().text()).toContain('Theirs')
+    await untilRead()
     await wrapper
       .findAll('button')
       .find((button) => button.text() === 'Replace with my value')!

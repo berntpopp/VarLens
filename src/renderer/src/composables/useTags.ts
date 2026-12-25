@@ -70,6 +70,19 @@ export function useTags() {
   return { loadTags, getTags, createTag, updateTag, deleteTag, getTagUsageCount }
 }
 
+/** What was entered in a form that was filled with `shown`, once `stored` takes its place. */
+export function entriesOnStored(
+  entered: Omit<ShownTag, 'id'>,
+  shown: ShownTag,
+  stored: ShownTag
+): Omit<ShownTag, 'id'> {
+  const { name, color } = entered
+  return {
+    name: name === shown.name ? stored.name : name,
+    color: color === shown.color ? stored.color : color
+  }
+}
+
 // Predefined tag colors for the color picker
 export const TAG_COLORS = [
   '#F44336', // Red

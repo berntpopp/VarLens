@@ -134,7 +134,7 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
 import { NotSentError } from '../composables/annotation-messages'
-import { useTags, TAG_COLORS } from '../composables/useTags'
+import { entriesOnStored, useTags, TAG_COLORS } from '../composables/useTags'
 import ColorSwatchPicker from './ColorSwatchPicker.vue'
 import type { Tag } from '../../../shared/types/database-entities'
 import { mdiAlert, mdiClose, mdiDelete, mdiPencil, mdiPlus, mdiTagMultiple } from '@mdi/js'
@@ -224,12 +224,8 @@ const cancelEdit = (): void => {
 const startFromStored = (): void => {
   const shown = editingTag.value
   const stored = tags.value.find((tag) => tag.id === shown?.id)
-  if (shown === null || stored === undefined) return
-  const { name, color } = editForm.value
-  editForm.value = {
-    name: name === shown.name ? stored.name : name,
-    color: color === shown.color ? stored.color : color
-  }
+  if (shown === null || stored === undefined) return cancelEdit() // it was deleted
+  editForm.value = entriesOnStored(editForm.value, shown, stored)
   editingTag.value = stored
 }
 

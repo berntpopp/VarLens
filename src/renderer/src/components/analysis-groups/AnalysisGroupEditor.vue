@@ -65,7 +65,7 @@
       <v-btn
         color="primary"
         variant="flat"
-        :disabled="problem !== null"
+        :disabled="problem !== null || record.conflict.value !== null"
         :loading="saving"
         data-testid="analysis-group-save"
         @click="save"

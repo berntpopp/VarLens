@@ -81,6 +81,32 @@ export function useRecordDraft<T>(options: {
     })
   })
 
+  /**
+   * Runs a save, or a delete, that the database refuses when it would replace a
+   * record other than these. The stored one is then read, for the notice.
+   */
+  async function send<R>(
+    known: Iterable<T>,
+    run: (expected: ExpectedValues) => Promise<R>,
+    message: string
+  ): Promise<R> {
+    const opened = id()
+    const records = expectedOf(known).map(options.valuesOf)
+    const expected = Object.fromEntries(
+      Object.keys(records[0] ?? {}).map((field) => [field, records.map((r) => r[field])])
+    )
+    try {
+      return await run(expected)
+    } catch (error) {
+      if (storedValueConflict(error) === null) throw error
+      if (opened !== null) {
+        const record = await read(opened) // rejects when it was deleted
+        if (id() === opened) stored.value = record
+      }
+      throw new NotSentError(message)
+    }
+  }
+
   return {
     /** As last read; what a save replaces. */
     stored,
@@ -92,30 +118,15 @@ export function useRecordDraft<T>(options: {
         ? null
         : shown(stored.value)
     ),
-    /**
-     * Runs a save, or a delete, that the database refuses when it would replace a
-     * record the user has not seen. That one is then read, for the notice.
-     */
-    save: async <R>(
-      send: (expected: ExpectedValues) => Promise<R>,
-      message: string = notSaved(what)
-    ): Promise<R> => {
-      const opened = id()
-      const records = expectedOf(seen.value.values()).map(options.valuesOf)
-      const expected = Object.fromEntries(
-        Object.keys(records[0] ?? {}).map((field) => [field, records.map((r) => r[field])])
-      )
-      try {
-        return await send(expected)
-      } catch (error) {
-        if (storedValueConflict(error) === null) throw error
-        if (opened !== null) {
-          const record = await read(opened) // rejects when it was deleted
-          if (id() === opened) stored.value = record
-        }
-        throw new NotSentError(message)
-      }
-    },
+    save: <R>(run: (expected: ExpectedValues) => Promise<R>): Promise<R> =>
+      send(seen.value.values(), run, notSaved(what)),
+    /** The notice shows what is stored now, so deleting that is a decision too. */
+    remove: <R>(run: (expected: ExpectedValues) => Promise<R>, message: string): Promise<R> =>
+      send(
+        stored.value === null ? seen.value.values() : [...seen.value.values(), stored.value],
+        run,
+        message
+      ),
     /** The user has seen this record, or saved it. */
     markSeen: (record: T | null = stored.value): void => {
       if (record === null) return

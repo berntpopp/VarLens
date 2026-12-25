@@ -189,6 +189,8 @@ describe.each(Object.entries(EDITORS))(
         `The stored ${what === 'panel' ? 'gene panel' : what}`
       )
       expect(conflict()?.textContent).toContain(editor.second.at(-1))
+      // It would be refused.
+      expect((button('Save') as HTMLButtonElement).disabled).toBe(true)
 
       button('Replace with my value').click()
       await settle()

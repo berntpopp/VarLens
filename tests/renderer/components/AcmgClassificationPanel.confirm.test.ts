@@ -7,6 +7,7 @@ import AcmgClassificationPanel from '../../../src/renderer/src/components/AcmgCl
 import AcmgEvidenceGrid from '../../../src/renderer/src/components/acmg/AcmgEvidenceGrid.vue'
 import AcmgSummaryBar from '../../../src/renderer/src/components/acmg/AcmgSummaryBar.vue'
 import { AppStateKey } from '../../../src/renderer/src/composables/useAppState'
+import { untilRead } from '../helpers/read-pause'
 import { isInputFocused } from '../../../src/renderer/src/composables/useTableKeyboardNav'
 
 const vuetify = createVuetify({ components, directives })
@@ -149,9 +150,16 @@ describe('AcmgClassificationPanel confirm step', () => {
       expect(conflict(wrapper).text()).toBe(
         'This variant was changed meanwhile. Stored now: Likely pathogenic, with PS1 (strong).'
       )
-      const apply = wrapper.find('[data-testid="acmg-apply"]')
-      expect(apply.text()).toBe('Replace with mine')
-      await apply.trigger('click')
+      // A click aimed at Apply, or made before the text could be read, replaces nothing.
+      const button = (id: string) => wrapper.find<HTMLButtonElement>(`[data-testid="${id}"]`)
+      expect(button('acmg-apply').text()).toBe('Apply classification')
+      expect(button('acmg-apply').element.disabled).toBe(true)
+      expect(button('acmg-replace').element.disabled).toBe(true)
+      await wrapper.vm.applyPending()
+      expect(wrapper.emitted('change')).toBeUndefined()
+
+      await untilRead()
+      await button('acmg-replace').trigger('click')
       const change = wrapper.emitted('change')?.[0]?.[0] as { evidenceJson: string }
       expect(JSON.parse(change.evidenceJson).pathogenic).toMatchObject([{ code: 'PVS1' }])
     })
@@ -304,6 +312,23 @@ describe('AcmgClassificationPanel confirm step', () => {
 
       expect(await leave).toBe(true)
       expect(saved).toEqual(['saved'])
+      wrapper.unmount()
+    })
+
+    it('Apply does not replace what somebody else stored meanwhile; its own button does', async () => {
+      const saved = vi.fn(async () => true)
+      const wrapper = await draftPanel(saved)
+      const leave = (wrapper.vm as unknown as Leave).confirmLeave()
+      await wrapper.setProps({ storedClassification: 'Likely pathogenic' })
+      const button = (id: string) =>
+        document.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!
+      expect(button('acmg-leave-apply').disabled).toBe(true)
+      expect(button('acmg-leave-replace').disabled).toBe(true)
+      await untilRead()
+      expect(button('acmg-leave-apply').disabled).toBe(true)
+      click('acmg-leave-replace')
+      expect(await leave).toBe(true)
+      expect(saved).toHaveBeenCalledOnce()
       wrapper.unmount()
     })
 

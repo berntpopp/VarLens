@@ -214,7 +214,7 @@
         <v-btn
           color="primary"
           variant="flat"
-          :disabled="!panelName.trim() || !canSave || !editable"
+          :disabled="!panelName.trim() || !canSave || !editable || record.conflict.value !== null"
           :loading="saving"
           @click="save"
         >
