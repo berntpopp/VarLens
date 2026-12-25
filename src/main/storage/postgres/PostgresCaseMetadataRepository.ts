@@ -191,9 +191,12 @@ export class PostgresCaseMetadataRepository {
 
   async setCaseCohorts(caseId: number, cohortIds: number[]): Promise<void> {
     await withTransaction(this.pool, async (client) => {
-      await client.query(`DELETE FROM ${this.table('case_cohort_links')} WHERE case_id = $1`, [
-        caseId
-      ])
+      // Not all links: a group that another session is adding right now stays.
+      await client.query(
+        `DELETE FROM ${this.table('case_cohort_links')}
+          WHERE case_id = $1 AND cohort_id <> ALL ($2::bigint[])`,
+        [caseId, cohortIds]
+      )
       await client.query(
         `
           INSERT INTO ${this.table('case_cohort_links')} (case_id, cohort_id)

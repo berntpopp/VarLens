@@ -279,7 +279,7 @@ describe('ShortlistPanel', () => {
     const table = wrapper.findComponent({ name: 'ShortlistTable' })
     await table.vm.$emit('toggle-star', row)
     await flushPromises()
-    expect(upsertPerCaseMock).toHaveBeenCalledWith(7, 42, { starred: true })
+    expect(upsertPerCaseMock).toHaveBeenCalledWith(7, 42, { starred: true }, undefined)
   })
 
   it.each([false, true])('toggle-star of a row starred=%s shows on the row (#684)', async (is) => {
@@ -386,7 +386,7 @@ describe('ShortlistPanel', () => {
     expect(upsertPerCaseMock.mock.calls.map((c) => c[2])).toEqual([{ starred: true }])
     resolveStar(answer(1))
     await flushPromises()
-    expect(upsertPerCaseMock).toHaveBeenLastCalledWith(7, 42, { starred: false })
+    expect(upsertPerCaseMock).toHaveBeenLastCalledWith(7, 42, { starred: false }, undefined)
     expect(readCaseAnnotation(7, 42)?.starred).toBe(0)
     resolveUnstar(answer(0))
     await flushPromises()

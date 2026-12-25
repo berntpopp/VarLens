@@ -35,6 +35,9 @@ vi.mock('../../../src/renderer/src/services/LogService', () => ({
 
 import OverviewCohortSection from '../../../src/renderer/src/components/database-overview/OverviewCohortSection.vue'
 import { logService } from '../../../src/renderer/src/services/LogService'
+import type { ExpectedValues } from '../../../src/shared/types/expected-values'
+import { refusalOf } from '../helpers/guarded-save'
+import { untilRead } from '../helpers/read-pause'
 import type { OverviewCohortGroup } from '../../../src/shared/types/database-overview'
 
 const vuetify = createVuetify({ components, directives })
@@ -76,10 +79,13 @@ function installMockApi(overrides: { updateCohort?: unknown; deleteCohort?: unkn
   updateCohort: ReturnType<typeof vi.fn>
   deleteCohort: ReturnType<typeof vi.fn>
 } {
-  const updateCohort = vi.fn().mockResolvedValue(overrides.updateCohort ?? { ...groupA })
+  const updateCohort = vi.fn(
+    async (_id: number, updates: object, expected?: ExpectedValues) =>
+      refusalOf(expected, stored, updates) ?? overrides.updateCohort ?? { ...groupA }
+  )
   const deleteCohort = vi.fn().mockResolvedValue(overrides.deleteCohort ?? undefined)
   ;(window as unknown as Record<string, unknown>).api = {
-    caseMetadata: { updateCohort, deleteCohort, listCohorts: vi.fn(async () => [stored]) }
+    caseMetadata: { updateCohort, deleteCohort }
   }
   return { updateCohort, deleteCohort }
 }
@@ -146,7 +152,7 @@ describe('OverviewCohortSection — cohort edit/delete IpcResult unwrapping', ()
     vm.cohortEditForm.name = 'Renamed Group'
     stored = { ...groupA, description: 'theirs' }
     await vm.saveCohortEdit()
-    expect(updateCohort.mock.calls).toEqual([[1, { name: 'Renamed Group' }]])
+    expect(updateCohort.mock.calls).toEqual([[1, { name: 'Renamed Group' }, { name: ['GroupA'] }]])
   })
 
   it('asks before it replaces a name that another user stored meanwhile', async () => {
@@ -157,18 +163,27 @@ describe('OverviewCohortSection — cohort edit/delete IpcResult unwrapping', ()
     vm.cohortEditForm.name = 'Mine'
     stored = { ...groupA, name: 'Theirs' }
     await vm.saveCohortEdit()
-    expect(updateCohort).not.toHaveBeenCalled()
+    expect(vm.errorSnackbarText).toContain('The stored group name changed meanwhile')
+    expect(vm.editingCohort).toEqual(groupA)
     expect(wrapper.emitted('refresh')).toHaveLength(1)
 
     await wrapper.setProps({ cohortGroups: [stored] })
     expect(vm.cohortEditForm).toEqual({ name: 'Mine', description: '' })
     const conflict = () => wrapper.find('[data-testid="comment-conflict"]')
     expect(conflict().text()).toContain('Theirs')
+    await untilRead()
     await wrapper
       .findAll('button')
       .find((button) => button.text() === 'Replace with my value')!
       .trigger('click')
-    await vi.waitFor(() => expect(updateCohort.mock.calls).toEqual([[1, { name: 'Mine' }]]))
+    await vi.waitFor(() =>
+      expect(updateCohort).toHaveBeenLastCalledWith(
+        1,
+        { name: 'Mine' },
+        { name: ['GroupA', 'Theirs'] }
+      )
+    )
+    await vi.waitFor(() => expect(vm.editingCohort).toBeNull())
   })
 
   describe('executeDeleteCohort', () => {

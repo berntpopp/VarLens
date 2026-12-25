@@ -15,7 +15,8 @@ import { queryApi } from '../queries/gate'
 import { createOnce } from './createOnce'
 import { refetchAfterWrite } from '../queries/invalidation'
 import { queryKeys } from '../queries/keys'
-import { requireSeenValue, type SeenComments } from './useCommentDraft'
+import { notSaved, unwrapDeleted, unwrapSaved } from './refused-saves'
+import { expectedOf, type SeenComments } from './useCommentDraft'
 import {
   mdiCalendarCheck,
   mdiFamilyTree,
@@ -91,19 +92,25 @@ export function useCaseComments(caseId: MaybeRefOrGetter<number>) {
     content: string,
     seen: SeenComments
   ): Promise<CaseComment> {
-    return write(async () => {
-      await refetch(true)
-      const stored = comments.value.find((comment) => comment.id === commentId)
-      // Stored already by a save whose answer was lost.
-      if (stored?.content !== content) requireSeenValue('comment', stored?.content ?? null, seen)
-      return unwrapIpcResult(await queryApi().caseComments.update(commentId, content))
-    })
+    const expected = { content: expectedOf(seen) }
+    return write(async () =>
+      unwrapSaved(
+        await queryApi().caseComments.update(commentId, content, expected),
+        notSaved('comment'),
+        () => refetch()
+      )
+    )
   }
 
-  function deleteComment(commentId: number): Promise<void> {
-    return write(async () => {
-      unwrapIpcResult(await queryApi().caseComments.delete(commentId))
-    })
+  /** Refused when another text is stored than the one shown. */
+  function deleteComment({ id, content }: Pick<CaseComment, 'id' | 'content'>): Promise<void> {
+    return write(async () =>
+      unwrapDeleted(
+        await queryApi().caseComments.delete(id, { content: [content] }),
+        'comment',
+        () => refetch()
+      )
+    )
   }
 
   return { comments, isLoading: isPending, createComment, updateComment, deleteComment }

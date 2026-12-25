@@ -268,21 +268,31 @@ describe('panels preload domain behavior', () => {
       name: 'Panel2',
       source: 'manual'
     })
-    expect(invoke).toHaveBeenNthCalledWith(4, 'panels:update', {
-      id: 1,
-      name: 'Panel1 Updated',
-      description: 'Updated description',
-      version: '1.1'
-    })
-    expect(invoke).toHaveBeenNthCalledWith(5, 'panels:delete', 1)
+    expect(invoke).toHaveBeenNthCalledWith(
+      4,
+      'panels:update',
+      {
+        id: 1,
+        name: 'Panel1 Updated',
+        description: 'Updated description',
+        version: '1.1'
+      },
+      undefined
+    )
+    expect(invoke).toHaveBeenNthCalledWith(5, 'panels:delete', 1, undefined)
     expect(invoke).toHaveBeenNthCalledWith(6, 'panels:duplicate', { id: 1, newName: 'Panel1 Copy' })
-    expect(invoke).toHaveBeenNthCalledWith(7, 'panels:setGenes', {
-      panelId: 1,
-      genes: [
-        { hgncId: 'HGNC:1', symbol: 'GENE1' },
-        { hgncId: 'HGNC:2', symbol: 'GENE2' }
-      ]
-    })
+    expect(invoke).toHaveBeenNthCalledWith(
+      7,
+      'panels:setGenes',
+      {
+        panelId: 1,
+        genes: [
+          { hgncId: 'HGNC:1', symbol: 'GENE1' },
+          { hgncId: 'HGNC:2', symbol: 'GENE2' }
+        ]
+      },
+      undefined
+    )
     expect(invoke).toHaveBeenNthCalledWith(8, 'panels:getGenes', 1)
     expect(invoke).toHaveBeenNthCalledWith(9, 'panels:activate', {
       caseId: 1,
@@ -388,7 +398,7 @@ describe('panels preload domain behavior', () => {
 
     expect(invoke).toHaveBeenCalledWith('panels:list')
     expect(invoke).toHaveBeenCalledWith('panels:get', 1)
-    expect(invoke).toHaveBeenCalledWith('panels:delete', 1)
+    expect(invoke).toHaveBeenCalledWith('panels:delete', 1, undefined)
     expect(invoke).toHaveBeenCalledWith('panels:deactivate', { caseId: 1, panelId: 1 })
     expect(invoke).toHaveBeenCalledWith('panels:active-for-case', 1)
   })

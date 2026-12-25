@@ -7,6 +7,7 @@ import type {
 } from '../../types/api'
 import type { VariantAnnotation, CaseVariantAnnotation } from '../../types/database-entities'
 import type { IpcResult } from '../../types/errors'
+import type { ExpectedValues, ExpectedValuesByVariant } from '../../types/expected-values'
 
 export interface AnnotationsDomainContract {
   /** Global annotations are keyed by genome build as well (#577). */
@@ -23,7 +24,8 @@ export interface AnnotationsDomainContract {
     ref: string,
     alt: string,
     updates: GlobalAnnotationUpdates,
-    genomeBuild: string
+    genomeBuild: string,
+    expected?: ExpectedValues
   ) => Promise<IpcResult<VariantAnnotation>>
   getPerCase: (
     caseId: number,
@@ -32,12 +34,14 @@ export interface AnnotationsDomainContract {
   upsertPerCase: (
     caseId: number,
     variantId: number,
-    updates: PerCaseAnnotationUpdates
+    updates: PerCaseAnnotationUpdates,
+    expected?: ExpectedValues
   ) => Promise<IpcResult<CaseVariantAnnotation>>
   batchUpsertPerCase: (
     caseId: number,
     variantIds: number[],
-    updates: BatchPerCaseAnnotationUpdates
+    updates: BatchPerCaseAnnotationUpdates,
+    expected?: ExpectedValuesByVariant
   ) => Promise<IpcResult<{ updatedCount: number }>>
   getForVariant: (
     caseId: number,

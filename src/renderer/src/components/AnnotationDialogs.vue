@@ -87,9 +87,10 @@ async function handleStarToggle(item: Parameters<typeof persistStarToggle>[0]): 
 
 async function handleQuickAcmgSelect(
   item: Parameters<typeof persistQuickAcmgSelect>[0],
-  classification: Parameters<typeof persistQuickAcmgSelect>[1]
+  classification: Parameters<typeof persistQuickAcmgSelect>[1],
+  shown?: Parameters<typeof persistQuickAcmgSelect>[2]
 ): Promise<void> {
-  await persistQuickAcmgSelect(item, classification)
+  await persistQuickAcmgSelect(item, classification, shown)
   emit('changed')
 }
 

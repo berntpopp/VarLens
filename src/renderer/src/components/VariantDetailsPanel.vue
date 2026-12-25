@@ -65,6 +65,7 @@
             :mode="mode"
             :variant-chr="variant.chr"
             :variant-pos="variant.pos"
+            :variant-transcript="variant.transcript"
             :variant-ref="variant.ref"
             :variant-alt="variant.alt"
             :fetch-vep="vepUnavailableReason === null ? fetchVepForBuild : undefined"

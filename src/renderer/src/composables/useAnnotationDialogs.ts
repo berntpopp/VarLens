@@ -16,7 +16,8 @@ import {
   caseRow,
   globalRow,
   readAnnotation,
-  type AnnotationRowRef
+  type AnnotationRowRef,
+  type ShownAnnotation
 } from './annotation-cache'
 import type { useAnnotations } from './useAnnotations'
 import type { useAcmgUndo } from './useAcmgUndo'
@@ -145,7 +146,9 @@ export function useAnnotationDialogs(
   /** Quick ACMG classification (no evidence, just set the classification) */
   const handleQuickAcmgSelect = async (
     item: DialogVariant,
-    classification: AcmgClassification | null
+    classification: AcmgClassification | null,
+    /** What the row showed when the menu opened. */
+    shown?: ShownAnnotation
   ): Promise<void> => {
     if (scope.value === 'all') {
       await annotations.setGlobalAcmgClassification(
@@ -153,7 +156,8 @@ export function useAnnotationDialogs(
         item.pos,
         item.ref,
         item.alt,
-        classification
+        classification,
+        shown
       )
     } else if (caseId.value !== null && item.id !== undefined) {
       await annotations.setAcmgClassification(
@@ -163,7 +167,8 @@ export function useAnnotationDialogs(
         item.pos,
         item.ref,
         item.alt,
-        classification
+        classification,
+        shown
       )
     }
   }

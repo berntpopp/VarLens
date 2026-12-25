@@ -208,7 +208,8 @@ export class PostgresWriteExecutor implements StorageWriteExecutor {
           task.params[0].ref,
           task.params[0].alt,
           task.params[0].genome_build,
-          normalizeAnnotationUpdates(task.params[1])
+          normalizeAnnotationUpdates(task.params[1]),
+          task.expected
         )
 
       case 'annotations:deleteGlobal':
@@ -231,14 +232,16 @@ export class PostgresWriteExecutor implements StorageWriteExecutor {
         return await this.workflow.annotations.upsertPerCaseAnnotationWithAudit(
           task.params[0],
           task.params[1],
-          normalizeAnnotationUpdates(task.params[2])
+          normalizeAnnotationUpdates(task.params[2]),
+          task.expected
         )
 
       case 'annotations:batchUpsertPerCaseWithAudit':
         return await this.workflow.annotations.batchUpsertPerCaseAnnotationWithAudit(
           task.params[0],
           task.params[1],
-          normalizeAnnotationUpdates(task.params[2])
+          normalizeAnnotationUpdates(task.params[2]),
+          task.expectedByVariant
         )
 
       case 'annotations:deletePerCase':
@@ -335,10 +338,16 @@ export class PostgresWriteExecutor implements StorageWriteExecutor {
         return await this.workflow.audit.append(task.params[0])
 
       case 'transcripts:switch':
-        return await this.workflow.transcripts.switchSelectedTranscript(...task.params)
+        return await this.workflow.transcripts.switchSelectedTranscript(
+          ...task.params,
+          task.expected
+        )
 
       case 'transcripts:insertAndSwitch':
-        return await this.workflow.transcripts.insertTranscriptAndSwitch(...task.params)
+        return await this.workflow.transcripts.insertTranscriptAndSwitch(
+          ...task.params,
+          task.expected
+        )
     }
 
     const exhaustive: never = task

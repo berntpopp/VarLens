@@ -3,6 +3,8 @@ import type { Pool, PoolClient } from 'pg'
 import type { BatchAnnotationKey } from '../../../shared/types/api'
 import type { CaseVariantAnnotation, VariantAnnotation } from '../../../shared/types/database'
 import { InvalidParametersError } from '../../ipc/errors'
+import type { ExpectedValues, ExpectedValuesByVariant } from '../../../shared/types/expected-values'
+import { annotationValues, assertExpectedByVariant, assertExpectedValues } from '../expected-values'
 import type { AuditAppendParams } from '../audit-log-types'
 import {
   assertOverrideReason,
@@ -184,7 +186,8 @@ export class PostgresAnnotationsRepository {
     ref: string,
     alt: string,
     genomeBuild: string,
-    updates: GlobalAnnotationUpdates & { user_name?: string | null }
+    updates: GlobalAnnotationUpdates & { user_name?: string | null },
+    expected?: ExpectedValues
   ): Promise<VariantAnnotation> {
     const key = { chr, pos, ref, alt, genomeBuild }
     return this._withWriteTransaction(
@@ -192,6 +195,7 @@ export class PostgresAnnotationsRepository {
       async (client, flags) => {
         const audit = new PostgresAuditLogRepository(client, this.schema)
         const oldAnnotation = await this._lockAndGetGlobalAnnotation(client, key)
+        assertExpectedValues(expected, annotationValues(oldAnnotation), updates)
         assertOverrideReason(updates, oldAnnotation as Record<string, unknown> | null)
         const result = await this._upsertGlobalAnnotationOn(client, key, updates)
         for (const entry of globalAnnotationAuditEntries(
@@ -319,11 +323,13 @@ export class PostgresAnnotationsRepository {
   async upsertPerCaseAnnotationWithAudit(
     caseId: number,
     variantId: number,
-    updates: PerCaseAnnotationUpdates & { user_name?: string | null }
+    updates: PerCaseAnnotationUpdates & { user_name?: string | null },
+    expected?: ExpectedValues
   ): Promise<CaseVariantAnnotation> {
     return this._withWriteTransaction([`case:${caseId}:${variantId}`], async (client, flags) => {
       const audit = new PostgresAuditLogRepository(client, this.schema)
       const oldAnnotation = await this._lockAndGetPerCaseAnnotation(client, caseId, variantId)
+      assertExpectedValues(expected, annotationValues(oldAnnotation), updates)
       assertOverrideReason(updates, oldAnnotation as Record<string, unknown> | null)
       const result = await this._upsertPerCaseAnnotationOn(client, caseId, variantId, updates)
       for (const entry of perCaseAnnotationAuditEntries(
@@ -342,7 +348,8 @@ export class PostgresAnnotationsRepository {
   async batchUpsertPerCaseAnnotationWithAudit(
     caseId: number,
     variantIds: number[],
-    updates: PerCaseAnnotationUpdates & { tag_id?: number; user_name?: string | null }
+    updates: PerCaseAnnotationUpdates & { tag_id?: number; user_name?: string | null },
+    expected?: ExpectedValuesByVariant
   ): Promise<{ updatedCount: number }> {
     const uniqueIds = Array.from(new Set(variantIds)).sort((a, b) => a - b)
     if (uniqueIds.length === 0) return { updatedCount: 0 }
@@ -372,6 +379,11 @@ export class PostgresAnnotationsRepository {
           assertOverrideReason(updates, oldAnnotation as Record<string, unknown> | null)
           oldAnnotations.set(variantId, oldAnnotation)
         }
+        assertExpectedByVariant(
+          expected,
+          (id) => annotationValues(oldAnnotations.get(id) ?? null),
+          updates
+        )
 
         const auditEntries: AuditAppendParams[] = []
         for (const variantId of uniqueIds) {

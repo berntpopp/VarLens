@@ -78,10 +78,11 @@ describe('AnalysisGroupsDialog', () => {
     await flushPromises()
 
     expect(api.analysisGroups.create).toHaveBeenCalledWith({ name: 'FAM1', groupType: 'family' })
-    expect(api.analysisGroups.addMember.mock.calls.map((c) => c[0])).toEqual([
-      { groupId: 9, caseId: 11, role: 'proband', affectedStatus: 'affected', individualId: 'kid' },
-      { groupId: 9, caseId: 12, role: 'father', affectedStatus: 'unaffected', individualId: 'dad' }
-    ])
+    const members = [
+      { caseId: 11, role: 'proband', affectedStatus: 'affected', individualId: 'kid' },
+      { caseId: 12, role: 'father', affectedStatus: 'unaffected', individualId: 'dad' }
+    ]
+    expect(api.analysisGroups.update.mock.calls).toEqual([[9, { members }, { members: [[]] }]])
     // When it opened, before the create and after it.
     expect(api.analysisGroups.list).toHaveBeenCalledTimes(3)
     wrapper.unmount()
@@ -99,7 +100,7 @@ describe('AnalysisGroupsDialog', () => {
     wrapper.unmount()
   })
 
-  it('edits a member role by removing and re-adding only that member', async () => {
+  it('stores an edit in one step, over the family that was shown', async () => {
     api.analysisGroups.get.mockResolvedValue({
       id: 5,
       name: 'Trio A',
@@ -134,19 +135,22 @@ describe('AnalysisGroupsDialog', () => {
     await flushPromises()
 
     expect(api.analysisGroups.create).not.toHaveBeenCalled()
-    expect(api.analysisGroups.update).not.toHaveBeenCalled()
-    expect(api.analysisGroups.removeMember).toHaveBeenCalledExactlyOnceWith(5, 12)
-    expect(api.analysisGroups.addMember).toHaveBeenCalledExactlyOnceWith({
-      groupId: 5,
-      caseId: 12,
-      role: 'father',
-      affectedStatus: 'unknown',
-      individualId: undefined
-    })
+    const index = {
+      caseId: 11,
+      role: 'proband',
+      affectedStatus: 'affected',
+      individualId: null
+    }
+    const other = { caseId: 12, role: 'other', affectedStatus: 'unknown', individualId: null }
+    expect(api.analysisGroups.update).toHaveBeenCalledExactlyOnceWith(
+      5,
+      { name: 'Trio A', members: [index, { ...other, role: 'father' }] },
+      { name: ['Trio A'], members: [[index, other]] }
+    )
     wrapper.unmount()
   })
 
-  it('leaves the stored group alone when a step of the save is not answered', async () => {
+  it('leaves the stored group alone when the save is not answered', async () => {
     api.analysisGroups.get.mockResolvedValue({
       id: 5,
       name: 'Trio A',
@@ -164,8 +168,8 @@ describe('AnalysisGroupsDialog', () => {
     byTestId('analysis-group-save')!.click()
     await flushPromises()
 
-    // Read once before the save; an undo would read again and could overtake the save.
-    expect(api.analysisGroups.get).toHaveBeenCalledOnce()
+    // The save may still be carried out: nothing else may overtake it.
+    expect(api.analysisGroups.update).toHaveBeenCalledOnce()
     expect(editor.text()).toContain('No answer.')
     expect(editor.text()).not.toContain('Could not save')
     wrapper.unmount()
@@ -178,7 +182,7 @@ describe('AnalysisGroupsDialog', () => {
     expect(api.analysisGroups.delete).not.toHaveBeenCalled()
     byTestId('analysis-groups-confirm-delete')!.click()
     await flushPromises()
-    expect(api.analysisGroups.delete).toHaveBeenCalledWith(5)
+    expect(api.analysisGroups.delete).toHaveBeenCalledWith(5, { updated_at: [0] })
     expect(wrapper.emitted('deleted')).toEqual([[5]])
     wrapper.unmount()
   })

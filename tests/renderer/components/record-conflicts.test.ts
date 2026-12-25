@@ -15,6 +15,7 @@ import PanelEditorDialog from '@renderer/components/panels/PanelEditorDialog.vue
 import { useRecordDraft } from '@renderer/composables/useRecordDraft'
 import { _resetPanelManagerState } from '@renderer/composables/usePanelManager'
 import type { CaseChangeEvent } from '../../../src/shared/types/case-events'
+import { refusalOf } from '../helpers/guarded-save'
 import { createMockApi, type MockApi } from '../../utils/mock-api'
 import { createQueryPinia, queryPlugins } from '../helpers/with-queries'
 
@@ -75,7 +76,8 @@ const EDITORS = {
         symbol,
         hgncId: symbol
       }))),
-    writes: () => api.panels.setGenes
+    writes: () => api.panels.update,
+    expected: 1
   },
   'gene list': {
     kind: 'gene-lists',
@@ -91,7 +93,8 @@ const EDITORS = {
     mine: 'BRCA1',
     holds: () => vm().geneListGenesText.split('\n'),
     enterSecond: () => (vm().geneListGenesText = 'TTN, SCN1A'),
-    writes: () => api.geneLists.setGenes
+    writes: () => api.geneLists.setGenes,
+    expected: 2
   },
   family: {
     kind: 'families',
@@ -112,7 +115,8 @@ const EDITORS = {
         affectedStatus: 'affected',
         individualId: null
       }),
-    writes: () => api.analysisGroups.update
+    writes: () => api.analysisGroups.update,
+    expected: 2
   }
 } as const
 
@@ -138,7 +142,6 @@ beforeEach(() => {
     list: vi.fn(async () => []),
     get: vi.fn(async () => ({ id: 5, name: 'P', version: null, description: null })),
     getGenes: vi.fn(async () => genes()),
-    setGenes: vi.fn(async () => ({ success: true })),
     validateSymbols: vi.fn(async (symbols: string[]) =>
       symbols.map((symbol) => ({ input: symbol, status: 'approved', symbol, hgncId: symbol }))
     )
@@ -186,6 +189,8 @@ describe.each(Object.entries(EDITORS))(
         `The stored ${what === 'panel' ? 'gene panel' : what}`
       )
       expect(conflict()?.textContent).toContain(editor.second.at(-1))
+      // It would be refused.
+      expect((button('Save') as HTMLButtonElement).disabled).toBe(true)
 
       button('Replace with my value').click()
       await settle()
@@ -207,10 +212,20 @@ describe.each(Object.entries(EDITORS))(
       editor.edit()
       await settle()
       stored = [...editor.second]
+      editor.writes().mockResolvedValueOnce(refusalOf({ any: ['seen'] }, { any: 'other' }))
       button('Save').click()
       await settle()
-      expect(editor.writes()).not.toHaveBeenCalled()
+      // The database compares with the first record only (`parallel-saves.test.ts`).
+      const { genes, members } = editor.writes().mock.lastCall![editor.expected]
+      expect(genes ?? members).toHaveLength(1)
+      expect((genes ?? members)[0]).toHaveLength(editor.first.length)
+      expect(editor.entered()).toBe(editor.mine)
       expect(conflict()).not.toBeNull()
+
+      button('Replace with my value').click()
+      await settle()
+      const retried = editor.writes().mock.lastCall![editor.expected]
+      expect((retried.genes ?? retried.members)[1]).toHaveLength(editor.second.length)
     })
 
     // The answer to the user's own save was lost.
@@ -245,6 +260,7 @@ it('an editor that follows a newer record after the click has not shown it at th
           id: () => 5,
           read: () => new Promise((resolve) => answers.push(resolve)),
           textOf: (text) => text,
+          valuesOf: (text) => ({ genes: text }),
           fill: (text) => void (entered = text),
           mine: () => entered,
           entered: () => entered
@@ -259,11 +275,11 @@ it('an editor that follows a newer record after the click has not shown it at th
     listener({ caseId: null, kind: 'gene-lists', id: 5, elsewhere: true })
   }
   await settle()
-  const save = expect(draft.requireSeen()).rejects.toThrow('changed meanwhile')
-  expect(answers).toHaveLength(2)
+  const send = vi.fn(async () => undefined)
+  const save = draft.save(send)
   answers[0]('new')
   await settle()
   expect(entered).toBe('new')
-  answers[1]('new')
   await save
+  expect(send).toHaveBeenCalledWith({ genes: ['old'] })
 })

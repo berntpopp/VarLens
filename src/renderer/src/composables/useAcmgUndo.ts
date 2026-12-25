@@ -1,13 +1,17 @@
 /**
  * Sets ACMG classes, with an undo snackbar.
  *
- * Each setter reads what is stored, writes, then shows "Classified as …" with
- * an Undo that restores exactly that class (and evidence, when the change
- * carried evidence). Nothing is written when it cannot be read ("not loaded" is
- * not "not classified"), or when another class is stored than the row showed
- * (changed meanwhile, or not loaded yet) or, for Undo, than the change being
- * undone left: the user then sees the stored class. Stars have no such check:
+ * Each setter writes, then shows "Classified as …" with an Undo that restores
+ * exactly the class that was stored before (and evidence, when the change
+ * carried evidence). Nothing is written when that class cannot be read ("not
+ * loaded" is not "not classified"), or when another one is stored than the row
+ * showed (not loaded yet, or changed meanwhile, which the database checks in
+ * the step that writes) or, for Undo, than the change being undone left: the
+ * user then sees the stored class. Stars have no such check:
  * the user sets them on or off, and that is what is stored either way.
+ *
+ * What a row shows is taken at the click, or by a menu that stays open for a
+ * while when it opens (`shown`).
  *
  * The row is fixed at the click, so the write and its Undo reach that row
  * whatever case, build or tab is open once they are sent. They only stop at
@@ -18,19 +22,21 @@ import {
   ACMG_EVIDENCE_LOCK_HINT,
   type AcmgClassification
 } from '../../../shared/config/domain.config'
+import type { ExpectedValues } from '../../../shared/types/expected-values'
 import { useAnnotationSaver, type UseAnnotationsOptions } from './useAnnotations'
 import {
   caseRow,
-  confirmedAnnotation,
   databaseSession,
   globalRow,
   readAnnotation,
+  shownAnnotation,
   type AnnotationRow,
-  type AnnotationRowRef
+  type AnnotationRowRef,
+  type ShownAnnotation
 } from './annotation-cache'
 import { NotSentError } from './annotation-messages'
 import { buildGetter, getUserName } from './annotation-scope'
-import { readStoredAgain } from './useStoredAnnotation'
+import { storedForWrite } from './useStoredAnnotation'
 import { useApiService } from './useApiService'
 import { OtherDatabaseError } from './annotation-writes'
 import { AppStateKey } from './useAppState'
@@ -67,6 +73,7 @@ const isStoredAs = (stored: AcmgState, { classification, evidenceJson }: AcmgSta
     evidenceFingerprint(stored.evidenceJson) === evidenceFingerprint(evidenceJson))
 
 type Locus = [chr: string, pos: number, ref: string, alt: string]
+type ClassArguments = [...Locus, classification: AcmgClassification | null, shown?: ShownAnnotation]
 
 export function useAcmgUndo(options: UseAnnotationsOptions = {}) {
   const { api } = useApiService()
@@ -77,25 +84,29 @@ export function useAcmgUndo(options: UseAnnotationsOptions = {}) {
   /**
    * Resolves to the class and evidence that were stored before, or null when
    * nothing was saved. Refuses to replace a state other than `undone`, or
-   * without it, other than what the row shows now: with and without the
-   * changes that are still unanswered. A row that is not loaded shows no class.
+   * without it, other than the row showed. A row that is not loaded shows no class.
    */
   async function write(
     row: AnnotationRowRef | null,
     state: AcmgState,
-    undone?: AcmgState
+    {
+      undone,
+      shown = row === null ? [] : shownAnnotation(row)
+    }: {
+      undone?: AcmgState
+      shown?: ShownAnnotation
+    } = {}
   ): Promise<AcmgState | null> {
     const { classification, evidenceJson } = state
     const withEvidence = evidenceJson !== undefined
-    const shown = row === null ? [] : [readAnnotation(row), confirmedAnnotation(row)]
     const wasShown = shown.every((s) => s !== undefined)
     const nothing: AcmgState = { classification: null, ...(withEvidence && { evidenceJson: null }) }
     const seen =
       undone === undefined ? shown.map((s) => (s === undefined ? nothing : stateOf(s))) : [undone]
     let previous: AcmgState = { classification: null }
-    const beforeSend = async (): Promise<void> => {
-      if (row === null || api === undefined) return
-      const stored = stateOf(await readStoredAgain(api, row, NOT_LOADED))
+    const beforeSend = async (): Promise<ExpectedValues> => {
+      if (row === null || api === undefined) return {}
+      const stored = stateOf(await storedForWrite(api, row, NOT_LOADED))
       const isSeen = seen.some((s) => isStoredAs(stored, s))
       if (undone !== undefined && !isSeen) {
         throw new NotSentError(changedMeanwhile(stored.classification, NOT_UNDONE))
@@ -113,6 +124,18 @@ export function useAcmgUndo(options: UseAnnotationsOptions = {}) {
         classification: stored.classification,
         ...(withEvidence ? { evidenceJson: stored.evidenceJson } : {})
       }
+      // The evidence always: a class alone must not contradict it.
+      return {
+        acmg_classification: [stored.classification],
+        acmg_evidence: [stored.evidenceJson]
+      }
+    }
+    const onConflict = (now: AnnotationRow): string => {
+      const stored = stateOf(now)
+      if (undone !== undefined) return changedMeanwhile(stored.classification, NOT_UNDONE)
+      return !withEvidence && hasDecidingAcmgEvidence(stored.evidenceJson)
+        ? ACMG_EVIDENCE_LOCK_HINT
+        : changedMeanwhile(stored.classification, CHOOSE_AGAIN)
     }
     const isSaved = await save(
       row,
@@ -121,7 +144,7 @@ export function useAcmgUndo(options: UseAnnotationsOptions = {}) {
         ...(withEvidence ? { acmg_evidence: evidenceJson, user_name: getUserName() } : {})
       },
       'ACMG classification',
-      { beforeSend }
+      { beforeSend, onConflict }
     )
     return isSaved ? previous : null
   }
@@ -136,7 +159,7 @@ export function useAcmgUndo(options: UseAnnotationsOptions = {}) {
         return appState.showSnack(new OtherDatabaseError().message, 'error')
       }
       // A failed undo was taken back and reported.
-      if ((await write(row, plan.restore, next)) !== null)
+      if ((await write(row, plan.restore, { undone: next })) !== null)
         appState.showSnack('ACMG change undone', 'info')
     }
     appState.showSnack(plan.message, 'success', {
@@ -153,8 +176,12 @@ export function useAcmgUndo(options: UseAnnotationsOptions = {}) {
     })
   }
 
-  async function classify(row: AnnotationRowRef | null, next: AcmgState): Promise<boolean> {
-    const previous = await write(row, next)
+  async function classify(
+    row: AnnotationRowRef | null,
+    next: AcmgState,
+    shownBefore?: ShownAnnotation
+  ): Promise<boolean> {
+    const previous = await write(row, next, { shown: shownBefore })
     // Nothing was saved (taken back and reported): no success message, no Undo.
     if (row === null || previous === null) return false
     // A later change is already shown (bulk triage, say): Undo would take that one back.
@@ -167,13 +194,14 @@ export function useAcmgUndo(options: UseAnnotationsOptions = {}) {
     setAcmgClassification: (
       caseId: number,
       variantId: number,
-      ...[chr, pos, ref, alt, classification]: [...Locus, AcmgClassification | null]
+      ...[chr, pos, ref, alt, classification, shown]: ClassArguments
     ): Promise<boolean> =>
-      classify(caseRow(caseId, variantId, { chr, pos, ref, alt }), { classification }),
+      classify(caseRow(caseId, variantId, { chr, pos, ref, alt }), { classification }, shown),
 
     setGlobalAcmgClassification: (
-      ...[chr, pos, ref, alt, classification]: [...Locus, AcmgClassification | null]
-    ): Promise<boolean> => classify(globalRow(build(), { chr, pos, ref, alt }), { classification }),
+      ...[chr, pos, ref, alt, classification, shown]: ClassArguments
+    ): Promise<boolean> =>
+      classify(globalRow(build(), { chr, pos, ref, alt }), { classification }, shown),
 
     setAcmgClassificationWithEvidence: (
       caseId: number,

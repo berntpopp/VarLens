@@ -37,7 +37,13 @@ const DOMAIN_CONTRACT_PATHS: Record<string, string> = {
   HpoDataApi: 'src/shared/ipc/domains/hpo-data.ts',
   AnalysisGroupsDomainContract: 'src/shared/ipc/domains/analysis-groups.ts',
   AuditLogDomainContract: 'src/shared/ipc/domains/audit-log.ts',
-  RegionFilesDomainContract: 'src/shared/ipc/domains/region-files.ts'
+  RegionFilesDomainContract: 'src/shared/ipc/domains/region-files.ts',
+  CaseCommentsDomainContract: 'src/shared/ipc/domains/case-comments.ts',
+  CaseMetricsDomainContract: 'src/shared/ipc/domains/case-metrics.ts',
+  GeneListsDomainContract: 'src/shared/ipc/domains/gene-lists.ts',
+  PanelsDomainContract: 'src/shared/ipc/domains/panels.ts',
+  TagsDomainContract: 'src/shared/ipc/domains/tags.ts',
+  TranscriptsDomainContract: 'src/shared/ipc/domains/transcripts.ts'
 }
 
 /**

@@ -1,6 +1,7 @@
 /** Display helpers shared by the HPO term selector and the case banner. */
 import { mdiMinusCircleOutline, mdiStar } from '@mdi/js'
 import type { CaseHpoTerm } from '../../../shared/types/api'
+import type { HpoTermFlags } from '../../../shared/types/hpo-profile'
 import { HPO_TERM_COPY as COPY } from '../config/hpoTermCopy'
 
 /** A term with its status; the selector's `add:term` and `update:term` carry it (upsert). */
@@ -9,6 +10,8 @@ export interface HpoTermChange {
   hpoLabel: string
   excluded: boolean
   key: boolean
+  /** The status in the term's menu when it opened; left out: as shown at the click. */
+  shown?: HpoTermFlags
 }
 
 type StatusTerm = Pick<CaseHpoTerm, 'hpo_id' | 'hpo_label' | 'excluded' | 'key'>

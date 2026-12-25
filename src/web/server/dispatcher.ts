@@ -34,6 +34,7 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod'
 
 import type { StorageReadTask } from '../../main/storage/read-executor'
 import type { StorageWriteTask } from '../../main/storage/write-executor'
+import { splitExpectedArgument } from '../../main/ipc/expected-argument'
 import { identifierProblem } from '../../shared/api/schemas/identifier'
 import { ErrorCode, type SerializableError } from '../../shared/types/errors'
 import {
@@ -244,7 +245,8 @@ function resolveInvocation(
   const schema = AUTO_ROUTE_ARG_SCHEMAS[key]
   if (schema === undefined || !(isReadTaskType(key) || isWriteTaskType(key))) return undefined
   return async () => {
-    const parsed = schema.safeParse(args)
+    const { args: params, expected } = splitExpectedArgument(key, args)
+    const parsed = schema.safeParse(params)
     if (!parsed.success) {
       reply.code(400)
       return {
@@ -257,7 +259,7 @@ function resolveInvocation(
       const task = { type: key, params: parsed.data } as StorageReadTask
       return deps.session.getReadExecutor().execute(task)
     }
-    const task = { type: key, params: parsed.data } as StorageWriteTask
+    const task = { type: key, params: parsed.data, expected } as StorageWriteTask
     const result = await deps.session.getWriteExecutor().execute(task)
     return ACKNOWLEDGED_WRITES.has(key) ? { success: true } : result
   }

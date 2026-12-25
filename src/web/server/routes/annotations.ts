@@ -11,6 +11,7 @@ import {
   upsertGlobalAnnotationViaSession,
   upsertPerCaseAnnotationViaSession
 } from '../../../main/ipc/handlers/annotations-logic'
+import { expectedArgument, expectedByVariantArgument } from '../../../main/ipc/expected-argument'
 import type { OverrideHandler } from './types'
 
 // Changes are announced to every session by the dispatcher (annotation-events.ts).
@@ -34,7 +35,7 @@ export function buildAnnotationOverrides(): Record<string, OverrideHandler> {
 
     'annotations:upsertGlobal': {
       async handle(args, _request, reply, { session }) {
-        const [chr, pos, ref, alt, updates, genome_build] = args
+        const [chr, pos, ref, alt, updates, genome_build, expected] = args
         const validatedCoords = GlobalVariantCoordsSchema.safeParse({
           chr,
           pos,
@@ -50,14 +51,15 @@ export function buildAnnotationOverrides(): Record<string, OverrideHandler> {
         return await upsertGlobalAnnotationViaSession(
           validatedCoords.data,
           validatedUpdates.data,
-          () => session
+          () => session,
+          expectedArgument('annotations:upsertGlobal', expected)
         )
       }
     },
 
     'annotations:upsertPerCase': {
       async handle(args, _request, reply, { session }) {
-        const [caseId, variantId, updates] = args
+        const [caseId, variantId, updates, expected] = args
         const validatedIds = CaseVariantIdSchema.safeParse({ caseId, variantId })
         const validatedUpdates = PerCaseAnnotationUpdatesSchema.safeParse(updates)
         if (!validatedIds.success || !validatedUpdates.success) {
@@ -68,14 +70,15 @@ export function buildAnnotationOverrides(): Record<string, OverrideHandler> {
           validatedIds.data.caseId,
           validatedIds.data.variantId,
           validatedUpdates.data,
-          () => session
+          () => session,
+          expectedArgument('annotations:upsertPerCase', expected)
         )
       }
     },
 
     'annotations:batchUpsertPerCase': {
       async handle(args, _request, reply, { session }) {
-        const [caseId, variantIds, updates] = args
+        const [caseId, variantIds, updates, expected] = args
         const validated = BatchPerCaseAnnotationInputSchema.safeParse({
           caseId,
           variantIds,
@@ -89,7 +92,8 @@ export function buildAnnotationOverrides(): Record<string, OverrideHandler> {
           validated.data.caseId,
           validated.data.variantIds,
           validated.data.updates,
-          () => session
+          () => session,
+          expectedByVariantArgument(expected)
         )
       }
     },

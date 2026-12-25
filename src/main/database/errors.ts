@@ -5,6 +5,8 @@
  * Each class uses Object.setPrototypeOf for proper instanceof checks.
  */
 
+import type { StoredValueConflict } from '../../shared/types/expected-values'
+
 /**
  * Base error class for all database errors
  */
@@ -83,6 +85,19 @@ export class WrongPasswordError extends DatabaseError {
     super('Wrong password or database is not encrypted')
     this.name = 'WrongPasswordError'
     Object.setPrototypeOf(this, WrongPasswordError.prototype)
+  }
+}
+
+/** Another value is stored than the caller expected: nothing was written. */
+export class StoredValueChangedError extends DatabaseError {
+  constructor(public readonly details: StoredValueConflict) {
+    super(
+      details.stored === null
+        ? 'Not saved: somebody else has deleted this.'
+        : `Not saved: somebody else has changed this (${details.changed.join(', ')}).`
+    )
+    this.name = 'StoredValueChangedError'
+    Object.setPrototypeOf(this, StoredValueChangedError.prototype)
   }
 }
 

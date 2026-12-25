@@ -5,37 +5,20 @@
  * replaces. Until then both stay available.
  */
 import { computed, ref, shallowRef } from 'vue'
-import type { WindowAPI } from '../../../shared/types/api'
-import type { AnnotationRow, AnnotationRowRef } from './annotation-cache'
-import { NotSentError } from './annotation-messages'
-import { readStoredAgain } from './useStoredAnnotation'
+import { MAX_SEEN_VALUES } from '../../../shared/types/expected-values'
 
 /** The comments the user has seen or typed; a save may replace only these. */
 export type SeenComments = ReadonlySet<string | null>
 
-const NOT_READ = 'The stored comment could not be loaded, so it was not changed. Try again.'
-const CHANGED = 'This comment was changed meanwhile, so nothing was saved. Check the stored text.'
+export const COMMENT_CHANGED =
+  'This comment was changed meanwhile, so nothing was saved. Check the stored text.'
+
+/** The newest ones are enough: nobody has more versions of one text in view. */
+export const expectedOf = <T>(seen: Iterable<T>): T[] => [...seen].slice(-MAX_SEEN_VALUES)
 
 export function normalizedComment(text: string | null | undefined): string | null {
   const trimmed = text?.trim() ?? ''
   return trimmed === '' ? null : trimmed
-}
-
-/** Calls a save off when it would replace a comment the user has not seen. */
-export async function requireSeenComment(
-  api: WindowAPI,
-  row: AnnotationRowRef,
-  field: 'global_comment' | 'per_case_comment',
-  seen: SeenComments
-): Promise<void> {
-  const stored: AnnotationRow | null = await readStoredAgain(api, row, NOT_READ)
-  if (!seen.has(normalizedComment(stored?.[field]))) throw new NotSentError(CHANGED)
-}
-
-/** The same for another field: `stored` is what was read just now. */
-export function requireSeenValue(what: string, stored: string | null, seen: SeenComments): void {
-  if (seen.has(normalizedComment(stored))) return
-  throw new NotSentError(`The stored ${what} changed meanwhile, so yours was not saved.`)
 }
 
 export function useCommentDraft(stored: () => string | null) {

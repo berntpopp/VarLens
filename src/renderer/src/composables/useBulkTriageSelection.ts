@@ -13,20 +13,23 @@ import {
 import { getActivePinia } from 'pinia'
 import { useApiService } from './useApiService'
 import { storedChange } from './useAnnotations'
+import {
+  storedValueConflict,
+  type ExpectedValuesByVariant
+} from '../../../shared/types/expected-values'
 import { unwrapIpcResult } from '../../../shared/types/errors'
-import type { BatchPerCaseAnnotationUpdates, WindowAPI } from '../../../shared/types/api'
+import type { BatchPerCaseAnnotationUpdates } from '../../../shared/types/api'
 import {
   caseRow,
-  confirmedAnnotation,
   databaseSession,
   isAnnotationKnown,
-  readAnnotation,
   readCaseAnnotation,
-  type AnnotationRowRef,
+  shownAnnotation,
+  type CaseRowRef,
   type VariantCoords
 } from './annotation-cache'
-import { errorText, rereadAnnotations } from './annotation-loads'
-import { lateMessage, NotSentError } from './annotation-messages'
+import { errorText } from './annotation-loads'
+import { lateMessage } from './annotation-messages'
 import { writeAnnotations } from './annotation-writes'
 import { invalidateTags } from '../queries/tags'
 import { logService } from '../services/LogService'
@@ -43,29 +46,23 @@ export function _resetOpenTablesForTesting(): void {
 }
 
 /**
- * Call at the click. The check calls a bulk class off when one of the rows has
- * another class by then than it showed. Rows that were not loaded showed none,
+ * The classes the rows show now. The bulk change is refused when
+ * one of them has another class by then. Rows that were not loaded showed none,
  * which the confirmation says.
  */
-function requireSeenClasses(api: WindowAPI, rows: AnnotationRowRef[]): () => Promise<void> {
-  const shown = rows.filter(isAnnotationKnown).map((row) => ({
-    row,
-    classes: [readAnnotation(row), confirmedAnnotation(row)].map(
-      (seen) => seen?.acmg_classification ?? null
-    )
-  }))
-  return async () => {
-    if (!(await rereadAnnotations(api, rows))) {
-      throw new NotSentError('The stored classes could not be loaded. Nothing was changed.')
-    }
-    const changed = shown.filter(
-      ({ row, classes }) => !classes.includes(confirmedAnnotation(row)?.acmg_classification ?? null)
-    )
-    if (changed.length === 0) return
-    throw new NotSentError(
-      `The class of ${changed.length} selected variant(s) was changed meanwhile, so nothing was saved. Check them and apply again.`
-    )
-  }
+function seenClasses(rows: CaseRowRef[]): ExpectedValuesByVariant {
+  const shown = rows.filter(isAnnotationKnown).map((row) => {
+    const classes = shownAnnotation(row).map((seen) => seen?.acmg_classification ?? null)
+    return [row.variantId, { acmg_classification: [...new Set(classes)] }]
+  })
+  return Object.fromEntries(shown) as ExpectedValuesByVariant
+}
+
+export interface ShownClasses {
+  count: number
+  isComplete: boolean
+  /** For `applyBulkTriage`. */
+  seen: ExpectedValuesByVariant
 }
 
 export interface UseBulkTriageSelectionOptions<T> {
@@ -234,23 +231,37 @@ export function useBulkTriageSelection<T>(options: UseBulkTriageSelectionOptions
     coordsById.clear()
   }
 
+  function rowsOf(cid: number, ids: number[]): CaseRowRef[] {
+    return ids.flatMap((id) => {
+      const coords = coordsById.get(id)
+      return coords === undefined ? [] : [caseRow(cid, id, coords)]
+    })
+  }
+
   /**
-   * How many selected rows show a class, which a bulk pick replaces. A row of a
-   * page that was not loaded with its annotations is not counted.
+   * How many selected rows show a class, which a bulk pick replaces, and which
+   * one. A row of a page that was not loaded with its annotations is not counted.
    */
-  function countClassified(): { count: number; isComplete: boolean } {
+  function shownClasses(): ShownClasses {
     const cid = toValue(caseId)
     const rows = selectedIds.value.map((id) =>
       cid === undefined || cid === null ? undefined : readCaseAnnotation(cid, id)
     )
     return {
       count: rows.filter((row) => row?.acmg_classification).length,
-      isComplete: !rows.includes(undefined)
+      isComplete: !rows.includes(undefined),
+      seen: cid === undefined || cid === null ? {} : seenClasses(rowsOf(cid, selectedIds.value))
     }
   }
 
-  /** Applies the updates to every selected row; returns how many the database changed. */
-  async function applyBulkTriage(updates: BatchPerCaseAnnotationUpdates): Promise<number> {
+  /**
+   * Applies the updates to every selected row; returns how many the database changed.
+   * `seen`: the classes the rows showed when the user began to choose.
+   */
+  async function applyBulkTriage(
+    updates: BatchPerCaseAnnotationUpdates,
+    seen: ExpectedValuesByVariant = {}
+  ): Promise<number> {
     const cid = toValue(caseId)
     if (cid === undefined || cid === null || selectedIds.value.length === 0 || !api) {
       return 0
@@ -261,12 +272,11 @@ export function useBulkTriageSelection<T>(options: UseBulkTriageSelectionOptions
     const myApplyId = ++activeApplyId
     const { tag_id: tagId, ...annotationUpdates } = updates
     const change = storedChange(annotationUpdates)
-    const rows = targetIds.flatMap((id) => {
-      const coords = coordsById.get(id)
-      return coords === undefined ? [] : [caseRow(cid, id, coords)]
-    })
+    const rows = rowsOf(cid, targetIds)
+    const expected =
+      change.acmg_classification === undefined ? undefined : { ...seenClasses(rows), ...seen }
     const send = async (): Promise<{ updatedCount: number }> =>
-      unwrapIpcResult(await api.annotations.batchUpsertPerCase(cid, targetIds, updates))
+      unwrapIpcResult(await api.annotations.batchUpsertPerCase(cid, targetIds, updates, expected))
 
     isExecuting.value = true
     try {
@@ -277,9 +287,6 @@ export function useBulkTriageSelection<T>(options: UseBulkTriageSelectionOptions
             rows,
             change,
             send,
-            ...(change.acmg_classification !== undefined && {
-              beforeSend: requireSeenClasses(api, rows)
-            }),
             onLate: (outcome) => {
               appState?.showSnack(...lateMessage(outcome))
               for (const reload of openTables) void reload(cid)
@@ -292,7 +299,11 @@ export function useBulkTriageSelection<T>(options: UseBulkTriageSelectionOptions
       await Promise.allSettled([...openTables].map((reload) => reload(cid)))
       return updatedCount
     } catch (error) {
-      const message = errorText(error)
+      const conflict = storedValueConflict(error)
+      const message =
+        conflict === null
+          ? errorText(error)
+          : `The class of ${conflict.changed.length} selected variant(s) was changed meanwhile, so nothing was saved. Check them and apply again.`
       logService.error(`Bulk triage failed: ${message}`, 'useBulkTriageSelection')
       appState?.showSnack(message, 'error')
       return 0
@@ -312,7 +323,7 @@ export function useBulkTriageSelection<T>(options: UseBulkTriageSelectionOptions
     toggleSelectAll,
     handleRowCheckboxClick,
     clearSelection,
-    countClassified,
+    shownClasses,
     applyBulkTriage
   }
 }

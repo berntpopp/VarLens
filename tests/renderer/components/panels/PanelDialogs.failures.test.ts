@@ -56,7 +56,6 @@ const panelsApi = {
   update: vi.fn(),
   delete: vi.fn(),
   duplicate: vi.fn(),
-  setGenes: vi.fn(),
   validateSymbols: vi.fn()
 }
 let wrapper: VueWrapper | null = null
@@ -97,7 +96,6 @@ beforeEach(() => {
   panelsApi.create.mockResolvedValue(panel(9, 'Epilepsy'))
   panelsApi.update.mockResolvedValue(panel(9, 'Epilepsy'))
   panelsApi.delete.mockResolvedValue({ success: true })
-  panelsApi.setGenes.mockResolvedValue({ success: true })
   panelsApi.get.mockImplementation(async (id: number) => panel(id, `Panel ${id}`))
   panelsApi.getGenes.mockResolvedValue([])
   panelsApi.validateSymbols.mockImplementation(async (s: string[]) => s.map(approved))
@@ -113,7 +111,7 @@ afterEach(() => {
 })
 
 describe('PanelEditorDialog failures', () => {
-  it.each(['create', 'setGenes'] as const)('keeps the text open when %s fails', async (call) => {
+  it.each(['create', 'update'] as const)('keeps the text open when %s fails', async (call) => {
     panelsApi[call].mockResolvedValue(dbError('The database is busy.'))
     await openNewPanelWith('SCN1A')
 
@@ -128,11 +126,13 @@ describe('PanelEditorDialog failures', () => {
   })
 
   it('removes a new panel again when its genes could not be stored', async () => {
-    panelsApi.setGenes.mockResolvedValueOnce(dbError('busy'))
+    panelsApi.update.mockResolvedValueOnce(dbError('busy'))
     await openNewPanelWith('SCN1A')
 
     await editor().save()
-    expect(panelsApi.delete).toHaveBeenCalledWith(9)
+    expect(panelsApi.delete).toHaveBeenCalledWith(9, {
+      genes: [[], [{ hgncId: 'HGNC:SCN1A', symbol: 'SCN1A' }]]
+    })
 
     await editor().save()
     expect(panelsApi.create).toHaveBeenCalledTimes(2)
@@ -140,7 +140,7 @@ describe('PanelEditorDialog failures', () => {
   })
 
   it('names the empty panel that could not be removed and completes it on the next save', async () => {
-    panelsApi.setGenes.mockResolvedValueOnce(dbError('busy'))
+    panelsApi.update.mockResolvedValueOnce(dbError('busy'))
     panelsApi.delete.mockResolvedValue(dbError('busy'))
     panelsApi.get.mockResolvedValue(panel(9, 'Epilepsy'))
     await openNewPanelWith('SCN1A')
@@ -151,9 +151,10 @@ describe('PanelEditorDialog failures', () => {
 
     await editor().save()
     expect(panelsApi.create).toHaveBeenCalledTimes(1)
-    expect(panelsApi.setGenes).toHaveBeenLastCalledWith(9, [
-      { hgncId: 'HGNC:SCN1A', symbol: 'SCN1A' }
-    ])
+    expect(panelsApi.update).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: 9, genes: [{ hgncId: 'HGNC:SCN1A', symbol: 'SCN1A' }] }),
+      expect.objectContaining({ genes: [[]] })
+    )
     expect(wrapper?.emitted('saved')).toHaveLength(1)
   })
 
@@ -179,12 +180,15 @@ describe('PanelEditorDialog failures', () => {
     answers.AAA1()
     await flushPromises()
     await editor().save()
-    expect(panelsApi.setGenes).not.toHaveBeenCalled()
+    expect(panelsApi.update).not.toHaveBeenCalled()
 
     answers.BBB2()
     await flushPromises()
     await editor().save()
-    expect(panelsApi.setGenes).toHaveBeenCalledWith(2, [{ hgncId: 'HGNC:BBB2', symbol: 'BBB2' }])
+    expect(panelsApi.update).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 2, genes: [{ hgncId: 'HGNC:BBB2', symbol: 'BBB2' }] }),
+      expect.objectContaining({ genes: [[{ hgncId: 'x', symbol: 'BBB2' }]] })
+    )
   })
 
   it('refuses to save over a panel whose genes could not be read', async () => {
@@ -197,7 +201,7 @@ describe('PanelEditorDialog failures', () => {
     editor().pasteText = 'SCN1A'
     await editor().validateAndAddPasted()
     await editor().save()
-    expect(panelsApi.setGenes).not.toHaveBeenCalled()
+    expect(panelsApi.update).not.toHaveBeenCalled()
   })
 
   it('keeps a pasted list whose check failed', async () => {
@@ -227,7 +231,7 @@ describe('PanelManagerDialog failures', () => {
     button(/^\s*Delete\s*$/).click()
     await flushPromises()
 
-    expect(panelsApi.delete).toHaveBeenCalledWith(1)
+    expect(panelsApi.delete).toHaveBeenCalledWith(1, { updated_at: [1] })
     expect(body()).toContain('"Cardio" was not deleted: The database is busy.')
     expect(wrapper?.emitted('panelsChanged')).toBeUndefined()
   })

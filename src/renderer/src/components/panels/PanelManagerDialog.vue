@@ -282,6 +282,7 @@ import PanelEditorDialog from './PanelEditorDialog.vue'
 import PanelAppImportDialog from './PanelAppImportDialog.vue'
 import StringDbGenerateDialog from './StringDbGenerateDialog.vue'
 import HpoDataRow from './HpoDataRow.vue'
+import { NotSentError } from '../../composables/annotation-messages'
 import { usePanelManager } from '../../composables/usePanelManager'
 import type { PanelListItem } from '../../composables/usePanelManager'
 import { useApiService } from '../../composables/useApiService'
@@ -428,10 +429,14 @@ function confirmDelete(panel: PanelListItem): void {
 async function doDelete(): Promise<void> {
   if (!deletingPanel.value || deleting.value) return
   deleting.value = true
+  const { id, name, updated_at } = deletingPanel.value
   try {
-    await deletePanel(deletingPanel.value.id)
+    // As it was when the question was asked: the list may show a newer one by now.
+    await deletePanel(id, { updated_at: [updated_at] })
   } catch (e) {
-    showError(`"${deletingPanel.value.name}" was not deleted: ${formatError(e)}`)
+    showError(`"${name}" was not deleted: ${formatError(e)}`)
+    // The question was about a panel that is stored no more: ask again about the new one.
+    if (e instanceof NotSentError) deleteDialogOpen.value = false
     return
   } finally {
     deleting.value = false

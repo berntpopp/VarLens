@@ -54,9 +54,12 @@ describe('a class pick', () => {
     const acmg = setup()
     await acmg.loadAnnotationsBatch(7, [{ id: 42, ...L }])
     expect(await acmg.setAcmgClassification(7, 42, ...AT, 'Likely pathogenic')).toBe(true)
-    expect(db.api.annotations.upsertPerCase).toHaveBeenCalledWith(7, 42, {
-      acmg_classification: 'Likely pathogenic'
-    })
+    expect(db.api.annotations.upsertPerCase).toHaveBeenCalledWith(
+      7,
+      42,
+      { acmg_classification: 'Likely pathogenic' },
+      { acmg_classification: ['Uncertain significance'], acmg_evidence: [null] }
+    )
     expect(snacks[0]).toMatchObject({
       message: 'Classified as Likely pathogenic',
       undoText: 'Undo'
@@ -73,7 +76,8 @@ describe('a class pick', () => {
     expect(db.api.annotations.upsertGlobal).toHaveBeenCalledWith(
       ...AT,
       { acmg_classification: 'Pathogenic', acmg_evidence: EVIDENCE, user_name: 'Dr Test' },
-      'GRCh38'
+      'GRCh38',
+      { acmg_classification: [null], acmg_evidence: [null] }
     )
     expect(everywhere()).toMatchObject({
       acmg_classification: 'Pathogenic',

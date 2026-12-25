@@ -1,5 +1,6 @@
 import { PAGE_USER_HEADER } from '../../../shared/types/page-user'
 import type { OpenApiDocument, OpenApiPathItem } from './openapi-utils'
+import { withExpectedValues } from '../openapi-expected-values'
 import { buildAnalysisGroupOpenApiPaths } from './openapi-paths/analysis-groups'
 import { buildAnnotationOpenApiPaths } from './openapi-paths/annotations'
 import { buildAuthOpenApiPaths } from './openapi-paths/auth'
@@ -57,27 +58,29 @@ function withPageUser(paths: Record<string, OpenApiPathItem>): Record<string, Op
 export function appendDocumentedDispatcherPaths(document: OpenApiDocument): OpenApiDocument {
   return {
     ...document,
-    paths: withPageUser({
-      ...document.paths,
-      ...buildAuthOpenApiPaths(),
-      ...buildAnnotationOpenApiPaths(),
-      ...buildAnalysisGroupOpenApiPaths(),
-      ...buildBatchImportOpenApiPaths(),
-      ...buildCaseOpenApiPaths(),
-      ...buildCaseCommentOpenApiPaths(),
-      ...buildCaseMetadataOpenApiPaths(),
-      ...buildCaseMetricOpenApiPaths(),
-      ...buildCohortOpenApiPaths(),
-      ...buildDatabaseOpenApiPaths(),
-      ...buildExportOpenApiPaths(),
-      ...buildGeneListOpenApiPaths(),
-      ...buildImportOpenApiPaths(),
-      ...buildReferenceOpenApiPaths(),
-      ...buildRegionFileOpenApiPaths(),
-      ...buildTagsOpenApiPaths(),
-      ...buildTranscriptOpenApiPaths(),
-      ...buildVariantOpenApiPaths()
-    })
+    paths: withPageUser(
+      withExpectedValues({
+        ...document.paths,
+        ...buildAuthOpenApiPaths(),
+        ...buildAnnotationOpenApiPaths(),
+        ...buildAnalysisGroupOpenApiPaths(),
+        ...buildBatchImportOpenApiPaths(),
+        ...buildCaseOpenApiPaths(),
+        ...buildCaseCommentOpenApiPaths(),
+        ...buildCaseMetadataOpenApiPaths(),
+        ...buildCaseMetricOpenApiPaths(),
+        ...buildCohortOpenApiPaths(),
+        ...buildDatabaseOpenApiPaths(),
+        ...buildExportOpenApiPaths(),
+        ...buildGeneListOpenApiPaths(),
+        ...buildImportOpenApiPaths(),
+        ...buildReferenceOpenApiPaths(),
+        ...buildRegionFileOpenApiPaths(),
+        ...buildTagsOpenApiPaths(),
+        ...buildTranscriptOpenApiPaths(),
+        ...buildVariantOpenApiPaths()
+      })
+    )
   }
 }
 

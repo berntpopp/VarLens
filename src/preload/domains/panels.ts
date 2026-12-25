@@ -6,10 +6,11 @@ export function createPanelsApi(): PanelsDomainContract {
     list: () => ipcRenderer.invoke('panels:list'),
     get: (id) => ipcRenderer.invoke('panels:get', id),
     create: (params) => ipcRenderer.invoke('panels:create', params),
-    update: (params) => ipcRenderer.invoke('panels:update', params),
-    delete: (id) => ipcRenderer.invoke('panels:delete', id),
+    update: (params, expected) => ipcRenderer.invoke('panels:update', params, expected),
+    delete: (id, expected) => ipcRenderer.invoke('panels:delete', id, expected),
     duplicate: (id, newName) => ipcRenderer.invoke('panels:duplicate', { id, newName }),
-    setGenes: (panelId, genes) => ipcRenderer.invoke('panels:setGenes', { panelId, genes }),
+    setGenes: (panelId, genes, expected) =>
+      ipcRenderer.invoke('panels:setGenes', { panelId, genes }, expected),
     getGenes: (panelId) => ipcRenderer.invoke('panels:getGenes', panelId),
     activate: (caseId, panelId, paddingBp) =>
       ipcRenderer.invoke('panels:activate', { caseId, panelId, paddingBp }),

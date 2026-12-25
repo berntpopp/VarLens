@@ -1,6 +1,7 @@
 import { BrowserWindow } from 'electron'
 import { z } from 'zod'
 import { wrapHandler } from '../errorHandler'
+import { expectedArgument, expectedByVariantArgument } from '../expected-argument'
 import type { HandlerDependencies } from '../types'
 import { CaseIdSchema } from '../../../shared/types/ipc-schemas'
 import {
@@ -98,7 +99,8 @@ export function registerAnnotationHandlers({
       ref: unknown,
       alt: unknown,
       updates: unknown,
-      build: unknown
+      build: unknown,
+      expected: unknown
     ) => {
       return wrapHandler(async () => {
         // ANTI-07: Runtime validation at IPC boundary
@@ -129,7 +131,8 @@ export function registerAnnotationHandlers({
         return await upsertGlobalAnnotationViaSession(
           validatedCoords.data,
           validatedUpdates.data,
-          () => getDbManager().getCurrentSession()
+          () => getDbManager().getCurrentSession(),
+          expectedArgument('annotations:upsertGlobal', expected)
         )
       })
     }
@@ -167,7 +170,7 @@ export function registerAnnotationHandlers({
    */
   ipcMain.handle(
     'annotations:upsertPerCase',
-    async (_event, caseId: unknown, variantId: unknown, updates: unknown) => {
+    async (_event, caseId: unknown, variantId: unknown, updates: unknown, expected: unknown) => {
       return wrapHandler(async () => {
         // ANTI-07: Runtime validation at IPC boundary
         const validatedIds = CaseVariantIdSchema.safeParse({ caseId, variantId })
@@ -196,7 +199,8 @@ export function registerAnnotationHandlers({
           validatedIds.data.variantId,
           validatedUpdates.data,
           () => getDbManager().getCurrentSession(),
-          broadcastAnnotationChanged
+          broadcastAnnotationChanged,
+          expectedArgument('annotations:upsertPerCase', expected)
         )
       })
     }
@@ -207,7 +211,7 @@ export function registerAnnotationHandlers({
    */
   ipcMain.handle(
     'annotations:batchUpsertPerCase',
-    async (_event, caseId: unknown, variantIds: unknown, updates: unknown) => {
+    async (_event, caseId: unknown, variantIds: unknown, updates: unknown, expected: unknown) => {
       return wrapHandler(async () => {
         const validated = BatchPerCaseAnnotationInputSchema.safeParse({
           caseId,
@@ -227,7 +231,8 @@ export function registerAnnotationHandlers({
           validated.data.variantIds,
           validated.data.updates,
           () => getDbManager().getCurrentSession(),
-          broadcastAnnotationChanged
+          broadcastAnnotationChanged,
+          expectedByVariantArgument(expected)
         )
       })
     }

@@ -18,7 +18,17 @@ import {
   type AnnotationRowRef,
   type VariantCoords
 } from '../../../src/renderer/src/composables/annotation-cache'
+import type {
+  ExpectedValues,
+  ExpectedValuesByVariant
+} from '../../../src/shared/types/expected-values'
+import {
+  annotationValues,
+  assertExpectedByVariant
+} from '../../../src/main/storage/expected-values'
+import { toSerializableError } from '../../../src/main/ipc/serializable-error'
 import { createMockApi } from '../../utils/mock-api'
+import { refusalOf } from './guarded-save'
 
 export type Row = Record<string, unknown>
 type Name = 'batchGet' | 'upsertPerCase' | 'upsertGlobal' | 'batchUpsertPerCase'
@@ -72,18 +82,41 @@ export class AnnotationDatabase {
     on('batchGet', (caseId: number | null, variants: never, build: string | null) =>
       this.batchGet(caseId, variants, build)
     )
-    on('upsertPerCase', (caseId: number, variantId: number, updates: Row) =>
-      this.write(`${caseId}/${variantId}`, { case_id: caseId, variant_id: variantId }, updates)
+    on(
+      'upsertPerCase',
+      (caseId: number, variantId: number, updates: Row, expected?: ExpectedValues) => {
+        const key = `${caseId}/${variantId}`
+        return (
+          refusalOf(expected, annotationValues(this.rows.get(key) ?? null), updates) ??
+          this.write(key, { case_id: caseId, variant_id: variantId }, updates)
+        )
+      }
     )
     on(
       'upsertGlobal',
-      (chr: string, pos: number, ref: string, alt: string, updates: Row, build: string) => {
+      (
+        ...[chr, pos, ref, alt, updates, build, expected]: [
+          ...[string, number, string, string, Row, string],
+          ExpectedValues?
+        ]
+      ) => {
         const at = { chr, pos, ref, alt }
-        return this.write(`${build}/${locusOf(at)}`, { ...at, genome_build: build }, updates)
+        const key = `${build}/${locusOf(at)}`
+        return (
+          refusalOf(expected, annotationValues(this.rows.get(key) ?? null), updates) ??
+          this.write(key, { ...at, genome_build: build }, updates)
+        )
       }
     )
-    on('batchUpsertPerCase', (caseId: number, ids: number[], { tag_id, ...updates }: Row) => {
+    on('batchUpsertPerCase', (...args: [number, number[], Row, ExpectedValuesByVariant?]) => {
+      const [caseId, ids, { tag_id, ...updates }, expected] = args
       const keys = ids.map((id) => `${caseId}/${id}`)
+      try {
+        const storedOf = (id: number): Row => annotationValues(this.caseAnnotation(caseId, id))
+        assertExpectedByVariant(expected, storedOf, updates)
+      } catch (error) {
+        return toSerializableError(error)
+      }
       if (keys.some((key) => mergedOverrideReasonMissing(updates, this.rows.get(key) ?? null))) {
         return refusal(OVERRIDE_REASON_REQUIRED)
       }

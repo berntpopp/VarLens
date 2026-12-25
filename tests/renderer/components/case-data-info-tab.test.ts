@@ -17,6 +17,8 @@
  * from the UI while it still existed in the database.
  */
 
+import type { ExpectedValues } from '../../../src/shared/types/expected-values'
+import { refusalOf } from '../helpers/guarded-save'
 import { describe, it, expect, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createVuetify } from 'vuetify'
@@ -38,6 +40,7 @@ import { logService } from '../../../src/renderer/src/services/LogService'
 import { invalidateServerData } from '../../../src/renderer/src/queries/invalidation'
 import { readChangedCaseData } from '../../../src/renderer/src/queries/cases'
 import { createQueryPinia, queryPlugins } from '../helpers/with-queries'
+import { untilRead } from '../helpers/read-pause'
 
 const vuetify = createVuetify({ components, directives })
 
@@ -258,7 +261,9 @@ describe('CaseDataInfoTab loader', () => {
     expect(vm.externalIds).toEqual(secondIds)
     await typeNotes(wrapper, 'typed')
     await vm.save()
-    expect(mocks.upsertDataInfo.mock.calls).toEqual([[2, { data_notes: 'typed' }]])
+    expect(mocks.upsertDataInfo.mock.calls).toEqual([
+      [2, { data_notes: 'typed' }, { data_notes: ['test notes'] }]
+    ])
   })
 })
 
@@ -276,7 +281,8 @@ describe('CaseDataInfoTab form and refetches', () => {
     await vm.save()
     expect(mocks.upsertDataInfo).toHaveBeenLastCalledWith(
       1,
-      expect.objectContaining({ data_notes: 'typed, not saved yet' })
+      expect.objectContaining({ data_notes: 'typed, not saved yet' }),
+      { data_notes: ['test notes'] }
     )
   })
 
@@ -370,11 +376,11 @@ describe('CaseDataInfoTab addExternalId()', () => {
     const vm = wrapper.vm as unknown as CaseDataInfoTabVm
     await vm.addExternalId('MRN', '99999', new Set(['12345']))
 
-    expect(mocks.upsertExternalId).toHaveBeenCalledWith(1, 'MRN', '99999')
+    expect(mocks.upsertExternalId).toHaveBeenCalledWith(1, 'MRN', '99999', { id_value: ['12345'] })
     // Before the fix, a raw (un-unwrapped) await never threw, so the refresh
     // calls below ran unconditionally and no warning was logged for a
-    // failed insert. (The one read is the check that nobody changed the ID.)
-    expect(mocks.listExternalIds).toHaveBeenCalledTimes(1)
+    // failed insert.
+    expect(mocks.listExternalIds).not.toHaveBeenCalled()
     expect(mocks.distinctExternalIdTypes).not.toHaveBeenCalled()
     expect(logService.warn).toHaveBeenCalledWith(expect.stringContaining('boom'), 'case-data-info')
   })
@@ -472,7 +478,9 @@ describe('CaseDataInfoTab child-dialog case authority', () => {
     expect(mocks.upsertDataInfo).not.toHaveBeenCalled()
     await typeNotes(wrapper, 'typed')
     await vm.save()
-    expect(mocks.upsertDataInfo.mock.calls).toEqual([[2, { data_notes: 'typed' }]])
+    expect(mocks.upsertDataInfo.mock.calls).toEqual([
+      [2, { data_notes: 'typed' }, { data_notes: ['test notes'] }]
+    ])
   })
 
   it('ignores a gene-list delete emitted after another case loads', async () => {
@@ -494,7 +502,9 @@ describe('CaseDataInfoTab child-dialog case authority', () => {
     expect(mocks.upsertDataInfo).not.toHaveBeenCalled()
     await typeNotes(wrapper, 'typed')
     await vm.save()
-    expect(mocks.upsertDataInfo.mock.calls).toEqual([[2, { data_notes: 'typed' }]])
+    expect(mocks.upsertDataInfo.mock.calls).toEqual([
+      [2, { data_notes: 'typed' }, { data_notes: ['test notes'] }]
+    ])
   })
 
   it('ignores a region-file import emitted after another case loads', async () => {
@@ -519,7 +529,9 @@ describe('CaseDataInfoTab child-dialog case authority', () => {
     expect(mocks.upsertDataInfo).not.toHaveBeenCalled()
     await typeNotes(wrapper, 'typed')
     await vm.save()
-    expect(mocks.upsertDataInfo.mock.calls).toEqual([[2, { data_notes: 'typed' }]])
+    expect(mocks.upsertDataInfo.mock.calls).toEqual([
+      [2, { data_notes: 'typed' }, { data_notes: ['test notes'] }]
+    ])
   })
 })
 
@@ -528,9 +540,10 @@ describe('CaseDataInfoTab while another user edits the same case', () => {
     const stored = { ...fakeDataInfo }
     const mocks = installMockApi(null)
     window.api.caseMetadata.getDataInfo = vi.fn(async () => ({ ...stored })) as never
-    mocks.upsertDataInfo.mockImplementation(async (_id: number, updates: object) => ({
-      ...Object.assign(stored, updates)
-    }))
+    mocks.upsertDataInfo.mockImplementation(
+      async (_id: number, updates: object, expected?: ExpectedValues) =>
+        refusalOf(expected, stored, updates) ?? { ...Object.assign(stored, updates) }
+    )
     const wrapper = mountTab()
     await flushPromises()
     const field = (label: string) =>
@@ -581,6 +594,7 @@ describe('CaseDataInfoTab while another user edits the same case', () => {
       expect(conflict().text()).toContain('The stored quality filter changed meanwhile.')
       expect(conflict().text()).toContain('DP > 10')
 
+      await untilRead()
       await click('Replace with my value')
       expect(stored.quality_filter).toBe('GQ > 20')
       expect(conflict().exists()).toBe(false)
@@ -591,6 +605,7 @@ describe('CaseDataInfoTab while another user edits the same case', () => {
     const { mocks, field, storeElsewhere, click, conflict } = await open()
     await field('Quality filter').setValue('GQ > 20')
     await storeElsewhere({ quality_filter: 'DP > 10' })
+    await untilRead()
     await click('Keep the stored value')
     expect(field('Quality filter').element.value).toBe('DP > 10')
     expect(conflict().exists()).toBe(false)
@@ -606,11 +621,32 @@ describe('CaseDataInfoTab while another user edits the same case', () => {
     await flushPromises()
     await field('Value').setValue('mine')
     mocks.listExternalIds.mockResolvedValue([{ id_type: 'LAB', id_value: 'theirs' }])
+    mocks.upsertExternalId.mockImplementation(async (_id, _type, value, expected) =>
+      refusalOf(expected, { id_value: 'theirs' }, { id_value: value })
+    )
     await click('Add')
-    expect(mocks.upsertExternalId).not.toHaveBeenCalled()
+    expect(mocks.upsertExternalId.mock.lastCall?.[3]).toEqual({ id_value: [null] })
     expect(field('Value').element.value).toBe('mine')
     expect(conflict().text()).toContain('theirs')
+    await untilRead()
     await click('Replace with my value')
-    expect(mocks.upsertExternalId.mock.calls).toEqual([[1, 'LAB', 'mine']])
+    expect(mocks.upsertExternalId.mock.lastCall?.[3]).toEqual({ id_value: [null, 'theirs'] })
+    expect(conflict().exists()).toBe(false)
+  })
+
+  it('a field that somebody else changed does not hold up the others', async () => {
+    const { stored, mocks, wrapper, field, storeElsewhere, conflict } = await open()
+    await field('Quality filter').setValue('GQ > 20')
+    await field('notes').setValue('mine')
+    await storeElsewhere({ quality_filter: 'DP > 10' }, false)
+    await field('Quality filter').trigger('blur')
+    await flushPromises()
+    expect(stored).toMatchObject({ quality_filter: 'DP > 10', data_notes: 'mine' })
+    expect(mocks.upsertDataInfo.mock.calls.map(([, updates]) => Object.keys(updates))).toEqual([
+      ['quality_filter', 'data_notes'],
+      ['data_notes']
+    ])
+    expect(conflict().text()).toContain('DP > 10')
+    wrapper.unmount()
   })
 })

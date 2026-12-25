@@ -65,7 +65,7 @@
       <v-btn
         color="primary"
         variant="flat"
-        :disabled="problem !== null"
+        :disabled="problem !== null || record.conflict.value !== null"
         :loading="saving"
         data-testid="analysis-group-save"
         @click="save"
@@ -92,6 +92,7 @@ import {
   draftFromGroup,
   FAMILY_ROLES,
   groupCreator,
+  groupValues,
   TUMOR_NORMAL_ROLES,
   draftProblem,
   saveGroupDraft,
@@ -125,6 +126,7 @@ const record = useRecordDraft<GroupDraft>({
   id: () => props.original?.id ?? null,
   read: async (id) => draftFromGroup(unwrapIpcResult(await api!.analysisGroups.get(id))),
   textOf,
+  valuesOf: groupValues,
   fill: (stored) => (draft.value = cloneDraft(stored)),
   mine: () => textOf({ ...draft.value, name: draft.value.name.trim() }),
   entered: () => JSON.stringify(draft.value)
@@ -168,8 +170,10 @@ async function save(): Promise<void> {
   saving.value = true
   error.value = null
   try {
-    await record.requireSeen()
-    emit('saved', await saveGroupDraft(api, draft.value, record.stored.value, createGroup))
+    const groupId = await record.save((expected) =>
+      saveGroupDraft(api, draft.value, expected, createGroup)
+    )
+    emit('saved', groupId)
   } catch (err) {
     error.value = describeFailure('Could not save group', err)
   } finally {

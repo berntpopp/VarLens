@@ -142,7 +142,8 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import type { OverviewTag } from '../../../../shared/types/database-overview'
-import { useTags } from '../../composables/useTags'
+import { NotSentError } from '../../composables/annotation-messages'
+import { entriesOnStored, useTags } from '../../composables/useTags'
 import {
   mdiAlert,
   mdiChevronDown,
@@ -164,7 +165,7 @@ const emit = defineEmits<{
 }>()
 
 // Writes go through useTags so every view showing tags is refreshed.
-const { updateTag, deleteTag } = useTags()
+const { getTags, updateTag, deleteTag } = useTags()
 const reportSaveError = useSaveErrorSnack('tags')
 
 const expanded = ref(true)
@@ -222,19 +223,30 @@ function cancelTagEdit(): void {
   tagEditForm.value = { name: '', color: '' }
 }
 
+/** Somebody else stored another tag: the list shows it, and the next save may replace it. */
+function startFromStored(): void {
+  emit('refresh')
+  const shown = editingTag.value
+  const stored = getTags().find((tag) => tag.id === shown?.id)
+  if (shown === null || stored === undefined) return cancelTagEdit() // it was deleted
+  tagEditForm.value = entriesOnStored(tagEditForm.value, shown, stored)
+  editingTag.value = { ...shown, name: stored.name, color: stored.color }
+}
+
 /** Save tag edit */
 async function saveTagEdit(): Promise<void> {
   if (!isTagFormValid.value || editingTag.value === null || tagSaving.value) return
 
   tagSaving.value = true
   try {
-    await updateTag(editingTag.value.id, {
+    await updateTag(editingTag.value, {
       name: tagEditForm.value.name.trim(),
       color: tagEditForm.value.color.trim()
     })
     cancelTagEdit()
     emit('refresh')
   } catch (err) {
+    if (err instanceof NotSentError) startFromStored()
     reportSaveError('save the tag', err)
   } finally {
     tagSaving.value = false
@@ -253,7 +265,7 @@ async function executeDeleteTag(): Promise<void> {
 
   tagDeleting.value = true
   try {
-    await deleteTag(tagToDelete.value.id)
+    await deleteTag(tagToDelete.value)
 
     // If we're editing the deleted tag, close the edit form
     if (editingTag.value?.id === tagToDelete.value.id) {
@@ -262,6 +274,7 @@ async function executeDeleteTag(): Promise<void> {
 
     emit('refresh')
   } catch (err) {
+    if (err instanceof NotSentError) emit('refresh')
     reportSaveError('delete the tag', err)
   } finally {
     tagDeleting.value = false

@@ -93,7 +93,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, type Ref } from 'vue'
-import { useAnnotationSaver } from '../composables/useAnnotations'
+import { commentOptions, useAnnotationSaver } from '../composables/useAnnotations'
 import { buildGetter } from '../composables/annotation-scope'
 import {
   annotationTimestamps,
@@ -187,7 +187,7 @@ const saverOf =
   async (text: string | null, seen: SeenComments): Promise<boolean> => {
     saving.value = true
     try {
-      return await save(row, { [field]: text }, 'comment', { seen })
+      return await save(row, { [field]: text }, 'comment', commentOptions(field, seen))
     } finally {
       saving.value = false
     }
@@ -196,21 +196,25 @@ const saveGlobal = computed(() => saverOf(globalTarget.value, 'global_comment', 
 const savePerCase = computed(() => saverOf(caseTarget.value, 'per_case_comment', perCaseSaving))
 
 // Delete confirmation
+/** The comment in question, as it was when the question was asked. */
+let deleteShown: string | null = null
+
 const confirmDeleteGlobal = () => {
   deleteTarget.value = 'global'
+  deleteShown = globalComment.value
   deleteDialogOpen.value = true
 }
 
 const confirmDeletePerCase = () => {
   deleteTarget.value = 'case'
+  deleteShown = perCaseComment.value
   deleteDialogOpen.value = true
 }
 
 const executeDelete = async () => {
   deleteDialogOpen.value = false
-  const [saver, shown] =
-    deleteTarget.value === 'global' ? [saveGlobal, globalComment] : [savePerCase, perCaseComment]
-  await saver.value(null, new Set([normalizedComment(shown.value)]))
+  const saver = deleteTarget.value === 'global' ? saveGlobal : savePerCase
+  await saver.value(null, new Set([normalizedComment(deleteShown)]))
 }
 
 // Format timestamp for display

@@ -7,8 +7,9 @@ export function createCaseMetricsApi(): CaseMetricsDomainContract {
     createDefinition: (name, valueType, unit, category) =>
       ipcRenderer.invoke('case-metrics:createDefinition', name, valueType, unit, category),
     listForCase: (caseId) => ipcRenderer.invoke('case-metrics:listForCase', caseId),
-    upsert: (caseId, metricId, value) =>
-      ipcRenderer.invoke('case-metrics:upsert', caseId, metricId, value),
-    delete: (caseId, metricId) => ipcRenderer.invoke('case-metrics:delete', caseId, metricId)
+    upsert: (caseId, metricId, value, expected) =>
+      ipcRenderer.invoke('case-metrics:upsert', caseId, metricId, value, expected),
+    delete: (caseId, metricId, expected) =>
+      ipcRenderer.invoke('case-metrics:delete', caseId, metricId, expected)
   }
 }

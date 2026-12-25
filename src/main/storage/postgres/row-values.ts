@@ -37,6 +37,13 @@ export function toNullableBoolean(value: unknown): boolean | null {
   return value === null || value === undefined ? null : toBoolean(value)
 }
 
+/**
+ * For `updated_at`: the given time, but later than the stored one in any case.
+ * So two changes within one millisecond differ.
+ */
+export const laterStampSql = (parameter: string): string =>
+  `GREATEST(${parameter}::bigint, updated_at + 1)`
+
 export function isNonEmptyArray(value: unknown): value is unknown[] {
   return Array.isArray(value) && value.length > 0
 }

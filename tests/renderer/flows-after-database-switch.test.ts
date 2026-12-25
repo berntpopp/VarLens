@@ -129,7 +129,7 @@ it.each([
   ],
   [
     'a panel, waiting for its genes to be stored',
-    () => (api.panels.setGenes = vi.fn(lateAnswer) as never),
+    () => (api.panels.update = vi.fn(lateAnswer) as never),
     savePanel
   ],
   [
@@ -144,8 +144,8 @@ it.each([
     }
   ],
   [
-    'a family, waiting for its first member',
-    () => (api.analysisGroups.addMember = vi.fn(lateAnswer) as never),
+    'a family, waiting for its members to be stored',
+    () => (api.analysisGroups.update = vi.fn(lateAnswer) as never),
     async () => {
       const member = { role: 'proband', affectedStatus: 'affected', individualId: null }
       const members = [{ caseId: 1, ...member }]

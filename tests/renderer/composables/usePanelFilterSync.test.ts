@@ -77,7 +77,7 @@ describe.each(['case', 'cohort'])('usePanelFilterSync in the %s view', (view) =>
     filters.value.activePanelIds = [1, 2]
     await flushPromises()
 
-    await manager.deletePanel(1)
+    await manager.deletePanel(1, {})
     await flushPromises()
 
     expect(filters.value.activePanelIds).toEqual([2])
