@@ -2,7 +2,8 @@
 /**
  * A menu or a question stays open for a while. Another user's change that a
  * live update brings meanwhile was not in view when the user began to decide:
- * it must not be replaced or deleted unseen. The next, deliberate attempt works.
+ * it must not be replaced or deleted unseen. Neither must one that came just before
+ * the opening. The next, deliberate attempt works.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, provide, ref, type Component } from 'vue'
@@ -37,6 +38,7 @@ import { createMockApi } from '../../utils/mock-api'
 import { AnnotationDatabase, cacheAnnotation } from '../helpers/annotation-database'
 import { caseRow, globalRow } from '@renderer/composables/annotation-cache'
 import { refusalOf } from '../helpers/guarded-save'
+import { letPass } from '../helpers/read-pause'
 import { createQueryPinia, queryPlugins } from '../helpers/with-queries'
 
 const VARIANT = { id: 42, case_id: 1, chr: '1', pos: 5, ref: 'A', alt: 'G' }
@@ -70,6 +72,23 @@ async function openMenu(selector: string): Promise<void> {
     expect(document.querySelector('.v-overlay--active')).not.toBeNull()
   })
 }
+const JUST_BEFORE = 'just before the opening'
+const TIMES = [JUST_BEFORE, 'meanwhile']
+/** Another user's change arrives just before the menu or question opens, or while it is open. */
+async function openAndChange(
+  when: string,
+  open: () => Promise<void>,
+  change: () => unknown
+): Promise<void> {
+  if (when === JUST_BEFORE) letPass(5000)
+  else await open()
+  await change()
+  await flushPromises()
+  if (when === JUST_BEFORE) {
+    letPass(50)
+    await open()
+  }
+}
 const lastMessage = (): string => showSnack.mock.lastCall?.[0] ?? ''
 
 beforeEach(() => {
@@ -86,7 +105,12 @@ describe('an ACMG class', () => {
   let db: AnnotationDatabase
   beforeEach(() => (db = new AnnotationDatabase()))
 
-  it.each<AnnotationScope>(['case', 'all'])('picked in the row menu (scope %s)', async (scope) => {
+  it.each<[AnnotationScope, string]>([
+    ['case', TIMES[0]],
+    ['case', TIMES[1]],
+    ['all', TIMES[0]],
+    ['all', TIMES[1]]
+  ])('picked in the row menu (scope %s, stored %s)', async (scope, when) => {
     const isGlobal = scope === 'all'
     const row = isGlobal ? globalRow('GRCh38', VARIANT)! : caseRow(1, 42, VARIANT)
     const inDb = () =>
@@ -123,22 +147,23 @@ describe('an ACMG class', () => {
       })
     )
     cacheAnnotation(row, null)
-    await openMenu('[aria-haspopup="menu"]')
-    // The live update puts it into the list while the menu is open.
-    if (isGlobal) db.seedGlobal('GRCh38', VARIANT, { acmg_classification: 'Pathogenic' })
-    else db.seedCase(1, 42, { acmg_classification: 'Pathogenic' })
-    cacheAnnotation(row, inDb())
-    await flushPromises()
+    const open = () => openMenu('[aria-haspopup="menu"]')
+    await openAndChange(when, open, () => {
+      if (isGlobal) db.seedGlobal('GRCh38', VARIANT, { acmg_classification: 'Pathogenic' })
+      else db.seedCase(1, 42, { acmg_classification: 'Pathogenic' })
+      cacheAnnotation(row, inDb())
+    })
     await click('.v-overlay .v-chip', 'LB')
     expect(inDb()?.acmg_classification).toBe('Pathogenic')
     expect(lastMessage()).toContain('it is now stored as Pathogenic')
 
-    await openMenu('[aria-haspopup="menu"]')
+    letPass(2000)
+    await open()
     await click('.v-overlay .v-chip', 'LB')
     expect(inDb()?.acmg_classification).toBe('Likely benign')
   })
 
-  it('picked for several rows', async () => {
+  it.each(TIMES)('picked for several rows (stored %s)', async (when) => {
     const rows = [VARIANT, { ...VARIANT, id: 43, pos: 6 }]
     let bulk!: ReturnType<typeof useBulkTriageSelection<(typeof rows)[number]>>
     show(
@@ -158,15 +183,17 @@ describe('an ACMG class', () => {
     for (const row of rows) cacheAnnotation(caseRow(1, row.id, row), null)
     bulk.toggleSelectAll(true)
     await flushPromises()
-    await openMenu('[data-testid="bulk-action-acmg"]')
-    db.seedCase(1, 43, { acmg_classification: 'Pathogenic' })
-    cacheAnnotation(caseRow(1, 43, rows[1]), db.caseAnnotation(1, 43))
-    await flushPromises()
+    const open = () => openMenu('[data-testid="bulk-action-acmg"]')
+    await openAndChange(when, open, () => {
+      db.seedCase(1, 43, { acmg_classification: 'Pathogenic' })
+      cacheAnnotation(caseRow(1, 43, rows[1]), db.caseAnnotation(1, 43))
+    })
     await click('[data-testid="bulk-acmg-option-lb"]')
     expect(db.caseAnnotation(1, 43)?.acmg_classification).toBe('Pathogenic')
     expect(lastMessage()).toContain('1 selected variant(s) was changed meanwhile')
 
-    await openMenu('[data-testid="bulk-action-acmg"]')
+    letPass(2000)
+    await open()
     await click('[data-testid="bulk-acmg-option-lb"]')
     expect(db.caseAnnotation(1, 43)?.acmg_classification).toBe('Likely benign')
   })
@@ -233,33 +260,44 @@ describe('case metadata', () => {
     await vi.waitFor(() => expect(document.querySelector('.v-overlay--active')).not.toBeNull())
   }
 
-  it.each([
-    ['Sex', 'sex', 'male', 'female', 'Female'],
-    ['Affected status', 'affected_status', 'affected', 'unaffected', 'Unaffected']
-  ])('%s: not over a value stored while the list is open', async (label, field, ...rest) => {
+  it.each(
+    TIMES.flatMap((when) => [
+      ['Sex', when, 'sex', 'male', 'female', 'Female'],
+      ['Affected status', when, 'affected_status', 'affected', 'unaffected', 'Unaffected']
+    ])
+  )('%s: not over a value stored %s', async (label, when, field, ...rest) => {
     const [theirs, mine, option] = rest
-    await open(label)
-    await changeElsewhere(() => (metadata = { ...metadata, [field]: theirs }))
+    await openAndChange(
+      when,
+      () => open(label),
+      () => changeElsewhere(() => (metadata = { ...metadata, [field]: theirs }))
+    )
     await click('.v-overlay--active .v-list-item', option)
     expect(metadata[field]).toBe(theirs)
     expect(lastMessage()).toContain('changed meanwhile, so yours was not saved')
 
+    letPass(2000)
     await open(label)
     await click('.v-overlay--active .v-list-item', option)
     expect(metadata[field]).toBe(mine)
   })
 
-  it.each([
-    ['Excluded', 'excluded'],
-    ['Remove', null]
-  ])('HPO term, %s: not over a status set while its menu is open', async (item, mine) => {
-    await openMenu('[data-testid="hpo-chip-HP:0001250"]')
-    await changeElsewhere(() => (terms = [{ ...terms[0], key: true }]))
+  it.each(
+    TIMES.flatMap((when): Array<[string, string, string | null]> => [
+      ['Excluded', when, 'excluded'],
+      ['Remove', when, null]
+    ])
+  )('HPO term, %s: not over a status set %s', async (item, when, mine) => {
+    const openTerm = () => openMenu('[data-testid="hpo-chip-HP:0001250"]')
+    await openAndChange(when, openTerm, () =>
+      changeElsewhere(() => (terms = [{ ...terms[0], key: true }]))
+    )
     await click('.v-overlay--active .v-list-item', item)
     expect(statusOf(terms[0])).toBe('key')
     expect(lastMessage()).toContain('The stored HPO term changed meanwhile')
 
-    await openMenu('[data-testid="hpo-chip-HP:0001250"]')
+    letPass(2000)
+    await openTerm()
     await click('.v-overlay--active .v-list-item', item)
     expect(statusOf(terms[0])).toBe(mine)
   })
@@ -285,7 +323,7 @@ describe('case metadata', () => {
   })
 })
 
-describe('a question before deleting', () => {
+describe.each(TIMES)('a question before deleting, another change stored %s', (when) => {
   it('a gene panel', async () => {
     let stored = { id: 1, name: 'Cardio', source: 'manual', gene_count: 1, updated_at: 1 }
     const api = createMockApi()
@@ -296,14 +334,17 @@ describe('a question before deleting', () => {
     window.api = api as unknown as typeof window.api
     show(PanelManagerDialog, { modelValue: true })
     await flushPromises()
-    await click('[aria-label="Delete"]')
-    stored = { ...stored, updated_at: 2 }
-    await usePanelManager().loadPanels()
+    const ask = () => click('[aria-label="Delete"]')
+    await openAndChange(when, ask, () => {
+      stored = { ...stored, updated_at: 2 }
+      return usePanelManager().loadPanels()
+    })
     await click('.v-overlay--active button', 'Delete')
     expect(remove).toHaveBeenLastCalledWith(1, { updated_at: [1] })
     expect(document.body.textContent).toContain('The panel was changed meanwhile')
 
-    await click('[aria-label="Delete"]')
+    letPass(2000)
+    await ask()
     await click('.v-overlay--active button', 'Delete')
     expect(remove).toHaveBeenLastCalledWith(1, { updated_at: [2] })
     expect(wrapper.emitted('panelsChanged')).toHaveLength(1)
@@ -339,15 +380,17 @@ describe('a question before deleting', () => {
       })
     )
     await flushPromises()
-    await click('[aria-label="Delete preset"]')
-    stored = { ...stored, filterJson: { minCadd: 25 } }
-    await wrapper.vm.$.appContext.app.runWithContext(readChangedPresets)
-    await flushPromises()
+    const ask = () => click('[aria-label="Delete preset"]')
+    await openAndChange(when, ask, () => {
+      stored = { ...stored, filterJson: { minCadd: 25 } }
+      return wrapper.vm.$.appContext.app.runWithContext(readChangedPresets)
+    })
     await click('.v-overlay--active button', 'Delete')
     expect(remove.mock.lastCall?.[1].filterJson).toEqual([{ minCadd: 20 }])
     expect(lastMessage()).toContain('The preset was changed meanwhile')
 
-    await click('[aria-label="Delete preset"]')
+    letPass(2000)
+    await ask()
     await click('.v-overlay--active button', 'Delete')
     expect(remove.mock.lastCall?.[1].filterJson).toEqual([{ minCadd: 25 }])
   })
@@ -358,15 +401,17 @@ describe('a question before deleting', () => {
     db.seedCase(1, 42, { per_case_comment: 'old' })
     show(CommentsSection, { variant: VARIANT, caseId: 1, mode: 'case' })
     await flushPromises()
-    await click('[aria-label="Delete case comment"]')
-    db.seedCase(1, 42, { per_case_comment: 'theirs' })
-    cacheAnnotation(caseRow(1, 42, VARIANT), inDb())
-    await flushPromises()
+    const ask = () => click('[aria-label="Delete case comment"]')
+    await openAndChange(when, ask, () => {
+      db.seedCase(1, 42, { per_case_comment: 'theirs' })
+      cacheAnnotation(caseRow(1, 42, VARIANT), inDb())
+    })
     await click('.v-overlay--active button', 'Delete')
     expect(inDb()?.per_case_comment).toBe('theirs')
     expect(lastMessage()).toContain('This comment was changed meanwhile')
 
-    await click('[aria-label="Delete case comment"]')
+    letPass(2000)
+    await ask()
     await click('.v-overlay--active button', 'Delete')
     expect(inDb()?.per_case_comment).toBeNull()
   })

@@ -3,6 +3,7 @@ import { useQuery, useQueryCache } from '@pinia/colada'
 import type { TranscriptAnnotation, TranscriptInsertRow } from '../../../shared/types/transcript'
 import type { ExpectedValues } from '../../../shared/types/expected-values'
 import type { IpcResult } from '../../../shared/types/errors'
+import { useReadValue } from './read-values'
 import { unwrapSaved } from './refused-saves'
 import { queryApi } from '../queries/gate'
 import { refetchAfterWrite } from '../queries/invalidation'
@@ -27,6 +28,7 @@ export function useTranscripts(
   // loading) so the details panel does not collapse and grow again.
   const {
     data,
+    isPlaceholderData,
     asyncStatus,
     error: loadError
   } = useQuery(() => ({
@@ -44,15 +46,27 @@ export function useTranscripts(
     () => writeError.value ?? (loadError.value === null ? null : formatError(loadError.value))
   )
 
-  /** Another user may choose one as well: only a choice that was on screen is replaced. */
+  /** The choices on screen; undefined while none is known. */
+  const shown = useReadValue(
+    () => {
+      const list = isPlaceholderData.value ? [] : transcripts.value
+      const selected = list.find((row) => Boolean(row.is_selected))?.transcript_id
+      const choices = [selected, shownTranscript()].filter((id) => id !== undefined)
+      return choices.length === 0 ? undefined : choices
+    },
+    () => variantId.value
+  )
+  /** Another user may choose one as well: only a choice that could be read is replaced. */
   function expectedChoice(): ExpectedValues | undefined {
-    const selected = transcripts.value.find((row) => Boolean(row.is_selected))?.transcript_id
-    const shown = [selected, shownTranscript()].filter((id) => id !== undefined)
-    return shown.length === 0 ? undefined : { transcript: shown }
+    const choices = shown.read()
+    return choices && { transcript: choices }
   }
 
   /** Run a write for the current variant; false if it failed or none is selected. */
-  async function write(run: (variantId: number) => Promise<IpcResult<unknown>>): Promise<boolean> {
+  async function write(
+    transcriptId: string,
+    run: (variantId: number) => Promise<IpcResult<unknown>>
+  ): Promise<boolean> {
     const target = variantId.value
     if (target === null) return false
     const key = queryKeys.transcripts(target)
@@ -62,6 +76,7 @@ export function useTranscripts(
         'Another transcript was chosen meanwhile, so yours was not saved.',
         () => refetchAfterWrite(key)
       )
+      if (variantId.value === target) shown.own(() => [transcriptId])
       await refetchAfterWrite(key)
       showSelectedTranscript(target, cache.getQueryData<TranscriptAnnotation[]>(key))
       return true
@@ -72,11 +87,13 @@ export function useTranscripts(
   }
 
   function switchTranscript(transcriptId: string): Promise<boolean> {
-    return write((target) => queryApi().transcripts.switch(target, transcriptId, expectedChoice()))
+    return write(transcriptId, (target) =>
+      queryApi().transcripts.switch(target, transcriptId, expectedChoice())
+    )
   }
 
   function insertAndSwitch(transcript: TranscriptInsertRow): Promise<boolean> {
-    return write((target) =>
+    return write(transcript.transcript_id, (target) =>
       queryApi().transcripts.insertAndSwitch(target, transcript, expectedChoice())
     )
   }

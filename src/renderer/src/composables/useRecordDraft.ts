@@ -11,7 +11,8 @@ import { storedValueConflict, type ExpectedValues } from '../../../shared/types/
 import { logService } from '../services/LogService'
 import { formatError } from '../utils/ipc-result'
 import { NotSentError } from './annotation-messages'
-import { notSaved } from './refused-saves'
+import { createReadValue } from './read-values'
+import { deletedMeanwhile, notSaved } from './refused-saves'
 import { expectedOf } from './useCommentDraft'
 import { isOneOf, useCaseChanges } from './useCaseEvents'
 
@@ -21,8 +22,8 @@ export function useRecordDraft<T>(options: {
   kind: CaseChangeEvent['kind']
   /** Null: nothing that is stored is being edited. */
   id: () => number | null
-  /** Rejects when the record is gone. */
-  read: (id: number) => Promise<T>
+  /** Null when the record was deleted. */
+  read: (id: number) => Promise<T | null>
   /** Everything that a save replaces. */
   textOf: (record: T) => string
   /** The same by stored field, for the database to compare. */
@@ -40,6 +41,10 @@ export function useRecordDraft<T>(options: {
   const stored = shallowRef<T | null>(null)
   /** The records the user has seen, by their text. */
   const seen = shallowRef<ReadonlyMap<string, T>>(new Map())
+  /** The stored record, as the user can have read it. */
+  const shownRecord = createReadValue<T>()
+  const deletedId = shallowRef<number | null>(null)
+  const isDeleted = computed(() => deletedId.value !== null && deletedId.value === id())
   let filledWith = ''
   /** One after the other: filling an editor can take a while. */
   let last: Promise<unknown> = Promise.resolve()
@@ -48,8 +53,13 @@ export function useRecordDraft<T>(options: {
   /** Stored as entered, for example by a save whose answer was lost: nothing to decide. */
   const isMine = (record: T): boolean => textOf(record) === options.mine()
 
-  async function fill(record: T): Promise<void> {
+  function setStored(record: T): void {
     stored.value = record
+    shownRecord.show(record)
+  }
+
+  async function fill(record: T): Promise<void> {
+    setStored(record)
     seen.value = new Map([[textOf(record), record]])
     await options.fill(record)
     filledWith = options.entered()
@@ -57,6 +67,8 @@ export function useRecordDraft<T>(options: {
 
   /** Resolves when the editor is filled. */
   function open(record: T): Promise<void> {
+    deletedId.value = null
+    shownRecord.forget()
     const filled = fill(record)
     last = filled.catch(() => undefined)
     return filled
@@ -67,8 +79,9 @@ export function useRecordDraft<T>(options: {
     if (opened === null || stored.value === null) return
     const record = await read(opened)
     if (id() !== opened) return
-    if (!isSeen(record) && options.entered() === filledWith) await fill(record)
-    else stored.value = record
+    if (record === null) deletedId.value = opened
+    else if (!isSeen(record) && options.entered() === filledWith) await fill(record)
+    else setStored(record)
   }
 
   useCaseChanges((changes) => {
@@ -100,12 +113,31 @@ export function useRecordDraft<T>(options: {
     } catch (error) {
       if (storedValueConflict(error) === null) throw error
       if (opened !== null) {
-        const record = await read(opened) // rejects when it was deleted
-        if (id() === opened) stored.value = record
+        const record = await read(opened)
+        if (record === null) {
+          deletedId.value = opened
+          throw new NotSentError(deletedMeanwhile(what))
+        }
+        if (id() === opened) setStored(record)
       }
       throw new NotSentError(message)
     }
   }
+
+  /** The records a deletion may hit: not one that somebody else stored just before the click. */
+  function deletable(): T[] {
+    const shown = shownRecord.read()
+    const now = stored.value
+    if (shown === undefined || now === null) return [...seen.value.values()]
+    const unread = textOf(shown) === textOf(now) ? null : textOf(now)
+    return [...seen.value.values(), shown].filter((record) => textOf(record) !== unread)
+  }
+
+  const conflict = computed(() =>
+    id() === null || stored.value === null || isSeen(stored.value) || isMine(stored.value)
+      ? null
+      : shown(stored.value)
+  )
 
   return {
     /** As last read; what a save replaces. */
@@ -113,24 +145,21 @@ export function useRecordDraft<T>(options: {
     read,
     open,
     /** The stored record that is not the one the user started from, in words. */
-    conflict: computed(() =>
-      id() === null || stored.value === null || isSeen(stored.value) || isMine(stored.value)
-        ? null
-        : shown(stored.value)
-    ),
+    conflict,
+    /** Somebody else deleted it: nothing can be saved here any more. */
+    isDeleted,
+    /** A save would be refused: only the buttons of the notice work. */
+    isBlocked: computed(() => isDeleted.value || conflict.value !== null),
     save: <R>(run: (expected: ExpectedValues) => Promise<R>): Promise<R> =>
       send(seen.value.values(), run, notSaved(what)),
     /** The notice shows what is stored now, so deleting that is a decision too. */
     remove: <R>(run: (expected: ExpectedValues) => Promise<R>, message: string): Promise<R> =>
-      send(
-        stored.value === null ? seen.value.values() : [...seen.value.values(), stored.value],
-        run,
-        message
-      ),
+      send(deletable(), run, message),
     /** The user has seen this record, or saved it. */
     markSeen: (record: T | null = stored.value): void => {
       if (record === null) return
       stored.value = record
+      shownRecord.own(() => record)
       seen.value = new Map([...seen.value, [textOf(record), record]])
     },
     /** The editor was closed. */

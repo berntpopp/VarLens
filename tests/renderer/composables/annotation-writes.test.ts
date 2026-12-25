@@ -13,6 +13,7 @@ import { ANNOTATION_WRITE_TIMEOUT_MS as WRITE_TIMEOUT_MS } from '../../../src/sh
 import { AppStateKey, createAppState } from '@renderer/composables/useAppState'
 import { logService } from '@renderer/services/LogService'
 import { useDatabaseStore } from '@renderer/stores/databaseStore'
+import { letPass } from '../helpers/read-pause'
 import {
   AnnotationDatabase,
   outdateCase,
@@ -281,6 +282,7 @@ describe('another user changed the row', () => {
       expect.stringContaining('it is now stored as Pathogenic. Your choice was not saved')
     ])
 
+    letPass(2000)
     expect(await acmg.setAcmgClassification(CASE, 11, ...AT, 'Benign')).toBe(true)
     snacks.at(-1)!.undo!()
     await settle()

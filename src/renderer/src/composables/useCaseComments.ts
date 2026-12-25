@@ -15,7 +15,9 @@ import { queryApi } from '../queries/gate'
 import { createOnce } from './createOnce'
 import { refetchAfterWrite } from '../queries/invalidation'
 import { queryKeys } from '../queries/keys'
-import { notSaved, unwrapDeleted, unwrapSaved } from './refused-saves'
+import { NotSentError } from './annotation-messages'
+import { useReadValue, withRow } from './read-values'
+import { notDeleted, notSaved, unwrapDeleted, unwrapSaved } from './refused-saves'
 import { expectedOf, type SeenComments } from './useCommentDraft'
 import {
   mdiCalendarCheck,
@@ -57,6 +59,11 @@ export function useCaseComments(caseId: MaybeRefOrGetter<number>) {
   const { data, isPending, refetch } = useQuery(() => caseCommentsQuery(toValue(caseId)))
   const comments = computed<CaseComment[]>(() => data.value ?? [])
 
+  const shown = useReadValue(
+    () => data.value,
+    () => toValue(caseId)
+  )
+
   /** By case: the same text in another one is another comment. */
   const creators = new Map<number, ReturnType<typeof createOnce<CaseComment>>>()
   function creatorOf(id: number): ReturnType<typeof createOnce<CaseComment>> {
@@ -82,6 +89,7 @@ export function useCaseComments(caseId: MaybeRefOrGetter<number>) {
         (comment) => comment.category === category && comment.content === content,
         async () => unwrapIpcResult(await queryApi().caseComments.create(id, category, content))
       )
+      if (toValue(caseId) === id) shown.own((list) => [...list, record])
       return record
     })
   }
@@ -93,20 +101,24 @@ export function useCaseComments(caseId: MaybeRefOrGetter<number>) {
     seen: SeenComments
   ): Promise<CaseComment> {
     const expected = { content: expectedOf(seen) }
-    return write(async () =>
-      unwrapSaved(
+    return write(async () => {
+      const saved = await unwrapSaved(
         await queryApi().caseComments.update(commentId, content, expected),
         notSaved('comment'),
         () => refetch()
       )
-    )
+      shown.own(withRow(commentId, { content: saved.content }))
+      return saved
+    })
   }
 
   /** Refused when another text is stored than the one shown. */
-  function deleteComment({ id, content }: Pick<CaseComment, 'id' | 'content'>): Promise<void> {
-    return write(async () =>
+  async function deleteComment({ id }: Pick<CaseComment, 'id'>): Promise<void> {
+    const comment = shown.read()?.find((known) => known.id === id)
+    if (comment === undefined) throw new NotSentError(notDeleted('comment')) // it has just come
+    await write(async () =>
       unwrapDeleted(
-        await queryApi().caseComments.delete(id, { content: [content] }),
+        await queryApi().caseComments.delete(id, { content: [comment.content] }),
         'comment',
         () => refetch()
       )

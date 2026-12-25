@@ -265,4 +265,28 @@ describe('ShortlistRankingDialog', () => {
       expect.anything()
     )
   })
+
+  it('says that somebody deleted the ranking, and keeps the changes in a copy', async () => {
+    const confirm = vi.spyOn(window, 'confirm')
+    const w = await mountDialog(3)
+    const name = () => w.find<HTMLInputElement>('[data-problem-key="name"] input')
+    await name().setValue('Mine')
+    presets.value = presets.value.filter((p) => p.id !== 3)
+    updatePreset.mockImplementation(async () => {
+      throw refusalOf({ name: ['My lab'] }, null, { name: 'Mine' })
+    })
+    await w.find('[data-testid="ranking-save"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-testid="deleted-notice"]').text()).toContain(
+      'This ranking was deleted meanwhile and can no longer be saved. Copy it'
+    )
+    expect(name().element.value).toBe('Mine')
+    expect(w.find('[data-testid="ranking-save"]').attributes('disabled')).toBeDefined()
+
+    await w.find('[data-testid="ranking-duplicate"]').trigger('click')
+    expect(confirm).not.toHaveBeenCalled()
+    expect(name().element.value).toContain('Mine')
+    expect(w.find('[data-testid="deleted-notice"]').exists()).toBe(false)
+    expect(w.find('[data-testid="ranking-save"]').attributes('disabled')).toBeUndefined()
+  })
 })

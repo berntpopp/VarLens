@@ -24,6 +24,7 @@ import { EVENTS_RESYNC_DOM_EVENT } from '../../../src/shared/ipc/domains/jobs'
 import type { CaseChangeEvent } from '../../../src/shared/types/case-events'
 import { createMockApi, type MockApi } from '../../utils/mock-api'
 import { withQueries, type QueryHost } from '../helpers/with-queries'
+import { letPass } from '../helpers/read-pause'
 
 const isWeb = vi.hoisted(() => ({ value: true }))
 vi.mock('@renderer/utils/runtime-mode', () => ({ isWebRuntime: () => isWeb.value }))
@@ -321,6 +322,7 @@ describe('case metadata is not written over what another user stored', () => {
     await expect(useCaseMetadata().updateAge(1, 31)).rejects.toThrow('changed meanwhile')
     expect(db.get(1)!.age).toBe(35)
     expect(shownAge(1)).toBe(35)
+    letPass(2000)
     await useCaseMetadata().updateAge(1, 31)
     expect(db.get(1)!.age).toBe(31)
   })

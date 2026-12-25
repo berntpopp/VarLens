@@ -17,7 +17,7 @@
           :key="term.hpo_id"
           location="bottom start"
           :disabled="disabled"
-          @update:model-value="(isOpen) => (opened = isOpen ? { ...term } : null)"
+          @update:model-value="(isOpen) => onTermMenu(term, isOpen)"
         >
           <template #activator="{ props: menuProps }">
             <v-chip
@@ -156,6 +156,8 @@ type HpoSuggestion = HpoSearchResult & { assigned: boolean }
 const props = defineProps<{
   modelValue: CaseHpoTerm[]
   disabled?: boolean
+  /** The term without what another user changed just now. */
+  asRead?: (term: CaseHpoTerm) => CaseHpoTerm
 }>()
 
 const emit = defineEmits<{
@@ -195,6 +197,12 @@ const opened = shallowRef<CaseHpoTerm | null>(null)
 const inMenu = (term: CaseHpoTerm): CaseHpoTerm => shownInMenu(term) ?? term
 const shownInMenu = (term: CaseHpoTerm): CaseHpoTerm | undefined =>
   opened.value?.hpo_id === term.hpo_id ? opened.value : undefined
+
+/** One menu may close after the next one has opened: only its own term is dropped then. */
+function onTermMenu(term: CaseHpoTerm, isOpen: boolean): void {
+  if (isOpen) opened.value = { ...(props.asRead?.(term) ?? term) }
+  else if (shownInMenu(term) !== undefined) opened.value = null
+}
 
 function update(term: CaseHpoTerm, flags: { excluded: boolean; key: boolean }): void {
   if (flags.excluded !== term.excluded || flags.key !== term.key)

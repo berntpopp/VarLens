@@ -81,13 +81,14 @@
                   />
                 </template>
               </v-text-field>
+              <DeletedNotice v-if="isDeleted" what="tag" />
               <div class="d-flex ga-2">
                 <v-btn
                   color="primary"
                   variant="flat"
                   size="small"
                   :loading="tagSaving"
-                  :disabled="!isTagFormValid"
+                  :disabled="!isTagFormValid || isDeleted"
                   @click="saveTagEdit"
                 >
                   Save
@@ -152,7 +153,9 @@ import {
   mdiPencil,
   mdiTagMultiple
 } from '@mdi/js'
+import DeletedNotice from '../DeletedNotice.vue'
 import { useOpenForm } from '../../composables/useDialogClose'
+import { asRead, useReadValue, withRow } from '../../composables/read-values'
 import { useSaveErrorSnack } from '../../composables/useSaveErrorSnack'
 
 const props = defineProps<{
@@ -168,11 +171,16 @@ const emit = defineEmits<{
 const { getTags, updateTag, deleteTag } = useTags()
 const reportSaveError = useSaveErrorSnack('tags')
 
+const shownTags = useReadValue(() => props.tags)
 const expanded = ref(true)
 
 // Tag edit state
 const editingTag = ref<OverviewTag | null>(null)
 const tagEditForm = ref({ name: '', color: '' })
+/** By somebody else, while it is edited here. */
+const isDeleted = computed(
+  () => editingTag.value !== null && !props.tags.some((tag) => tag.id === editingTag.value?.id)
+)
 const tagSaving = ref(false)
 useOpenForm({
   isSaving: () => tagSaving.value,
@@ -228,7 +236,7 @@ function startFromStored(): void {
   emit('refresh')
   const shown = editingTag.value
   const stored = getTags().find((tag) => tag.id === shown?.id)
-  if (shown === null || stored === undefined) return cancelTagEdit() // it was deleted
+  if (shown === null || stored === undefined) return // it was deleted, which the form says
   tagEditForm.value = entriesOnStored(tagEditForm.value, shown, stored)
   editingTag.value = { ...shown, name: stored.name, color: stored.color }
 }
@@ -239,10 +247,12 @@ async function saveTagEdit(): Promise<void> {
 
   tagSaving.value = true
   try {
-    await updateTag(editingTag.value, {
+    const saved = {
       name: tagEditForm.value.name.trim(),
       color: tagEditForm.value.color.trim()
-    })
+    }
+    await updateTag(editingTag.value, saved)
+    shownTags.own(withRow(editingTag.value.id, saved))
     cancelTagEdit()
     emit('refresh')
   } catch (err) {
@@ -255,7 +265,7 @@ async function saveTagEdit(): Promise<void> {
 
 /** Open delete confirmation for a tag */
 function confirmDeleteTag(tag: OverviewTag): void {
-  tagToDelete.value = tag
+  tagToDelete.value = asRead(shownTags.read(), tag)
   tagDeleteDialog.value = true
 }
 

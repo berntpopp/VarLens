@@ -187,7 +187,9 @@
         <v-card-title id="acmg-leave-title">Unsaved ACMG changes</v-card-title>
         <v-card-text>
           {{ pendingSummary }} has not been applied. Apply it before leaving this variant?
-          <strong v-if="conflict !== null" class="d-block mt-2">{{ conflict }}</strong>
+          <strong v-if="conflict !== null" v-take-lost-focus class="d-block mt-2">{{
+            conflict
+          }}</strong>
           <strong v-if="classChange !== null" class="d-block mt-2">{{ classChange }}</strong>
         </v-card-text>
         <v-card-actions>
@@ -228,6 +230,7 @@ import {
   summarizeAcmgDraft
 } from '../utils/acmg/acmg-undo'
 import { useAcmgDraftConflict } from '../composables/useAcmgDraftConflict'
+import { vTakeLostFocus } from '../composables/lost-focus'
 import { useReadPause } from '../composables/useReadPause'
 import { useUnsavedText } from '../composables/useTypedText'
 import { ACMG_STRENGTH_COLORS, type AcmgClassification } from '../../../shared/config/domain.config'

@@ -22,13 +22,7 @@
 
       <!-- The dialog closes after the save: nothing typed meanwhile would be kept. -->
       <v-card-text ref="body" :inert="saving">
-        <CommentConflictNotice
-          v-if="record.conflict.value !== null"
-          what="gene panel"
-          :stored="record.conflict.value"
-          @replace="replaceStored"
-          @keep="record.keepStored()"
-        />
+        <RecordNotice what="gene panel" :record="record" @replace="replaceStored" />
         <!-- Panel metadata fields -->
         <v-row dense class="mb-3">
           <v-col cols="5">
@@ -214,7 +208,7 @@
         <v-btn
           color="primary"
           variant="flat"
-          :disabled="!panelName.trim() || !canSave || !editable || record.conflict.value !== null"
+          :disabled="!panelName.trim() || !canSave || !editable || record.isBlocked.value"
           :loading="saving"
           @click="save"
         >
@@ -263,7 +257,7 @@
 <script setup lang="ts">
 import { computed, ref, watch, type ComponentPublicInstance } from 'vue'
 import GeneAutocomplete from './GeneAutocomplete.vue'
-import CommentConflictNotice from '../CommentConflictNotice.vue'
+import RecordNotice from '../RecordNotice.vue'
 import { useRecordDraft } from '../../composables/useRecordDraft'
 import { useDialogClose } from '../../composables/useDialogClose'
 import { useUnsavedText } from '../../composables/useTypedText'
@@ -364,7 +358,7 @@ const record = useRecordDraft<StoredPanel>({
   id: () => (props.modelValue ? targetPanelId.value : null),
   read: async (panelId) => {
     const panel = unwrapIpcResult(await api!.panels.get(panelId))
-    if (panel === null) throw new Error('This panel no longer exists.')
+    if (panel === null) return null
     const { name, version, description } = panel
     return { name, version, description, genes: await getGenes(panelId) }
   },
@@ -425,6 +419,7 @@ watch(
     editable.value = false
     try {
       const stored = await record.read(panelId)
+      if (stored === null) throw new Error('This panel no longer exists.')
       if (current === session) await record.open(stored)
     } catch (e) {
       if (current !== session) return

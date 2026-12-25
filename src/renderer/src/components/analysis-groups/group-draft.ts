@@ -9,6 +9,7 @@ import type { AnalysisGroupUpdates } from '../../../../shared/types/analysis-gro
 import type { ExpectedValues } from '../../../../shared/types/expected-values'
 import { unwrapIpcResult } from '../../../../shared/types/errors'
 import { createOnce } from '../../composables/createOnce'
+import { ownFamily } from '../../composables/useAnalysisGroups'
 import { logService } from '../../services/LogService'
 import { formatError, isFromOtherDatabase } from '../../utils/ipc-result'
 import { derivePedRoles, type PedIndividual } from '../../../../shared/utils/ped-parser'
@@ -145,7 +146,9 @@ export async function saveGroupDraft(
 ): Promise<number> {
   const { name, members } = groupValues(draft)
   if (draft.id !== null) {
-    unwrapIpcResult(await api.analysisGroups.update(draft.id, { name, members }, expected))
+    ownFamily(
+      unwrapIpcResult(await api.analysisGroups.update(draft.id, { name, members }, expected))
+    )
     return draft.id
   }
   const { record } = await createGroup(

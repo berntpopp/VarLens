@@ -194,7 +194,9 @@ export async function writeAnnotations<T>(api: WindowAPI, write: AnnotationWrite
       // Another session may have changed the row after this write and before its answer.
       const isCurrent = rows.every((row) => isCurrentRead(row, sentAt))
       outdateReads(rows)
-      for (const row of rows) storeWritten(row, { ...change, ...stored }, stored !== undefined)
+      for (const row of rows) {
+        storeWritten(row, { ...change, ...stored }, stored !== undefined, change)
+      }
       noteLaterWrite(rows, change)
       if (stored === undefined || !isCurrent) void showStored(api, rows)
     }
