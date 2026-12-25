@@ -222,7 +222,7 @@ export async function prepareCompoundHetIndex(
     compoundHetGapSql(tablesOf(scope.schema), COMPOUND_HET_MODES)
   )
   if (rows[0]?.gap !== true) return
-  await fillCompoundHetIndexFor(search, scope.schema, async () => {
-    while (await fillCompoundHetIndexBatch(scope));
+  await fillCompoundHetIndexFor(search, scope.schema, async (stop) => {
+    while (!stop.aborted && (await fillCompoundHetIndexBatch(scope)));
   })
 }

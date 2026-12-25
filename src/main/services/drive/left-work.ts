@@ -1,3 +1,4 @@
+import { holdCompoundHetFill } from '../../storage/compound-het-fill'
 import type { StorageSession } from '../../storage/session'
 import { mainLogger } from '../MainLogger'
 import { DriveNotAnsweringError } from './drive-files'
@@ -26,7 +27,24 @@ export class LeftWork {
     return this.byPath.get(path)
   }
 
-  /** Gives up instead when the drive of the session is lost, now or meanwhile. */
+  /**
+   * For a step that closes or replaces `session`, or needs its file for itself. The index of
+   * the cohort is filled in the background, for minutes in a large one. That goes on another
+   * time, so no step waits for it or is refused. Returns what lets it start again.
+   */
+  holdIndexFill(session: StorageSession | null): () => void {
+    if (session === null) return () => undefined
+    const { workspace } = session
+    const isFile = workspace.kind === 'sqlite'
+    const { stopped, release } = holdCompoundHetFill(isFile ? workspace.path : workspace.schema)
+    if (isFile && stopped !== undefined) this.leave(workspace.path, stopped)
+    return release
+  }
+
+  /**
+   * After what else is left on its file. Gives up instead when the drive of the session is
+   * lost, now or meanwhile.
+   */
   close(
     session: StorageSession,
     drive: DriveWatch | null,
@@ -36,11 +54,15 @@ export class LeftWork {
       this.giveUp(session, drive.path)
       return Promise.resolve()
     }
+    let isGivenUp = false
     const isClosed = keepAsStuck()
-    const closed = session.close(options).finally(isClosed)
+    const left = session.workspace.kind === 'sqlite' ? this.on(session.workspace.path) : undefined
+    const close = async (): Promise<void> => (isGivenUp ? undefined : session.close(options))
+    const closed = (left === undefined ? close() : left.then(close)).finally(isClosed)
     if (drive === null) return closed
     const isLost = new Promise<void>((done) => {
       drive.onceLost(() => {
+        isGivenUp = true
         this.giveUp(session, drive.path)
         done()
       })

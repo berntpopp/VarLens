@@ -54,6 +54,30 @@ describe('LeftWork', () => {
     expect(await isOver(closed)).toBe(true)
   })
 
+  it('closes a session after what is left on its file, and not at all once it is given up', async () => {
+    let endThread!: () => void
+    const leaveThread = (): void =>
+      work.leave(FILE, new Promise<void>((done) => (endThread = done)))
+    leaveThread()
+    const closed = work.close(session, null)
+    await pass(1)
+    expect(session.close).not.toHaveBeenCalled()
+    endThread()
+    await pass(0)
+    finishClosing()
+    expect(await isOver(closed)).toBe(true)
+    expect(session.close).toHaveBeenCalledOnce()
+
+    leaveThread()
+    const givenUp = work.close(session, drive)
+    await pass(20)
+    expect(await isOver(givenUp)).toBe(true)
+    endThread()
+    await pass(1)
+    expect(session.giveUp).toHaveBeenCalledOnce()
+    expect(session.close).toHaveBeenCalledOnce()
+  })
+
   it('leaves the previous session alone after a while, and whoever opens its file waits', async () => {
     const isSwitched = work.closePrevious(session, drive)
     await pass(5)
