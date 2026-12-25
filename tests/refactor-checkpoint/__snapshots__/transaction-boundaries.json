@@ -38,9 +38,19 @@
       "assignedTo": null
     },
     {
+      "file": "src/main/database/cohort.ts",
+      "callerFunction": "getCohortVariants",
+      "assignedTo": null
+    },
+    {
       "file": "src/main/database/CohortSummaryService.ts",
       "callerFunction": "rebuild",
       "assignedTo": "rebuildTransaction"
+    },
+    {
+      "file": "src/main/database/compound-het-index-migration.ts",
+      "callerFunction": "migrateCompoundHetIndex",
+      "assignedTo": null
     },
     {
       "file": "src/main/database/contig-naming-migration.ts",
