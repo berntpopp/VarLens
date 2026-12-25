@@ -13,7 +13,9 @@ import type { Pool } from 'pg'
 import { cohortPageLookup } from '../../../shared/sql/cohort-carrier-filter-sql'
 import {
   compoundHetWindowSize,
+  windowFillsPage,
   windowGenesSql,
+  windowSampleSql,
   withoutCarrierFields,
   type CompoundHetIndexRead,
   type CompoundHetWindow
@@ -161,6 +163,20 @@ export async function querySummaryPage(
       { twins: ctx.compoundHet?.twins === true, step }
     ).parts
 
+  const isWindowWorthwhile = async (): Promise<boolean> => {
+    const parts = partsOfStep('sample')
+    const from = `${ctx.table} cvs ${parts.needsBuildTotals ? buildTotalsJoin : ''}
+        ${parts.whereParts.length > 0 ? `WHERE ${parts.whereParts.join(' AND ')}` : ''}
+        ${keyset ? orderBy : ''}`
+    const { rows: found } = await runNamedDynamic<Record<string, unknown>>(ctx.pool, {
+      baseName: 'cohort:compound_het_sample',
+      text: windowSampleSql('cvs.id', from, parts.carriers.sample ?? ''),
+      values: parts.values,
+      schema: ctx.schema
+    })
+    return windowFillsPage(found[0])
+  }
+
   const readWindow = async (size: number): Promise<CompoundHetWindow> => {
     const parts = partsOfStep('window')
     const { conditions, bound } = listing(parts)
@@ -191,7 +207,7 @@ export async function querySummaryPage(
     )
   }
   const windowSize = ctx.compoundHet !== null && !complete ? compoundHetWindowSize(params) : null
-  if (windowSize !== null) {
+  if (windowSize !== null && (await isWindowWorthwhile())) {
     const window = await readWindow(windowSize)
     rows = await readPage(ctx.table, partsOfStep(window))
     complete = window.ids.length < windowSize

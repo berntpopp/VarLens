@@ -33,7 +33,17 @@ import {
   SLOT_IN_USE,
   type CompoundHetTables
 } from '../../shared/sql/compound-het-index-sql'
-import { windowGenesSql, type CompoundHetWindow } from '../../shared/sql/compound-het-window-sql'
+import {
+  compoundHetWindowSize,
+  windowFillsPage,
+  windowGenesSql,
+  windowSampleSql,
+  type CompoundHetIndexRead
+} from '../../shared/sql/compound-het-window-sql'
+import type { CohortCarrierWhere } from '../../shared/sql/cohort-carrier-filter-sql'
+import { cohortKeysetOrderByClause, isCohortKeysetSort } from '../../shared/sql/cohort-keyset'
+import type { CohortSearchParams } from '../../shared/types/cohort'
+import { COHORT_SUMMARY_WITH_FREQUENCY_FROM } from './cohort-frequency-sql'
 import { anchorHolds, setAnchor } from './compound-het-anchor'
 import { isImportSessionOpen } from './cohort-summary-case-add'
 import { isCohortSummaryStale } from './cohort-summary-case-removal'
@@ -73,11 +83,35 @@ export function readableCompoundHetIndex(
   return state.gap === 1 || !anchorHolds(db) ? null : { twins: state.twins === 1 }
 }
 
-/** The window made of `rows`, read with `step: 'window'` (compound-het-window-sql.ts). */
-export function readCompoundHetWindow(db: DatabaseType, rows: object[]): CompoundHetWindow {
-  const ids = (rows as Array<{ summary_id: number }>).map((row) => row.summary_id)
+/**
+ * The page of `params` from the beginning of the index (compound-het-window-sql.ts), or
+ * undefined when it is not found there. `read` reads the search as `step` says, and
+ * `sample` gives its parts for that step.
+ */
+export function readCompoundHetPage<Page extends { rows: object[] }>(
+  db: DatabaseType,
+  params: CohortSearchParams,
+  read: (count: number, from: number, step: CompoundHetIndexRead['step']) => Page,
+  sample: () => { whereClause: string; paramsArray: unknown[]; carriers: CohortCarrierWhere }
+): Page | undefined {
+  const size = compoundHetWindowSize(params)
+  if (size === null) return undefined
+  const { whereClause, paramsArray, carriers } = sample()
+  const { sort_by: sortBy = 'carrier_count', sort_order: order = 'desc' } = params
+  const orderBy = isCohortKeysetSort(sortBy, order)
+    ? cohortKeysetOrderByClause('cvs', 'sqlite')
+    : ''
+  const from = `${COHORT_SUMMARY_WITH_FREQUENCY_FROM} ${whereClause} ${orderBy}`
+  const sampleSql = windowSampleSql('cvs.rowid', from, carriers.sample ?? '')
+  const found = db.prepare(sampleSql).get(...paramsArray) as Record<string, unknown>
+  if (!windowFillsPage(found)) return undefined
+
+  const rows = read(size, 0, 'window').rows as Array<{ summary_id: number }>
+  const ids = rows.map((row) => row.summary_id)
   const genes = db.prepare(windowGenesSql(TABLES, '?')).pluck().all(JSON.stringify(ids))
-  return { ids, genes: genes as string[] }
+  const limit = params.limit ?? 50
+  const page = read(limit, params.offset ?? 0, { ids, genes: genes as string[] })
+  return page.rows.length < limit && ids.length === size ? undefined : page
 }
 
 /** The summary can be indexed, and something is missing. */

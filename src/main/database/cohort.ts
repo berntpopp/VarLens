@@ -48,13 +48,10 @@ import { cohortOrderByClause } from '../../shared/sql/chromosome-order'
 import { cohortCarriersSql } from '../../shared/sql/cohort-call-sql'
 import {
   readableCompoundHetIndex,
-  readCompoundHetWindow,
+  readCompoundHetPage,
   registerBitAggregates
 } from './compound-het-index'
-import {
-  compoundHetWindowSize,
-  type CompoundHetIndexRead
-} from '../../shared/sql/compound-het-window-sql'
+import { type CompoundHetIndexRead } from '../../shared/sql/compound-het-window-sql'
 import { readUniqueVariantCount } from './cohort-unique-variant-count'
 import { SUMMARY_CONTENT_STAMP_KEY } from '../../shared/sql/cohort-summary-rebuild'
 import { cohortVariantKey } from '../../shared/utils/cohort-variant-key'
@@ -333,13 +330,8 @@ export class CohortService {
       if (seeking && keyset !== null) bound.push(keyset.seekBindings)
       return { rows: this.getStatement(sql).all(...bound) as CohortVariant[], keyset }
     }
-    const windowSize = indexed ? compoundHetWindowSize(params) : null
-    let page: ReturnType<typeof read> | undefined
-    if (windowSize !== null) {
-      const window = readCompoundHetWindow(this.db, read(windowSize, 0, 'window').rows)
-      page = read(limit, offset, window)
-      if (page.rows.length < limit && window.ids.length === windowSize) page = undefined
-    }
+    const sample = () => this.buildWhereClause(params, 'carriers', 'sample')
+    const page = indexed ? readCompoundHetPage(this.db, params, read, sample) : undefined
     const { rows: results, keyset } = page ?? read(limit, offset)
     // Built here, not read: the stored variant_key is the four-field form (#503).
     for (const row of results) row.variant_key = cohortVariantKey(row)

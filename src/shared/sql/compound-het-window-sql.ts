@@ -6,6 +6,10 @@
  * of those rows alone (`step: CompoundHetWindow`): another gene cannot make a pair with
  * them. A page found in full there is the page, because the window is the beginning of the
  * same order. Otherwise every carrier is read.
+ *
+ * A rare value fills no page from there, and the attempt would come on top of the reading.
+ * So a sample comes first (`step: 'sample'`): the carriers of the first rows, whatever they
+ * pair with.
  */
 import {
   canonicalCohortFilterKey,
@@ -27,11 +31,12 @@ export interface CompoundHetWindow {
 /** How a search reads the compound-het index. */
 export interface CompoundHetIndexRead {
   twins: boolean
-  step?: 'window' | CompoundHetWindow
+  step?: 'sample' | 'window' | CompoundHetWindow
 }
 
 const ROWS_PER_PAGE_ROW = 4
 const MAX_WINDOW = 1_000
+const SAMPLE_ROWS = 100
 
 const isCarrierField = (key: string): boolean =>
   !(canonicalCohortFilterKey(key) in COHORT_SUMMARY_FILTER_COLUMNS)
@@ -63,6 +68,25 @@ export function compoundHetWindowSize(params: CohortSearchParams): number | null
   const offset = params.cursor === undefined ? (params.offset ?? 0) : 0
   const size = ROWS_PER_PAGE_ROW * (offset + limit)
   return limit > 0 && size <= MAX_WINDOW ? size : null
+}
+
+/**
+ * One row for {@link windowFillsPage}: what the filters on the carrier keep in the first
+ * summary rows of `from`. `carriers` joins these rows, `cvs`, to `h.hit` of each carrier.
+ */
+export function windowSampleSql(id: string, from: string, carriers: string): string {
+  return `SELECT COUNT(DISTINCT cvs.sample_id) AS sampled, COUNT(*) AS carriers, COUNT(h.hit) AS hits,
+        COUNT(DISTINCT CASE WHEN h.hit = 1 THEN cvs.sample_id END) AS rows_hit
+      FROM (SELECT cvs.*, ${id} AS sample_id FROM ${from} LIMIT ${SAMPLE_ROWS}) cvs
+      ${carriers}`
+}
+
+/** Whether a window is likely to hold a page: a pair needs two such carriers in one person. */
+export function windowFillsPage(sample: Record<string, unknown>): boolean {
+  const [sampled, carriers, hits, rowsHit] = ['sampled', 'carriers', 'hits', 'rows_hit'].map(
+    (name) => Number(sample[name])
+  )
+  return rowsHit * ROWS_PER_PAGE_ROW > sampled && hits ** 2 > 0.1 * carriers * sampled
 }
 
 /** `column` is in the JSON array `json` (a placeholder). */

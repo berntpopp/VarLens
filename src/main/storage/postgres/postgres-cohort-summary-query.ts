@@ -63,7 +63,7 @@ export interface SummaryQueryParts {
   /** True when a WHERE predicate uses the frequency, so the count needs the build totals. */
   needsBuildTotals: boolean
   /** What the carrier filters allow besides; see cohort-carrier-filter-sql.ts. */
-  carriers: Pick<CohortCarrierWhere, 'fromCarriers' | 'matches' | 'with'>
+  carriers: Pick<CohortCarrierWhere, 'fromCarriers' | 'matches' | 'with' | 'sample'>
 }
 
 /** `WHERE ...` clause (or empty string) for a summary-page query. */
