@@ -3,6 +3,7 @@
  *
  * Every file operation below DRIVE_DIR waits for as long as the first byte of DRIVE_CONTROL
  * is '1', in the thread that called it, as a system call on a dead SMB or NFS mount does.
+ * With '2' only reads of files wait: the computer still answers for names that it remembers.
  * While the second byte is '1', what the main thread of the browser process does there is
  * written to DRIVE_LOG: that thread must stay away from the files.
  */
@@ -54,16 +55,17 @@ static void visit(const char *operation, const char *path) {
     }
   }
   const struct timespec pause = {0, 20 * 1000 * 1000};
-  while (control[0] == '1') syscall(SYS_nanosleep, &pause, NULL);
+  while (control[0] == '1' || (control[0] == '2' && strcmp(operation, "read") == 0))
+    syscall(SYS_nanosleep, &pause, NULL);
 }
 
 static void on_path(const char *operation, const char *path) {
-  if (control == NULL || path == NULL || (control[0] != '1' && control[1] != '1')) return;
+  if (control == NULL || path == NULL || (control[0] == '0' && control[1] != '1')) return;
   if (is_below(path)) visit(operation, path);
 }
 
 static void on_fd(const char *operation, int fd) {
-  if (control == NULL || fd < 0 || (control[0] != '1' && control[1] != '1')) return;
+  if (control == NULL || fd < 0 || (control[0] == '0' && control[1] != '1')) return;
   char link[40], path[PATH_MAX];
   snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
   ssize_t length = syscall(SYS_readlinkat, AT_FDCWD, link, path, sizeof path - 1);

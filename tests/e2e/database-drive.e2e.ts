@@ -12,6 +12,7 @@ import {
   endApp,
   measureMain,
   openNewDatabase,
+  quit,
   simulateDrive,
   withHangingDrive
 } from './helpers/hanging-drive'
@@ -35,15 +36,6 @@ async function stay(page: Page): Promise<void> {
   await button.waitFor()
   const box = (await button.boundingBox())!
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
-}
-
-/** Resolves with how long the app took to end. */
-async function quit(app: Awaited<ReturnType<typeof launchElectronApp>>['app']): Promise<number> {
-  const start = Date.now()
-  const isOver = new Promise((resolve) => app.process().once('exit', resolve))
-  await app.evaluate(({ app: electron }) => electron.quit()).catch(() => undefined)
-  await isOver
-  return Date.now() - start
 }
 
 test.setTimeout(170_000)

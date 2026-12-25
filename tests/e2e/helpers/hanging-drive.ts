@@ -24,7 +24,8 @@ export interface SimulatedDrive {
   driveFile: string
   localFile: string
   launch: <T>(start: () => Promise<T>) => Promise<T>
-  hang: () => void
+  /** `reads`: only those, as long as the computer remembers the names of the files. */
+  hang: (what?: 'all' | 'reads') => void
   comeBack: () => void
   /** What the main thread of `app` does with files on the drive from now on. */
   watchMain: (app: ElectronApplication) => () => string[]
@@ -79,7 +80,7 @@ export function simulateDrive(): SimulatedDrive {
         for (const name of Object.keys(env)) delete process.env[name]
       }
     },
-    hang: () => set({ hangs: '1' }),
+    hang: (what = 'all') => set({ hangs: what === 'all' ? '1' : '2' }),
     comeBack: () => set({ hangs: '0' }),
     watchMain: (app) => {
       const { pid } = app.process()
@@ -101,6 +102,15 @@ export async function endApp(app: ElectronApplication): Promise<void> {
   await Promise.resolve()
     .then(() => app.close())
     .catch(() => undefined)
+}
+
+/** Resolves with how long the app took to end. */
+export async function quit(app: ElectronApplication): Promise<number> {
+  const start = Date.now()
+  const isOver = new Promise((resolve) => app.process().once('exit', resolve))
+  await app.evaluate(({ app: electron }) => electron.quit()).catch(() => undefined)
+  await isOver
+  return Date.now() - start
 }
 
 /** a.db is open, with alpha shown. */
