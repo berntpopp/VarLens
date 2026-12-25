@@ -81,7 +81,6 @@ All P1 findings are fixed, with regression tests. The P2 and P3 findings are fix
 | A region filter does not use an `end` given in a JSON file | As before; the end is computed from the reference bases |
 | A change by another user that arrives between the check and the save (milliseconds) is still overwritten | The check would have to move into the save in about ten files across all layers |
 | A panel, gene list, family or comment can be stored twice when the server stores the first save only after the second one | Rare; the records name no creator that could settle it |
-| Opening a database file on a drive that no longer responds may block the app, so that Cancel does not react | SQLite reads files synchronously in the main process. Not tested |
 | An export cut off by opening another database shows only a general error | No file is written |
 | "Save case state" that is cut off by opening another database within moments says nothing | The state is not saved, in either database |
 | Platform identity check `active \|\| allowed` | Open decisions about the login provider, #330 |
@@ -91,5 +90,6 @@ Issues #743 to #750 are done.
 
 ## Not checked
 
+- A real network drive that goes away. The tests let the system calls for the database file hang, on Linux.
 - The app on Windows and macOS (CI builds the packages, nobody has used them), a real update, a real GitHub release and a live OIDC login.
 - Real CNVkit, ExomeDepth, gCNV, Straglr and Manta files. The headers in the tests are synthetic.

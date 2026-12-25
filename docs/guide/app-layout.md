@@ -25,6 +25,12 @@ server does not answer, choose **Cancel** to go on in the current database.
 What was still running for the first database ends there and changes nothing in the other one. If an
 import of several samples stops this way, VarLens names the samples to check in the first database.
 
+If the open database is on a network drive and the drive stops answering, a notice appears above the
+table after a few seconds. Until the drive answers again, nothing can be loaded or saved, and text
+that you typed stays in its field. VarLens then goes on by itself; save the text again. You do not
+have to wait: choose **Open another database**. If a save was already on its way, VarLens may not know
+whether it reached the file, and says so.
+
 Click the **VarLens** title text to return to the home screen.
 
 ## Sidebar (Left)
