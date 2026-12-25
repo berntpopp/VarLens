@@ -1,6 +1,7 @@
-import { DatabaseError } from '../../database/errors'
+import { ConflictError } from '../../ipc/errors'
 import { keepAsStuck } from '../drive/stuck-threads'
 import { jobRunner } from './runner'
+import { describeRunningWork } from './running-work'
 
 /**
  * What is currently using the database from outside the session's own
@@ -31,13 +32,15 @@ export function listActiveDatabaseWork(): string[] {
   return [...new Set([...jobs, ...[...untrackedWorkers].map(({ label }) => label)])]
 }
 
-/** Throws while anything is working against the database. `action` completes "Cannot ...". */
+/** Throws while anything is working against the database. `action` completes "VarLens cannot ...". */
 export function assertNoActiveDatabaseWork(action: string): void {
   const active = listActiveDatabaseWork()
   if (active.length > 0) {
-    throw new DatabaseError(
-      `Cannot ${action} while work is in progress (${active.join(', ')}). ` +
-        'Wait for it to finish and try again.'
+    const names = describeRunningWork([...untrackedWorkers].map(({ label }) => label))
+    throw new ConflictError(
+      `Cannot ${action} while work is in progress (${active.join(', ')})`,
+      `VarLens cannot ${action} yet. Still running: ${names.map(({ name }) => name).join(', ')}. ` +
+        'Wait until that is finished and try again.'
     )
   }
 }
