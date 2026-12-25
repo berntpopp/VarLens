@@ -34,7 +34,7 @@ import { summaryBuildTotalsJoin } from './postgres-carrier-frequency-sql'
 const SEARCH_WINDOW = 5_000
 
 export interface SummaryPageContext {
-  pool: Pool
+  pool: Pick<Pool, 'query'>
   schema: string
   /** Schema-qualified `cohort_variant_summary`. */
   table: string
@@ -42,6 +42,8 @@ export interface SummaryPageContext {
   tbl: (table: string) => string
   /** Cached denominators (postgres-carrier-totals.ts); computed in the query when absent. */
   carrierTotals?: string
+  /** Read in the same snapshot as the page (compound-het-index-job.ts). */
+  compoundHet: { twins: boolean } | null
   toVariant: (row: Record<string, unknown>) => CohortVariant
 }
 
@@ -60,7 +62,8 @@ export async function querySummaryPage(
     params,
     totalCases,
     ctx.schema,
-    cohortPageLookup(params, 'postgres')
+    cohortPageLookup(params, 'postgres', ctx.compoundHet !== null),
+    ctx.compoundHet
   )
   if (summary.unavailable) return null
   const { whereParts, orderBy, values, keyset } = summary.parts
@@ -71,23 +74,32 @@ export async function querySummaryPage(
   const limit = params.limit ?? 50
   const offset = seek !== null ? 0 : (params.offset ?? 0)
   // A page that starts at the carriers has all matches at hand: it counts them as well.
-  const countsItself = summary.parts.carriers.fromCarriers && seek === null && limit > 0
+  // Not from the compound-het index: there, counting takes longer than finding.
+  const statementWith = summary.parts.carriers.with ?? ''
+  const countsItself =
+    summary.parts.carriers.fromCarriers && statementWith === '' && seek === null && limit > 0
 
   let totalCount = 0
   const countedFirst = params._count_needed !== false && !countsItself
   if (countedFirst) {
     // Counting reads every match, so it starts at the carriers.
-    const { parts } = buildSummaryQueryParts(params, totalCases, ctx.schema, 'carriers')
+    const { parts } = buildSummaryQueryParts(
+      params,
+      totalCases,
+      ctx.schema,
+      'carriers',
+      ctx.compoundHet
+    )
     const countResult = await runNamedDynamic<{ total_count?: unknown }>(ctx.pool, {
       baseName: 'cohort:summary_count',
       text:
         parts.carriers.matches !== null
           ? `SELECT COUNT(*)::bigint AS total_count FROM ${parts.carriers.matches}`
-          : buildSummaryCountSql(
+          : `${parts.carriers.with ?? ''} ${buildSummaryCountSql(
               ctx.table,
               parts.whereParts,
               parts.needsBuildTotals ? buildTotalsJoin : ''
-            ),
+            )}`,
       values: parts.values,
       schema: ctx.schema
     })
@@ -109,7 +121,7 @@ export async function querySummaryPage(
   const readPage = async (source: string): Promise<Array<Record<string, unknown>>> => {
     const result = await runNamedDynamic<Record<string, unknown>>(ctx.pool, {
       baseName: seek !== null ? 'cohort:summary_page_keyset' : 'cohort:summary_page',
-      text: buildSummaryPageSql(
+      text: `${statementWith} ${buildSummaryPageSql(
         source,
         seekSql === '' ? whereParts : [...whereParts, seekSql],
         orderBy,
@@ -118,7 +130,7 @@ export async function querySummaryPage(
         dataValues.length,
         buildTotalsJoin,
         countsItself
-      ),
+      )}`,
       values: dataValues,
       schema: ctx.schema
     })

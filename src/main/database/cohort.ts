@@ -46,6 +46,7 @@ import {
 } from '../../shared/sql/cohort-info-filter-sql'
 import { cohortOrderByClause } from '../../shared/sql/chromosome-order'
 import { cohortCarriersSql } from '../../shared/sql/cohort-call-sql'
+import { readableCompoundHetIndex, registerBitAggregates } from './compound-het-index'
 import { readUniqueVariantCount } from './cohort-unique-variant-count'
 import { SUMMARY_CONTENT_STAMP_KEY } from '../../shared/sql/cohort-summary-rebuild'
 import { cohortVariantKey } from '../../shared/utils/cohort-variant-key'
@@ -84,11 +85,6 @@ const NUMERIC_COLUMNS = new Set(['pos', 'carrier_count', 'cohort_frequency', 'he
 
 const GET_CARRIERS_SQL = cohortCarriersSql('sqlite')
 
-/**
- * CohortService class
- *
- * Provides cohort-level aggregation queries reading from summary tables.
- */
 /** A coordinate annotated in several builds (v52 copies, #577) counts once. */
 const ANNOTATION_LOCUS = "chr || ':' || pos || ':' || ref || ':' || alt"
 
@@ -100,6 +96,7 @@ export class CohortService {
   constructor(db: Database.Database) {
     this.db = db
     this.statementCache = new Map()
+    registerBitAggregates(db)
   }
 
   private getStatement(sql: string): Statement {
@@ -214,7 +211,8 @@ export class CohortService {
           paramsArray.push(...summaryValues)
           const join = base.needsBuildTotals ? COHORT_BUILD_TOTALS_JOIN : ''
           return { from: `cohort_variant_summary cvs ${join}`, conditions: summaryConditions }
-        }
+        },
+        compoundHet: readableCompoundHetIndex(this.db, params.inheritance_modes)
       },
       lookup,
       summaryConditions.length > 0
@@ -323,6 +321,11 @@ export class CohortService {
 
   /** Aggregated cohort variants from the pre-computed summary table. */
   getCohortVariants(params: CohortSearchParams): CohortPaginatedResult {
+    // The compound-het index is probed, counted and read as of one moment.
+    return this.db.transaction(() => this.readCohortVariants(params))()
+  }
+
+  private readCohortVariants(params: CohortSearchParams): CohortPaginatedResult {
     const limit = params.limit ?? 50
     const offset = params.offset ?? 0
     const readyCase = "SELECT 1 FROM cases WHERE import_status = 'ready' LIMIT 1"
@@ -330,7 +333,8 @@ export class CohortService {
 
     // Count only when filters change, not on page/sort change
     const totalCount = params._count_needed !== false ? this.countCohortVariants(params) : 0
-    const lookup = cohortPageLookup(params, 'sqlite')
+    const indexed = readableCompoundHetIndex(this.db, params.inheritance_modes) !== null
+    const lookup = cohortPageLookup(params, 'sqlite', indexed)
     const { sql, paramsArray, keyset } = this.buildListing(params, lookup)
     const stmt = this.getStatement(sql)
     const seeking = keyset?.seeking === true
@@ -357,9 +361,6 @@ export class CohortService {
     }
   }
 
-  /**
-   * Get cohort summary statistics
-   */
   getCohortSummary(): CohortSummary {
     // Total cases and maintained per-case variant counts (#551, #560, #618).
     // Only zero-count cases touch `variants` via `idx_variants_case_id` (for

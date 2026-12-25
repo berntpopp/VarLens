@@ -16,6 +16,7 @@ import type { Database as DatabaseType } from 'better-sqlite3-multiple-ciphers'
 import {
   CHECK_TABLE_EXISTS_SQL,
   REBUILD_GENE_BURDEN_SQL,
+  RESET_COMPOUND_HET_INDEX_SQL,
   UPDATE_PER_CASE_ANNOTATION_FLAGS_SQL,
   UPDATE_META_SQL,
   variantSummaryInsertSql
@@ -49,7 +50,7 @@ export async function rebuildCohortSummaryCancellable(
       .prepare('SELECT DISTINCT chr FROM variants ORDER BY chr')
       .pluck()
       .all() as string[]
-    db.exec('DELETE FROM cohort_variant_summary')
+    db.exec(`${RESET_COMPOUND_HET_INDEX_SQL} DELETE FROM cohort_variant_summary`)
     for (const [index, chr] of chromosomes.entries()) {
       insertChromosome.run(chr)
       onChunk(index + 1, chromosomes.length)

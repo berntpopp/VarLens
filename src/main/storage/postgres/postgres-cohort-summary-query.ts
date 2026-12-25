@@ -33,6 +33,7 @@ import {
   CARRIER_ROW,
   cohortCarrierWhere,
   type CarrierLookup,
+  type CohortCarrierSqlContext,
   type CohortCarrierWhere
 } from '../../../shared/sql/cohort-carrier-filter-sql'
 import {
@@ -62,7 +63,7 @@ export interface SummaryQueryParts {
   /** True when a WHERE predicate uses the frequency, so the count needs the build totals. */
   needsBuildTotals: boolean
   /** What the carrier filters allow besides; see cohort-carrier-filter-sql.ts. */
-  carriers: Pick<CohortCarrierWhere, 'fromCarriers' | 'matches'>
+  carriers: Pick<CohortCarrierWhere, 'fromCarriers' | 'matches' | 'with'>
 }
 
 /** `WHERE ...` clause (or empty string) for a summary-page query. */
@@ -372,7 +373,8 @@ function addCarrierConditions(
   schema: string | undefined,
   { whereParts, needsBuildTotals }: Pick<SummaryQueryParts, 'whereParts' | 'needsBuildTotals'>,
   addParam: (value: unknown) => string,
-  lookup: CarrierLookup
+  lookup: CarrierLookup,
+  compoundHet: CohortCarrierSqlContext['compoundHet']
 ): SummaryQueryParts['carriers'] {
   const table = (name: string): string =>
     schema === undefined ? name : `"${schema.replace(/"/g, '""')}"."${name}"`
@@ -393,7 +395,8 @@ function addCarrierConditions(
       summaryRows: () => ({
         from: `${table('cohort_variant_summary')} cvs ${needsBuildTotals ? summaryBuildTotalsJoin(table) : ''}`,
         conditions: summaryConditions
-      })
+      }),
+      compoundHet
     },
     lookup,
     summaryConditions.length > 0
@@ -406,7 +409,8 @@ export function buildSummaryQueryParts(
   params: CohortSearchParams,
   totalCases: number,
   schema?: string,
-  lookup: CarrierLookup = 'summary'
+  lookup: CarrierLookup = 'summary',
+  compoundHet?: CohortCarrierSqlContext['compoundHet']
 ): BuildSummaryResult {
   void totalCases // The frequency denominator is per genome build, joined in as `bt.total`.
 
@@ -563,7 +567,8 @@ export function buildSummaryQueryParts(
     schema,
     { whereParts, needsBuildTotals },
     addParam,
-    lookup
+    lookup,
+    compoundHet
   )
 
   const sortKey =

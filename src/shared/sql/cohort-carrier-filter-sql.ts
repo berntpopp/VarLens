@@ -19,9 +19,29 @@
  *
  * The carrier counts and frequencies of a row stay those of all carriers.
  */
+import {
+  canonicalCohortFilterKey,
+  COHORT_SUMMARY_FILTER_COLUMNS
+} from '../filters/cohort-column-filter-keys'
 import type { CohortSearchParams } from '../types/cohort'
 import { isTrioMode } from '../types/inheritance'
 import type { SqlDialect } from './chromosome-order'
+import {
+  CARRIER_ROW,
+  carrierConditions,
+  carrierJoinSql,
+  flagPrefilters,
+  hasTags,
+  rowPrefilters,
+  type CohortCarrierSqlContext
+} from './cohort-carrier-conditions-sql'
+import {
+  compoundHetModes,
+  compoundHetSummaryIdsSql,
+  summaryIdSql,
+  type CompoundHetMode,
+  type CompoundHetSearch
+} from './compound-het-index-sql'
 import { carrierRowSql, HET_GT_SQL, HOM_GT_SQL } from './genotype-dosage'
 import {
   autosomalDominantSql,
@@ -38,96 +58,7 @@ import {
   type TrioSqlContext
 } from './inheritance-sql'
 
-/** Alias of the carrier row (`variants`) that row conditions refer to. */
-export const CARRIER_ROW = 'cv'
-
-export interface CohortCarrierSqlContext {
-  dialect: SqlDialect
-  /** The (schema-qualified) name of a table. */
-  table: (name: string) => string
-  /** Binds a value and returns its placeholder. Positional: call in text order. */
-  bind: (value: string | number) => string
-  /** Conditions on {@link CARRIER_ROW} from other modules (INFO, SV/CNV/STR); binds on every call. */
-  rowConditions: () => string[]
-  /** The summary rows `cvs` that every other filter keeps; binds on every call. */
-  summaryRows: () => { from: string; conditions: string[] }
-}
-
-/** One predicate on `starred`, the comment or the class, for each annotation table. */
-interface AnnotationPredicate {
-  perCase: () => string
-  global: () => string
-}
-
-function annotationPredicates(
-  params: CohortSearchParams,
-  bind: CohortCarrierSqlContext['bind']
-): AnnotationPredicate[] {
-  const predicates: AnnotationPredicate[] = []
-  if (params.starred_only === true) {
-    predicates.push({ perCase: () => 'cva.starred = 1', global: () => 'va.starred = 1' })
-  }
-  if (params.has_comment === true) {
-    predicates.push({
-      perCase: () => "cva.per_case_comment IS NOT NULL AND cva.per_case_comment <> ''",
-      global: () => "va.global_comment IS NOT NULL AND va.global_comment <> ''"
-    })
-  }
-  const classes = params.acmg_classifications ?? []
-  if (classes.length > 0) {
-    const inClasses = (alias: string): string =>
-      `${alias}.acmg_classification IN (${classes.map(bind).join(', ')})`
-    predicates.push({ perCase: () => inClasses('cva'), global: () => inClasses('va') })
-  }
-  return predicates
-}
-
-function annotationConditions(params: CohortSearchParams, ctx: CohortCarrierSqlContext): string[] {
-  return annotationPredicates(params, ctx.bind).map(({ perCase, global }) => {
-    const own = `EXISTS (
-          SELECT 1 FROM ${ctx.table('case_variant_annotations')} cva
-          WHERE cva.case_id = cv.case_id AND cva.variant_id = cv.id AND ${perCase()}
-        )`
-    if (params.annotation_scope === 'case') return own
-    return `(${own} OR EXISTS (
-          SELECT 1 FROM ${ctx.table('variant_annotations')} va
-          WHERE va.chr = cv.chr AND va.pos = cv.pos AND va.ref = cv.ref AND va.alt = cv.alt
-            AND va.genome_build = cc.genome_build AND ${global()}
-        ))`
-  })
-}
-
-function tagIdList(params: CohortSearchParams, ctx: CohortCarrierSqlContext): string {
-  return (params.tag_ids ?? []).map(ctx.bind).join(', ')
-}
-
-const hasTags = (params: CohortSearchParams): boolean => (params.tag_ids?.length ?? 0) > 0
-
-/** Every condition on the carrier except inheritance, in the order they bind. */
-function carrierConditions(params: CohortSearchParams, ctx: CohortCarrierSqlContext): string[] {
-  const conditions: string[] = []
-  if (hasTags(params)) {
-    conditions.push(`EXISTS (
-          SELECT 1 FROM ${ctx.table('variant_tags')} vt
-          WHERE vt.case_id = cv.case_id AND vt.variant_id = cv.id
-            AND vt.tag_id IN (${tagIdList(params, ctx)})
-        )`)
-  }
-  conditions.push(...annotationConditions(params, ctx), ...ctx.rowConditions())
-  return conditions
-}
-
-/** The carrier rows of the summary row `cvs`, joined to their (ready) cases. */
-function carrierJoinSql(ctx: CohortCarrierSqlContext): { from: string; on: string } {
-  const ready = ctx.dialect === 'sqlite' ? " AND cc.import_status = 'ready'" : ''
-  return {
-    from: `${ctx.table('variants')} cv
-        JOIN ${ctx.table('cases')} cc ON cc.id = cv.case_id${ready}`,
-    on: `cv.chr = cvs.chr AND cv.pos = cvs.pos AND cv.ref = cvs.ref AND cv.alt = cvs.alt
-          AND cv.variant_type = cvs.variant_type AND cc.genome_build = cvs.genome_build
-          AND ${carrierRowSql(CARRIER_ROW)}`
-  }
-}
+export { CARRIER_ROW, type CohortCarrierSqlContext }
 
 /** A number as a literal: the de novo thresholds appear several times in one predicate. */
 function numberSql(value: number): string {
@@ -142,32 +73,6 @@ function childSql(params: CohortSearchParams): string {
       ? ` AND fam.group_id = ${numberSql(params.analysis_group_id)}`
       : ''
   return `(fam.role = 'proband' OR (fam.role = 'sibling' AND fam.affected_status = 'affected'))${group}`
-}
-
-/** Conditions on the flags of the summary row that a match on an annotation meets. */
-function flagPrefilters(params: CohortSearchParams, ctx: CohortCarrierSqlContext): string[] {
-  const conditions: string[] = []
-  const flag = ctx.dialect === 'sqlite' ? '1' : 'true'
-  if (params.starred_only === true) conditions.push(`cvs.has_star = ${flag}`)
-  if (params.has_comment === true) conditions.push(`cvs.has_comment = ${flag}`)
-  if ((params.acmg_classifications?.length ?? 0) > 0) conditions.push('cvs.acmg_best IS NOT NULL')
-  return conditions
-}
-
-/**
- * Conditions on the summary row that a match on a tag or an annotation meets.
- * They cost little and spare most rows the `EXISTS`.
- */
-function rowPrefilters(params: CohortSearchParams, ctx: CohortCarrierSqlContext): string[] {
-  const conditions = flagPrefilters(params, ctx)
-  if (hasTags(params)) {
-    conditions.push(`(cvs.chr, cvs.pos) IN (
-          SELECT tv.chr, tv.pos FROM ${ctx.table('variant_tags')} tt
-          JOIN ${ctx.table('variants')} tv ON tv.id = tt.variant_id
-          WHERE tt.tag_id IN (${tagIdList(params, ctx)})
-        )`)
-  }
-  return conditions
 }
 
 /** What says nothing about the summary row: paging, and the filters on its carriers. */
@@ -202,30 +107,36 @@ function buildAndTypeConditions(
 
 /**
  * The carrier rows that pass every other filter: where the variants of a
- * compound het must come from. `perFamily` repeats a row for each of its families.
+ * compound het must come from. `families` repeats a row
+ * for each of its families; `index` adds the id of its summary row.
  */
 function qualifyingRowsSql(
   params: CohortSearchParams,
   ctx: CohortCarrierSqlContext,
-  perFamily: boolean
+  wanted: 'cases' | 'families' | 'index',
+  condition?: string
 ): string {
   const { from, on } = carrierJoinSql(ctx)
-  const family = perFamily
-    ? `
+  const family =
+    wanted === 'families'
+      ? `
         JOIN ${ctx.table('analysis_group_members')} fam
           ON fam.case_id = cv.case_id AND ${childSql(params)}
          AND ${membersReadySql(trioContext(ctx))}`
-    : ''
+      : ''
   const columns = QUALIFYING_ROW_COLUMNS.map((column) => `cv.${column}`)
-  if (perFamily) columns.push('fam.group_id', 'cv.variant_type', 'cc.genome_build')
-  const buildAndType = buildAndTypeConditions(params, ctx.bind)
+  if (wanted === 'families') columns.push('fam.group_id', 'cv.variant_type', 'cc.genome_build')
+  if (wanted === 'index') columns.push('cvs.summary_id')
+  const buildAndType = wanted === 'index' ? null : buildAndTypeConditions(params, ctx.bind)
   let summaryJoin = ''
   if (buildAndType === null) {
     const summary = ctx.summaryRows()
     const summaryConditions = [...summary.conditions, ...rowPrefilters(params, ctx)]
+    if (wanted === 'index') summaryConditions.push('1 = 1')
     if (summaryConditions.length > 0) {
       summaryJoin = `
-        JOIN (SELECT cvs.* FROM ${summary.from} WHERE ${summaryConditions.join(' AND ')}) cvs
+        JOIN (SELECT cvs.*, ${summaryIdSql('cvs', ctx.dialect)} AS summary_id
+              FROM ${summary.from} WHERE ${summaryConditions.join(' AND ')}) cvs
           ON ${on}`
     }
   }
@@ -234,6 +145,7 @@ function qualifyingRowsSql(
   const conditions = [
     `cv.gt_num IN ${HET_GT_SQL}`,
     'cv.gene_symbol IS NOT NULL',
+    ...(condition !== undefined ? [condition] : []),
     ...(buildAndType ?? []),
     ...carrierConditions(params, ctx)
   ]
@@ -282,7 +194,7 @@ function soloModeConditions(params: CohortSearchParams, ctx: CohortCarrierSqlCon
     conditions.push(xHemizygousSql(CARRIER_ROW, ctx.table('case_metadata')))
   }
   if (modes.includes('candidate_compound_het')) {
-    const genes = candidateCompoundHetGenesSql(qualifyingRowsSql(params, ctx, false))
+    const genes = candidateCompoundHetGenesSql(qualifyingRowsSql(params, ctx, 'cases'))
     conditions.push(
       `(cv.gt_num IN ${HET_GT_SQL} AND ${inListSql(['case_id', 'gene_symbol'], genes, ctx.dialect)})`
     )
@@ -341,7 +253,7 @@ function familyModeConditions(params: CohortSearchParams, ctx: CohortCarrierSqlC
         )`)
   }
   if (params.inheritance_modes?.includes('compound_het') === true) {
-    const rows = qualifyingRowsSql(params, ctx, true)
+    const rows = qualifyingRowsSql(params, ctx, 'families')
     const ids = compoundHetPairIdsOfFamiliesSql(trioContext(ctx), rows, familyJoin(ctx.dialect))
     conditions.push(inListSql(['id'], ids, ctx.dialect))
   }
@@ -429,11 +341,16 @@ const SPARSE_MODES = ['de_novo', 'autosomal_dominant', 'x_recessive', 'x_dominan
  */
 export function cohortPageLookup(
   { inheritance_modes }: CohortSearchParams,
-  dialect: SqlDialect
+  dialect: SqlDialect,
+  indexed = false
 ): CarrierLookup {
   const modes = inheritance_modes ?? []
-  const sparse = dialect === 'postgres' ? [...SPARSE_MODES, 'compound_het'] : SPARSE_MODES
-  return modes.length > 0 && modes.every((mode) => sparse.includes(mode)) ? 'carriers' : 'summary'
+  const atOnce = [
+    ...SPARSE_MODES,
+    ...(dialect === 'postgres' || indexed ? ['compound_het'] : []),
+    ...(indexed ? ['candidate_compound_het'] : [])
+  ]
+  return modes.length > 0 && modes.every((mode) => atOnce.includes(mode)) ? 'carriers' : 'summary'
 }
 
 interface CohortMatch {
@@ -482,7 +399,7 @@ function cohortMatch(params: CohortSearchParams, ctx: CohortCarrierSqlContext): 
     ])
   })
   if (modes.includes('compound_het')) {
-    const hetRows = qualifyingRowsSql(params, ctx, true)
+    const hetRows = qualifyingRowsSql(params, ctx, 'families')
     const join = familyJoin(ctx.dialect)
     selects.push(compoundHetPairIdsOfFamiliesSql(trioContext(ctx), hetRows, join, SUMMARY_KEY))
   }
@@ -498,6 +415,72 @@ export interface CohortCarrierWhere {
    * filters applies: every carrier has a summary row, so there is none to look up.
    */
   matches: string | null
+  /** `WITH` for the whole statement, or empty; PostgreSQL only. */
+  with?: string
+}
+
+/** The ids of the summary rows that `paired` match, from the compound-het index. */
+function compoundHetIdsSql(
+  params: CohortSearchParams,
+  ctx: CohortCarrierSqlContext,
+  paired: readonly CompoundHetMode[],
+  ctes: string[]
+): string {
+  const asksCarrier =
+    Object.keys(params.column_filters ?? {}).some(
+      (key) => !(canonicalCohortFilterKey(key) in COHORT_SUMMARY_FILTER_COLUMNS)
+    ) ||
+    hasTags(params) ||
+    params.starred_only === true ||
+    params.has_comment === true ||
+    (params.acmg_classifications?.length ?? 0) > 0
+  const search: CompoundHetSearch = {
+    ...ctx,
+    twins: ctx.compoundHet?.twins === true,
+    group: params.analysis_group_id != null ? numberSql(params.analysis_group_id) : undefined,
+    carrierRows: asksCarrier
+      ? (condition) => qualifyingRowsSql(params, ctx, 'index', condition)
+      : undefined,
+    ctes: ctx.dialect === 'postgres' ? ctes : undefined
+  }
+  return compoundHetSummaryIdsSql(search, paired)
+}
+
+/** {@link cohortCarrierWhere} with the modes `paired` from the index, and any others as without it. */
+function indexedCompoundHetWhere(
+  params: CohortSearchParams,
+  ctx: CohortCarrierSqlContext,
+  lookup: CarrierLookup,
+  paired: readonly CompoundHetMode[]
+): CohortCarrierWhere {
+  const id = summaryIdSql('cvs', ctx.dialect)
+  const others = (params.inheritance_modes ?? []).filter((mode) => !paired.includes(mode as never))
+  const rest =
+    others.length === 0
+      ? null
+      : cohortCarrierWhere({ ...params, inheritance_modes: others }, ctx, lookup, true)
+  const ctes: string[] = []
+  let ids = compoundHetIdsSql(params, ctx, paired, ctes)
+  const found = (condition: string, fromCarriers: boolean): CohortCarrierWhere => ({
+    conditions: [condition],
+    fromCarriers,
+    matches: null,
+    with: ctes.length > 0 ? `WITH ${ctes.join(', ')}` : ''
+  })
+  if (rest === null) return found(`${id} IN (${ids})`, true)
+  const restSql = rest.conditions.join(' AND ')
+  if (rest.fromCarriers) {
+    const summary = ctx.table('cohort_variant_summary')
+    ids = `SELECT ${id} FROM ${summary} cvs WHERE ${restSql}
+        UNION ALL ${ids}`
+    return found(`${id} IN (${ids})`, true)
+  }
+  // A walk over the summary: each row looks itself up in one list (see inListSql).
+  const listed =
+    ctx.dialect === 'sqlite'
+      ? `+${id} IN (${ids})`
+      : `(${id} IN (SELECT unnest(l.ids) FROM (SELECT array_agg(i.summary_id) AS ids FROM (${ids}) i) l)) IS TRUE`
+  return found(`((${restSql}) OR ${listed})`, false)
 }
 
 /**
@@ -510,6 +493,8 @@ export function cohortCarrierWhere(
   lookup: CarrierLookup,
   filtered: boolean
 ): CohortCarrierWhere {
+  const paired = ctx.compoundHet != null ? compoundHetModes(params.inheritance_modes) : []
+  if (paired.length > 0) return indexedCompoundHetWhere(params, ctx, lookup, paired)
   const match = lookup === 'carriers' ? cohortMatch(params, ctx) : null
   if (match === null) {
     const conditions = cohortCarrierConditions(params, ctx)

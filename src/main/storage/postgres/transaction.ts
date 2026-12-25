@@ -37,3 +37,14 @@ export async function withTransaction<T>(
     client.release(rollbackError as Error | boolean | undefined)
   }
 }
+
+/** Runs `operation` on one client that sees one state of the database throughout. Read only. */
+export async function inReadSnapshot<T>(
+  pool: TransactionCapablePool,
+  operation: (client: PoolClient) => Promise<T>
+): Promise<T> {
+  return withTransaction(pool, async (client) => {
+    await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
+    return operation(client)
+  })
+}

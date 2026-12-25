@@ -8,6 +8,7 @@ import { parentPort } from 'worker_threads'
 import Database from 'better-sqlite3-multiple-ciphers'
 import type { Database as DatabaseType } from 'better-sqlite3-multiple-ciphers'
 import { DATABASE_CONFIG } from '../../shared/config'
+import { fillCompoundHetIndex, registerBitAggregates } from '../database/compound-het-index'
 import { assertNotHexLiteralKey } from '../database/sqlcipher-key-guard'
 import { repairInterruptedImportSession } from './import-finalization'
 import { runWithWriteLock } from './write-lock'
@@ -21,6 +22,8 @@ import {
 export interface RebuildWorkerRequest {
   dbPath: string
   encryptionKey?: string
+  /** Fill the compound-het index (compound-het-index.ts) instead; the summary stays as it is. */
+  task?: 'compound_het_index'
 }
 
 /**
@@ -81,6 +84,17 @@ function emitPhase(phase: RebuildPhase): void {
   port.postMessage(response)
 }
 
+/** In batches: other writers get the lock in between. */
+async function fillIndex(db: DatabaseType): Promise<void> {
+  registerBitAggregates(db)
+  let more = true
+  while (more) {
+    const batch = await runWithWriteLock(db, () => fillCompoundHetIndex(db))
+    more = batch.done && batch.value
+  }
+  db.exec('ANALYZE compound_het_carriers')
+}
+
 port.on('message', async (msg: RebuildWorkerRequest) => {
   let db: DatabaseType | null = null
   try {
@@ -104,6 +118,12 @@ port.on('message', async (msg: RebuildWorkerRequest) => {
     db.pragma(isEncrypted ? 'temp_store = MEMORY' : 'temp_store = DEFAULT')
     db.pragma(`mmap_size = ${DATABASE_CONFIG.MMAP_SIZE_BYTES}`)
     db.pragma(`analysis_limit = ${DATABASE_CONFIG.ANALYSIS_LIMIT}`)
+
+    if (msg.task === 'compound_het_index') {
+      await fillIndex(db)
+      port.postMessage({ type: 'complete' } satisfies RebuildWorkerResponse)
+      return
+    }
 
     // Before the rebuild: it clears the marker this keys off.
     const workerDb = db
