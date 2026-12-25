@@ -10,6 +10,7 @@ import type { HpoTermFlags } from '../../../shared/types/hpo-profile'
 import { resolveHpoTermFlags } from '../../../shared/utils/hpo-term-flags'
 import { NotFoundError } from '../../database/errors'
 import { quoteIdentifier } from './identifiers'
+import { PostgresAuditLogRepository } from './PostgresAuditLogRepository'
 import { rowReaders, type Row } from './row-values'
 import { withTransaction } from './transaction'
 import {
@@ -356,8 +357,7 @@ export class PostgresCaseMetadataRepository {
         await this.appendFilterSnapshotAudit(
           client,
           caseId,
-          formatCaseFilterAuditPayload('filter_snapshot_restore', stamp),
-          now
+          formatCaseFilterAuditPayload('filter_snapshot_restore', stamp)
         )
         return { id: 0, case_id: caseId, id_type: idType, id_value: idValue, created_at: now }
       }
@@ -375,8 +375,7 @@ export class PostgresCaseMetadataRepository {
         await this.appendFilterSnapshotAudit(
           client,
           caseId,
-          formatCaseFilterAuditPayload('filter_snapshot_save', stamp),
-          now
+          formatCaseFilterAuditPayload('filter_snapshot_save', stamp)
         )
       }
       return firstNormalized(result)
@@ -393,8 +392,7 @@ export class PostgresCaseMetadataRepository {
         await this.appendFilterSnapshotAudit(
           client,
           caseId,
-          formatCaseFilterAuditPayload('filter_snapshot_clear', null, 'snapshot_cleared'),
-          Date.now()
+          formatCaseFilterAuditPayload('filter_snapshot_clear', null, 'snapshot_cleared')
         )
       }
     })
@@ -403,23 +401,15 @@ export class PostgresCaseMetadataRepository {
   private async appendFilterSnapshotAudit(
     client: Pick<Pool, 'query'>,
     caseId: number,
-    newValue: string,
-    timestamp: number
+    newValue: string
   ): Promise<void> {
-    await client.query(
-      `
-        INSERT INTO ${this.table('audit_log')} (
-          timestamp,
-          action_type,
-          entity_type,
-          entity_key,
-          old_value,
-          new_value
-        )
-        VALUES ($1, 'api_write', 'case_variant_annotation', $2, NULL, $3)
-      `,
-      [timestamp, `case:${caseId}:filter_snapshot`, newValue]
-    )
+    await new PostgresAuditLogRepository(client, this.schema).append({
+      action_type: 'api_write',
+      entity_type: 'case_variant_annotation',
+      entity_key: `case:${caseId}:filter_snapshot`,
+      old_value: null,
+      new_value: newValue
+    })
   }
 
   async listCaseComments(caseId: number): Promise<unknown[]> {
