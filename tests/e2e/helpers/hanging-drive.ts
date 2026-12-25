@@ -18,14 +18,19 @@ import { selectCaseByName } from './perf-fixture'
 import { launchSeededApp, stubOpenDialog } from './seeded-app'
 import { importCase } from './two-databases'
 
+const MODES = { all: '1', reads: '2', writes: '3', slow: '4' }
+
 /** A folder whose files can be made to hang, for apps that are launched with it. */
 export interface SimulatedDrive {
   dir: string
   driveFile: string
   localFile: string
   launch: <T>(start: () => Promise<T>) => Promise<T>
-  /** `reads`: only those, as long as the computer remembers the names of the files. */
-  hang: (what?: 'all' | 'reads') => void
+  /**
+   * `reads`: only those, as long as the computer remembers the names of the files. `writes`:
+   * only those. `slow`: it answers everything, but only after 200 ms.
+   */
+  hang: (what?: keyof typeof MODES) => void
   comeBack: () => void
   /** What the main thread of `app` does with files on the drive from now on. */
   watchMain: (app: ElectronApplication) => () => string[]
@@ -80,7 +85,7 @@ export function simulateDrive(): SimulatedDrive {
         for (const name of Object.keys(env)) delete process.env[name]
       }
     },
-    hang: (what = 'all') => set({ hangs: what === 'all' ? '1' : '2' }),
+    hang: (what = 'all') => set({ hangs: MODES[what] }),
     comeBack: () => set({ hangs: '0' }),
     watchMain: (app) => {
       const { pid } = app.process()
@@ -98,7 +103,12 @@ export function simulateDrive(): SimulatedDrive {
 
 /** Ends the app without waiting for a drive that is still away. */
 export async function endApp(app: ElectronApplication): Promise<void> {
-  // It throws when the app has ended already.
+  // It throws when the app has ended already. Nobody answers a question about a lost save.
+  await app
+    .evaluate(({ dialog }) => {
+      dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false })
+    })
+    .catch(() => undefined)
   await Promise.resolve()
     .then(() => app.close())
     .catch(() => undefined)
