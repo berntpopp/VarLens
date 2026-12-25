@@ -167,6 +167,23 @@ describe('security audit fixes (F-14, F-15, F-16, F-37, F-52)', () => {
       expect(isIpcError(await handlers.get('cases:deleteAll')!({}))).toBe(true)
       db.auth.getUser = getUser
 
+      // It may hang: a cancel does not even ask, and opening another database not for long.
+      let hasAsked = false
+      const offThread = db.offThread
+      db.offThread = {
+        read: () => {
+          hasAsked = true
+          return new Promise<never>(() => undefined)
+        },
+        write: () => new Promise<never>(() => undefined)
+      }
+      expect(await handlers.get('jobs:cancel')!({})).toBe('cancelled')
+      expect(hasAsked).toBe(false)
+      gated.handle('database:open', async () => 'opened')
+      expect(await handlers.get('database:open')!({})).toBe('opened')
+      expect(hasAsked).toBe(true)
+      db.offThread = offThread
+
       // 5. Deactivated user is blocked even from auth:changePassword, and in-session
       // role demotion takes effect immediately without logout
       gated.handle('auth:changePassword', async () => true)

@@ -25,6 +25,7 @@ import {
   type UserRole
 } from '../../shared/auth/auth-constants'
 import {
+  isCancelChannel,
   isPreAuthChannel,
   needsNoDatabase,
   PRE_AUTH_CHANNELS,
@@ -159,18 +160,25 @@ function ipcAuthError(code: ErrorCode, message: string, userMessage: string): Se
 type AccountsState = SessionReadResult<'accounts:state'>
 /** For calls that need no database, when the drive with the accounts does not answer. */
 const lastState = new WeakMap<DatabaseService, { username?: string; state: AccountsState }>()
+/** So long such a call waits for the accounts if it was allowed before. */
+const ACCOUNTS_LIMIT_MS = 1_000
 
 async function accountsState(db: DatabaseService, channel: string): Promise<AccountsState> {
   const username = db.user?.username
-  try {
-    const state = await readDb(db, 'accounts:state', username ?? null)
+  const last = lastState.get(db)
+  const known = last?.username === username && needsNoDatabase(channel) ? last?.state : undefined
+  if (known !== undefined && isCancelChannel(channel)) return known
+
+  const asked = readDb(db, 'accounts:state', username ?? null).then((state) => {
     lastState.set(db, { username, state })
     return state
-  } catch (error) {
-    const last = lastState.get(db)
-    if (last === undefined || last.username !== username || !needsNoDatabase(channel)) throw error
-    return last.state
-  }
+  })
+  if (known === undefined) return asked
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const tooLong = new Promise<AccountsState>((done) => {
+    timer = setTimeout(() => done(known), ACCOUNTS_LIMIT_MS)
+  })
+  return Promise.race([asked.catch(() => known), tooLong]).finally(() => clearTimeout(timer))
 }
 
 /**
