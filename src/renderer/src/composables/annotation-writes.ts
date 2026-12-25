@@ -32,6 +32,7 @@ import {
   type AnnotationRowRef
 } from './annotation-cache'
 import { answeredWithin, rereadAnnotations } from './annotation-loads'
+import { trackSave } from '../stores/saves-under-way'
 import { isNotAnswered } from '../utils/ipc-result'
 
 /** When to look whether an unanswered write reached the database after all. */
@@ -167,7 +168,10 @@ export interface AnnotationWrite<T> {
 }
 
 /** Sends a write in its turn; rejects when it failed or was not answered. */
-export async function writeAnnotations<T>(api: WindowAPI, write: AnnotationWrite<T>): Promise<T> {
+export const writeAnnotations = <T>(api: WindowAPI, write: AnnotationWrite<T>): Promise<T> =>
+  trackSave(writeInTurn(api, write))
+
+async function writeInTurn<T>(api: WindowAPI, write: AnnotationWrite<T>): Promise<T> {
   const { rows, change, send, storedRow, beforeSend } = write
   const session = databaseSession()
   const keys = rows.map((row) => `${session}:${rowKey(row)}`)

@@ -2,7 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { mainLogger } from '../../../src/main/services/MainLogger'
-import { fillCompoundHetIndexFor } from '../../../src/main/storage/compound-het-fill'
+import {
+  fillCompoundHetIndexFor,
+  holdCompoundHetFill
+} from '../../../src/main/storage/compound-het-fill'
 
 const COMPOUND_HET = { inheritance_modes: ['compound_het'] }
 
@@ -66,5 +69,44 @@ describe('filling the compound-het index before a cohort search', () => {
     await vi.advanceTimersByTimeAsync(6 * 60 * 1000)
     await fillCompoundHetIndexFor(COMPOUND_HET, 'broken', fill)
     expect(fill).toHaveBeenCalledTimes(2)
+  })
+
+  it('is stopped for a step that needs the database, and goes on after it', async () => {
+    const error = vi.spyOn(mainLogger, 'error').mockImplementation(() => undefined)
+    let endThread!: () => void
+    const fill = vi.fn(
+      (stop: AbortSignal) =>
+        new Promise<void>((_, reject) => {
+          endThread = () => stop.aborted && reject(new Error('exited with code 1'))
+        })
+    )
+    const search = fillCompoundHetIndexFor(COMPOUND_HET, 'held', fill)
+    expect(await isDone(search)).toBe(false)
+    const { stopped, release } = holdCompoundHetFill('held')
+    // The search gets its answer although the thread may hang; the step can wait for it.
+    expect(await isDone(search)).toBe(true)
+    expect(await isDone(stopped!)).toBe(false)
+    endThread()
+    expect(await isDone(stopped!)).toBe(true)
+
+    // Nothing starts meanwhile, in this database, and no search waits.
+    const second = holdCompoundHetFill('held')
+    expect(second.stopped).toBeUndefined()
+    release()
+    await fillCompoundHetIndexFor(COMPOUND_HET, 'held', fill)
+    expect(fill).toHaveBeenCalledTimes(1)
+    const other = job()
+    void fillCompoundHetIndexFor(COMPOUND_HET, 'another', other.fill)
+    expect(other.started()).toBe(1)
+    other.end()
+
+    // At once, not after the pause that follows a failure.
+    second.release()
+    const next = job()
+    const again = fillCompoundHetIndexFor(COMPOUND_HET, 'held', next.fill)
+    expect(next.started()).toBe(1)
+    next.end()
+    await again
+    expect(error).not.toHaveBeenCalled()
   })
 })

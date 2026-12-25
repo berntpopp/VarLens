@@ -4,7 +4,10 @@
  *
  * @vitest-environment node
  */
-import { beforeEach, expect, it, vi } from 'vitest'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const drive = vi.hoisted(() => ({
   asked: [] as string[],
@@ -51,4 +54,45 @@ it('is cancelled at once while the drive does not answer, and removes what comes
   drive.answer(undefined)
   await vi.waitFor(() => expect(isAnyThreadStuck()).toBe(false))
   expect(outcomes).toEqual(['cancelled'])
+})
+
+describe('a cancel while the finished file is moved into place', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'varlens-export-client-'))
+  afterAll(() => rmSync(folder, { recursive: true, force: true }))
+
+  it.each([
+    ['is too late when that works', 200, 'complete'],
+    ['says that it may still be finished when the drive hangs', 60_000, 'may be finished']
+  ])('%s', async (_, renameMs, outcome) => {
+    const worker = join(folder, 'worker.js')
+    writeFileSync(
+      worker,
+      `const { parentPort } = require('node:worker_threads')
+       parentPort.on('message', ({ gate }) => {
+         Atomics.store(gate, 0, 1) // like mayBegin
+         parentPort.postMessage({ type: 'progress', current: 1, total: 1 })
+         setTimeout(() => parentPort.postMessage({ type: 'complete', filePath: '/drive/out.xlsx', rowCount: 1 }), ${renameMs})
+       })`
+    )
+    const client = new ExportWorkerClient(worker)
+    const outcomes: string[] = []
+    let isMoving = false
+    client.startCohort({
+      dbPath: '/local/a.db',
+      params: {},
+      filters: {},
+      outputFilePath: '/drive/out.xlsx',
+      tempFilePath: '/drive/out.part',
+      onProgress: () => void (isMoving = true),
+      onComplete: () => outcomes.push('complete'),
+      onError: (error) => outcomes.push(error),
+      onCancelled: (mayBeFinished) => outcomes.push(mayBeFinished ? 'may be finished' : 'cancelled')
+    })
+    drive.answer({ dev: 1, ino: 2 })
+    await vi.waitFor(() => expect(isMoving).toBe(true), { timeout: 5_000 })
+    await client.cancel()
+    expect(outcomes).toEqual([outcome])
+    expect(client.isRunning).toBe(false)
+    drive.answer(undefined)
+  })
 })

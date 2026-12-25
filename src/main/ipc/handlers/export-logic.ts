@@ -8,6 +8,8 @@
 import { extname } from 'node:path'
 import { mainLogger } from '../../services/MainLogger'
 import { jobRunner } from '../../services/jobs/runner'
+import { giveUpChange, newChangeGate } from '../../services/drive/change-gate'
+import { DriveNotAnsweringError } from '../../services/drive/drive-files'
 import { keepAsStuck } from '../../services/drive/stuck-threads'
 import type { JobContext } from '../../services/jobs/JobRunner'
 import { ExportWorkerClient } from '../../workers/export-worker-client'
@@ -92,6 +94,7 @@ function exportFailure(label: string, message: string): AppError {
 /** Bridge an export worker into a job: progress, cancel and completion. */
 function runWorkerExport(
   ctx: JobContext,
+  outputFilePath: string,
   callbacks: ExportCallbacks,
   start: (client: ExportWorkerClient, hooks: WorkerExportHooks) => void
 ): Promise<ExportResult> {
@@ -110,8 +113,9 @@ function runWorkerExport(
       onError: (error) => {
         reject(exportFailure('Export worker', error))
       },
-      onCancelled: () => {
+      onCancelled: (mayBeFinished) => {
         mainLogger.info('Export cancelled by user', 'export')
+        if (mayBeFinished) reject(new DriveNotAnsweringError(outputFilePath, true))
         resolve(CANCELLED_RESULT)
       }
     })
@@ -122,7 +126,7 @@ interface WorkerExportHooks {
   onProgress: (current: number, total: number) => void
   onComplete: (completion: ExportCompletion) => void
   onError: (error: string) => void
-  onCancelled: () => void
+  onCancelled: (mayBeFinished: boolean) => void
 }
 
 /**
@@ -179,7 +183,7 @@ export function exportVariants(
   const db = getDb()
 
   return runExportJob('variants', (ctx) =>
-    runWorkerExport(ctx, callbacks, (client, hooks) =>
+    runWorkerExport(ctx, outputFilePath, callbacks, (client, hooks) =>
       client.start({
         dbPath: db.getPath(),
         encryptionKey: db.getEncryptionKey(),
@@ -198,13 +202,17 @@ export function exportVariants(
 const CANCEL_LIMIT_MS = 2_000
 
 /** `writing`, but only that long after a cancel: its drive may not answer any more. */
-async function untilCancelled(writing: Promise<void>, signal: AbortSignal): Promise<void> {
+async function untilCancelled(
+  writing: Promise<void>,
+  signal: AbortSignal,
+  giveUp: () => Error
+): Promise<void> {
   const isOver = keepAsStuck()
   writing.then(isOver, isOver)
   let timer: ReturnType<typeof setTimeout> | undefined
   const isLate = new Promise<never>((_, reject) => {
     const wait = (): void => {
-      timer = setTimeout(() => reject(signal.reason as Error), CANCEL_LIMIT_MS)
+      timer = setTimeout(() => reject(giveUp()), CANCEL_LIMIT_MS)
     }
     if (signal.aborted) wait()
     else signal.addEventListener('abort', wait, { once: true })
@@ -243,11 +251,17 @@ async function exportRowsToCsv(
   }
 
   try {
-    const writing = streamToExportFile(csvLines(), { outputFilePath, encoding: 'utf8', signal })
-    await untilCancelled(writing, signal)
+    const gate = newChangeGate()
+    const output = { outputFilePath, encoding: 'utf8', signal, gate } as const
+    await untilCancelled(streamToExportFile(csvLines(), output), signal, () =>
+      giveUpChange(gate)
+        ? (signal.reason as Error)
+        : new DriveNotAnsweringError(outputFilePath, true)
+    )
     logExportComplete(label, rowCount, outputFilePath)
     return { success: true, filePath: outputFilePath, rowCount }
   } catch (error) {
+    if (error instanceof DriveNotAnsweringError) throw error
     if (signal.aborted) {
       mainLogger.info(`${label} cancelled after ${rowCount} rows`, 'export')
       return CANCELLED_RESULT
@@ -327,7 +341,7 @@ export async function exportCohort(
   await waitForCurrentCohortSummary(() => readDb(db, 'cohort:isStale'), options.refreshWaitMs)
   const params = await prepareCohortExportParams(getDb, requestedParams)
   return runExportJob('cohort', (ctx) =>
-    runWorkerExport(ctx, callbacks, (client, hooks) =>
+    runWorkerExport(ctx, outputFilePath, callbacks, (client, hooks) =>
       client.startCohort({
         dbPath: db.getPath(),
         encryptionKey: db.getEncryptionKey(),

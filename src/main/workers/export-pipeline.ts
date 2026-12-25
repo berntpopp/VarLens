@@ -43,6 +43,7 @@ export async function prepareExportFilePath(
     : (customTempFilePath ?? defaultExportTempFilePath(outputFilePath))
   return { tempFilePath, isDevice }
 }
+import { mayBegin, type ChangeGate } from '../services/drive/change-gate'
 import type { Database as DatabaseType } from 'better-sqlite3-multiple-ciphers'
 import type { ExportCompletion } from '../../shared/types/export-worker'
 import { caseExportInfoRows, type CaseExportFilters } from '../../shared/export/filter-summary'
@@ -132,6 +133,8 @@ export interface ExportPipelineParams {
   outputFilePath: string
   tempFilePath?: string
   tempFilePrecreated?: { dev: number; ino: number }
+  /** See `StreamToExportFileOptions`. */
+  gate?: ChangeGate
   format: 'csv' | 'xlsx'
   caseName: string
   filters: CaseExportFilters
@@ -189,6 +192,8 @@ export interface StreamToExportFileOptions {
   tempFilePrecreated?: { dev: number; ino: number }
   encoding?: BufferEncoding
   signal?: AbortSignal
+  /** Asked before the finished file is moved into place, which nobody can stop. */
+  gate?: ChangeGate
 }
 
 /**
@@ -200,7 +205,7 @@ export async function streamToExportFile(
   source: Iterable<unknown> | AsyncIterable<unknown>,
   options: StreamToExportFileOptions
 ): Promise<void> {
-  const { outputFilePath, customTempFilePath, tempFilePrecreated, encoding, signal } = options
+  const { outputFilePath, customTempFilePath, tempFilePrecreated, encoding, signal, gate } = options
   const { tempFilePath, isDevice } = await prepareExportFilePath(outputFilePath, customTempFilePath)
 
   let file: FileHandle | null = null
@@ -241,6 +246,7 @@ export async function streamToExportFile(
     await pipeline(Readable.from(source), stream, { signal })
     signal?.throwIfAborted()
     if (!isDevice) {
+      if (gate !== undefined && !mayBegin(gate)) throw new Error('Export cancelled')
       await rename(tempFilePath, outputFilePath)
     }
   } catch (error) {
@@ -262,6 +268,7 @@ async function runCsvPipeline(params: ExportPipelineParams): Promise<ExportCompl
     outputFilePath,
     tempFilePath: customTempFilePath,
     tempFilePrecreated,
+    gate,
     onProgress
   } = params
 
@@ -283,6 +290,7 @@ async function runCsvPipeline(params: ExportPipelineParams): Promise<ExportCompl
     outputFilePath,
     customTempFilePath,
     tempFilePrecreated,
+    gate,
     encoding: 'utf8'
   })
 
@@ -301,6 +309,7 @@ async function runXlsxPipeline(params: ExportPipelineParams): Promise<ExportComp
     outputFilePath,
     tempFilePath: customTempFilePath,
     tempFilePrecreated,
+    gate,
     caseName,
     filters,
     onProgress
@@ -335,7 +344,8 @@ async function runXlsxPipeline(params: ExportPipelineParams): Promise<ExportComp
   await streamToExportFile(xlsxStream(sheet, result, info), {
     outputFilePath,
     customTempFilePath,
-    tempFilePrecreated
+    tempFilePrecreated,
+    gate
   })
 
   onProgress?.(result.rowCount, result.rowCount)

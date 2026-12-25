@@ -5,7 +5,7 @@
  * is '1', in the thread that called it, as a system call on a dead SMB or NFS mount does.
  * With '2' only reads of files wait: the computer still answers for names that it remembers.
  * With '3' only writes wait, so that a database hangs in the middle of a commit. With '4'
- * nothing hangs, but every operation takes 200 ms longer.
+ * nothing hangs, but every operation takes 200 ms longer. With '5' only renaming waits.
  * While the second byte is '1', what the main thread of the browser process does there is
  * written to DRIVE_LOG: that thread must stay away from the files.
  */
@@ -59,7 +59,8 @@ static void visit(const char *operation, const char *path) {
   const struct timespec pause = {0, 20 * 1000 * 1000}, delay = {0, 200 * 1000 * 1000};
   if (control[0] == '4') syscall(SYS_nanosleep, &delay, NULL);
   while (control[0] == '1' || (control[0] == '2' && strcmp(operation, "read") == 0) ||
-         (control[0] == '3' && strstr(operation, "write") != NULL))
+         (control[0] == '3' && strstr(operation, "write") != NULL) ||
+         (control[0] == '5' && strcmp(operation, "rename") == 0))
     syscall(SYS_nanosleep, &pause, NULL);
 }
 

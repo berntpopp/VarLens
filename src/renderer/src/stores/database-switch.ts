@@ -10,12 +10,16 @@ import { unwrapIpcResult } from '../../../shared/types/errors'
 import { logService } from '../services/LogService'
 import { formatError } from '../utils/ipc-result'
 import { useCapabilityStore } from './capabilityStore'
+import { forgetSaves, isSaving } from './saves-under-way'
 
 export const NOT_OPENED = 'No other database was opened.'
 export const UNCONFIRMED = 'The last change: it was sent, but nothing confirms that it was saved.'
 
 /** How often to look at quit whether everything is saved. */
 const RETRY_MS = 200
+const POLL_MS = 20
+/** How long saves on their way may take before the user is asked. */
+const SAVE_LIMIT_MS = 5000
 
 /** The menu with the databases (DatabasePicker.vue), which a notice elsewhere can open too. */
 export const isDatabaseMenuOpen = ref(false)
@@ -31,6 +35,18 @@ export const switchStep = shallowRef<SwitchStep | null>(null)
 
 /** Fields that save when they are left, each with what it holds that is not saved (or null). */
 export const unsavedEdits = new Set<() => string | null>()
+
+/** False when that takes too long; more may have been typed since. */
+async function finishSaves(api: WindowAPI): Promise<boolean> {
+  const end = Date.now() + SAVE_LIMIT_MS
+  // A save that was only reading by then has its write still before it.
+  while (unwrapIpcResult(await api.database.finishWrites())) {
+    if (!isSaving()) return true
+    if (Date.now() > end) return false
+    await new Promise((done) => setTimeout(done, POLL_MS))
+  }
+  return false
+}
 
 const listUnsaved = (): string[] =>
   [...unsavedEdits].map((describe) => describe()).filter((what) => what !== null)
@@ -62,7 +78,7 @@ function lockPage(focused: Element | null): () => void {
 async function saveOrGiveUp(api: WindowAPI, database: string): Promise<boolean> {
   const isAnswered = await new Promise<boolean | null>((resolve, reject) => {
     switchStep.value = { kind: 'saving', database, stay: () => resolve(null) }
-    api.database.finishWrites().then((answer) => resolve(unwrapIpcResult(answer)), reject)
+    finishSaves(api).then(resolve, reject)
   })
   if (isAnswered === null) return false
   const unsaved = listUnsaved()
@@ -82,7 +98,7 @@ export async function saveBeforeQuit(api: WindowAPI): Promise<void> {
   useCapabilityStore().requireCapability('localDatabaseFiles')
   // Fields save when they are left.
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
-  while (!unwrapIpcResult(await api.database.finishWrites()) || listUnsaved().length > 0) {
+  while (!(await finishSaves(api)) || listUnsaved().length > 0) {
     await new Promise((done) => setTimeout(done, RETRY_MS))
   }
 }
@@ -159,6 +175,7 @@ export async function reportShownDatabase(
   sessionId: string | undefined,
   isSameData: boolean
 ): Promise<void> {
+  if (!isSameData) forgetSaves()
   if (sessionId === undefined) return
   useCapabilityStore().requireCapability('localDatabaseFiles')
   unwrapIpcResult(await api.database.viewsReplaced(sessionId, isSameData))

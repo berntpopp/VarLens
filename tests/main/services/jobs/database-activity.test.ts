@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { toSerializableError } from '../../../../src/main/ipc/serializable-error'
 import { spawnRebuildWorker } from '../../../../src/main/ipc/handlers/cohort-logic'
 import {
   assertNoActiveDatabaseWork,
@@ -48,6 +49,29 @@ describe('database activity', () => {
     second.fail(new Error('worker crashed'))
     await expect(b).rejects.toThrow('worker crashed')
     expect(listActiveDatabaseWork()).toEqual([])
+  })
+
+  it('refuses other steps with the names of what is running, as the user reads them', async () => {
+    const [importing, rebuilding] = [pending(), pending()]
+    const job = jobRunner.enqueue('import_batch', {}, () => importing.promise)
+    void trackDatabaseWorker('cohort summary rebuild', rebuilding.promise)
+
+    const refusal = ((): unknown => {
+      try {
+        return assertNoActiveDatabaseWork('open another database')
+      } catch (error) {
+        return toSerializableError(error)
+      }
+    })()
+    expect(refusal).toMatchObject({
+      code: 'CONFLICT',
+      userMessage:
+        'VarLens cannot open another database yet. Still running: an import, an update of the ' +
+        'cohort overview. Wait until that is finished and try again.'
+    })
+    importing.release()
+    rebuilding.release()
+    await job.result
   })
 
   it('can be given up: nobody waits for it, but its threads are known to be left', async () => {

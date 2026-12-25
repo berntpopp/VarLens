@@ -27,9 +27,9 @@ vi.mock('../../../src/main/storage/compound-het-fill', async (importOriginal) =>
   const actual =
     await importOriginal<typeof import('../../../src/main/storage/compound-het-fill')>()
   const fillCompoundHetIndexFor: typeof actual.fillCompoundHetIndexFor = (search, database, fill) =>
-    actual.fillCompoundHetIndexFor(search, database, () => {
+    actual.fillCompoundHetIndexFor(search, database, (stop) => {
       filled.push(database)
-      return fill()
+      return fill(stop)
     })
   return { ...actual, fillCompoundHetIndexFor }
 })

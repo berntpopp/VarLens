@@ -12,6 +12,13 @@ import {
 } from '../../../src/main/ipc/handlers/export-logic'
 import { isAnyThreadStuck } from '../../../src/main/services/drive/stuck-threads'
 
+const moving = vi.hoisted(() => ({ rename: null as (() => Promise<void>) | null }))
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  const rename: typeof actual.rename = (from, to) => moving.rename?.() ?? actual.rename(from, to)
+  return { ...actual, rename, default: { ...actual, rename } }
+})
+
 describe('postgres export logic', () => {
   it('returns an export error when the CSV stream cannot be opened', async () => {
     const tempDir = await mkdtemp(join(tmpdir(), 'varlens-pg-export-'))
@@ -94,4 +101,31 @@ describe('postgres export logic', () => {
       }
     }
   )
+
+  it('says after a cancel that the file may still be written when it is just moved into place', async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), 'varlens-pg-late-export-'))
+    let endRename!: () => void
+    const isMoving = new Promise<void>((resolve) => {
+      moving.rename = () => {
+        resolve()
+        return new Promise((done) => (endRename = done))
+      }
+    })
+    try {
+      const rows = (async function* () {
+        yield { id: 1, chr: '1' }
+      })()
+      const outcome = exportPostgresVariants(rows, join(tempDir, 'out.csv'), {})
+      const isRefused = expect(outcome).rejects.toMatchObject({
+        userMessage: expect.stringContaining('may still be finished')
+      })
+      await isMoving
+      await cancelActiveExport()
+      await isRefused
+    } finally {
+      moving.rename = null
+      endRename()
+      await rm(tempDir, { recursive: true, force: true })
+    }
+  })
 })
