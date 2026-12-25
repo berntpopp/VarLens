@@ -4,7 +4,7 @@
  * nothing more can be typed or clicked until the new one is shown. The user is
  * told what is waited for and can always stay (DatabaseSwitchDialog.vue).
  */
-import { nextTick, shallowRef } from 'vue'
+import { nextTick, ref, shallowRef } from 'vue'
 import type { DatabaseOpenResult, WindowAPI } from '../../../shared/types/api'
 import { unwrapIpcResult } from '../../../shared/types/errors'
 import { logService } from '../services/LogService'
@@ -13,6 +13,9 @@ import { useCapabilityStore } from './capabilityStore'
 
 export const NOT_OPENED = 'No other database was opened.'
 export const UNCONFIRMED = 'The last change: it was sent, but nothing confirms that it was saved.'
+
+/** The menu with the databases (DatabasePicker.vue), which a notice elsewhere can open too. */
+export const isDatabaseMenuOpen = ref(false)
 
 export type SwitchStep =
   /** Something is waited for; `stay` ends that. */

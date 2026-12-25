@@ -1,5 +1,5 @@
 <template>
-  <v-menu ref="menuRef" @update:model-value="handleMenuToggle">
+  <v-menu ref="menuRef" v-model="isDatabaseMenuOpen">
     <template #activator="{ props }">
       <v-btn variant="text" v-bind="props" class="text-none" data-testid="database-picker">
         <v-progress-circular
@@ -270,9 +270,9 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import type { VMenu } from 'vuetify/components'
-import { confirmDatabaseSwitch, NOT_OPENED } from '../stores/database-switch'
+import { confirmDatabaseSwitch, isDatabaseMenuOpen, NOT_OPENED } from '../stores/database-switch'
 import { useDatabaseStore } from '../stores/databaseStore'
 import { useApiService } from '../composables/useApiService'
 import { useCapabilityStore } from '../stores/capabilityStore'
@@ -456,11 +456,9 @@ function handlePasswordChanged(): void {
   emit('database-switched')
 }
 
-async function handleMenuToggle(isOpen: boolean): Promise<void> {
-  if (isOpen && !isHostedWorkspace) {
-    await fetchPostgresProfiles()
-  }
-}
+watch(isDatabaseMenuOpen, (isOpen) => {
+  if (isOpen && !isHostedWorkspace) void fetchPostgresProfiles()
+})
 
 async function fetchPostgresProfiles(): Promise<void> {
   try {

@@ -8,6 +8,7 @@ import { defineStore } from 'pinia'
 import type { DatabaseOpenResult, RecentDatabase, WindowAPI } from '../../../shared/types/api'
 import { unwrapIpcResult } from '../../../shared/types/errors'
 import type {
+  DatabaseDriveState,
   DatabaseInfo,
   MigrateToEncryptedOptions,
   MigrateToEncryptedResult,
@@ -72,6 +73,8 @@ export const useDatabaseStore = defineStore('database', () => {
    * `database-lifecycle-logic.ts`.
    */
   const keyManaged = ref<boolean>(false)
+  /** Whether the drive with the open file answers; DriveNotice.vue shows it. */
+  const drive = ref<DatabaseDriveState>('answers')
   const isLoading = ref<boolean>(false)
   const recentDatabases = ref<RecentDatabase[]>([])
   /** Storage-backend flags from the capability document (null until loaded). */
@@ -119,6 +122,7 @@ export const useDatabaseStore = defineStore('database', () => {
     isEncrypted.value = info.encrypted
     unencryptedMigratable.value = info.unencryptedMigratable ?? false
     keyManaged.value = info.keyManaged ?? false
+    drive.value = info.drive ?? 'answers'
     if (!isSameData) revision.value++
   }
 
@@ -144,6 +148,7 @@ export const useDatabaseStore = defineStore('database', () => {
       isEncrypted.value = false
       unencryptedMigratable.value = false
       keyManaged.value = false
+      drive.value = 'answers'
       revision.value++
     }
     isReplacingViews.value = false
@@ -161,6 +166,16 @@ export const useDatabaseStore = defineStore('database', () => {
     await showInfo(info, isSameData && info?.path === currentPath.value)
     await loadAfterSwitch()
     return true
+  }
+
+  /**
+   * After an encryption that lasted longer than its drive did, main may have the
+   * database open again that the page took for closed: so it is asked.
+   */
+  async function setDrive(state: DatabaseDriveState): Promise<void> {
+    const wasLost = drive.value === 'lost' || currentPath.value === null
+    if (currentPath.value !== null) drive.value = state
+    if (state === 'answers' && wasLost && !isLoading.value) await showOpenDatabase(true)
   }
 
   async function fetchInfo(): Promise<void> {
@@ -401,6 +416,7 @@ export const useDatabaseStore = defineStore('database', () => {
     isEncrypted,
     unencryptedMigratable,
     keyManaged,
+    drive,
     isLoading,
     recentDatabases,
     capabilities,
@@ -409,6 +425,7 @@ export const useDatabaseStore = defineStore('database', () => {
     reopenedAtStartup,
     noDatabaseOpen,
     fetchInfo,
+    setDrive,
     fetchRecent,
     loadCapabilities,
     fetchPostgresProfiles,
