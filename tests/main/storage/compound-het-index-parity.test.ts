@@ -338,6 +338,9 @@ async function pagesReachAll(backend: Backend): Promise<void> {
         const page = await backend.cohortView({ ...filter, ...paging })
         const label = `${mode}, ${sort_by}, from ${paged.length}`
         if (page.counted === true) expect(page.total_count, label).toBe(40)
+        // Also when the page is found in the window, which cannot count.
+        const asked = await backend.cohortView({ ...filter, ...paging, _count_needed: true })
+        expect(asked.total_count, `${label}, with its total`).toBe(40)
         paged.push(...page.data.map(keyOf))
         isLast = page.data.length < 3
       }

@@ -52,8 +52,14 @@ export function unfilledSlotsSql(tables: CompoundHetTables): string {
 /** Taking the bits of a forgotten slot off goes over the whole index, but so much faster. */
 const VARIANTS_PER_ROW_LEFT = 10
 
-/** One number: about how many variant rows the job still has to read. */
-export function rowsLeftSql(tables: CompoundHetTables): string {
+/** About how many variant rows the job still has to read, and how many the cohort has. */
+export interface CompoundHetGap {
+  rowsLeft: number
+  rowsInAll: number
+}
+
+/** One row: `rows_left` and `rows_in_all` of {@link CompoundHetGap}. */
+export function gapSizeSql(tables: CompoundHetTables): string {
   const wanted = COMPOUND_HET_MODES.map((mode) => wantedSlotsSql(tables, mode))
   const [slots, changes, cases] = [COMPOUND_HET_SLOTS, COMPOUND_HET_CHANGES, 'cases'].map(
     tables.table
@@ -65,7 +71,7 @@ export function rowsLeftSql(tables: CompoundHetTables): string {
             WHERE ch.case_id = sl.case_id OR (sl.group_id <> 0 AND ch.group_id = sl.group_id)
           )
         ) THEN (SELECT SUM(variant_count) / ${VARIANTS_PER_ROW_LEFT} FROM ${cases}) ELSE 0
-      END AS left_rows
+      END AS rows_left, (SELECT COALESCE(SUM(variant_count), 0) FROM ${cases}) AS rows_in_all
       FROM (${wanted.join(' UNION ALL ')}) w
       JOIN ${cases} c ON c.id = w.case_id
       WHERE NOT EXISTS (

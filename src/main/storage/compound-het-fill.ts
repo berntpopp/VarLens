@@ -7,6 +7,7 @@
  * imports, deletes, changes a family or writes with another version, the database notes it,
  * and `watchCompoundHetIndex` looks there every few seconds.
  */
+import type { CompoundHetGap } from '../../shared/sql/compound-het-fill-sql'
 import { compoundHetModes } from '../../shared/sql/compound-het-index-sql'
 import { mainLogger } from '../services/MainLogger'
 import { jobRunner } from '../services/jobs/runner'
@@ -14,6 +15,8 @@ import { jobRunner } from '../services/jobs/runner'
 const RETRY_AFTER_FAILURE_MS = 5 * 60 * 1000
 /** With so few variant rows to read, waiting for the index is faster than reading the carriers. */
 const SHORT_FILL_ROWS = 200_000
+/** The carriers of a smaller cohort are read before the shortest fill is over. */
+const LARGE_COHORT_ROWS = 500_000
 const SEARCH_WAIT_MS = 3_000
 const WATCH_INTERVAL_MS = 5_000
 
@@ -49,17 +52,18 @@ function start(database: string, fill: CompoundHetFill): Job | undefined {
 }
 
 /**
- * Before a cohort search on a `database` whose index misses `rowsLeft` variant rows: starts
- * `fill`. A compound-het search waits when they are few, any other goes on at once.
+ * Before a cohort search on a `database` with a gap in its index: starts `fill`. A
+ * compound-het search waits when few rows of a large cohort are missing, any other goes on
+ * at once.
  */
 export async function fillCompoundHetIndexFor(
   search: { inheritance_modes?: readonly string[] },
   database: string,
-  rowsLeft: number,
+  { rowsLeft, rowsInAll }: CompoundHetGap,
   fill: CompoundHetFill
 ): Promise<void> {
   const job = start(database, fill)
-  if (job === undefined || rowsLeft > SHORT_FILL_ROWS) return
+  if (job === undefined || rowsLeft > SHORT_FILL_ROWS || rowsInAll < LARGE_COHORT_ROWS) return
   if (compoundHetModes(search.inheritance_modes).length === 0) return
   let timer: NodeJS.Timeout | undefined
   const noLonger = new Promise<void>((resolve) => {

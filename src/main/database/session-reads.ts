@@ -13,7 +13,7 @@ import type { PanelResolutionRequest } from '../../shared/types/panels'
 import { checkDuplicates } from '../import/batch-utils'
 import { hasInterruptedImports } from '../workers/import-recovery'
 import { apiCacheOf } from '../services/api/ApiCache'
-import { compoundHetRowsLeft } from './compound-het-index'
+import { compoundHetGap } from './compound-het-index'
 import type { DatabaseService } from './DatabaseService'
 import type { GeneReferenceDb } from './GeneReferenceDb'
 import { resolvePanelIntervalsInPlace, type PanelAwareFilter } from './panel-interval-resolution'
@@ -86,7 +86,7 @@ const READS = {
   'cases:genomeBuild': ({ db }: ReadSource, caseId: number) =>
     db.cases.getCase(caseId).genome_build,
 
-  'cohort:compoundHetRowsLeft': ({ db }: ReadSource) => compoundHetRowsLeft(db.database),
+  'cohort:compoundHetGap': ({ db }: ReadSource) => compoundHetGap(db.database),
   'cohort:isStale': ({ db }: ReadSource) => db.cohortSummary.getStatus().is_stale,
   /** The active panel of a cohort query as regions. */
   'cohort:resolvePanels': (source: ReadSource, params: CohortSearchParams) =>

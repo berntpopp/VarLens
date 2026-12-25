@@ -16,9 +16,9 @@ import {
   forgetSlotsSql,
   forgottenBitsSql,
   freeSlotNumbers,
+  gapSizeSql,
   nextBatch,
   partEndSql,
-  rowsLeftSql,
   runCompoundHetSteps,
   twinSummaryIdsSql,
   unfilledSlotsSql,
@@ -371,9 +371,11 @@ export async function prepareCompoundHetIndex(
     compoundHetGapSql(tables, COMPOUND_HET_MODES)
   )
   if (rows[0]?.gap !== true) return
-  const left = await scope.pool.query<{ left_rows: string }>(rowsLeftSql(tables))
-  const rowsLeft = Number(left.rows[0]?.left_rows ?? 0)
-  await fillCompoundHetIndexFor(search, scope.schema, rowsLeft, async (stop) => {
+  const { rows: sizes } = await scope.pool.query<{ rows_left: string; rows_in_all: string }>(
+    gapSizeSql(tables)
+  )
+  const [rowsLeft, rowsInAll] = [Number(sizes[0].rows_left), Number(sizes[0].rows_in_all)]
+  await fillCompoundHetIndexFor(search, scope.schema, { rowsLeft, rowsInAll }, async (stop) => {
     const isFilled = await runCompoundHetSteps(
       (size) => fillCompoundHetIndexStep(scope, size, stop),
       LOCK_POLL_MAX_MS + 50,

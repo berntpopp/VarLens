@@ -15,11 +15,12 @@ import {
   forgetSlotsSql,
   forgottenBitsSql,
   freeSlotNumbers,
+  gapSizeSql,
   nextBatch,
   partEndSql,
-  rowsLeftSql,
   twinSummaryIdsSql,
   unfilledSlotsSql,
+  type CompoundHetGap,
   type CompoundHetStep,
   type StepSize,
   type UnfilledSlot
@@ -118,10 +119,11 @@ export function compoundHetIndexNeedsFill(db: DatabaseType): boolean {
   return readableCompoundHetIndex(db, COMPOUND_HET_MODES) === null
 }
 
-/** About how many variant rows are not in the index; null: nothing is missing, or it must wait. */
-export function compoundHetRowsLeft(db: DatabaseType): number | null {
+/** What is not in the index; null: nothing is missing, or it must wait. */
+export function compoundHetGap(db: DatabaseType): CompoundHetGap | null {
   if (!compoundHetIndexNeedsFill(db)) return null
-  return db.prepare(rowsLeftSql(TABLES)).pluck().get() as number
+  const size = db.prepare(gapSizeSql(TABLES)).get() as { rows_left: number; rows_in_all: number }
+  return { rowsLeft: size.rows_left, rowsInAll: size.rows_in_all }
 }
 
 const exists = (db: DatabaseType, from: string): boolean =>

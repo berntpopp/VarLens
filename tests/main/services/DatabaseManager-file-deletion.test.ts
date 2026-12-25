@@ -49,7 +49,7 @@ describe('deleting a database file', () => {
     await manager.createDatabase(b)
     await manager.createDatabase(a)
     const isOver = new Promise<void>((done) => (endFill = done))
-    void fillCompoundHetIndexFor({}, a, 0, () => isOver)
+    void fillCompoundHetIndexFor({}, a, { rowsLeft: 0, rowsInAll: 0 }, () => isOver)
   })
   afterEach(async () => {
     endFill()

@@ -88,9 +88,7 @@ export async function querySummaryPage(
   const { fromCarriers, with: statementWith = '' } = summary.parts.carriers
   const countsItself = fromCarriers && statementWith === '' && seek === null && limit > 0
 
-  let totalCount = 0
-  const countedFirst = params._count_needed !== false && !countsItself
-  if (countedFirst) {
+  const countMatches = async (): Promise<number> => {
     // Counting reads every match, so it starts at the carriers.
     const { parts } = buildSummaryQueryParts(
       params,
@@ -112,8 +110,11 @@ export async function querySummaryPage(
       values: parts.values,
       schema: ctx.schema
     })
-    totalCount = toCount(countResult.rows[0]?.total_count)
+    return toCount(countResult.rows[0]?.total_count)
   }
+  const isCountNeeded = params._count_needed !== false
+  const countedFirst = isCountNeeded && !countsItself
+  let totalCount = countedFirst ? await countMatches() : 0
 
   /** The conditions of `parts` and of the cursor, with their values. */
   const listing = (
@@ -219,6 +220,7 @@ export async function querySummaryPage(
   // the pages before.
   const counted = countsItself && readsAll && (rows.length > 0 || offset === 0)
   if (counted) totalCount = toCount(rows[0]?._total_count)
+  else if (isCountNeeded && !countedFirst) totalCount = await countMatches()
   const last = rows.length > 0 ? rows[rows.length - 1] : undefined
   const nextCursor =
     keyset && rows.length === limit && last !== undefined

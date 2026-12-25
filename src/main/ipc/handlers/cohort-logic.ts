@@ -247,10 +247,10 @@ export async function prepareCompoundHetIndex(
   db: DatabaseService
 ): Promise<void> {
   const path = db.getPath()
-  const rowsLeft = path === ':memory:' ? null : await readDb(db, 'cohort:compoundHetRowsLeft')
-  if (rowsLeft === null) return
+  const gap = path === ':memory:' ? null : await readDb(db, 'cohort:compoundHetGap')
+  if (gap === null) return
   // Not `trackDatabaseWorker`: whoever needs the file does not wait for it but stops it.
-  await fillCompoundHetIndexFor(params, path, rowsLeft, (stop) =>
+  await fillCompoundHetIndexFor(params, path, gap, (stop) =>
     runRebuildWorker(path, db.getEncryptionKey(), undefined, { name: 'compound_het_index', stop })
   )
 }
