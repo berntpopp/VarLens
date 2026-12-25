@@ -9,7 +9,9 @@ import {
   withGeneLevelAnnotation,
   type GeneLevelAnnotation
 } from '../../../shared/utils/transcript-gene-annotation'
+import type { ExpectedValues } from '../../../shared/types/expected-values'
 import { impactRank } from '../../../shared/config/severity.config'
+import { assertExpectedValues } from '../expected-values'
 import { addVariantToGeneSummary, beginVariantGeneChange } from './cohort-gene-summary-sql'
 import { lockSummaryForWrite, lockSummaryForWriteWithin } from './cohort-summary-lock'
 import { recomputeSummaryForVariant } from './cohort-summary-representative-sql'
@@ -70,13 +72,15 @@ export class PostgresTranscriptsRepository {
 
   async switchSelectedTranscript(
     variantId: number,
-    transcriptId: string
+    transcriptId: string,
+    expected?: ExpectedValues
   ): Promise<{ success: true; caseId?: number }> {
     if (this.pool.connect === undefined) {
       throw new Error('Postgres transcript writes require a transaction-capable pool')
     }
     return await withTransaction(this.pool as TransactionCapablePool, async (client) => {
       const summaryLocked = await this.lockSummaryBriefly(client)
+      await this.compareSelected(client, variantId, transcriptId, expected)
       await client.query(
         `UPDATE ${this.schemaName}.variant_transcripts SET is_selected = 0 WHERE variant_id = $1`,
         [variantId]
@@ -99,13 +103,15 @@ export class PostgresTranscriptsRepository {
    */
   async insertTranscriptAndSwitch(
     variantId: number,
-    transcript: TranscriptInsertRow
+    transcript: TranscriptInsertRow,
+    expected?: ExpectedValues
   ): Promise<{ success: true; caseId?: number }> {
     if (this.pool.connect === undefined) {
       throw new Error('Postgres transcript writes require a transaction-capable pool')
     }
     return await withTransaction(this.pool as TransactionCapablePool, async (client) => {
       const summaryLocked = await this.lockSummaryBriefly(client)
+      await this.compareSelected(client, variantId, transcript.transcript_id, expected)
       await this.keepCurrentTranscript(client, variantId)
       const row = withGeneLevelAnnotation(
         transcript,
@@ -146,6 +152,22 @@ export class PostgresTranscriptsRepository {
       )
       return { success: true, caseId }
     })
+  }
+
+  /** Locks the variant, whose transcript is the selected one, until it is switched. */
+  private async compareSelected(
+    client: Pick<PoolClient, 'query'>,
+    variantId: number,
+    next: string,
+    expected: ExpectedValues | undefined
+  ): Promise<void> {
+    if (expected === undefined) return
+    const { rows } = await client.query<{ transcript: string | null }>(
+      `SELECT transcript FROM ${this.schemaName}.variants WHERE id = $1 FOR UPDATE`,
+      [variantId]
+    )
+    const transcript = rows[0]?.transcript ?? null
+    assertExpectedValues(expected, { transcript }, { transcript: next })
   }
 
   /** Imports may store a variant's transcript on the variant alone. */

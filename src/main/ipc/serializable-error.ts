@@ -3,6 +3,7 @@ import {
   DatabaseError,
   DatabaseSwitchedError,
   NotFoundError,
+  StoredValueChangedError,
   UniqueConstraintError,
   WrongPasswordError
 } from '../database/errors'
@@ -67,6 +68,15 @@ export function toSerializableError(error: unknown): SerializableError {
       message: error.message,
       userMessage: error.message,
       details: { cause: error.cause?.message }
+    }
+  }
+
+  if (error instanceof StoredValueChangedError) {
+    return {
+      code: ErrorCode.STORED_VALUE_CHANGED,
+      message: error.message,
+      userMessage: error.message,
+      details: { ...error.details }
     }
   }
 

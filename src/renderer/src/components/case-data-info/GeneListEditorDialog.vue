@@ -80,7 +80,7 @@
           v-if="editingGeneList"
           color="error"
           variant="text"
-          :disabled="savingGeneList"
+          :disabled="savingGeneList || !isConflictRead"
           @click="deleteCurrentGeneList"
         >
           Delete list
@@ -92,7 +92,12 @@
         <v-btn
           color="primary"
           variant="flat"
-          :disabled="!geneListName.trim() || unknownSymbols.length > 0 || genesMissing"
+          :disabled="
+            !geneListName.trim() ||
+            unknownSymbols.length > 0 ||
+            genesMissing ||
+            record.conflict.value !== null
+          "
           :loading="savingGeneList"
           @click="saveGeneList"
         >
@@ -107,6 +112,7 @@
 import { ref, computed, watch } from 'vue'
 import CommentConflictNotice from '../CommentConflictNotice.vue'
 import { useApiService } from '../../composables/useApiService'
+import { useReadPause } from '../../composables/useReadPause'
 import { useRecordDraft } from '../../composables/useRecordDraft'
 import { createOnce } from '../../composables/createOnce'
 import { useDialogClose } from '../../composables/useDialogClose'
@@ -257,12 +263,16 @@ const record = useRecordDraft<string[]>({
   id: () => (props.modelValue ? editingGeneList.value : null),
   read: async (listId) => unwrapIpcResult(await api!.geneLists.getGenes(listId)),
   textOf: textOfGenes,
+  valuesOf: (genes) => ({ genes }),
   fill: (genes) => {
     filledWith.value = geneListGenesText.value = genes.join('\n')
   },
   mine: () => textOfGenes(parsedGenes.value),
   entered: () => geneListGenesText.value
 })
+
+/** Deleting the list deletes what the notice shows, so not before it can be read. */
+const isConflictRead = useReadPause(() => record.conflict.value)
 
 function replaceStored(): Promise<void> {
   record.markSeen()
@@ -293,7 +303,6 @@ async function saveGeneList(): Promise<void> {
     let listId: number
     if (editingGeneList.value != null) {
       listId = editingGeneList.value
-      await record.requireSeen()
     } else {
       const { record: created } = await createList(
         (list) => list.name === name && list.gene_count === 0,
@@ -306,7 +315,9 @@ async function saveGeneList(): Promise<void> {
       record.markSeen([])
     }
     const genes = parseGeneText(geneListGenesText.value)
-    unwrapIpcResult(await geneListsApi.setGenes(listId, genes))
+    await record.save(async (expected) =>
+      unwrapIpcResult(await geneListsApi.setGenes(listId, genes, expected))
+    )
 
     const updatedLists = unwrapIpcResult(await geneListsApi.list())
     emit('saved', { listId, geneLists: updatedLists })
@@ -319,9 +330,13 @@ async function saveGeneList(): Promise<void> {
 }
 
 async function deleteCurrentGeneList(): Promise<void> {
-  if (editingGeneList.value == null || !api) return
+  const listId = editingGeneList.value
+  if (listId == null || !api) return
   try {
-    unwrapIpcResult(await api.geneLists.delete(editingGeneList.value))
+    await record.remove(
+      async (expected) => unwrapIpcResult(await api.geneLists.delete(listId, expected)),
+      'Its genes were changed meanwhile. Check them and delete it again.'
+    )
     const updatedLists = unwrapIpcResult(await api.geneLists.list())
     emit('deleted', { geneLists: updatedLists })
     emit('update:modelValue', false)

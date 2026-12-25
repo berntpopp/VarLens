@@ -1,8 +1,14 @@
 import type { Database as DatabaseType } from 'better-sqlite3-multiple-ciphers'
-import type { Kysely, CompiledQuery } from 'kysely'
+import { sql, type Kysely, type CompiledQuery, type RawBuilder } from 'kysely'
 import type { VarlensDatabase } from '../../shared/types/database-schema'
 import { InvalidParametersError } from '../ipc/errors'
 import { DatabaseError, TransactionError } from './errors'
+
+/**
+ * For `updated_at`: now, but later than the stored one in any case. So two changes
+ * within one millisecond differ, and the stamp says whether a record was changed.
+ */
+export const laterStamp = (): RawBuilder<number> => sql<number>`max(${Date.now()}, updated_at + 1)`
 
 /**
  * Base class for all database repositories.

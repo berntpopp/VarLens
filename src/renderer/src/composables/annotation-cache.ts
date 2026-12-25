@@ -106,6 +106,15 @@ export function confirmedAnnotation(row: AnnotationRowRef): AnnotationRow | null
   return confirmed.get(rowKey(row))
 }
 
+/** What a row shows, with and without its unanswered changes. */
+export type ShownAnnotation = ReadonlyArray<AnnotationRow | null | undefined>
+
+/** Take it when a menu opens: by the click, another user's change may be in the list. */
+export const shownAnnotation = (row: AnnotationRowRef): ShownAnnotation => [
+  readAnnotation(row),
+  confirmedAnnotation(row)
+]
+
 /** The stored value is known. A write on a row that was never loaded shows only its own fields. */
 export function isAnnotationKnown(row: AnnotationRowRef): boolean {
   void changes.value

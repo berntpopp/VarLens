@@ -543,16 +543,6 @@ export const PanelCreateSchema = z.object({
 })
 
 /**
- * Schema for panel update
- */
-export const PanelUpdateSchema = z.object({
-  id: z.number().int().positive(),
-  name: z.string().min(1).max(200).optional(),
-  description: z.string().nullable().optional(),
-  version: z.string().nullable().optional()
-})
-
-/**
  * Schema for activating a panel on a case
  */
 export const PanelActivateSchema = z.object({
@@ -889,14 +879,6 @@ export const AnalysisGroupCreateSchema = z.object({
     .max(1000)
     .nullish()
     .transform((val) => val ?? undefined)
-})
-
-/**
- * Schema for analysis group update
- */
-export const AnalysisGroupUpdateSchema = z.object({
-  name: z.string().min(1).max(200).optional(),
-  description: z.string().max(1000).nullable().optional()
 })
 
 /**

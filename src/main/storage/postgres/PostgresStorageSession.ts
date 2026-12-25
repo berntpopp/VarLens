@@ -28,7 +28,7 @@ import { PostgresTranscriptsRepository } from './PostgresTranscriptsRepository'
 import { PostgresVariantReadRepository } from './PostgresVariantReadRepository'
 import type { StorageImportExecutor } from '../import-executor'
 import type { StorageReadExecutor } from '../read-executor'
-import { PostgresWriteExecutor } from './PostgresWriteExecutor'
+import { createPostgresWriteExecutor } from './create-write-executor'
 import { withPhenotypeScores, withPhenotypeWriteScores } from '../phenotype-score-executor'
 import {
   buildPostgresClientConfig,
@@ -182,17 +182,7 @@ export class PostgresStorageSession implements StorageSession {
       rows: exportRows
     })
     const buildReviews = new PostgresBuildReviewRepository(options.pool, options.config.schema)
-    const rawWriteExecutor = new PostgresWriteExecutor(caseMetadata, this.caseLifecycle, {
-      tags,
-      annotations,
-      commentsMetrics,
-      panels,
-      filterPresets,
-      analysisGroups,
-      audit,
-      buildReviews,
-      transcripts
-    })
+    const rawWriteExecutor = createPostgresWriteExecutor(options.pool, options.config.schema)
     this.postgresReadExecutor = new PostgresReadExecutor({
       casesQuery: new PostgresCasesQueryRepository(options.pool, options.config.schema),
       availableBuilds: new PostgresAvailableBuildsRepository(options.pool, options.config.schema),

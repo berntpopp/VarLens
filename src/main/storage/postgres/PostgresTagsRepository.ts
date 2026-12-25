@@ -176,8 +176,9 @@ export class PostgresTagsRepository {
     }
     await withTransaction(this.pool as TransactionCapablePool, async (client) => {
       await client.query(
-        `DELETE FROM ${this.table('variant_tags')} WHERE case_id = $1 AND variant_id = $2`,
-        [caseId, variantId]
+        `DELETE FROM ${this.table('variant_tags')}
+          WHERE case_id = $1 AND variant_id = $2 AND tag_id <> ALL ($3::bigint[])`,
+        [caseId, variantId, tagIds]
       )
 
       const now = Date.now()
@@ -186,6 +187,7 @@ export class PostgresTagsRepository {
           `
             INSERT INTO ${this.table('variant_tags')} (case_id, variant_id, tag_id, created_at)
             VALUES ($1, $2, $3, $4)
+            ON CONFLICT (case_id, variant_id, tag_id) DO NOTHING
           `,
           [caseId, variantId, tagId, now]
         )

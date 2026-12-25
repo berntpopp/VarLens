@@ -182,7 +182,7 @@
                   size="x-small"
                   variant="text"
                   color="error"
-                  @click="handleDelete(metric.metric_id)"
+                  @click="handleDelete(metric)"
                 />
               </td>
             </tr>
@@ -325,9 +325,9 @@ function resetInput(): void {
   dateInput.value = ''
 }
 
-async function handleDelete(metricId: number): Promise<void> {
+async function handleDelete(metric: CaseMetricWithDefinition): Promise<void> {
   try {
-    await deleteMetric(metricId)
+    await deleteMetric(metric)
   } catch (error) {
     reportSaveError('delete the metric', error)
   }

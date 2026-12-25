@@ -12,6 +12,8 @@
  * mechanism `CaseView.vue` uses for export errors).
  */
 
+import type { ExpectedValues } from '../../../src/shared/types/expected-values'
+import { refusalOf } from '../helpers/guarded-save'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createVuetify } from 'vuetify'
@@ -24,6 +26,7 @@ import { useCaseMetadata } from '../../../src/renderer/src/composables/useCaseMe
 import { AppStateKey, createAppState } from '../../../src/renderer/src/composables/useAppState'
 import { createMockApi } from '../../utils/mock-api'
 import { logService } from '../../../src/renderer/src/services/LogService'
+import { untilRead } from '../helpers/read-pause'
 
 vi.mock('../../../src/renderer/src/services/LogService', () => ({
   logService: {
@@ -241,7 +244,12 @@ describe('CaseMetadataCard — typing a cohort name', () => {
 describe('CaseMetadataCard: age and date of birth', () => {
   /** Stored by case id, over the values that every case has. */
   let changes: Map<number, object>
-  const upsert = vi.fn(async (caseId: number, patch: object) => {
+  /** The saves that were not refused. */
+  let saves: unknown[]
+  const upsert = vi.fn(async (caseId: number, patch: object, expected?: ExpectedValues) => {
+    const refusal = refusalOf(expected, stored(caseId), patch)
+    if (refusal !== null) return refusal
+    saves.push([caseId, patch])
     changes.set(caseId, { ...changes.get(caseId), ...patch })
     return stored(caseId)
   })
@@ -258,6 +266,7 @@ describe('CaseMetadataCard: age and date of birth', () => {
     window.api = createMockApi()
     vi.clearAllMocks()
     changes = new Map()
+    saves = []
     window.api.caseMetadata.upsert = upsert as never
     window.api.caseMetadata.get = vi.fn(async (caseId: number) => stored(caseId)) as never
     window.api.caseMetadata.getFullMetadata = vi.fn(async (caseId: number) => ({
@@ -282,7 +291,7 @@ describe('CaseMetadataCard: age and date of birth', () => {
     expect(upsert).not.toHaveBeenCalled()
     await age().trigger('blur')
     await flushPromises()
-    expect(upsert.mock.calls).toEqual([[1, { age: 0.5 }]])
+    expect(saves).toEqual([[1, { age: 0.5 }]])
     expect(age().element.value).toBe('0.5')
     wrapper.unmount()
   })
@@ -303,7 +312,7 @@ describe('CaseMetadataCard: age and date of birth', () => {
     await age().setValue('31')
     await wrapper.setProps({ caseId: 2 })
     await flushPromises()
-    expect(upsert.mock.calls).toEqual([[1, { age: 31 }]])
+    expect(saves).toEqual([[1, { age: 31 }]])
     expect(age().element.value).toBe('30')
     wrapper.unmount()
   })
@@ -324,7 +333,7 @@ describe('CaseMetadataCard: age and date of birth', () => {
     expect(upsert).not.toHaveBeenCalled()
     await dob().trigger('blur')
     await flushPromises()
-    expect(upsert.mock.calls).toEqual([[1, { date_of_birth: '1991-06-02' }]])
+    expect(saves).toEqual([[1, { date_of_birth: '1991-06-02' }]])
     expect(wrapper.text()).not.toContain('Enter a full date.')
     wrapper.unmount()
   })
@@ -338,6 +347,7 @@ describe('CaseMetadataCard: age and date of birth', () => {
       await flushPromises()
     }
     async function choose(wrapper: Awaited<ReturnType<typeof card>>['wrapper'], label: string) {
+      await untilRead()
       const button = wrapper.findAll('button').find((b) => b.text() === label)
       await button!.trigger('click')
       await flushPromises()
@@ -360,13 +370,13 @@ describe('CaseMetadataCard: age and date of birth', () => {
       await age().trigger('blur')
       await age().trigger('focusout')
       await flushPromises()
-      expect(upsert).not.toHaveBeenCalled()
+      expect(saves).toEqual([])
       expect(age().element.value).toBe('31')
       expect(conflict(wrapper).text()).toContain('The stored age changed meanwhile.')
       expect(conflict(wrapper).text()).toContain('35')
 
       await choose(wrapper, 'Replace with my value')
-      expect(upsert.mock.calls).toEqual([[1, { age: 31 }]])
+      expect(saves).toEqual([[1, { age: 31 }]])
       expect(conflict(wrapper).exists()).toBe(false)
       wrapper.unmount()
     })
@@ -381,7 +391,7 @@ describe('CaseMetadataCard: age and date of birth', () => {
       await dob().trigger('focusout')
       await flushPromises()
       await choose(wrapper, 'Keep the stored value')
-      expect(upsert).not.toHaveBeenCalled()
+      expect(saves).toEqual([])
       expect(dob().element.value).toBe('1985-01-02')
       expect(conflict(wrapper).exists()).toBe(false)
       wrapper.unmount()
@@ -395,7 +405,8 @@ describe('CaseMetadataCard: age and date of birth', () => {
       await age().trigger('blur')
       await age().trigger('focusout')
       await flushPromises()
-      expect(upsert).not.toHaveBeenCalled()
+      expect(upsert.mock.calls[0][2]).toEqual({ age: ['30'] })
+      expect(saves).toEqual([])
       expect(conflict(wrapper).text()).toContain('35')
       wrapper.unmount()
     })

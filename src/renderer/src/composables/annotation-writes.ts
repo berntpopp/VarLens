@@ -15,6 +15,7 @@ import {
   annotationWriteTimeoutMs
 } from '../../../shared/config/annotation-writes.config'
 import type { WindowAPI } from '../../../shared/types/api'
+import { storedValueConflict } from '../../../shared/types/expected-values'
 import { isIpcError } from '../../../shared/types/errors'
 import {
   annotationsChanged,
@@ -63,6 +64,12 @@ interface UnansweredWrite {
   later: Map<string, AnnotationRow>
 }
 const unansweredWrites = new Set<UnansweredWrite>()
+
+/** Whether an earlier change of the row was stored is not known yet. */
+export function isFollowedUp(row: AnnotationRowRef): boolean {
+  const key = rowKey(row)
+  return [...unansweredWrites].some(({ rows }) => rows.some((other) => rowKey(other) === key))
+}
 
 function noteLaterWrite(rows: AnnotationRowRef[], change: AnnotationRow): void {
   for (const { later } of unansweredWrites) {
@@ -195,6 +202,9 @@ export async function writeAnnotations<T>(api: WindowAPI, write: AnnotationWrite
   } catch (error) {
     if (request !== undefined && databaseSession() === session) {
       outdateReads(rows)
+      // A refused write says what is stored instead.
+      const refused = rows.length === 1 ? storedValueConflict(error)?.stored : undefined
+      if (refused) storeWritten(rows[0], refused as AnnotationRow, false)
       void (isIpcError(error) ? showStored(api, rows) : followUp(api, write, request))
     }
     // The web client gives up at the same time as we do.

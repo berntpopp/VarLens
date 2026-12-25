@@ -4,6 +4,9 @@
  * repository call (plus audit rows for the `*WithAudit` variants).
  */
 import type { Repositories } from '../../database/createRepositories'
+import { InvalidParametersError } from '../../ipc/errors'
+import { annotationValues, assertExpectedByVariant, assertExpectedValues } from '../expected-values'
+import { mayWrite, storedRecordOf } from '../stored-record'
 import type { StorageWriteTask } from '../write-executor'
 import {
   assertOverrideReason,
@@ -40,6 +43,7 @@ export type SqliteWriteRepositories = Pick<
   | 'filterPresets'
   | 'analysisGroups'
   | 'transcripts'
+  | 'storedRecords'
 >
 
 type StoredAnnotation = Record<string, unknown> | null
@@ -70,10 +74,27 @@ function auditPerCaseUpdate(
   appendAuditEntries(repos, perCaseAnnotationAuditEntries(caseId, variantId, updates, old))
 }
 
+/**
+ * With expected values, a task compares and writes in ONE transaction that
+ * takes the write lock first, so no other writer or program comes between.
+ */
 export async function executeSqliteWriteTask(
   repos: SqliteWriteRepositories,
   task: StorageWriteTask
 ): Promise<unknown> {
+  const { expected } = task
+  if (expected === undefined || task.type.startsWith('annotations:')) return runTask(repos, task)
+  const record = storedRecordOf(task)
+  if (record === undefined) {
+    throw new InvalidParametersError(`${task.type} does not compare stored values`)
+  }
+  return repos.storedRecords.runInTransaction(() =>
+    mayWrite(record, expected, repos.storedRecords.find(record)) ? runTask(repos, task) : undefined
+  )
+}
+
+/** Throws at once, never through a promise: a transaction around it has to notice. */
+function runTask(repos: SqliteWriteRepositories, task: StorageWriteTask): unknown {
   switch (task.type) {
     case 'phenotype:replaceScores':
       repos.metadata.replacePhenotypeScores(...task.params)
@@ -168,6 +189,7 @@ export async function executeSqliteWriteTask(
       const key = [coords.chr, coords.pos, coords.ref, coords.alt, coords.genome_build] as const
       return repos.annotations.runInTransaction(() => {
         const old = repos.annotations.getGlobalAnnotation(...key) as StoredAnnotation
+        assertExpectedValues(task.expected, annotationValues(old), updates)
         assertOverrideReason(updates, old)
         appendAuditEntries(repos, globalAnnotationAuditEntries(coords, updates, old))
         return repos.annotations.upsertGlobalAnnotation(...key, normalizeAnnotationUpdates(updates))
@@ -194,6 +216,11 @@ export async function executeSqliteWriteTask(
     case 'annotations:upsertPerCaseWithAudit': {
       const [caseId, variantId, updates] = task.params
       return repos.annotations.runInTransaction(() => {
+        assertExpectedValues(
+          task.expected,
+          annotationValues(repos.annotations.getPerCaseAnnotation(caseId, variantId)),
+          updates
+        )
         auditPerCaseUpdate(repos, caseId, variantId, updates)
         return repos.annotations.upsertPerCaseAnnotation(
           caseId,
@@ -211,6 +238,11 @@ export async function executeSqliteWriteTask(
       }
       return repos.annotations.runInTransaction(() => {
         repos.annotations.validateVariantsBelongToCase(caseId, uniqueIds)
+        assertExpectedByVariant(
+          task.expectedByVariant,
+          (id) => annotationValues(repos.annotations.getPerCaseAnnotation(caseId, id)),
+          updates
+        )
         for (const variantId of uniqueIds) auditPerCaseUpdate(repos, caseId, variantId, updates)
         return repos.annotations.batchUpsertPerCaseAnnotation(
           caseId,
@@ -291,7 +323,7 @@ export async function executeSqliteWriteTask(
       return undefined
 
     case 'region-files:importBed':
-      return await repos.geneLists.importBedFile(...task.params)
+      return repos.geneLists.importBedFile(...task.params)
 
     case 'presets:create':
       return repos.filterPresets.createPreset(task.params[0])

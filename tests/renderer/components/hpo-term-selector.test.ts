@@ -143,7 +143,7 @@ describe('HpoTermSelector', () => {
         [{ hpoId: 'HP:0001252', hpoLabel: 'Hypotonia', excluded: false, key: true }],
         [{ hpoId: 'HP:0000252', hpoLabel: 'Microcephaly', excluded: false, key: false }]
       ])
-      expect(w.emitted('remove:term')).toEqual([['HP:0001250']])
+      expect(w.emitted('remove:term')).toEqual([['HP:0001250', undefined]])
     })
 
     it('sets status from the chip menu', async () => {
@@ -157,8 +157,10 @@ describe('HpoTermSelector', () => {
       ]
       const item = items.find((el) => el.textContent?.includes('Excluded (examined, absent)'))
       ;(item as HTMLElement).click()
-      expect(w.emitted('update:term')).toEqual([
-        [{ hpoId: 'HP:0001252', hpoLabel: 'Hypotonia', excluded: true, key: false }]
+      // With what the menu showed: only that is replaced.
+      const shown = { excluded: false, key: false }
+      expect(w.emitted('update:term')).toMatchObject([
+        [{ hpoId: 'HP:0001252', hpoLabel: 'Hypotonia', excluded: true, key: false, shown }]
       ])
     })
 

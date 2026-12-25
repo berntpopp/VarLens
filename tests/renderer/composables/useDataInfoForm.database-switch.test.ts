@@ -14,9 +14,10 @@ describe('useDataInfoForm, database switch', () => {
 
   it('does not save into the case with the same id of another database', async () => {
     let answer!: (info: unknown) => void
-    const getDataInfo = vi.fn(() => new Promise((resolve) => (answer = resolve)))
-    const upsertDataInfo = vi.fn(async (_id: number, updates: object) => updates)
-    window.api = { caseMetadata: { getDataInfo, upsertDataInfo } } as never
+    const upsertDataInfo = vi.fn<(id: number, updates: object) => Promise<unknown>>(
+      () => new Promise((resolve) => (answer = resolve))
+    )
+    window.api = { caseMetadata: { upsertDataInfo } } as never
 
     let form!: ReturnType<typeof useDataInfoForm>
     const pinia = createQueryPinia()
@@ -48,10 +49,11 @@ describe('useDataInfoForm, database switch', () => {
     expect(unsaved).toEqual(['Data info: data notes, case alpha'])
 
     useDatabaseStore().revision += 2
-    answer(null)
+    answer({})
     await flushPromises()
 
-    expect(getDataInfo).toHaveBeenCalledOnce()
-    expect(upsertDataInfo).not.toHaveBeenCalled()
+    expect(upsertDataInfo.mock.calls.map(([, updates]) => updates)).toEqual([
+      { data_notes: 'first' }
+    ])
   })
 })

@@ -148,11 +148,11 @@ import PrefilteringSection from './case-data-info/PrefilteringSection.vue'
 import KeptFieldsList from './case-data-info/KeptFieldsList.vue'
 import RegionFileImportDialog from './case-data-info/RegionFileImportDialog.vue'
 import { mdiChip, mdiFileImportOutline, mdiNoteTextOutline } from '@mdi/js'
-import { NotSentError } from '../composables/annotation-messages'
-import { requireSeenValue, type SeenComments } from '../composables/useCommentDraft'
+import { notSaved, unwrapSaved } from '../composables/refused-saves'
+import { expectedOf, type SeenComments } from '../composables/useCommentDraft'
 import { useDataInfoForm, type DataInfoField } from '../composables/useDataInfoForm'
 import { useSaveErrorSnack } from '../composables/useSaveErrorSnack'
-import { unwrapIpcResult } from '../../../shared/types/errors'
+import type { IpcResult } from '../../../shared/types/errors'
 import { isInternalCaseExternalIdType } from '../../../shared/filters/case-filter-snapshot'
 import { caseDataInfoQuery } from '../queries/case-data-info'
 import { queryApi } from '../queries/gate'
@@ -268,17 +268,18 @@ const shownConflicts = computed(() =>
 /** Run an external-id write for the current case, then refetch its data. True when written. */
 async function writeExternalId(
   action: string,
-  run: (caseId: number) => Promise<unknown>
+  /** Shown when somebody else changed it: nothing was written then. */
+  refusal: string,
+  run: (caseId: number) => Promise<IpcResult<unknown>>
 ): Promise<boolean> {
   const caseId = props.caseId
   if (!isFormReady(caseId)) return false
   const key = queryKeys.caseDataInfo(caseId)
   try {
-    unwrapIpcResult(await run(caseId))
+    await unwrapSaved(await run(caseId), refusal, () => refetchAfterWrite(key))
     await refetchAfterWrite(key)
     return true
   } catch (e) {
-    if (e instanceof NotSentError) await refetchAfterWrite(key) // shows what is stored now
     reportSaveError(action, e)
     return false
   }
@@ -286,18 +287,19 @@ async function writeExternalId(
 
 /** Replaces an ID of this type only if it is a `seen` one. */
 function addExternalId(idType: string, idValue: string, seen: SeenComments): Promise<boolean> {
-  return writeExternalId('add the external ID', async (caseId) => {
-    const { listExternalIds, upsertExternalId } = queryApi().caseMetadata
-    const ids = unwrapIpcResult(await listExternalIds(caseId))
-    const stored = ids.find((item) => item.id_type === idType)?.id_value ?? null
-    if (stored !== idValue) requireSeenValue('ID of this type', stored, seen)
-    return await upsertExternalId(caseId, idType, idValue)
-  })
+  const expected = { id_value: expectedOf(seen) }
+  return writeExternalId('add the external ID', notSaved('ID of this type'), (caseId) =>
+    queryApi().caseMetadata.upsertExternalId(caseId, idType, idValue, expected)
+  )
 }
 
 function deleteExternalId(idType: string): Promise<boolean> {
-  return writeExternalId('delete the external ID', (caseId) =>
-    queryApi().caseMetadata.deleteExternalId(caseId, idType)
+  const shown = externalIds.value.find((item) => item.id_type === idType)
+  const expected = shown && { id_value: [shown.id_value] }
+  return writeExternalId(
+    'delete the external ID',
+    'It was changed meanwhile. Check it and delete it again.',
+    (caseId) => queryApi().caseMetadata.deleteExternalId(caseId, idType, expected)
   )
 }
 

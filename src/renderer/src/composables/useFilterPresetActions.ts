@@ -3,6 +3,7 @@
  * case toolbar and the cohort filter bar.
  */
 import { computed, inject, ref, watch, type Ref } from 'vue'
+import type { FilterPreset } from '../../../shared/types/filter-presets'
 import type { FilterState } from '../../../shared/types/filters'
 import { isTrioMode } from '../../../shared/types/inheritance'
 import { unwrapIpcResult } from '../../../shared/types/errors'
@@ -18,6 +19,7 @@ import {
 import { formatError } from '../utils/ipc-result'
 import { AppStateKey } from './useAppState'
 import { useApiService } from './useApiService'
+import { useSaveErrorSnack } from './useSaveErrorSnack'
 import {
   cohortScopeBeforePresets,
   isShortlistPreset,
@@ -40,6 +42,7 @@ export function useFilterPresetActions(options: FilterPresetActionsOptions) {
   const { view, filters, impactPresets, canUsePresets, caseId } = options
   const { api } = useApiService()
   const appState = inject(AppStateKey, null)
+  const reportSaveError = useSaveErrorSnack('filters')
   const store = useFilterPresetStore(view)
   const { presets, activePresetIds, isPresetActive } = store
 
@@ -178,9 +181,13 @@ export function useFilterPresetActions(options: FilterPresetActionsOptions) {
     await store.updatePreset(id, { isVisible: visible })
   }
 
-  async function handleDeletePreset(id: number): Promise<void> {
+  async function handleDeletePreset(shown: FilterPreset): Promise<void> {
     if (!(await canUsePresets())) return
-    await store.deletePreset(id)
+    try {
+      await store.deletePreset(shown)
+    } catch (error) {
+      reportSaveError('delete the preset', error)
+    }
   }
 
   return {

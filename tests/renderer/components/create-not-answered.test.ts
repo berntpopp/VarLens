@@ -118,8 +118,7 @@ beforeEach(() => {
   Object.assign(api.panels, {
     list: vi.fn(listed),
     create: create(named),
-    setGenes: fill,
-    update: vi.fn(async () => ({})),
+    update: vi.fn(async ({ id, genes }: { id: number; genes: unknown[] }) => fill(id, genes)),
     delete: vi.fn(remove),
     validateSymbols: vi.fn(async () => [])
   })
@@ -135,7 +134,7 @@ beforeEach(() => {
       return { ...row, group_type: 'family', members: row.content }
     }),
     create: create(named),
-    addMember: vi.fn(async ({ groupId }: { groupId: number }) => fill(groupId, ['a member'])),
+    update: vi.fn(async (id: number, { members }: { members: unknown[] }) => fill(id, members)),
     delete: vi.fn(remove)
   })
   Object.assign(api.caseComments, {

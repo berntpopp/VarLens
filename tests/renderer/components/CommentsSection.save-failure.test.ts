@@ -15,6 +15,7 @@ import InlineEditableText from '../../../src/renderer/src/components/InlineEdita
 import { resetAnnotationCache } from '../../../src/renderer/src/composables/annotation-cache'
 import { AnnotationBuildKey } from '../../../src/renderer/src/composables/useAnnotations'
 import { AnnotationDatabase, outdateCase } from '../helpers/annotation-database'
+import { untilRead } from '../helpers/read-pause'
 
 const vuetify = createVuetify({ components, directives })
 const variant = { chr: '1', pos: 100, ref: 'A', alt: 'T' }
@@ -62,7 +63,8 @@ describe('CommentsSection inline comment save', () => {
       'A',
       'T',
       { global_comment: 'likely causal' },
-      'GRCh38'
+      'GRCh38',
+      { global_comment: [null] }
     )
     expect(wrapper.find('textarea').exists()).toBe(true)
     expect(wrapper.find('textarea').element.value).toBe('likely causal')
@@ -204,6 +206,7 @@ describe('comments of a case row', () => {
       expect(editor.find('textarea').element.value).toBe('mine')
       expect(notice(wrapper).text()).toContain(NEWER)
 
+      await untilRead()
       await notice(wrapper).findAll('button')[0].trigger('click')
       await flushPromises()
       expect(inDb()).toBe('mine')

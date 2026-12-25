@@ -37,6 +37,7 @@ describe('createRepositories', () => {
         'panels',
         'overview',
         'shortlistService',
+        'storedRecords',
         'tags',
         'transcripts',
         'variants'

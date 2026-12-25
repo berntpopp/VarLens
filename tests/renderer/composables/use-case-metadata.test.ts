@@ -328,7 +328,8 @@ describe('useCaseMetadata write cluster — IpcResult unwrapping', () => {
         caseId,
         present.hpo_id,
         present.hpo_label,
-        { excluded: true, key: true }
+        { excluded: true, key: true },
+        { status: ['key'] }
       )
       expect(result.metadataCache.value.get(caseId)?.hpoTerms).toEqual([
         { ...present, excluded: true, key: false }

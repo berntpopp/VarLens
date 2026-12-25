@@ -34,6 +34,8 @@ const props = defineProps<{
   mode: 'case' | 'cohort'
   variantChr?: string
   variantPos?: number
+  /** The transcript that the variant is shown with. */
+  variantTranscript?: string | null
   variantRef?: string
   variantAlt?: string
   fetchVep?: (chr: string, pos: number, ref: string, alt: string) => Promise<void>
@@ -53,7 +55,7 @@ const {
   error: transcriptError,
   switchTranscript,
   insertAndSwitch
-} = useTranscripts(variantIdRef)
+} = useTranscripts(variantIdRef, () => props.variantTranscript)
 
 // Merged transcript list
 const mergedRows = computed(() =>

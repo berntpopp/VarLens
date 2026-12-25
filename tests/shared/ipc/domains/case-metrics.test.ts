@@ -102,12 +102,19 @@ describe('case-metrics preload domain behavior', () => {
       'Anthropometric'
     )
     expect(invoke).toHaveBeenNthCalledWith(3, 'case-metrics:listForCase', 1)
-    expect(invoke).toHaveBeenNthCalledWith(4, 'case-metrics:upsert', 1, 1, {
-      numeric_value: 180,
-      text_value: null,
-      date_value: null
-    })
-    expect(invoke).toHaveBeenNthCalledWith(5, 'case-metrics:delete', 1, 1)
+    expect(invoke).toHaveBeenNthCalledWith(
+      4,
+      'case-metrics:upsert',
+      1,
+      1,
+      {
+        numeric_value: 180,
+        text_value: null,
+        date_value: null
+      },
+      undefined
+    )
+    expect(invoke).toHaveBeenNthCalledWith(5, 'case-metrics:delete', 1, 1, undefined)
   })
 
   it('preload index preserves case-metrics transport results when exposing window.api', async () => {
@@ -213,7 +220,13 @@ describe('case-metrics preload domain behavior', () => {
       'Anthropometric'
     )
     expect(invoke).toHaveBeenCalledWith('case-metrics:listForCase', 1)
-    expect(invoke).toHaveBeenCalledWith('case-metrics:upsert', 1, 1, { numeric_value: 180 })
-    expect(invoke).toHaveBeenCalledWith('case-metrics:delete', 1, 1)
+    expect(invoke).toHaveBeenCalledWith(
+      'case-metrics:upsert',
+      1,
+      1,
+      { numeric_value: 180 },
+      undefined
+    )
+    expect(invoke).toHaveBeenCalledWith('case-metrics:delete', 1, 1, undefined)
   })
 })

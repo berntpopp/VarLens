@@ -20,7 +20,7 @@ import {
 } from './annotation-cache'
 import { loadAnnotationRow, rereadAnnotations } from './annotation-loads'
 import { NotSentError } from './annotation-messages'
-import { OtherDatabaseError } from './annotation-writes'
+import { isFollowedUp, OtherDatabaseError } from './annotation-writes'
 import { useApiService } from './useApiService'
 
 export type StoredAnnotationState = 'loading' | 'ready' | 'failed'
@@ -37,15 +37,20 @@ export async function ensureStoredAnnotation(
   return isAnnotationKnown(row)
 }
 
-/** What is stored now, read in a write's turn; a `NotSentError` when that failed. */
-export async function readStoredAgain(
+/**
+ * What a write in its turn finds stored, as far as this window knows; a
+ * `NotSentError` when that cannot be read. The database compares it again when
+ * it writes, so it is only read where the known row is missing or doubtful.
+ */
+export async function storedForWrite(
   api: WindowAPI,
   row: AnnotationRowRef,
   failure: string
 ): Promise<AnnotationRow | null> {
   const session = databaseSession()
+  const isDoubtful = (): boolean => mustBeRead(row) || isFollowedUp(row)
   // A second read, should an event have outdated the first.
-  for (let reads = 0; reads === 0 || (reads < 2 && mustBeRead(row)); reads++) {
+  for (let reads = 0; reads < 2 && isDoubtful(); reads++) {
     const isRead = await rereadAnnotations(api, [row])
     if (databaseSession() !== session) throw new OtherDatabaseError()
     if (!isRead) throw new NotSentError(failure)

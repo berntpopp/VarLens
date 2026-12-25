@@ -1,50 +1,50 @@
 {
-  "generatedAt": "2026-12-22T07:06:41.521Z",
-  "count": 18,
+  "generatedAt": "2026-12-25T08:11:04.491Z",
+  "count": 16,
   "violations": [
     {
       "file": "PostgresAnalysisGroupsRepository.ts",
-      "line": 142,
+      "line": 145,
+      "snippet": "await client.query(`DELETE FROM ${this.membersTable()} WHERE group_id = $1`, [id])"
+    },
+    {
+      "file": "PostgresAnalysisGroupsRepository.ts",
+      "line": 183,
       "snippet": "await this.pool.query(`DELETE FROM ${this.groupsTable()} WHERE id = $1`, [id])"
     },
     {
       "file": "PostgresCaseLifecycleRepository.ts",
-      "line": 172,
+      "line": 180,
       "snippet": "await client.query(`SET LOCAL statement_timeout = ${MAINTENANCE_STATEMENT_TIMEOUT_MS}`)"
     },
     {
       "file": "PostgresCaseLifecycleRepository.ts",
-      "line": 220,
+      "line": 228,
       "snippet": "await client.query('SET LOCAL lock_timeout = 0')"
     },
     {
       "file": "PostgresCaseMetadataRepository.ts",
-      "line": 168,
+      "line": 149,
       "snippet": "await this.pool.query(`DELETE FROM ${this.table('cohort_groups')} WHERE id = $1`, [cohortId])"
     },
     {
-      "file": "PostgresCaseMetadataRepository.ts",
-      "line": 213,
-      "snippet": "await client.query(`DELETE FROM ${this.table('case_cohort_links')} WHERE case_id = $1`, ["
-    },
-    {
       "file": "PostgresCohortSummaryRepository.ts",
-      "line": 149,
+      "line": 150,
       "snippet": "await client.query(`DELETE FROM ${tbl('cohort_variant_summary')}`)"
     },
     {
       "file": "PostgresCohortSummaryRepository.ts",
-      "line": 353,
+      "line": 354,
       "snippet": "await client.query(`DELETE FROM ${tbl('cohort_column_meta')} WHERE case_id = $1`, [caseId])"
     },
     {
       "file": "PostgresCohortSummaryRepository.ts",
-      "line": 450,
+      "line": 451,
       "snippet": "await client.query(`DELETE FROM ${tbl('cohort_column_meta')} WHERE case_id = $1`, [caseId])"
     },
     {
       "file": "PostgresFilterPresetsRepository.ts",
-      "line": 189,
+      "line": 178,
       "snippet": "await this.pool.query(`DELETE FROM ${this.tableName()} WHERE id = $1`, [id])"
     },
     {
@@ -54,42 +54,32 @@
     },
     {
       "file": "PostgresPanelsRepository.ts",
-      "line": 127,
+      "line": 144,
       "snippet": "await this.pool.query(`DELETE FROM ${this.table('panels')} WHERE id = $1`, [id])"
     },
     {
       "file": "PostgresPanelsRepository.ts",
-      "line": 132,
+      "line": 163,
       "snippet": "await client.query(`DELETE FROM ${this.table('panel_genes')} WHERE panel_id = $1`, [panelId])"
     },
     {
       "file": "PostgresPanelsRepository.ts",
-      "line": 136,
-      "snippet": "await client.query(`UPDATE ${this.table('panels')} SET updated_at = $1 WHERE id = $2`, ["
-    },
-    {
-      "file": "PostgresPanelsRepository.ts",
-      "line": 296,
+      "line": 320,
       "snippet": "await this.pool.query(`DELETE FROM ${this.table('gene_lists')} WHERE id = $1`, [id])"
     },
     {
       "file": "PostgresPanelsRepository.ts",
-      "line": 311,
+      "line": 340,
       "snippet": "await client.query(`DELETE FROM ${this.table('gene_list_items')} WHERE gene_list_id = $1`, ["
     },
     {
       "file": "PostgresPanelsRepository.ts",
-      "line": 325,
-      "snippet": "await client.query(`UPDATE ${this.table('gene_lists')} SET updated_at = $1 WHERE id = $2`, ["
-    },
-    {
-      "file": "PostgresPanelsRepository.ts",
-      "line": 360,
+      "line": 385,
       "snippet": "await this.pool.query(`DELETE FROM ${this.table('region_files')} WHERE id = $1`, [id])"
     },
     {
       "file": "PostgresTagsRepository.ts",
-      "line": 112,
+      "line": 113,
       "snippet": "const result = await this.pool.query(`DELETE FROM ${this.table('tags')} WHERE id = $1`, [id])"
     }
   ]

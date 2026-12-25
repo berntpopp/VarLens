@@ -14,14 +14,21 @@ import type {
   MetricValue
 } from '../../../shared/types/api'
 import { unwrapIpcResult } from '../../../shared/types/errors'
-import { NotSentError } from './annotation-messages'
+import type { ExpectedValues } from '../../../shared/types/expected-values'
+import { unwrapDeleted, unwrapSaved } from './refused-saves'
 import { caseMetricsQuery, metricDefinitionsQuery } from '../queries/case-metrics'
 import { queryApi } from '../queries/gate'
 import { refetchAfterWrite } from '../queries/invalidation'
 import { queryKeys } from '../queries/keys'
 
-const valueText = (value: MetricValue | null | undefined): string | null =>
-  (value?.numeric_value ?? value?.text_value ?? value?.date_value)?.toString() ?? null
+/** The value that a write may replace; none is stored also after somebody deleted it. */
+const expectedMetric = (seen: MetricValue | null, orNone: boolean): ExpectedValues =>
+  Object.fromEntries(
+    (['numeric_value', 'text_value', 'date_value'] as const).map((field) => [
+      field,
+      [...new Set([seen?.[field] ?? null, ...(orNone ? [null] : [])])]
+    ])
+  )
 
 export function useCaseMetrics(caseId: MaybeRefOrGetter<number>) {
   const { data: definitionData } = useQuery(metricDefinitionsQuery)
@@ -37,21 +44,23 @@ export function useCaseMetrics(caseId: MaybeRefOrGetter<number>) {
   ): Promise<void> {
     const id = toValue(caseId)
     const key = queryKeys.caseMetrics(id)
-    const known = valueText(seen)
-    const stored = unwrapIpcResult(await queryApi().caseMetrics.listForCase(id))
-    const current = valueText(stored.find((metric) => metric.metric_id === metricId))
-    if (current !== null && current !== known && current !== valueText(value)) {
-      await refetchAfterWrite(key) // shows it
-      throw new NotSentError('Another value was stored meanwhile, so yours was not saved.')
-    }
-    unwrapIpcResult(await queryApi().caseMetrics.upsert(id, metricId, value))
+    await unwrapSaved(
+      await queryApi().caseMetrics.upsert(id, metricId, value, expectedMetric(seen, true)),
+      'Another value was stored meanwhile, so yours was not saved.',
+      () => refetchAfterWrite(key)
+    )
     await refetchAfterWrite(key)
   }
 
-  async function deleteMetric(metricId: number): Promise<void> {
+  /** Refused when another value is stored than the one shown. */
+  async function deleteMetric(metric: CaseMetricWithDefinition): Promise<void> {
     const id = toValue(caseId)
     const key = queryKeys.caseMetrics(id)
-    unwrapIpcResult(await queryApi().caseMetrics.delete(id, metricId))
+    await unwrapDeleted(
+      await queryApi().caseMetrics.delete(id, metric.metric_id, expectedMetric(metric, false)),
+      'metric',
+      () => refetchAfterWrite(key)
+    )
     await refetchAfterWrite(key)
   }
 

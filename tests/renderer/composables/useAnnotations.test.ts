@@ -282,17 +282,28 @@ describe('saving', () => {
     const a = setup()
     await a.toggleStar(CASE, 11, ...AT)
     await a.upsertGlobalComment(...AT, null)
-    expect(db.api.annotations.upsertPerCase).toHaveBeenCalledWith(CASE, 11, { starred: true })
+    expect(db.api.annotations.upsertPerCase).toHaveBeenCalledWith(
+      CASE,
+      11,
+      { starred: true },
+      undefined
+    )
     expect(db.api.annotations.upsertGlobal).toHaveBeenCalledWith(
       ...AT,
       { global_comment: null },
-      'GRCh38'
+      'GRCh38',
+      undefined
     )
   })
 
   it('a star of a row not loaded yet starts from the one the table shows', async () => {
     await setup().toggleStar(CASE, 11, ...AT, { initialStarred: true, logSource: 'x' })
-    expect(db.api.annotations.upsertPerCase).toHaveBeenCalledWith(CASE, 11, { starred: false })
+    expect(db.api.annotations.upsertPerCase).toHaveBeenCalledWith(
+      CASE,
+      11,
+      { starred: false },
+      undefined
+    )
   })
 
   it('a sibling on the same locus is not touched', async () => {

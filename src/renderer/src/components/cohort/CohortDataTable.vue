@@ -70,7 +70,7 @@
           :variant="item"
           tag-source="carriers"
           @star-toggle="emit('star-toggle', item)"
-          @acmg-select="(classification) => emit('acmg-select', { item, classification })"
+          @acmg-select="(...pick) => emit('acmg-select', item, ...pick)"
           @acmg-evidence-click="emit('acmg-evidence-click', item)"
           @comment-click="emit('comment-click', item)"
         />
@@ -259,7 +259,7 @@ import {
 import CarrierExpandedRow from './CarrierExpandedRow.vue'
 import { EMPTY_VALUE_PLACEHOLDER } from '../../config/displayConfig'
 import AcmgQuickMenu from '../table-cells/AcmgQuickMenu.vue'
-import { provideAcmgQuickMenu } from '../table-cells/acmg-quick-menu'
+import { provideAcmgQuickMenu, type AcmgPick } from '../table-cells/acmg-quick-menu'
 import TagQuickMenu from '../table-cells/TagQuickMenu.vue'
 import { provideTagQuickMenu } from '../table-cells/tag-quick-menu'
 import { useResultSetKeys } from '../table-state/useResultSetKeys'
@@ -323,7 +323,7 @@ const emit = defineEmits<{
   'update:options': [options: unknown]
   'row-click': [variant: CohortVariant]
   'star-toggle': [item: CohortVariant]
-  'acmg-select': [payload: { item: CohortVariant; classification: AcmgClassification | null }]
+  'acmg-select': [item: CohortVariant, ...pick: AcmgPick]
   'acmg-evidence-click': [item: CohortVariant]
   'comment-click': [item: CohortVariant]
   'navigate-to-case': [payload: { caseId: number; item: CohortVariant }]

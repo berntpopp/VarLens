@@ -183,6 +183,10 @@ export class DatabaseService {
     return this._repos.panels
   }
 
+  get storedRecords(): Repositories['storedRecords'] {
+    return this._repos.storedRecords
+  }
+
   get analysisGroups(): AnalysisGroupRepository {
     return this._repos.analysisGroups
   }

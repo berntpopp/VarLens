@@ -4,9 +4,9 @@ import type { TranscriptsDomainContract } from '../../shared/ipc/domains/transcr
 export function createTranscriptsApi(): TranscriptsDomainContract {
   return {
     list: (variantId) => ipcRenderer.invoke('transcripts:list', variantId),
-    switch: (variantId, transcriptId) =>
-      ipcRenderer.invoke('transcripts:switch', variantId, transcriptId),
-    insertAndSwitch: (variantId, transcript) =>
-      ipcRenderer.invoke('transcripts:insertAndSwitch', variantId, transcript)
+    switch: (variantId, transcriptId, expected) =>
+      ipcRenderer.invoke('transcripts:switch', variantId, transcriptId, expected),
+    insertAndSwitch: (variantId, transcript, expected) =>
+      ipcRenderer.invoke('transcripts:insertAndSwitch', variantId, transcript, expected)
   }
 }

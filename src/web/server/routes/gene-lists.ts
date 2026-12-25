@@ -1,4 +1,5 @@
 import { GeneListSetGenesArgsSchema } from '../../../shared/api/schemas/gene-lists'
+import { expectedArgument } from '../../../main/ipc/expected-argument'
 import { getWebGeneReferenceService } from '../web-gene-reference'
 import type { OverrideHandler } from './types'
 
@@ -34,7 +35,8 @@ export function buildGeneListOverrides(): Record<string, OverrideHandler> {
         }
         await session.getWriteExecutor().execute({
           type: 'gene-lists:setGenes',
-          params: [listId, genes]
+          params: [listId, genes],
+          expected: expectedArgument('gene-lists:setGenes', args[2])
         })
         return await session.getReadExecutor().execute({
           type: 'gene-lists:getGenes',

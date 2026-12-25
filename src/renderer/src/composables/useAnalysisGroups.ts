@@ -9,6 +9,7 @@ interface AnalysisGroupOption {
   id: number
   name: string
   group_type: string
+  updated_at: number
   unfinished_members?: UnfinishedFamilyMember[]
 }
 

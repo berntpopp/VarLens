@@ -114,6 +114,7 @@ import { computed, ref } from 'vue'
 import { mdiAccountGroup, mdiClose, mdiDelete, mdiPencil, mdiPlus } from '@mdi/js'
 import { useApiService } from '../../composables/useApiService'
 import { useDialogClose } from '../../composables/useDialogClose'
+import { unwrapDeleted } from '../../composables/refused-saves'
 import { bumpFamilyRevision, useAnalysisGroups } from '../../composables/useAnalysisGroups'
 import { unwrapIpcResult } from '../../../../shared/types/errors'
 import type { AnalysisGroup } from '../../../../shared/types/api'
@@ -134,7 +135,7 @@ const error = ref<string | null>(null)
 const cases = ref<CaseOption[]>([])
 const editing = ref<{ draft: GroupDraft; original: GroupDraft | null } | null>(null)
 const editKey = ref(0)
-const toDelete = ref<Pick<AnalysisGroup, 'id' | 'name'> | null>(null)
+const toDelete = ref<Pick<AnalysisGroup, 'id' | 'name' | 'updated_at'> | null>(null)
 
 const editTitle = computed(() =>
   editing.value?.original ? `Edit ${editing.value.original.name}` : 'New family'
@@ -188,8 +189,12 @@ async function deleteGroup(): Promise<void> {
   const target = toDelete.value
   if (!target) return
   await run(async () => {
-    unwrapIpcResult(await api!.analysisGroups.delete(target.id))
     toDelete.value = null
+    await unwrapDeleted(
+      await api!.analysisGroups.delete(target.id, { updated_at: [target.updated_at] }),
+      'family',
+      loadGroups
+    )
     emit('deleted', target.id)
     bumpFamilyRevision()
     await loadGroups()

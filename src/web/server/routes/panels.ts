@@ -5,10 +5,11 @@ import {
   PanelCreateSchema,
   PanelIdSchema,
   PanelResolutionStatusSchema,
-  PanelUpdateSchema,
   StringDbGenerateSchema,
   ValidateSymbolsSchema
 } from '../../../shared/types/ipc-schemas'
+import { PanelUpdateSchema } from '../../../shared/api/schemas/panels'
+import { expectedArgument } from '../../../main/ipc/expected-argument'
 import {
   autocomplete,
   generateStringDbForSession,
@@ -173,7 +174,7 @@ export function buildPanelOverrides(): Record<string, OverrideHandler> {
 
     'panels:update': {
       async handle(args, _request, reply, { session }) {
-        const [params] = args
+        const [params, expected] = args
         const validated = PanelUpdateSchema.safeParse(params)
         if (!validated.success) {
           reply.code(400)
@@ -186,9 +187,11 @@ export function buildPanelOverrides(): Record<string, OverrideHandler> {
             {
               name: validated.data.name,
               description: validated.data.description,
-              version: validated.data.version
+              version: validated.data.version,
+              genes: validated.data.genes
             }
-          ]
+          ],
+          expected: expectedArgument('panels:update', expected)
         })
       }
     }
