@@ -21,12 +21,12 @@ import type {
   PassphraseWrap
 } from '../../database/db-key-store'
 import { DATABASE_CONFIG } from '../../../shared/config'
-import { existsSync } from 'fs'
 import {
-  readRecoverySidecar,
-  recoverySidecarExists,
-  removeRecoverySidecar
-} from '../../database/recovery-sidecar'
+  assertDriveAnswers,
+  DRIVE_LIMIT_MS,
+  dropRecoverySidecar,
+  onDrive
+} from '../../services/drive/drive-files'
 import type {
   DatabaseInfo,
   DatabaseOpenResult,
@@ -162,11 +162,11 @@ interface ResolvedPasswordCandidate {
   pendingSidecarRecovery?: { dek: string; passWrap: PassphraseWrap }
 }
 
-function resolvePasswordCandidates(
+async function resolvePasswordCandidates(
   vPath: string,
   vPassword: string,
   keyStore: DbKeyStoreWithRecoveryLike
-): ResolvedPasswordCandidate[] {
+): Promise<ResolvedPasswordCandidate[]> {
   const candidates: ResolvedPasswordCandidate[] = []
   const addCandidate = (candidate: ResolvedPasswordCandidate): void => {
     if (!candidates.some((existing) => existing.effectiveKey === candidate.effectiveKey)) {
@@ -179,16 +179,14 @@ function resolvePasswordCandidates(
     addCandidate({ effectiveKey: viaRegistry.dek })
   }
 
-  if (recoverySidecarExists(vPath)) {
-    const sidecar = readRecoverySidecar(vPath)
-    if (sidecar !== null) {
-      const viaSidecar = keyStore.resolveKeyWithPassphraseFromSidecar(sidecar.passWrap, vPassword)
-      if (viaSidecar.ok) {
-        addCandidate({
-          effectiveKey: viaSidecar.dek,
-          pendingSidecarRecovery: { dek: viaSidecar.dek, passWrap: sidecar.passWrap }
-        })
-      }
+  const sidecar = await onDrive({ task: 'readRecoverySidecar' }, vPath)
+  if (sidecar !== null) {
+    const viaSidecar = keyStore.resolveKeyWithPassphraseFromSidecar(sidecar.passWrap, vPassword)
+    if (viaSidecar.ok) {
+      addCandidate({
+        effectiveKey: viaSidecar.dek,
+        pendingSidecarRecovery: { dek: viaSidecar.dek, passWrap: sidecar.passWrap }
+      })
     }
   }
 
@@ -242,7 +240,7 @@ export async function openDatabase(
   const { path: vPath, password: vPassword } = params
 
   // First detect if database is encrypted
-  const { needsPassword } = manager.openDetectEncryption(vPath)
+  const { needsPassword } = await manager.openDetectEncryption(vPath)
   const pendingKeyId =
     keyStore.getKeyStateForPath(vPath) === 'pending' ? keyStore.getKeyIdForPath(vPath) : null
 
@@ -256,7 +254,7 @@ export async function openDatabase(
       }
       candidates = [{ effectiveKey: resolved.dek }]
     } else {
-      candidates = resolvePasswordCandidates(vPath, vPassword, keyStore)
+      candidates = await resolvePasswordCandidates(vPath, vPassword, keyStore)
     }
   } else {
     candidates = [{ effectiveKey: vPassword }]
@@ -277,7 +275,6 @@ export async function openDatabase(
           // Plaintext detection plus a successful open proves the pending
           // migration never swapped. Remove only now, after verification.
           keyStore.removeKey(pendingKeyId)
-          removeRecoverySidecarBestEffort(vPath)
         }
       },
       () => {
@@ -286,6 +283,8 @@ export async function openDatabase(
         enrollOrRepointSidecarRecovery(vPath, dek, passWrap, keyStore)
       }
     )
+
+    if (pendingKeyId !== null && !needsPassword) await dropRecoverySidecar(vPath)
 
     // Trigger async cohort summary rebuild if needed (non-blocking)
     try {
@@ -321,17 +320,6 @@ const PATH_ALREADY_KEYED_ERROR =
 const RECOVERY_SIDECAR_REQUIRED_ERROR =
   'The portable recovery file could not be written. No database was created; check the destination permissions and try again.'
 
-function removeRecoverySidecarBestEffort(dbPath: string): void {
-  try {
-    removeRecoverySidecar(dbPath)
-  } catch (error) {
-    mainLogger.warn(
-      `Failed to remove a recovery sidecar while rolling back database creation: ${error instanceof Error ? error.message : String(error)}`,
-      'database'
-    )
-  }
-}
-
 /**
  * Create a new database at the specified path.
  *
@@ -359,10 +347,13 @@ export async function createDatabase(
   }
 
   if (params.setupPassphrase !== undefined && params.setupPassphrase !== '') {
-    reconcileMissingPendingProvision(params.path, keyStore)
-    const wrapped =
-      keyStore.wrapNewPendingDekWithPassphrase?.(params.path, params.setupPassphrase) ??
-      keyStore.wrapNewDekWithPassphrase(params.path, params.setupPassphrase)
+    await reconcileMissingPendingProvision(params.path, keyStore)
+    // Before a key is stored that would not be used.
+    await assertDriveAnswers(params.path)
+    const wrapped = await (keyStore.wrapNewPendingDekWithPassphrase?.(
+      params.path,
+      params.setupPassphrase
+    ) ?? keyStore.wrapNewDekWithPassphrase(params.path, params.setupPassphrase))
     if (!wrapped.ok) {
       return { success: false, error: PATH_ALREADY_KEYED_ERROR }
     }
@@ -378,7 +369,7 @@ export async function createDatabase(
       // the path isn't permanently burned -- a retry must be able to mint a
       // fresh key for the same path instead of hitting `path-already-keyed`.
       keyStore.removeKey(wrapped.keyId)
-      removeRecoverySidecarBestEffort(params.path)
+      await dropRecoverySidecar(params.path)
       throw error
     }
     const outcome = afterOpening(() => keyStore.activateKey?.(wrapped.keyId))
@@ -386,7 +377,7 @@ export async function createDatabase(
     return { success: true, ...outcome, info: info! }
   }
 
-  reconcileMissingPendingProvision(params.path, keyStore)
+  await reconcileMissingPendingProvision(params.path, keyStore)
   const managed =
     keyStore.createPendingManagedKey?.(params.path) ?? keyStore.createManagedKey(params.path)
   if (managed.ok) {
@@ -411,15 +402,16 @@ export async function createDatabase(
   return { success: false, error: PATH_ALREADY_KEYED_ERROR }
 }
 
-function reconcileMissingPendingProvision(
+async function reconcileMissingPendingProvision(
   dbPath: string,
   keyStore: DbKeyStoreProvisioningLike
-): void {
-  if (existsSync(dbPath) || keyStore.getKeyStateForPath?.(dbPath) !== 'pending') return
+): Promise<void> {
+  if (keyStore.getKeyStateForPath?.(dbPath) !== 'pending') return
+  if (await onDrive({ task: 'hasFile', limitMs: DRIVE_LIMIT_MS }, dbPath)) return
   const keyId = keyStore.getKeyIdForPath?.(dbPath)
   if (keyId === undefined || keyId === null) return
   keyStore.removeKey(keyId)
-  removeRecoverySidecarBestEffort(dbPath)
+  await dropRecoverySidecar(dbPath)
 }
 
 /**
@@ -474,11 +466,11 @@ export async function rekeyDatabase(
  * typed error rather than silently doing nothing -- this doubles as the
  * "managed-key databases only" gate without a separate check.
  */
-export function setRecoveryPassphrase(
+export async function setRecoveryPassphrase(
   passphrase: string,
   getDbManager: () => DatabaseManager,
   keyStore: Pick<DbKeyStoreWithPassphraseLike, 'setPassphraseForVerifiedDek' | 'getKeyIdForPath'>
-): SetRecoveryPassphraseResult {
+): Promise<SetRecoveryPassphraseResult> {
   const manager = getDbManager()
   const currentPath = manager.getCurrentPath()
   if (currentPath === null) {
@@ -500,7 +492,7 @@ export function setRecoveryPassphrase(
     )
   }
 
-  const result = keyStore.setPassphraseForVerifiedDek(keyId, verifiedDek, passphrase)
+  const result = await keyStore.setPassphraseForVerifiedDek(keyId, verifiedDek, passphrase)
   if (!result.ok) {
     if (result.reason === 'cannot-resolve-dek') {
       throw new DatabaseError(

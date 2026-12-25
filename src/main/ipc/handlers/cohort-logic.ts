@@ -11,6 +11,7 @@ import { resolve } from 'node:path'
 import { mainLogger } from '../../services/MainLogger'
 import type { CohortService } from '../../database/cohort'
 import type { DatabaseService } from '../../database/DatabaseService'
+import { readStartupState } from '../../database/read-db'
 import type { DbPool } from '../../database/DbPool'
 import type { RebuildWorkerResponse, RebuildPhase } from '../../workers/rebuild-summary-worker'
 import type { StorageSession } from '../../storage/session'
@@ -394,7 +395,7 @@ export async function runGeneBurdenCompare(
       const pool = getDbPool?.() ?? null
 
       engineRef = new AssociationEngine(
-        db.database,
+        pool === null ? db.database : null,
         (completed, total) => {
           onProgress?.({ completed, total })
         },
@@ -452,11 +453,11 @@ export async function getSummaryStatus(
  * Check if a startup rebuild is needed and spawn the worker if so.
  * Notifies via callbacks so the UI can show a progress indicator.
  */
-export function triggerStartupRebuildIfNeeded(
+export async function triggerStartupRebuildIfNeeded(
   db: DatabaseService,
   callbacks: CohortCallbacks
-): void {
-  if (!db.needsStartupRebuild()) return
+): Promise<void> {
+  if (!(await readStartupState(db)).needsRebuild) return
 
   mainLogger.info(
     'Startup: cohort summary empty with existing variants — spawning rebuild worker',
@@ -464,24 +465,16 @@ export function triggerStartupRebuildIfNeeded(
   )
   callbacks.onSummaryStale?.({ is_stale: true })
 
-  spawnRebuildWorker(db.getPath(), db.getEncryptionKey(), (progress) => {
-    callbacks.onSummaryProgress?.(progress)
-  })
-    .then(() => {
-      mainLogger.info('Startup: cohort summary rebuild completed', 'cohort')
-      try {
-        db.cohort.invalidateColumnMetaCache()
-      } catch (e) {
-        mainLogger.warn(
-          'Failed to invalidate column meta cache after startup rebuild (DB may be closed): ' +
-            (e instanceof Error ? e.message : String(e)),
-          'cohort'
-        )
-      }
-      callbacks.onSummaryFresh?.({ is_stale: false })
+  try {
+    await spawnRebuildWorker(db.getPath(), db.getEncryptionKey(), (progress) => {
+      callbacks.onSummaryProgress?.(progress)
     })
-    .catch((err: Error) => {
-      mainLogger.error(`Startup: cohort summary rebuild failed: ${err.message}`, 'cohort')
-      // Leave is_stale: true so the user can trigger a manual rebuild
-    })
+    mainLogger.info('Startup: cohort summary rebuild completed', 'cohort')
+    db.invalidateColumnMetaCache()
+    callbacks.onSummaryFresh?.({ is_stale: false })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    mainLogger.error(`Startup: cohort summary rebuild failed: ${message}`, 'cohort')
+    // Leave is_stale: true so the user can trigger a manual rebuild
+  }
 }

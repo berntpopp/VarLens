@@ -115,6 +115,7 @@ describe('SqliteStorageSession', () => {
       }
     ]
     const dbPool = {
+      hasWorkers: () => true,
       run: async () => pooledCases,
       destroy: async () => undefined
     }

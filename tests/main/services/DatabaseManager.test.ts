@@ -352,34 +352,34 @@ describe('DatabaseManager', () => {
         await manager.createDatabase(dbPath)
         await manager.close()
 
-        const result = manager.openDetectEncryption(dbPath)
+        const result = await manager.openDetectEncryption(dbPath)
         expect(result.needsPassword).toBe(false)
       } finally {
         cleanupDb(dbPath)
       }
     })
 
-    it('throws DatabaseError for non-existent file', () => {
-      expect(() => {
-        manager.openDetectEncryption('/nonexistent/bad.db')
-      }).toThrow(DatabaseError)
+    it('throws DatabaseError for non-existent file', async () => {
+      await expect(manager.openDetectEncryption('/nonexistent/bad.db')).rejects.toThrow(
+        DatabaseError
+      )
     })
 
-    it('throws for a missing file in an existing folder and does not create it (#489)', () => {
+    it('throws for a missing file in an existing folder and does not create it (#489)', async () => {
       const missing = tempDbPath('-missing')
       try {
-        expect(() => manager.openDetectEncryption(missing)).toThrow(DatabaseError)
+        await expect(manager.openDetectEncryption(missing)).rejects.toThrow(DatabaseError)
         expect(existsSync(missing)).toBe(false)
       } finally {
         cleanupDb(missing)
       }
     })
 
-    it('treats an unreadable/corrupted file as needing a password -- SQLite cannot distinguish it from a wrong-key encrypted file', () => {
+    it('treats an unreadable/corrupted file as needing a password -- SQLite cannot distinguish it from a wrong-key encrypted file', async () => {
       const badPath = tempDbPath('-bad')
       writeFileSync(badPath, 'not a database')
       try {
-        const result = manager.openDetectEncryption(badPath)
+        const result = await manager.openDetectEncryption(badPath)
         expect(result.needsPassword).toBe(true)
       } finally {
         cleanupDb(badPath)
@@ -387,14 +387,14 @@ describe('DatabaseManager', () => {
     })
 
     for (const signature of DATABASE_CONFIG.NON_DATABASE_SIGNATURES) {
-      it(`reports a file starting with ${JSON.stringify(signature)} as damaged, not as encrypted`, () => {
+      it(`reports a file starting with ${JSON.stringify(signature)} as damaged, not as encrypted`, async () => {
         const badPath = tempDbPath('-sig')
         writeFileSync(
           badPath,
           Buffer.concat([Buffer.from(signature, 'latin1'), Buffer.alloc(4096, 7)])
         )
         try {
-          expect(() => manager.openDetectEncryption(badPath)).toThrow(
+          await expect(manager.openDetectEncryption(badPath)).rejects.toThrow(
             expect.objectContaining({ userMessage: DATABASE_CONFIG.MESSAGES.NOT_A_DATABASE })
           )
         } finally {
@@ -412,7 +412,7 @@ describe('DatabaseManager', () => {
         )
         await manager.close()
 
-        const result = manager.openDetectEncryption(dbPath)
+        const result = await manager.openDetectEncryption(dbPath)
         expect(result.needsPassword).toBe(true)
       } finally {
         cleanupDb(dbPath)

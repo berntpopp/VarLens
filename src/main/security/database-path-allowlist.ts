@@ -1,61 +1,70 @@
-import { lstatSync, realpathSync } from 'node:fs'
-import { dirname, isAbsolute, resolve } from 'node:path'
+import { isAbsolute, resolve } from 'node:path'
 import type { DatabaseManager } from '../services/DatabaseManager'
 import { InvalidParametersError } from '../ipc/errors'
 import { DATABASE_CONFIG } from '../../shared/config'
+import { DRIVE_LIMIT_MS, onDrive } from '../services/drive/drive-files'
 import { PathAuthorityStore } from './path-authority-store'
 
 const dialogAllowedDatabasePaths = new PathAuthorityStore()
 
-export function addAllowedDatabasePath(absolutePath: string): void {
+export async function addAllowedDatabasePath(absolutePath: string): Promise<void> {
   if (!isAbsolute(absolutePath) || resolve(absolutePath) !== absolutePath) return
-  dialogAllowedDatabasePaths.add(absolutePath)
+  const facts = await onDrive({ task: 'pathFacts', limitMs: DRIVE_LIMIT_MS }, absolutePath)
+  dialogAllowedDatabasePaths.add(absolutePath, facts)
 }
 
-export function isStrictlyEnrolledDatabasePath(candidate: string): boolean {
-  if (!isAbsolute(candidate)) return false
-
-  const resolved = resolve(candidate)
-  if (resolved !== candidate) return false
-
-  return dialogAllowedDatabasePaths.isAuthorized(resolved)
-}
-
-export function isAllowedDatabasePath(
+/** `limitMs`: rejects when the drive takes longer; left out where the user can cancel. */
+export async function isAllowedDatabasePath(
   candidate: string,
-  getDbManager: () => DatabaseManager
-): boolean {
-  if (isStrictlyEnrolledDatabasePath(candidate)) return true
-  if (!isAbsolute(candidate)) return false
-
-  const canonical = resolve(candidate)
-  if (canonical !== candidate) return false
+  getDbManager: () => DatabaseManager,
+  limitMs?: number
+): Promise<boolean> {
+  if (!isAbsolute(candidate) || resolve(candidate) !== candidate) return false
+  const facts = await onDrive({ task: 'pathFacts', limitMs }, candidate)
 
   // A dialog enrollment is a pinned capability. If its target changed,
   // fail closed instead of resurrecting the stale path merely because the
   // same lexical string is still present in current/recent metadata.
-  if (dialogAllowedDatabasePaths.hasEnrollment(canonical)) {
-    return dialogAllowedDatabasePaths.isAuthorized(canonical)
+  if (dialogAllowedDatabasePaths.hasEnrollment(candidate)) {
+    return dialogAllowedDatabasePaths.isAuthorized(candidate, facts)
   }
 
   // Persisted current/recent metadata records only a lexical path; it does
   // not retain the real target needed to pin a symlink. Require the user to
   // select such paths again so the session store can capture that target.
-  if (resolvesThroughSymlink(canonical)) return false
-
-  const manager = getDbManager()
-  const currentPath = manager.getCurrentPath()
-  if (currentPath !== null && isExactMetadataPath(currentPath, canonical)) return true
-  return manager.getRecentDatabases().some((db) => isExactMetadataPath(db.path, canonical))
+  if (facts.isThroughLink) return false
+  return isKnownDatabasePath(candidate, getDbManager)
 }
 
-/** Refuse a write target that is the open or a recent database (or its sidecar files). */
-export function assertNotDatabaseFile(target: string, getDbManager: () => DatabaseManager): void {
+/** Whether it is the open or a recent database, by its path alone. */
+export function isKnownDatabasePath(
+  candidate: string,
+  getDbManager: () => DatabaseManager
+): boolean {
+  if (!isAbsolute(candidate) || resolve(candidate) !== candidate) return false
   const manager = getDbManager()
-  const databases = [manager.getCurrentPath(), ...manager.getRecentDatabases().map((d) => d.path)]
-    .filter((p): p is string => p !== null && p !== '')
-    .flatMap((p) => ['', ...DATABASE_CONFIG.SIDECAR_SUFFIXES].map((s) => comparablePath(p + s)))
-  if (databases.includes(comparablePath(target))) {
+  if (manager.getCurrentPath() === candidate) return true
+  return manager.getRecentDatabases().some((db) => db.path === candidate)
+}
+
+/** How long an export waits for the drives of other databases than its own. */
+const OTHER_DRIVES_LIMIT_MS = 2_000
+
+/** Refuse a write target that is the open or a recent database (or its sidecar files). */
+export async function assertNotDatabaseFile(
+  target: string,
+  getDbManager: () => DatabaseManager
+): Promise<void> {
+  const manager = getDbManager()
+  const paths = [manager.getCurrentPath(), ...manager.getRecentDatabases().map((d) => d.path)]
+  const known = new Set(paths.filter((path): path is string => path !== null && path !== ''))
+  // A target on a drive that does not answer is refused here, so the drives of the
+  // databases need not answer: a path that leads to one would lead to that drive.
+  const [realTarget, ...databases] = await Promise.all([
+    onDrive({ task: 'realPaths', limitMs: DRIVE_LIMIT_MS }, target),
+    ...[...known].map(realDatabaseFiles)
+  ])
+  if (databases.flat().map(comparable).includes(comparable(realTarget[0]))) {
     throw new InvalidParametersError(
       'Export target is a database file',
       DATABASE_CONFIG.MESSAGES.EXPORT_TARGET_IS_DATABASE
@@ -63,34 +72,18 @@ export function assertNotDatabaseFile(target: string, getDbManager: () => Databa
   }
 }
 
-function comparablePath(filePath: string): string {
-  let resolved = resolve(filePath)
+async function realDatabaseFiles(path: string): Promise<string[]> {
+  const files = DATABASE_CONFIG.SIDECAR_SUFFIXES.map((suffix) => path + suffix)
   try {
-    resolved = realpathSync.native(resolved) // follow symlinks to an existing file
+    return await onDrive({ task: 'realPaths', limitMs: OTHER_DRIVES_LIMIT_MS }, path, files)
   } catch {
-    // Not on disk yet: the lexical path is all there is to compare.
-  }
-  // macOS and Windows file systems are case-insensitive by default.
-  return process.platform === 'linux' ? resolved : resolved.toLowerCase()
-}
-
-function isExactMetadataPath(storedPath: string, candidate: string): boolean {
-  return isAbsolute(storedPath) && resolve(storedPath) === storedPath && storedPath === candidate
-}
-
-function resolvesThroughSymlink(filePath: string): boolean {
-  let cursor = filePath
-  while (true) {
-    try {
-      if (lstatSync(cursor).isSymbolicLink()) return true
-    } catch {
-      // Missing leaf paths may still have a symlinked existing ancestor.
-    }
-    const parent = dirname(cursor)
-    if (parent === cursor) return false
-    cursor = parent
+    return [path, ...files].map((file) => resolve(file))
   }
 }
+
+/** macOS and Windows file systems are case-insensitive by default. */
+const comparable = (path: string): string =>
+  process.platform === 'linux' ? path : path.toLowerCase()
 
 /** Test-only reset helper. Do not call from production code. */
 export function __resetDatabasePathAllowlistForTests(): void {

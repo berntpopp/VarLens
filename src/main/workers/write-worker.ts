@@ -16,6 +16,7 @@ import Database from 'better-sqlite3-multiple-ciphers'
 import { DATABASE_CONFIG } from '../../shared/config'
 import { createRepositories } from '../database/createRepositories'
 import { assertNotHexLiteralKey } from '../database/sqlcipher-key-guard'
+import { runSessionWrite } from '../database/session-writes'
 import { encodeWorkerError } from '../database/worker-error-codec'
 import { executeSqliteWriteTask } from '../storage/sqlite/sqlite-write-dispatch'
 import { applyAuthWrite } from '../services/auth/auth-writes'
@@ -68,11 +69,13 @@ port.on('message', (request: WriteWorkerRequest) => {
       const result =
         'auth' in request
           ? applyAuthWrite(db, request.auth)
-          : request.actor !== undefined
-            ? await runWithRequestContext({ actor: request.actor, runtime: 'desktop' }, () =>
-                executeSqliteWriteTask(repos, request.task)
-              )
-            : await executeSqliteWriteTask(repos, request.task)
+          : 'write' in request
+            ? runSessionWrite({ ...repos, database: db }, request.write, request.args)
+            : request.actor !== undefined
+              ? await runWithRequestContext({ actor: request.actor, runtime: 'desktop' }, () =>
+                  executeSqliteWriteTask(repos, request.task)
+                )
+              : await executeSqliteWriteTask(repos, request.task)
       response = { id: request.id, ok: true, result }
     } catch (error) {
       response = { id: request.id, ok: false, error: encodeWorkerError(error) }

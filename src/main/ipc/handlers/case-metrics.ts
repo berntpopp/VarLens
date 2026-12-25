@@ -1,4 +1,5 @@
 import { wrapHandler } from '../errorHandler'
+import { readDb } from '../../database/read-db'
 import type { HandlerDependencies } from '../types'
 import {
   CaseMetricCaseIdSchema,
@@ -27,7 +28,7 @@ export function registerCaseMetricHandlers({
           .getReadExecutor()
           .execute({ type: 'case-metrics:listDefinitions', params: [] })
       }
-      return getDb().metadata.listMetricDefinitions()
+      return await readDb(getDb(), 'case-metrics:listDefinitions')
     })
   })
 
@@ -82,7 +83,7 @@ export function registerCaseMetricHandlers({
           .getReadExecutor()
           .execute({ type: 'case-metrics:listForCase', params: [validated.data] })
       }
-      return getDb().metadata.listCaseMetrics(validated.data)
+      return await readDb(getDb(), 'case-metrics:listForCase', validated.data)
     })
   })
 

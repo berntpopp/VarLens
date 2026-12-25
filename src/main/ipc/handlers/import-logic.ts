@@ -12,13 +12,14 @@
  * sessions continue through the existing append pipeline
  * (`startMultiFileImportSqlite`).
  */
-import { statSync } from 'node:fs'
 import { basename } from 'node:path'
+import { DRIVE_LIMIT_MS, onDrive } from '../../services/drive/drive-files'
 import { mainLogger } from '../../services/MainLogger'
 import { importDataReport, mergeUnrankedClinvar } from '../../import/unranked-clinvar'
 import { ConflictError } from '../errors'
 import { API_CONFIG } from '../../../shared/config/api.config'
 import type { DatabaseService } from '../../database/DatabaseService'
+import { readDb, writeDb } from '../../database/read-db'
 import {
   createCohortStaleAnnouncer,
   settleAfterWorkerImport,
@@ -316,7 +317,7 @@ async function startMultiFileImportSqlite(
   const caseId = firstResult.caseId
   const fileResults: MultiFileImportFileResult[] = []
 
-  recordImportFile(db, caseId, firstFile, firstResult.variantCount)
+  await recordImportFile(db, caseId, firstFile, firstResult.variantCount)
 
   fileResults.push({
     filePath: firstFile.filePath,
@@ -343,8 +344,7 @@ async function startMultiFileImportSqlite(
     null
   if (lockedGenomeBuild === null) {
     try {
-      const caseRow = db.cases.getCase(caseId)
-      lockedGenomeBuild = caseRow.genome_build ?? null
+      lockedGenomeBuild = (await readDb(db, 'cases:genomeBuild', caseId)) ?? null
     } catch {
       lockedGenomeBuild = null
     }
@@ -390,14 +390,14 @@ async function startMultiFileImportSqlite(
         createWorkerClient:
           executor instanceof SqliteImportExecutor ? executor.createWorkerClient : undefined
       })
-      results.forEach((result, n) => {
+      for (const [n, result] of results.entries()) {
         const { spec, index } = appended[n]
-        if (result.cancelled === true) return
+        if (result.cancelled === true) continue
         if (result.error !== undefined) {
           outcomes.set(index, appendFailure(spec, result.error))
-          return
+          continue
         }
-        recordImportFile(db, caseId, spec, result.variantCount)
+        await recordImportFile(db, caseId, spec, result.variantCount)
         totalVariants += result.variantCount
         totalSkipped += result.skipped
         unrankedLists.push(result.unrankedClinvar)
@@ -409,7 +409,7 @@ async function startMultiFileImportSqlite(
           variantType: spec.variantType,
           variantCount: result.variantCount
         })
-      })
+      }
     } catch (error) {
       for (const { spec, index } of appended) {
         if (!outcomes.has(index)) outcomes.set(index, appendFailure(spec, error))
@@ -459,17 +459,17 @@ function appendFailure(spec: MultiFileImportSpec, error: unknown): MultiFileImpo
 }
 
 /** Per-file provenance of a multi-file case (best effort). */
-function recordImportFile(
+async function recordImportFile(
   db: DatabaseService,
   caseId: number,
   spec: MultiFileImportSpec,
   variantCount: number
-): void {
+): Promise<void> {
   try {
-    db.cases.insertImportFile({
+    await writeDb(db, 'import-file:record', {
       case_id: caseId,
       file_path: spec.filePath,
-      file_size: statSync(spec.filePath).size,
+      file_size: await onDrive({ task: 'fileSize', limitMs: DRIVE_LIMIT_MS }, spec.filePath),
       variant_type: spec.variantType,
       caller: spec.caller,
       variant_count: variantCount,

@@ -7,8 +7,6 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
-import Database from 'better-sqlite3-multiple-ciphers'
-import { closeSync, existsSync, openSync, readSync, rmSync } from 'node:fs'
 import { DatabaseService } from '../database/DatabaseService'
 import {
   DatabaseError,
@@ -16,15 +14,39 @@ import {
   DatabaseSwitchedError,
   WrongPasswordError
 } from '../database/errors'
-import { isNotADatabaseError } from '../database/sqlite-error'
-import { InvalidParametersError } from '../ipc/errors'
-import { DATABASE_CONFIG } from '../../shared/config'
+import { AppError } from '../ipc/errors'
+import { ErrorCode } from '../../shared/types/errors'
+import { CancellableSwitches } from './cancellable-switches'
 import { RecentDatabasesService, type RecentDatabase } from './RecentDatabasesService'
 import { mainLogger } from './MainLogger'
 import { createSqliteStorageSession } from '../storage/sqlite/createSqliteStorageSession'
 import { migrateSqliteOffThread } from '../database/migrate-off-thread'
-import { assertNoActiveDatabaseWork } from './jobs/database-activity'
+import { DriveNotAnsweringError, onDrive } from './drive/drive-files'
+import { keepAsStuck } from './drive/stuck-threads'
+import { DriveWatch, type DriveState } from './drive/drive-watch'
+import {
+  assertNoActiveDatabaseWork,
+  giveUpDatabaseWork,
+  listActiveDatabaseWork
+} from './jobs/database-activity'
 import type { StorageSession } from '../storage/session'
+
+/** A longer step on the open file, see `withLifecycleLock`. */
+interface Lock {
+  /** The drive was lost and the user went on: what is open now is not its business. */
+  isGivenUp: boolean
+  work: Promise<unknown>
+  fail: (error: Error) => void
+}
+
+/** For a password change or an encryption; nobody can say how far it got. */
+const LOCK_LOST =
+  'The drive with the database stopped answering meanwhile. Nothing is lost, but this may still ' +
+  'be finished when the drive answers again. If the new password does not open the database ' +
+  'then, use the old one.'
+
+/** How long the closing of the database before is waited for; it goes on after that. */
+const CLOSE_LIMIT_MS = 5_000
 
 /**
  * DatabaseManager class
@@ -42,12 +64,19 @@ export class DatabaseManager {
   /** Settles when the last `withLifecycleLock` is over. */
   private lockReleased: Promise<unknown> = Promise.resolve()
   /** Re-entrancy scope so operations inside `withLifecycleLock` don't deadlock on `serialize`. */
-  private readonly lifecycleLockScope = new AsyncLocalStorage<boolean>()
+  private readonly lifecycleLockScope = new AsyncLocalStorage<Lock>()
+  private lock: Lock | null = null
   /** The session that was open when the current IPC call began. */
   private readonly callScope = new AsyncLocalStorage<{ sessionId: string | null }>()
   /** Openings on their way that the user may cancel, see `runSwitch`. */
-  private readonly switches = new Set<{ isCancelled: boolean }>()
-  private readonly switchScope = new AsyncLocalStorage<{ isCancelled: boolean }>()
+  private readonly switches = new CancellableSwitches()
+  /** What still works on a file although nobody waits for it, by path: the next one does. */
+  private readonly leftWork = new Map<string, Promise<unknown>>()
+  private lastOpening: Promise<unknown> | null = null
+  /** Of the drive with the open file; stays while the file is encrypted. */
+  private drive: DriveWatch | null = null
+  /** Told when the drive of the open database stops answering, and when it is back. */
+  onDriveState: (state: DriveState) => void = () => undefined
 
   /**
    * Create a DatabaseManager
@@ -69,7 +98,7 @@ export class DatabaseManager {
    * @throws DatabaseError if database cannot be opened
    */
   async open(dbPath: string, key?: string): Promise<void> {
-    if (this.lifecycleLockScope.getStore() === true) return this.openUnlocked(dbPath, key)
+    if (this.isInLock()) return this.openUnlocked(dbPath, key)
     return this.serialize(() => this.openUnlocked(dbPath, key))
   }
 
@@ -77,13 +106,11 @@ export class DatabaseManager {
     assertNoActiveDatabaseWork('open a database')
     try {
       await this.closeUnlocked()
-
+      await this.whenLeftAlone(dbPath)
       const newSession = await this.createSqliteSession(dbPath, key)
       await this.replaceSession(newSession, dbPath)
     } catch (error) {
-      if (error instanceof WrongPasswordError) {
-        throw error
-      }
+      if (error instanceof WrongPasswordError || error instanceof AppError) throw error
 
       throw new DatabaseError(
         `Failed to open database at ${dbPath}`,
@@ -103,30 +130,11 @@ export class DatabaseManager {
    * @returns Object indicating if password is needed
    * @throws DatabaseError if database cannot be read
    */
-  openDetectEncryption(dbPath: string): { needsPassword: boolean } {
-    let testDb: Database.Database | null = null
-
-    try {
-      // Raw read-only probe: never creates a missing file, never migrates.
-      testDb = new Database(dbPath, { fileMustExist: true, readonly: true })
-      testDb.prepare('SELECT count(*) FROM sqlite_master').get()
-      return { needsPassword: false }
-    } catch (error) {
-      if (isNotADatabaseError(error)) {
-        assertNoPlaintextSignature(dbPath)
-        return { needsPassword: true }
-      }
-
-      throw new DatabaseError(
-        `Failed to read database at ${dbPath}`,
-        error instanceof Error ? error : undefined
-      )
-    } finally {
-      testDb?.close()
-    }
+  openDetectEncryption(dbPath: string): Promise<{ needsPassword: boolean }> {
+    return onDrive({ task: 'detectEncryption' }, dbPath)
   }
 
-  detectSqliteEncryption(path: string): { needsPassword: boolean } {
+  detectSqliteEncryption(path: string): Promise<{ needsPassword: boolean }> {
     return this.openDetectEncryption(path)
   }
 
@@ -145,15 +153,20 @@ export class DatabaseManager {
   }
 
   private async createDatabaseUnlocked(dbPath: string, key?: string): Promise<void> {
-    assertNoActiveDatabaseWork('create a database')
-    const isNewFile = !existsSync(dbPath)
+    this.assertIdle('create a database')
+    let isNewFile = false
     try {
+      await this.whenLeftAlone(dbPath)
+      const hasFile = await this.switches.unlessGivenUp(
+        dbPath,
+        onDrive({ task: 'hasFile' }, dbPath)
+      )
+      isNewFile = !hasFile
       await this.switchDatabaseUnlocked(dbPath, key)
     } catch (error) {
       // Its key goes too, so nobody could open what was created meanwhile.
-      if (error instanceof DatabaseSwitchCancelledError && isNewFile) {
-        for (const suffix of ['', '-wal', '-shm']) rmSync(dbPath + suffix, { force: true })
-      }
+      if (error instanceof DatabaseSwitchCancelledError && isNewFile) this.removeNew(dbPath)
+      if (error instanceof AppError) throw error
       throw new DatabaseError(
         `Failed to create database at ${dbPath}`,
         error instanceof Error ? error : undefined
@@ -181,15 +194,20 @@ export class DatabaseManager {
   }
 
   private async switchDatabaseUnlocked(newPath: string, key?: string): Promise<void> {
-    assertNoActiveDatabaseWork('switch database')
+    this.assertIdle('switch database')
     let newSession: StorageSession | null = null
     try {
-      this.assertNotCancelled()
+      this.switches.assertNotCancelled()
+      await this.whenLeftAlone(newPath)
       newSession = await this.createSqliteSession(newPath, key)
       await this.replaceSession(newSession, newPath)
     } catch (error) {
       if (newSession !== null) await closeBestEffort(newSession, 'new')
-      if (error instanceof WrongPasswordError || error instanceof DatabaseSwitchCancelledError) {
+      if (
+        error instanceof WrongPasswordError ||
+        error instanceof DatabaseSwitchCancelledError ||
+        error instanceof AppError
+      ) {
         throw error
       }
       throw new DatabaseError(
@@ -205,9 +223,11 @@ export class DatabaseManager {
    * not tell which of the two is open. So an error means that `session` was not taken.
    */
   private async replaceSession(session: StorageSession, recentPath: string | null): Promise<void> {
-    this.assertNotCancelled()
+    this.switches.assertNotCancelled()
     const previous = this.currentSession
+    const previousDrive = this.drive
     this.currentSession = session
+    this.watchDrive(session)
     this.sessionIds = [randomUUID()]
     if (recentPath !== null) {
       try {
@@ -216,30 +236,16 @@ export class DatabaseManager {
         mainLogger.warn(`Could not store the recent databases: ${text(error)}`, 'DatabaseManager')
       }
     }
-    if (previous !== null) await closeBestEffort(previous, 'previous')
+    if (previous !== null) await this.closePrevious(previous, previousDrive)
   }
 
-  /**
-   * Runs an opening that `cancelSwitch` can stop. The work itself may hang (a network
-   * drive, a server that waits for a lock) and is left alone; what it opens in the
-   * end is closed again instead of replacing the open database.
-   */
-  async runSwitch<T>(open: () => Promise<T>): Promise<T> {
-    const running = { isCancelled: false }
-    this.switches.add(running)
-    try {
-      return await this.switchScope.run(running, open)
-    } finally {
-      this.switches.delete(running)
-    }
+  /** Runs an opening that `cancelSwitch` can stop. */
+  runSwitch<T>(open: () => Promise<T>): Promise<T> {
+    return this.switches.run(open)
   }
 
   cancelSwitch(): void {
-    for (const running of this.switches) running.isCancelled = true
-  }
-
-  private assertNotCancelled(): void {
-    if (this.switchScope.getStore()?.isCancelled === true) throw new DatabaseSwitchCancelledError()
+    this.switches.cancelAll()
   }
 
   async switchToSqlite(path: string, key?: string): Promise<void> {
@@ -255,7 +261,7 @@ export class DatabaseManager {
     }
 
     return this.serialize(async () => {
-      assertNoActiveDatabaseWork('switch database')
+      this.assertIdle('switch database')
       await this.replaceSession(session, null)
     })
   }
@@ -267,7 +273,7 @@ export class DatabaseManager {
    * Safe to call even if no database is open.
    */
   async close(): Promise<void> {
-    if (this.lifecycleLockScope.getStore() === true) return this.closeUnlocked()
+    if (this.isInLock()) return this.closeUnlocked()
     return this.serialize(() => this.closeUnlocked())
   }
 
@@ -283,17 +289,27 @@ export class DatabaseManager {
     fn: () => Promise<T>,
     options: { keepsData?: boolean } = {}
   ): Promise<T> {
+    let fail: Lock['fail'] = () => undefined
+    const isLost = new Promise<never>((_, reject) => {
+      fail = reject
+    })
     const run = this.serialize(async () => {
       const before = this.sessionIds
+      const lock: Lock = { isGivenUp: false, work: run, fail }
+      this.lock = lock
       try {
-        return await this.lifecycleLockScope.run(true, fn)
+        return await this.lifecycleLockScope.run(lock, fn)
       } finally {
+        if (this.lock === lock) this.lock = null
+        if (this.currentSession === null) this.watchDrive(null)
         const isReopened = this.currentSession !== null && this.sessionIds !== before
-        if (options.keepsData === true && isReopened) this.sessionIds.push(...before)
+        if (options.keepsData === true && isReopened && !lock.isGivenUp) {
+          this.sessionIds.push(...before)
+        }
       }
     })
     this.lockReleased = run.catch(() => undefined)
-    return run
+    return Promise.race([run, isLost])
   }
 
   private async closeUnlocked(): Promise<void> {
@@ -301,8 +317,98 @@ export class DatabaseManager {
       const session = this.currentSession
       this.currentSession = null
       this.sessionIds = []
-      await session.close()
+      if (this.drive !== null && this.drive.state !== 'answers') {
+        session.giveUp?.(new DriveNotAnsweringError(this.drive.path))
+      } else {
+        const isClosed = keepAsStuck()
+        await session.close({ waitForReads: this.lock !== null }).finally(isClosed)
+      }
     }
+    // In the lock the file is still in use, and opened again afterwards.
+    if (this.lock === null) this.watchDrive(null)
+  }
+
+  private isInLock(): boolean {
+    const lock = this.lifecycleLockScope.getStore()
+    // It took too long: what is open now must stay open.
+    if (lock?.isGivenUp === true) throw new DatabaseSwitchCancelledError()
+    return lock !== undefined
+  }
+
+  /** `null`: no file is open. */
+  private watchDrive(session: StorageSession | null): void {
+    this.drive?.stop()
+    this.drive = null
+    if (session?.workspace.kind !== 'sqlite' || session.driveLost === undefined) return
+    const { path } = session.workspace
+    this.drive = new DriveWatch(path, {
+      isBusy: () => this.lock !== null || listActiveDatabaseWork().length > 0,
+      onChange: (state) => {
+        mainLogger.warn(`The drive of the open database: ${state}`, 'DatabaseManager')
+        if (state === 'lost') {
+          this.currentSession?.driveLost?.(new DriveNotAnsweringError(path))
+          this.lock?.fail(new AppError(ErrorCode.DB_ERROR, 'The drive was lost', LOCK_LOST))
+        }
+        if (state === 'answers') this.currentSession?.driveIsBack?.()
+        this.onDriveState(state)
+      }
+    })
+  }
+
+  /** Whether the drive of the open database answers, and what a call is told when it is lost. */
+  getDrive(): { state: DriveState; refusal: AppError | null } {
+    const state = this.drive?.state ?? 'answers'
+    const isLost = this.drive !== null && state === 'lost'
+    return { state, refusal: isLost ? new DriveNotAnsweringError(this.drive!.path) : null }
+  }
+
+  /** Work that hangs with the drive of the old database must not keep the user there. */
+  private assertIdle(action: string): void {
+    if (this.drive?.state === 'lost') {
+      giveUpDatabaseWork(new DriveNotAnsweringError(this.drive.path))
+    }
+    assertNoActiveDatabaseWork(action)
+  }
+
+  private async closePrevious(session: StorageSession, drive: DriveWatch | null): Promise<void> {
+    const giveUp = (): void =>
+      session.giveUp?.(new DriveNotAnsweringError(drive?.path ?? 'the database'))
+    if (drive !== null && drive.state !== 'answers') return giveUp()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const tooLong = new Promise<'tooLong'>((resolve) => {
+      timer = setTimeout(() => resolve('tooLong'), CLOSE_LIMIT_MS)
+    })
+    const closed = closeBestEffort(session, 'previous')
+    const isOver = keepAsStuck()
+    void closed.then(isOver)
+    if ((await Promise.race([closed, tooLong])) === 'tooLong') {
+      mainLogger.warn('Closing the previous database takes long and goes on', 'DatabaseManager')
+    }
+    clearTimeout(timer)
+  }
+
+  private removeNew(dbPath: string): void {
+    const removal: Promise<unknown> = (this.lastOpening ?? Promise.resolve())
+      .catch(() => undefined)
+      .then(() => onDrive({ task: 'removeNewDatabase' }, dbPath))
+      .catch((error: unknown) =>
+        mainLogger.warn(`Could not remove a cancelled database: ${text(error)}`, 'DatabaseManager')
+      )
+    this.leaveWork(dbPath, removal)
+  }
+
+  private leaveWork(dbPath: string, work: Promise<unknown>): void {
+    const left = work
+      .catch(() => undefined)
+      .finally(() => {
+        if (this.leftWork.get(dbPath) === left) this.leftWork.delete(dbPath)
+      })
+    this.leftWork.set(dbPath, left)
+  }
+
+  private async whenLeftAlone(dbPath: string): Promise<void> {
+    const work = this.leftWork.get(dbPath)
+    if (work !== undefined) await this.switches.unlessGivenUp(dbPath, work)
   }
 
   /** Names the open session; never used for another one, see `DatabaseInfo.sessionId`. */
@@ -317,7 +423,7 @@ export class DatabaseManager {
 
   /** While the database is encrypted there is none for a moment: waits for that. */
   async whenReopened(): Promise<void> {
-    if (this.currentSession === null) await this.lockReleased
+    if (this.currentSession === null && this.drive?.state !== 'lost') await this.lockReleased
   }
 
   /**
@@ -396,6 +502,7 @@ export class DatabaseManager {
     name: string
     encrypted: boolean
     unencryptedMigratable: boolean
+    drive?: DriveState
   } | null {
     if (this.currentSession === null) {
       return null
@@ -417,7 +524,8 @@ export class DatabaseManager {
       path: this.currentSession.workspace.path,
       name: this.currentSession.workspace.name,
       encrypted: this.currentSession.workspace.encrypted,
-      unencryptedMigratable: !this.currentSession.workspace.encrypted
+      unencryptedMigratable: !this.currentSession.workspace.encrypted,
+      ...(this.drive !== null && this.drive.state !== 'answers' ? { drive: this.drive.state } : {})
     }
   }
 
@@ -455,23 +563,27 @@ export class DatabaseManager {
    * Public methods take the lock; the `*Unlocked` helpers never do (no re-entry deadlock).
    */
   private serialize<T>(step: () => Promise<T>): Promise<T> {
+    if (this.lock !== null && this.drive?.state === 'lost') {
+      // A password change or encryption hangs with the drive: it must not keep the user there.
+      this.lock.isGivenUp = true
+      this.leaveWork(this.drive.path, this.lock.work)
+      this.lock = null
+      this.lifecycleTail = Promise.resolve()
+      this.lockReleased = Promise.resolve()
+    }
     const run = this.lifecycleTail.then(step)
     this.lifecycleTail = run.catch(() => undefined)
     return run
   }
 
   private async createSqliteSession(dbPath: string, key?: string): Promise<StorageSession> {
-    // Schema + migrations run in a worker first (main stays responsive); the
-    // constructor's own pass is then a no-op. On worker failure the main-thread
-    // pass below runs as before and raises the canonical error.
-    const migration = await migrateSqliteOffThread(dbPath, key)
-    if (migration.error !== undefined && !/not a database/i.test(migration.error)) {
-      mainLogger.warn(
-        `Off-thread migration failed, migrating on main instead: ${migration.error}`,
-        'DatabaseManager'
-      )
-    }
-    return createSqliteStorageSession(dbPath, key)
+    // The worker opens and migrates the file. Main would do it itself only where no
+    // worker is (unit tests), as it must not wait for the drive.
+    const opening = migrateSqliteOffThread(dbPath, key)
+    this.lastOpening = opening
+    const migration = await this.switches.unlessGivenUp(dbPath, opening)
+    if (migration.error !== undefined) throw migration.error
+    return createSqliteStorageSession(dbPath, key, {}, migration.ran)
   }
 }
 
@@ -482,25 +594,5 @@ async function closeBestEffort(session: StorageSession, which: string): Promise<
     await session.close()
   } catch (error) {
     mainLogger.warn(`Failed to close the ${which} session: ${text(error)}`, 'DatabaseManager')
-  }
-}
-
-/** "Not a database" from a file with a known plaintext header: damaged, not encrypted. */
-function assertNoPlaintextSignature(dbPath: string): void {
-  const head = Buffer.alloc(16)
-  const fd = openSync(dbPath, 'r')
-  try {
-    readSync(fd, head, 0, head.length, 0)
-  } finally {
-    closeSync(fd)
-  }
-  // ponytail: only known signatures; random garbage still looks like ciphertext.
-  if (
-    DATABASE_CONFIG.NON_DATABASE_SIGNATURES.some((sig) => head.toString('latin1').startsWith(sig))
-  ) {
-    throw new InvalidParametersError(
-      `Not an encrypted database (plaintext header): ${dbPath}`,
-      DATABASE_CONFIG.MESSAGES.NOT_A_DATABASE
-    )
   }
 }

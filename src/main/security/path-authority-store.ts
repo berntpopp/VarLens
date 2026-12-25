@@ -1,25 +1,23 @@
-import { lstatSync, realpathSync } from 'node:fs'
-import { dirname, isAbsolute, resolve } from 'node:path'
+import { isAbsolute, resolve } from 'node:path'
+import { readPathFacts, type PathFacts } from './path-facts'
 
-interface PathEnrollment {
-  realPath: string | null
-  realParent: string | null
-}
+type PathEnrollment = Pick<PathFacts, 'realPath' | 'realParent'>
 
 /**
  * Session-scoped capability store for paths returned by trusted dialogs.
  * Existing symlinks are pinned to the target selected at enrollment time;
  * a later retarget therefore invalidates the capability.
+ *
+ * `facts` are read from the disk here unless the caller already has them, which it must
+ * for a path that may be on a network drive.
  */
 export class PathAuthorityStore {
   private readonly enrollments = new Map<string, PathEnrollment>()
 
-  add(filePath: string): void {
+  add(filePath: string, facts?: PathFacts): void {
     const lexicalPath = resolve(filePath)
-    this.enrollments.set(lexicalPath, {
-      realPath: tryRealpath(lexicalPath),
-      realParent: tryRealpath(dirname(lexicalPath))
-    })
+    const { realPath, realParent } = facts ?? readPathFacts(lexicalPath)
+    this.enrollments.set(lexicalPath, { realPath, realParent })
   }
 
   remove(filePath: string): void {
@@ -30,7 +28,7 @@ export class PathAuthorityStore {
     return isAbsolute(filePath) && this.enrollments.has(resolve(filePath))
   }
 
-  isAuthorized(filePath: string): boolean {
+  isAuthorized(filePath: string, facts?: PathFacts): boolean {
     if (!isAbsolute(filePath)) return false
     const lexicalPath = resolve(filePath)
     if (lexicalPath !== filePath) return false
@@ -38,40 +36,16 @@ export class PathAuthorityStore {
     const enrollment = this.enrollments.get(lexicalPath)
     if (enrollment === undefined) return false
 
-    const currentRealPath = tryRealpath(lexicalPath)
-    if (enrollment.realPath !== null) {
-      return currentRealPath === enrollment.realPath
-    }
+    const current = facts ?? readPathFacts(lexicalPath)
+    if (enrollment.realPath !== null) return current.realPath === enrollment.realPath
 
     // Save dialogs can enroll a path before the file exists. Once created,
     // accept a regular path at the same stable parent, never a new symlink.
-    if (currentRealPath === null) return parentIsStable(lexicalPath, enrollment.realParent)
-    if (isSymbolicLink(lexicalPath)) return false
-    return parentIsStable(lexicalPath, enrollment.realParent)
+    if (current.realPath !== null && current.isLink) return false
+    return current.realParent === enrollment.realParent
   }
 
   clear(): void {
     this.enrollments.clear()
-  }
-}
-
-function parentIsStable(filePath: string, enrolledParent: string | null): boolean {
-  const currentParent = tryRealpath(dirname(filePath))
-  return enrolledParent === null ? currentParent === null : currentParent === enrolledParent
-}
-
-function tryRealpath(filePath: string): string | null {
-  try {
-    return realpathSync.native(filePath)
-  } catch {
-    return null
-  }
-}
-
-function isSymbolicLink(filePath: string): boolean {
-  try {
-    return lstatSync(filePath).isSymbolicLink()
-  } catch {
-    return false
   }
 }

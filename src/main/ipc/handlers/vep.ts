@@ -2,7 +2,7 @@ import { wrapHandler } from '../errorHandler'
 import type { HandlerDependencies } from '../types'
 import { VepApiClient } from '../../services/api/VepApiClient'
 import { OFFLINE_WITHOUT_CACHE } from '../../services/api/offline-result'
-import { ApiCache } from '../../services/api/ApiCache'
+import { SessionApiCache } from '../../services/api/SessionApiCache'
 import { apiFixturesEnabled } from '../../services/api/ApiFixtureLoader'
 import { networkStatus } from '../../services/network/NetworkStatus'
 import { VariantCoordsSchema } from '../../../shared/types/ipc-schemas'
@@ -16,13 +16,13 @@ import { mainLogger } from '../../services/MainLogger'
 
 // Singleton instances - lazy initialization
 let vepClient: VepApiClient | null = null
-let apiCache: ApiCache | null = null
+let apiCache: SessionApiCache | null = null
 
 export function registerVepHandlers({ ipcMain, getDb }: HandlerDependencies): void {
   function getVepClient(): VepApiClient {
     if (!vepClient) {
       if (!apiFixturesEnabled()) {
-        apiCache = new ApiCache(() => getDb().database)
+        apiCache = new SessionApiCache(getDb)
       }
       vepClient = new VepApiClient(apiCache)
     }
@@ -57,7 +57,7 @@ export function registerVepHandlers({ ipcMain, getDb }: HandlerDependencies): vo
         // If offline, answer from the cache
         if (!isOnline) {
           const { chr, pos, ref, alt, genomeBuild: build } = validated.data
-          return client.cachedAnnotation(chr, pos, ref, alt, build) ?? OFFLINE_WITHOUT_CACHE
+          return (await client.cachedAnnotation(chr, pos, ref, alt, build)) ?? OFFLINE_WITHOUT_CACHE
         }
 
         // Online - fetch normally (will use cache if available)
@@ -92,7 +92,7 @@ export function registerVepHandlers({ ipcMain, getDb }: HandlerDependencies): vo
   ipcMain.handle('vep:clearCache', async () => {
     return wrapHandler(async () => {
       if (vepClient) {
-        vepClient.clearCache()
+        await vepClient.clearCache()
       }
       return { success: true }
     })
@@ -109,7 +109,7 @@ export function registerVepHandlers({ ipcMain, getDb }: HandlerDependencies): vo
           return { vepCount: 0, hpoCount: 0, totalBytes: 0 }
         }
         // Initialize cache to get stats
-        apiCache = new ApiCache(() => getDb().database)
+        apiCache = new SessionApiCache(getDb)
       }
       return apiCache.getCacheStats()
     })

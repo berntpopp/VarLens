@@ -132,7 +132,7 @@ export function registerExportHandlers({
           if (result.canceled === true || result.filePath === undefined || result.filePath === '') {
             return { success: false, cancelled: true }
           }
-          assertNotDatabaseFile(result.filePath, getDbManager)
+          await assertNotDatabaseFile(result.filePath, getDbManager)
           outputFilePath = result.filePath
         }
 
@@ -229,7 +229,7 @@ export function registerExportHandlers({
         if (result.canceled === true || result.filePath === undefined || result.filePath === '') {
           return { success: false, cancelled: true }
         }
-        assertNotDatabaseFile(result.filePath, getDbManager)
+        await assertNotDatabaseFile(result.filePath, getDbManager)
         outputFilePath = result.filePath
       }
 

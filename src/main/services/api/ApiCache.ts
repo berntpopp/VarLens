@@ -11,6 +11,31 @@ import type { CacheSizeInfo } from '../../../shared/types/api-enrichment'
 import { DATABASE_CONFIG } from '../../../shared/config'
 import { mainLogger } from '../MainLogger'
 
+export interface CachedResponse {
+  data: string
+  createdAt: number
+}
+
+export type ApiCachePrefix =
+  | 'vep:'
+  | 'hpo:'
+  | 'myvariant:'
+  | 'spliceai:'
+  | 'uniprot:'
+  | 'alphafold:'
+  | 'interpro:'
+  | 'gnomad:'
+  | 'clinvar:'
+  | 'ensembl:'
+
+/** What the API clients need of a cache: this one, or SessionApiCache in the app. */
+export interface ResponseCache {
+  get(key: string): CachedResponse | null | Promise<CachedResponse | null>
+  /** Never fails: the caller holds a good response. */
+  set(key: string, data: string, ttlDays?: number): void
+  clearByPrefix(prefix: ApiCachePrefix): number | Promise<number>
+}
+
 interface CacheEntry {
   response_data: string
   created_at: number
@@ -92,7 +117,7 @@ interface MemoryCacheEntry {
   expiresAt: number
 }
 
-export class ApiCache {
+export class ApiCache implements ResponseCache {
   private readonly statements = new WeakMap<Database.Database, CacheStatements>()
   // Bounded in-memory fallback when no SQLite DB is active (e.g. desktop PostgreSQL workspace).
   private readonly memoryFallback = new Map<string, MemoryCacheEntry>()
@@ -133,7 +158,7 @@ export class ApiCache {
    * Get cached response by key
    * Returns null if key doesn't exist, the entry is expired or the cache cannot be read
    */
-  get(key: string): { data: string; createdAt: number } | null {
+  get(key: string): CachedResponse | null {
     const now = Date.now()
     const db = this.tryGetDb()
     if (db === null) {
@@ -230,11 +255,9 @@ export class ApiCache {
   }
 
   /**
-   * Cache writes happen on the Electron main thread's connection. Waiting up
-   * to `busy_timeout` there while an import/delete worker holds the write
-   * lock would freeze the whole app, and a cache entry is only an
-   * optimisation — so the write is attempted without waiting and skipped
-   * when the database is locked.
+   * A cache entry is only an optimisation: while an import/delete worker holds
+   * the write lock it is skipped, instead of holding up the changes that users
+   * make, which wait on the same connection.
    */
   private runWithoutLockWait(db: Database.Database, write: () => void): void {
     const previous = db.pragma('busy_timeout', { simple: true }) as number
@@ -255,19 +278,7 @@ export class ApiCache {
    * @param prefix - Key prefix ('vep:' or 'hpo:')
    * @returns Number of entries deleted
    */
-  clearByPrefix(
-    prefix:
-      | 'vep:'
-      | 'hpo:'
-      | 'myvariant:'
-      | 'spliceai:'
-      | 'uniprot:'
-      | 'alphafold:'
-      | 'interpro:'
-      | 'gnomad:'
-      | 'clinvar:'
-      | 'ensembl:'
-  ): number {
+  clearByPrefix(prefix: ApiCachePrefix): number {
     const db = this.tryGetDb()
     if (db === null) {
       let deleted = 0
@@ -302,8 +313,11 @@ export class ApiCache {
       }
       return deleted
     }
-    const result = this.getStmts(db).cleanupExpired.run(now)
-    return result.changes
+    let deleted = 0
+    this.runWithoutLockWait(db, () => {
+      deleted = this.getStmts(db).cleanupExpired.run(now).changes
+    })
+    return deleted
   }
 
   /**
@@ -334,4 +348,13 @@ export class ApiCache {
       totalBytes: result.total_bytes ?? 0
     }
   }
+}
+
+const caches = new WeakMap<Database.Database, ApiCache>()
+
+/** The cache in the database of this connection, for the thread that has it. */
+export function apiCacheOf(db: Database.Database): ApiCache {
+  let cache = caches.get(db)
+  if (cache === undefined) caches.set(db, (cache = new ApiCache(db)))
+  return cache
 }

@@ -21,12 +21,18 @@ import {
 } from '../../shared/ipc/desktop-channel-access'
 import { ErrorCode, type SerializableError } from '../../shared/types/errors'
 import { mainLogger } from '../services/MainLogger'
+import { toSerializableError } from './serializable-error'
 import type { DatabaseManager } from '../services/DatabaseManager'
 
 type InvokeHandler = (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown
 type Manager = Pick<
   DatabaseManager,
-  'getSessionId' | 'isOpenSession' | 'runForOpenDatabase' | 'runSwitch' | 'whenReopened'
+  | 'getDrive'
+  | 'getSessionId'
+  | 'isOpenSession'
+  | 'runForOpenDatabase'
+  | 'runSwitch'
+  | 'whenReopened'
 >
 
 /** The user can stop waiting for these with `database:cancelSwitch`. */
@@ -69,6 +75,9 @@ export function bindIpcCallsToDatabase(ipcMain: IpcMain, getDbManager: () => Man
         if (event.senderFrame === null) return refusal(channel, manager)
         return manager.runSwitch(async () => call())
       }
+      // It does not run later either, so that nothing is written behind the user's back.
+      const driveRefusal = needsNoDatabase(channel) ? null : manager.getDrive().refusal
+      if (driveRefusal !== null) return toSerializableError(driveRefusal)
       if (!needsNoDatabase(channel) || ASK_WHAT_IS_OPEN.has(channel)) await manager.whenReopened()
       if (mayWriteToDatabase(channel) && !manager.isOpenSession(sessionId)) {
         return refusal(channel, manager)

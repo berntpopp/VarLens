@@ -25,7 +25,7 @@ const RESULT = { caseId: 7, variantCount: 3, skipped: 0, errors: [], elapsed: 1 
 
 function makeDb(state: { stale: boolean }) {
   return {
-    cohort: { invalidateColumnMetaCache: vi.fn() },
+    invalidateColumnMetaCache: vi.fn(),
     cohortSummary: { getStatus: () => ({ is_stale: state.stale, last_rebuilt_at: 0 }) },
     needsStartupRebuild: () => false,
     getPath: () => '/data/test.db',
@@ -100,7 +100,7 @@ describe('single-file import: cohort staleness', () => {
     )
 
     expect(events).toEqual([])
-    expect(db.cohort.invalidateColumnMetaCache).toHaveBeenCalled()
+    expect(db.invalidateColumnMetaCache).toHaveBeenCalled()
   })
 
   it('repairs a summary the worker left stale, without a second stale notice', async () => {

@@ -7,14 +7,13 @@
  * for type-safe query building.
  */
 
-import { realpathSync } from 'node:fs'
 import Database from 'better-sqlite3-multiple-ciphers'
 import type { Database as DatabaseType } from 'better-sqlite3-multiple-ciphers'
 import { initializeSchema } from './schema'
 import { AppError } from '../ipc/errors'
 import { ErrorCode } from '../../shared/types/errors'
 import { runMigrations } from './migrations'
-import { DatabaseError, TransactionError } from './errors'
+import { TransactionError } from './errors'
 import { DATABASE_CONFIG } from '../../shared/config'
 import { mainLogger } from '../services/MainLogger'
 import type { Kysely } from 'kysely'
@@ -29,7 +28,7 @@ import type { VariantRepository } from './VariantRepository'
 import type { DatabaseOverviewService } from './DatabaseOverviewService'
 import type { AuditLogRepository } from './AuditLogRepository'
 import type { GeneListRepository } from './GeneListRepository'
-import type { AuthService } from '../services/auth'
+import { AuthService } from '../services/auth'
 import type { CohortSummaryService } from './CohortSummaryService'
 import type { CohortService } from './cohort'
 import type { FilterPresetRepository } from './FilterPresetRepository'
@@ -38,12 +37,11 @@ import type { AnalysisGroupRepository } from './AnalysisGroupRepository'
 import type { ShortlistService } from './ShortlistService'
 import { assertNotHexLiteralKey } from './sqlcipher-key-guard'
 import { applyConnectionPragmas } from './connection-pragmas'
-import { requestDeleteJournalMode } from './journal-mode'
-import { buildRekeyedCopyOffThread } from './migrate-off-thread'
-import { removeRekeyLeftovers, swapInRekeyedCopy } from './rekeyed-copy'
-import { isImportSessionOpen } from './cohort-summary-case-add'
-import { isCohortSummaryStale } from './cohort-summary-case-removal'
-import { sessionIndexesMissing } from '../workers/import-index-sql'
+import { rekeyOffThread } from './migrate-off-thread'
+import { openingError } from './opening-error'
+import { writeDb, type OffThread } from './read-db'
+import { finishDatabase } from './session-writes'
+import { needsStartupRebuild } from './startup-rebuild-check'
 import { hasInterruptedImports } from '../workers/import-recovery'
 
 /** Written for the user; the causes never hold a key (`quoteSqlLiteral`). */
@@ -61,130 +59,152 @@ function rekeyError(cause: unknown): AppError {
   )
 }
 
+interface OpenConnection {
+  db: DatabaseType
+  repos: Repositories
+}
+
+/** How long after the opening the cleanup of a session with threads of its own runs. */
+const FIRST_CLEANUP_MS = 10_000
+
 /**
  * DatabaseService class
  *
- * Provides database initialization, repository access, and transaction support.
- * Designed for Electron main process usage with optional path override for testing.
+ * The open SQLite database: its path and key, the signed-in user, and a connection with
+ * repositories for the calling thread.
+ *
+ * SQLite reads files synchronously, so in the app the main process must not use that
+ * connection: the file may be on a network drive that stops answering. There the session
+ * sets `offThread`, everything asks its threads (`readDb`, `writeDb`, the executors), and
+ * the connection is never opened. Unit tests use it directly.
  */
 export class DatabaseService {
-  private db: DatabaseType
-  private _kysely: Kysely<VarlensDatabase>
-  private dbPath: string
-  private encrypted: boolean
-  private _encryptionKey?: string
-
-  // Repositories — created via shared factory, accessed via public getters
-  private _repos: Repositories
+  private connection: OpenConnection | null = null
+  private isClosed = false
   private _currentUser: { id: number; username: string; role: string } | null = null
-  private _cacheCleanupTimer: ReturnType<typeof setInterval> | null = null
+  private cleanupTimers: Array<ReturnType<typeof setTimeout>> = []
+  private readonly authService = new AuthService(() => this.database)
+
+  /** Set by the session when it has threads with connections of their own. */
+  offThread: OffThread | null = null
 
   /**
    * Create a new DatabaseService instance
    *
    * @param dbPath - Path to SQLite database file. Defaults to ':memory:' for testing.
-   * @param encryptionKey - Optional encryption key for encrypted databases.
+   * @param _encryptionKey - Optional encryption key for encrypted databases.
+   * @param isPrepared - A worker opened and migrated the file: nothing is opened here.
    * @throws DatabaseError if database initialization fails
    */
-  constructor(dbPath: string = ':memory:', encryptionKey?: string) {
-    this.dbPath = dbPath
-    this.encrypted = encryptionKey !== undefined && encryptionKey !== ''
-    this._encryptionKey = encryptionKey
+  constructor(
+    private readonly dbPath: string = ':memory:',
+    private _encryptionKey?: string,
+    isPrepared = false
+  ) {
+    if (this.isEncrypted()) assertNotHexLiteralKey(_encryptionKey!)
+    if (!isPrepared) {
+      try {
+        const db = new Database(dbPath)
 
-    if (this.encrypted) {
-      assertNotHexLiteralKey(encryptionKey!)
+        // Key first, then page size / WAL / performance pragmas (shared with
+        // the migration worker so both open the file identically).
+        applyConnectionPragmas(db, _encryptionKey)
+
+        // Initialize database schema (tables, indexes, FTS5)
+        initializeSchema(db)
+
+        // Run version-tracked migrations for v0.4.0+ features
+        runMigrations(db)
+
+        this.connection = { db, repos: createRepositories(db) }
+      } catch (error) {
+        throw openingError(error, { dbPath })
+      }
     }
+    this.scheduleCacheCleanup()
+  }
 
+  private get open(): OpenConnection {
+    if (this.connection !== null) return this.connection
+    if (this.isClosed) throw new Error('The database connection is not open')
+    if (this.offThread !== null) {
+      mainLogger.warn(`Database opened in the main process: ${new Error().stack}`, 'database')
+    }
+    const db = new Database(this.dbPath, { fileMustExist: true })
     try {
-      this.db = new Database(dbPath)
-
-      // Key first, then page size / WAL / performance pragmas (shared with
-      // the migration worker so both open the file identically).
-      applyConnectionPragmas(this.db, encryptionKey)
-
-      // Initialize database schema (tables, indexes, FTS5)
-      initializeSchema(this.db)
-
-      // Run version-tracked migrations for v0.4.0+ features
-      runMigrations(this.db)
-
-      // Initialize repositories via shared factory (also creates Kysely instance)
-      this._repos = createRepositories(this.db)
-      this._kysely = this._repos.kysely
-
-      // Defer heavy housekeeping to after the constructor returns so the
-      // window can render while these run on the next event-loop tick.
-      this._deferredInit()
+      applyConnectionPragmas(db, this._encryptionKey)
+      this.connection = { db, repos: createRepositories(db) }
     } catch (error) {
-      // A migration that stops with a message for the user (no disk space) keeps it.
-      if (error instanceof AppError) throw error
-      throw new DatabaseError(
-        `Failed to initialize database at ${dbPath}`,
-        error instanceof Error ? error : undefined
-      )
+      db.close()
+      throw error
     }
+    return this.connection
+  }
+
+  private get repos(): Repositories {
+    return this.open.repos
   }
 
   // ── Repository getters ──────────────────────────────────────
 
   get cases(): CaseRepository {
-    return this._repos.cases
+    return this.repos.cases
   }
 
   get variants(): VariantRepository {
-    return this._repos.variants
+    return this.repos.variants
   }
 
   get transcripts(): TranscriptRepository {
-    return this._repos.transcripts
+    return this.repos.transcripts
   }
 
   get annotations(): AnnotationRepository {
-    return this._repos.annotations
+    return this.repos.annotations
   }
 
   get metadata(): MetadataRepository {
-    return this._repos.metadata
+    return this.repos.metadata
   }
 
   get tags(): TagRepository {
-    return this._repos.tags
+    return this.repos.tags
   }
 
   get overview(): DatabaseOverviewService {
-    return this._repos.overview
+    return this.repos.overview
   }
 
   get auditLog(): AuditLogRepository {
-    return this._repos.auditLog
+    return this.repos.auditLog
   }
 
   get geneLists(): GeneListRepository {
-    return this._repos.geneLists
+    return this.repos.geneLists
   }
 
   get auth(): AuthService {
-    return this._repos.auth
+    return this.authService
   }
 
   get cohort(): CohortService {
-    return this._repos.cohort
+    return this.repos.cohort
   }
 
   get cohortSummary(): CohortSummaryService {
-    return this._repos.cohortSummary
+    return this.repos.cohortSummary
   }
 
   get filterPresets(): FilterPresetRepository {
-    return this._repos.filterPresets
+    return this.repos.filterPresets
   }
 
   get panels(): PanelRepository {
-    return this._repos.panels
+    return this.repos.panels
   }
 
   get analysisGroups(): AnalysisGroupRepository {
-    return this._repos.analysisGroups
+    return this.repos.analysisGroups
   }
 
   /**
@@ -193,7 +213,7 @@ export class DatabaseService {
    * handler. Added in Wave 3 of the unified-shortlist rollout.
    */
   get shortlistService(): ShortlistService {
-    return this._repos.shortlistService
+    return this.repos.shortlistService
   }
 
   get user(): { id: number; username: string; role: string } | null {
@@ -205,95 +225,35 @@ export class DatabaseService {
   }
 
   isAccountsEnabled(): boolean {
-    return this._repos.auth.isAccountsEnabled()
+    return this.auth.isAccountsEnabled()
   }
 
-  // ── Deferred initialisation ────────────────────────────────
+  // ── Housekeeping ───────────────────────────────────────────
 
-  /**
-   * Run non-critical housekeeping after the constructor returns so that
-   * the Electron window can render without waiting for these operations.
-   *
-   * Uses process.nextTick so the work executes on the very next event-loop
-   * turn — still on the main thread (better-sqlite3 is synchronous) but
-   * after the BrowserWindow has had a chance to show.
-   *
-   * NOTE: Cohort summary rebuild is no longer performed here. It is
-   * handled asynchronously via a worker thread after IPC handlers are
-   * registered (see cohort.ts `triggerStartupRebuildIfNeeded`).
-   */
-  /**
-   * Best-effort expired API cache cleanup with `busy_timeout = 0` so an active
-   * import writer never blocks the main thread for 5 seconds (F-39).
-   */
-  private cleanupExpiredApiCache(contextLabel: string): void {
-    if (!this.db.open || this.db.inTransaction) return
-    let prevTimeout: number | null = null
-    try {
-      const current = this.db.pragma('busy_timeout', { simple: true })
-      if (typeof current === 'number') prevTimeout = current
-      this.db.pragma('busy_timeout = 0')
-      this.db.prepare('DELETE FROM api_cache WHERE expires_at < ?').run(Date.now())
-    } catch (e) {
-      const code = (e as { code?: unknown } | null)?.code
-      if (code === 'SQLITE_BUSY' || code === 'SQLITE_LOCKED') {
-        // Another writer (e.g. import worker) holds the write lock; try again next interval.
-        return
-      }
-      mainLogger.warn(
-        `${contextLabel}: ` + (e instanceof Error ? e.message : String(e)),
-        'database'
+  /** Expired entries of the API cache, soon after the opening and in long sessions. */
+  private scheduleCacheCleanup(): void {
+    const cleanUp = (): void => {
+      if (this.isClosed || (this.offThread === null && this.connection === null)) return
+      writeDb(this, 'api-cache:deleteExpired').catch((error: unknown) =>
+        mainLogger.warn(
+          `Failed to clean up expired API cache entries: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+          'database'
+        )
       )
-    } finally {
-      if (prevTimeout !== null && this.db.open) {
-        try {
-          this.db.pragma(`busy_timeout = ${prevTimeout}`)
-        } catch {
-          // ignore if closed
-        }
-      }
     }
+    this.cleanupTimers = [
+      setTimeout(cleanUp, FIRST_CLEANUP_MS),
+      setInterval(cleanUp, DATABASE_CONFIG.CACHE_CLEANUP_INTERVAL_MS)
+    ]
+    // They must not keep the app alive on quit.
+    for (const timer of this.cleanupTimers) timer.unref()
   }
 
-  private _deferredInit(): void {
-    process.nextTick(() => {
-      this.cleanupExpiredApiCache('Failed to clean up expired API cache entries')
-    })
-
-    // Schedule periodic cache cleanup to prevent unbounded growth during long sessions
-    this._cacheCleanupTimer = setInterval(() => {
-      this.cleanupExpiredApiCache('Periodic API cache cleanup failed (DB may be closed)')
-    }, DATABASE_CONFIG.CACHE_CLEANUP_INTERVAL_MS)
-    // Prevent the timer from keeping the Node.js event loop alive during quit
-    this._cacheCleanupTimer.unref()
-  }
-
-  /**
-   * Check whether the cohort summary tables need a startup rebuild.
-   *
-   * Returns true when variants exist and the summary is empty or flagged
-   * stale — never built, cleared, or outdated — or when an import
-   * session died before its orderly end (`import_session_open` marker).
-   * Uses lightweight EXISTS queries instead of COUNT(*).
-   */
+  /** See startup-rebuild-check.ts; `readStartupState` asks outside the main thread. */
   needsStartupRebuild(): boolean {
-    try {
-      const summaryRow = this.db.prepare('SELECT 1 FROM cohort_variant_summary LIMIT 1').get()
-      const variantRow = this.db.prepare('SELECT 1 FROM variants LIMIT 1').get()
-      // An import session that never reached its orderly end leaves the
-      // summary in an unknown state (cohort-summary-case-add.ts); one killed
-      // before it set its marker leaves only its dropped indexes missing.
-      if (isImportSessionOpen(this.db) || sessionIndexesMissing(this.db)) return true
-      if (variantRow === undefined) return false
-      // Empty, or flagged stale (a migration, or a writer that could not patch it).
-      return summaryRow === undefined || isCohortSummaryStale(this.db)
-    } catch (e) {
-      mainLogger.warn(
-        'Failed to check startup rebuild status: ' + (e instanceof Error ? e.message : String(e)),
-        'database'
-      )
-      return false
-    }
+    return this.checkOrFalse('startup rebuild status', needsStartupRebuild)
   }
 
   /**
@@ -302,15 +262,24 @@ export class DatabaseService {
    * while no import is running.
    */
   hasInterruptedImports(): boolean {
+    return this.checkOrFalse('interrupted imports', hasInterruptedImports)
+  }
+
+  private checkOrFalse(what: string, check: (db: DatabaseType) => boolean): boolean {
     try {
-      return hasInterruptedImports(this.db)
+      return check(this.database)
     } catch (e) {
       mainLogger.warn(
-        'Failed to check for interrupted imports: ' + (e instanceof Error ? e.message : String(e)),
+        `Failed to check for ${what}: ${e instanceof Error ? e.message : String(e)}`,
         'database'
       )
       return false
     }
+  }
+
+  /** After a change that the cached column ranges of this connection do not know. */
+  invalidateColumnMetaCache(): void {
+    this.connection?.repos.cohort.invalidateColumnMetaCache()
   }
 
   // ── Utility methods ─────────────────────────────────────────
@@ -320,7 +289,7 @@ export class DatabaseService {
    */
   runTransaction<T>(fn: () => T): T {
     try {
-      return this.db.transaction(fn).immediate()
+      return this.database.transaction(fn).immediate()
     } catch (error) {
       throw new TransactionError('Transaction failed', error instanceof Error ? error : undefined)
     }
@@ -330,7 +299,7 @@ export class DatabaseService {
    * Check if this database is encrypted
    */
   isEncrypted(): boolean {
-    return this.encrypted
+    return this._encryptionKey !== undefined && this._encryptionKey !== ''
   }
 
   /**
@@ -348,92 +317,49 @@ export class DatabaseService {
   }
 
   /**
-   * Change the encryption key of this database file (`rekeyed-copy.ts`).
+   * Change the encryption key of this database file (`rekeyed-copy.ts`), in a worker.
+   * On failure the file and the key are the old ones.
    *
-   * A worker re-keys a copy while this connection stays open for reads, then
-   * the copy replaces the file and every repository is rebuilt on a new
-   * connection. On failure the file, key and connection are the old ones.
-   *
-   * Needs this to be the ONLY open connection: callers go through
-   * `SqliteStorageSession.rekey()`, which stops the read pool and the writer
-   * thread first. `beforeSwap` may veto after the long part.
+   * Nobody may have the file open: callers go through `SqliteStorageSession.rekey()`,
+   * which stops the read pool and the writer thread first. `beforeSwap` may veto after
+   * the long part.
    */
   async rekey(newPassword: string, beforeSwap: () => void = () => undefined): Promise<void> {
     assertNotHexLiteralKey(newPassword)
-    const oldKey = this._encryptionKey
-    const dbPath = realpathSync(this.dbPath)
-
+    this.connection?.db.close()
+    this.connection = null
     try {
-      const mode = requestDeleteJournalMode(this.db)
-      if (mode !== 'delete') throw new Error('database is locked')
-      // A write here would be missing from the copy; fail it instead of losing it.
-      this.db.pragma('query_only = ON')
-      const version = this.db.pragma('data_version', { simple: true })
-      await buildRekeyedCopyOffThread({ dbPath, oldKey, newKey: newPassword })
-
-      beforeSwap()
-      if (this.db.pragma('data_version', { simple: true }) !== version) {
-        throw new Error('The database was changed by another program')
-      }
-      this.db.close()
-      swapInRekeyedCopy(dbPath, () => this.reconnect(newPassword))
+      const params = { dbPath: this.dbPath, oldKey: this._encryptionKey, newKey: newPassword }
+      await rekeyOffThread(params, beforeSwap)
     } catch (error) {
-      removeRekeyLeftovers(dbPath)
-      if (this.db.open) {
-        this.db.pragma('query_only = OFF')
-        this.db.pragma('journal_mode = WAL')
-      } else {
-        this.reconnect(oldKey)
-      }
       throw rekeyError(error)
     }
-  }
-
-  /** Open the (current) file again and rebuild everything that holds the connection. */
-  private reconnect(encryptionKey: string | undefined): void {
-    const db = new Database(this.dbPath, { fileMustExist: true })
-    try {
-      applyConnectionPragmas(db, encryptionKey)
-      db.prepare('SELECT count(*) FROM sqlite_master').get()
-    } catch (error) {
-      db.close()
-      throw error
-    }
-    this.db = db
-    this._repos = createRepositories(db)
-    this._kysely = this._repos.kysely
-    this._encryptionKey = encryptionKey
-    this.encrypted = encryptionKey !== undefined && encryptionKey !== ''
+    this._encryptionKey = newPassword
   }
 
   /**
    * Close the database connection
    */
   close(): void {
-    if (this._cacheCleanupTimer !== null) {
-      clearInterval(this._cacheCleanupTimer)
-      this._cacheCleanupTimer = null
-    }
-    this._kysely.destroy().catch((e) => {
+    for (const timer of this.cleanupTimers) clearTimeout(timer)
+    this.isClosed = true
+    if (this.connection === null) return
+    const { db, repos } = this.connection
+    repos.kysely.destroy().catch((e) => {
       mainLogger.warn(
         `Kysely destroy failed during close: ${e instanceof Error ? e.message : String(e)}`,
         'database'
       )
     })
     try {
-      // Cap ANALYZE sampling so optimize finishes quickly even on large tables
-      this.db.pragma(`analysis_limit = ${DATABASE_CONFIG.ANALYSIS_LIMIT}`)
-      // Analyse tables whose statistics have gone stale since the connection opened
-      this.db.pragma('optimize')
-      // Merge the WAL back into the main DB file so the next open is fast
-      this.db.pragma('wal_checkpoint(TRUNCATE)')
+      finishDatabase(db)
     } catch (e) {
       mainLogger.warn(
         'Failed to optimize/checkpoint on close: ' + (e instanceof Error ? e.message : String(e)),
         'database'
       )
     } finally {
-      this.db.close()
+      db.close()
     }
   }
 
@@ -441,13 +367,13 @@ export class DatabaseService {
    * Get the underlying database instance (for testing/advanced use)
    */
   get database(): DatabaseType {
-    return this.db
+    return this.open.db
   }
 
   /**
    * Get the Kysely query builder instance
    */
   get kysely(): Kysely<VarlensDatabase> {
-    return this._kysely
+    return this.repos.kysely
   }
 }

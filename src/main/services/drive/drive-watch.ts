@@ -1,0 +1,121 @@
+/**
+ * Notices that the drive with the open database stopped answering, and that it answers
+ * again. It asks the drive in a thread of its own (drive-files.ts) every two seconds;
+ * the main process only counts how long the answer takes.
+ */
+import type { DatabaseDriveState } from '../../../shared/ipc/domains/database'
+import { onDrive } from './drive-files'
+
+export type DriveState = DatabaseDriveState
+
+const TICK_MS = 1_000
+/** Ticks after an answer until the next question. */
+const PAUSE = 2
+/** Ticks without an answer: a disk that was asleep takes up to ten seconds to start. */
+const SLOW_AFTER = 5
+const LOST_AFTER = 15
+/** So much longer while an import or the like keeps the drive busy, or after the computer slept. */
+const PATIENCE = 3
+/** A tick this late: the computer slept, and its network needs time to come back. */
+const SLEPT_MS = 5_000
+/** Answers in a row that say that the folder is gone, or that the server cannot be reached. */
+const FAILURES = 3
+
+export interface DriveWatchOptions {
+  readonly onChange: (state: DriveState) => void
+  /** Whether something works on the database that may keep the drive busy. */
+  isBusy?: () => boolean
+  ask?: (path: string) => Promise<void>
+}
+
+const touch = (path: string): Promise<void> => onDrive({ task: 'touch' }, path)
+
+export class DriveWatch {
+  state: DriveState = 'answers'
+  private readonly timer: ReturnType<typeof setInterval>
+  private lastTick = Date.now()
+  private isAsking = false
+  /** Since the last answer or question, in ticks: time in which the computer slept is no wait. */
+  private waited = 0
+  private failures = 0
+  private hasSlept = false
+  private isStopped = false
+
+  constructor(
+    readonly path: string,
+    private readonly options: DriveWatchOptions
+  ) {
+    this.timer = setInterval(() => this.tick(), TICK_MS)
+    this.timer.unref()
+  }
+
+  stop(): void {
+    clearInterval(this.timer)
+    this.isStopped = true
+  }
+
+  private tick(): void {
+    const now = Date.now()
+    if (now - this.lastTick > SLEPT_MS) {
+      this.hasSlept = true
+      this.waited = 0
+    }
+    this.lastTick = now
+    this.waited++
+    if (!this.isAsking) {
+      if (this.waited >= PAUSE) this.ask()
+      return
+    }
+    const isBusy = this.options.isBusy?.() === true
+    const patience = this.hasSlept || isBusy ? PATIENCE : 1
+    if (this.waited >= LOST_AFTER * patience) this.change('lost')
+    else if (this.waited >= SLOW_AFTER * patience && this.state === 'answers') this.change('slow')
+  }
+
+  private ask(): void {
+    this.isAsking = true
+    this.waited = 0
+    const ask = this.options.ask ?? touch
+    ask(this.path).then(
+      () => this.answered(true),
+      () => this.answered(false)
+    )
+  }
+
+  private answered(isThere: boolean): void {
+    this.isAsking = false
+    this.waited = 0
+    this.failures = isThere ? 0 : this.failures + 1
+    if (isThere) {
+      this.hasSlept = false
+      this.change('answers')
+    } else if (this.failures >= FAILURES * (this.hasSlept ? PATIENCE : 1)) this.change('lost')
+  }
+
+  private change(state: DriveState): void {
+    if (this.isStopped || this.state === state) return
+    this.state = state
+    this.options.onChange(state)
+  }
+}
+
+/** `work` on a file, or DriveNotAnsweringError when its drive is lost before that is done. */
+export async function whileDriveAnswers<T>(
+  path: string,
+  work: Promise<T>,
+  notAnswering: () => Error
+): Promise<T> {
+  let watch: DriveWatch | undefined
+  const isLost = new Promise<never>((_, fail) => {
+    watch = new DriveWatch(path, {
+      onChange: (state) => {
+        if (state === 'lost') fail(notAnswering())
+      }
+    })
+  })
+  try {
+    return await Promise.race([work, isLost])
+  } finally {
+    watch?.stop()
+  }
+}

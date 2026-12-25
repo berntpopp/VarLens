@@ -1,11 +1,10 @@
 /**
  * Worker thread that brings a SQLite database to the current schema
- * (initializeSchema + runMigrations), encrypts a plaintext one or builds the
- * copy for a password change off the Electron main thread
- * (audit 05, M-6 follow-up).
+ * (initializeSchema + runMigrations), encrypts a plaintext one or changes the
+ * password off the Electron main thread (audit 05, M-6 follow-up).
  *
- * The main process awaits this worker before it constructs DatabaseService,
- * whose own schema/migration pass is then a cheap no-op. During startup the
+ * The main process awaits this worker before it opens a session, and then does
+ * not open the file itself. During startup the
  * IPC startup gate stays closed meanwhile, so the boot splash keeps painting
  * while a long migration (index builds, table rewrites) runs here.
  */
@@ -19,22 +18,39 @@ import {
   migratePlaintextToEncrypted,
   PlaintextMigrationError
 } from '../database/plaintext-migration'
-import { buildRekeyedCopy } from '../database/rekeyed-copy'
-import type { MigrationWorkerRequest, MigrationWorkerResponse } from './migration-worker-protocol'
+import { openingError } from '../database/opening-error'
+import { prepareRekey, removeRekeyLeftovers } from '../database/rekeyed-copy'
+import { encodeWorkerError } from '../database/worker-error-codec'
+import type {
+  MigrationWorkerRequest,
+  MigrationWorkerResponse,
+  RekeyDecision
+} from './migration-worker-protocol'
 
 if (!parentPort) throw new Error('Must be run as worker thread')
 
 const port = parentPort
 
+function failure(error: unknown): Extract<MigrationWorkerResponse, { type: 'error' }> {
+  return { type: 'error', error: error instanceof Error ? error.message : String(error) }
+}
+
 port.once('message', (msg: MigrationWorkerRequest) => {
-  if (msg.kind === 'rekeyed-copy') {
-    let response: MigrationWorkerResponse = { type: 'rekeyed-copy' }
+  if (msg.kind === 'rekey') {
     try {
-      buildRekeyedCopy(msg)
+      const prepared = prepareRekey(msg)
+      port.once('message', (decision: RekeyDecision) => {
+        try {
+          prepared[decision]()
+          port.postMessage({ type: 'rekeyed' } satisfies MigrationWorkerResponse)
+        } catch (error) {
+          port.postMessage(failure(error))
+        }
+      })
+      port.postMessage({ type: 'rekey-prepared' } satisfies MigrationWorkerResponse)
     } catch (error) {
-      response = { type: 'error', error: error instanceof Error ? error.message : String(error) }
+      port.postMessage(failure(error))
     }
-    port.postMessage(response)
     return
   }
 
@@ -53,7 +69,7 @@ port.once('message', (msg: MigrationWorkerRequest) => {
       if (error instanceof PlaintextMigrationError) {
         response = { type: 'error', error: error.message, reason: error.reason }
       } else {
-        response = { type: 'error', error: error instanceof Error ? error.message : String(error) }
+        response = failure(error)
       }
     }
     port.postMessage(response)
@@ -73,9 +89,11 @@ port.once('message', (msg: MigrationWorkerRequest) => {
     initializeSchema(db)
     runMigrations(db)
     const toVersion = db.pragma('user_version', { simple: true }) as number
+    // It opens, so what an interrupted password change left is garbage.
+    removeRekeyLeftovers(msg.dbPath)
     response = { type: 'done', fromVersion, toVersion, elapsedMs: Date.now() - started }
   } catch (error) {
-    response = { type: 'error', error: error instanceof Error ? error.message : String(error) }
+    response = { ...failure(error), cause: encodeWorkerError(openingError(error, msg)) }
   } finally {
     try {
       db?.close()

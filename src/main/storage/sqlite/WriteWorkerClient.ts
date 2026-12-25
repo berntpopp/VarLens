@@ -1,5 +1,7 @@
 import { Worker } from 'worker_threads'
 import { mainLogger } from '../../services/MainLogger'
+import { leaveBehind } from '../../services/drive/stuck-threads'
+import type { SessionWrite, SessionWriteArgs } from '../../database/session-writes'
 import { decodeWorkerError } from '../../database/worker-error-codec'
 import type {
   WriteWorkerData,
@@ -38,6 +40,10 @@ export class WriteWorkerClient {
     return this.post((id) => ({ id, auth }))
   }
 
+  runWrite(write: SessionWrite, args: SessionWriteArgs<SessionWrite>): Promise<unknown> {
+    return this.post((id) => ({ id, write, args }))
+  }
+
   private post(build: (id: number) => WriteWorkerRequest): Promise<unknown> {
     const worker = this.ensureWorker()
     const id = this.nextId++
@@ -53,6 +59,14 @@ export class WriteWorkerClient {
     if (worker === null) return
     this.failPending(new Error('SQLite write worker closed'))
     await worker.terminate()
+  }
+
+  /** Without waiting for a thread that hangs; what it was sent is answered with `error`. */
+  giveUp(error: Error): void {
+    const worker = this.worker
+    if (worker === null) return
+    this.discard(worker, error)
+    leaveBehind(worker)
   }
 
   private ensureWorker(): Worker {

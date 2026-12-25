@@ -1,6 +1,7 @@
 import { ipcRenderer } from 'electron'
 import type { DatabaseDomainContract } from '../../shared/ipc/domains/database'
 import { databaseSwitchGate } from '../database-switch-gate'
+import { subscribeToIpcEvent } from '../window-api/events'
 
 export function createDatabaseApi(): DatabaseDomainContract {
   return {
@@ -14,6 +15,7 @@ export function createDatabaseApi(): DatabaseDomainContract {
     viewsReplaced: async (sessionId, isSameData) =>
       databaseSwitchGate.viewsReplaced(sessionId, isSameData),
     cancelSwitch: () => ipcRenderer.invoke('database:cancelSwitch'),
+    onDriveState: (callback) => subscribeToIpcEvent('database:driveState', callback),
     rekey: (newPassword) => ipcRenderer.invoke('database:rekey', newPassword),
     migrateToEncrypted: (options) => ipcRenderer.invoke('database:migrateToEncrypted', options),
     deletePlaintextBackup: (backupPath) =>

@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { wrapHandler } from '../errorHandler'
 import type { HandlerDependencies } from '../types'
 import { HpoApiClient } from '../../services/api/HpoApiClient'
-import { ApiCache } from '../../services/api/ApiCache'
+import { SessionApiCache } from '../../services/api/SessionApiCache'
 import { apiFixturesEnabled } from '../../services/api/ApiFixtureLoader'
 import { networkStatus } from '../../services/network/NetworkStatus'
 import { mainLogger } from '../../services/MainLogger'
@@ -20,13 +20,13 @@ const HpoSearchParamsSchema = z.object({
 
 // Singleton instances - lazy initialization
 let hpoClient: HpoApiClient | null = null
-let apiCache: ApiCache | null = null
+let apiCache: SessionApiCache | null = null
 
 export function registerHpoHandlers({ ipcMain, getDb }: HandlerDependencies): void {
   function getHpoClient(): HpoApiClient {
     if (!hpoClient) {
       if (!apiFixturesEnabled()) {
-        apiCache = new ApiCache(() => getDb().database)
+        apiCache = new SessionApiCache(getDb)
       }
       hpoClient = new HpoApiClient(apiCache)
     }
@@ -51,7 +51,7 @@ export function registerHpoHandlers({ ipcMain, getDb }: HandlerDependencies): vo
 
       // If offline, try to get cached data
       if (!isOnline) {
-        const cached = client.getCached(validated.data.query, validated.data.maxResults ?? 20)
+        const cached = await client.getCached(validated.data.query, validated.data.maxResults ?? 20)
 
         if (cached) {
           return {
@@ -80,7 +80,7 @@ export function registerHpoHandlers({ ipcMain, getDb }: HandlerDependencies): vo
   ipcMain.handle('hpo:clearCache', async () => {
     return wrapHandler(async () => {
       if (hpoClient) {
-        hpoClient.clearCache()
+        await hpoClient.clearCache()
       }
       return { success: true }
     })

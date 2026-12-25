@@ -154,7 +154,7 @@ describe('batch-import IPC handlers', () => {
       const filePath = resolve(__dirname, '../../../test-data/vcf/single-sample.vcf.gz')
       addAllowedImportPath(filePath)
       const item = { filePath, fileName: 'single-sample.vcf.gz', caseName: 's', isDuplicate: false }
-      vi.mocked(checkDuplicateFiles).mockReturnValue({ files: [item], duplicateCount: 0 })
+      vi.mocked(checkDuplicateFiles).mockResolvedValue({ files: [item], duplicateCount: 0 })
 
       const plain = await invokeHandler(ipcMain, 'batch-import:checkDuplicates', [filePath])
       expect(plain).toEqual({ files: [item], duplicateCount: 0 })
@@ -179,7 +179,7 @@ describe('batch-import IPC handlers', () => {
       writeFileSync(filePath, '{"metadata":{},"samples":{"S1":{"variants":[]},"S2":{}}}')
       addAllowedImportPath(filePath)
       const item = { filePath, fileName: 'family.json', caseName: 'family', isDuplicate: false }
-      vi.mocked(checkDuplicateFiles).mockReturnValue({ files: [item], duplicateCount: 0 })
+      vi.mocked(checkDuplicateFiles).mockResolvedValue({ files: [item], duplicateCount: 0 })
 
       expect(
         await invokeHandler(ipcMain, 'batch-import:checkDuplicates', [filePath], undefined, true)

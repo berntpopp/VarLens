@@ -163,7 +163,7 @@ export function registerBatchImportHandlers({
                 validatedFilePaths.map((filePath) => ({ filePath, fileName: basename(filePath) })),
                 validatedStripText
               )
-            : checkDuplicateFiles(getDb, validatedFilePaths, validatedStripText)
+            : await checkDuplicateFiles(getDb, validatedFilePaths, validatedStripText)
         if (validatedDetectBuilds !== true) return report
         return { ...report, files: await inspectBatchFiles(report.files, validatedFilePaths) }
       })

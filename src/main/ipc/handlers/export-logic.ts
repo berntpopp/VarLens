@@ -28,7 +28,8 @@ import {
   type ExportColumn
 } from '../../workers/export-pipeline'
 import { csvEscape, formatCellValue } from '../../workers/export-renderer'
-import { resolveCohortPanelOnCallingThread } from './panelIntervalHelper'
+import { DEFAULT_PANEL_GENOME_BUILD } from '../../../shared/filters/panel-intervals'
+import { readDb } from '../../database/read-db'
 import { buildVariantFilter } from './variants-logic'
 import { AppError } from '../errors'
 import { ErrorCode } from '../../../shared/types/errors'
@@ -126,8 +127,7 @@ interface WorkerExportHooks {
 /**
  * Pre-check variant count and compile export query.
  * Throws a validation {@link AppError} when the count exceeds the hard limit.
- * The count runs in the read pool when one is available (it can be a
- * whole-case `count(*)`); compiling the SQL is cheap and stays on main.
+ * The count can be a whole-case `count(*)`; both run outside the main thread.
  */
 export async function prepareVariantExport(
   getDb: () => DatabaseService,
@@ -143,7 +143,7 @@ export async function prepareVariantExport(
   // (buildVariantFilter): the compiled export SQL only understands
   // `panel_intervals`, so an unresolved `active_panel_ids` would export the
   // whole case while the table shows the panel-restricted set (issue #447).
-  const fullFilter = buildVariantFilter(caseId, filters, getDb)
+  const fullFilter = buildVariantFilter(caseId, filters, getDb, getDbPool)
   const dbPool = getDbPool?.() ?? null
   const count =
     dbPool !== null
@@ -155,7 +155,7 @@ export async function prepareVariantExport(
     throw new AppError(ErrorCode.VALIDATION, msg, msg)
   }
 
-  const compiled = db.variants.compileExportQuery(fullFilter, EXPORT_HARD_LIMIT)
+  const compiled = await readDb(db, 'variants:compileExport', fullFilter, EXPORT_HARD_LIMIT)
   return { compiled, count }
 }
 
@@ -291,11 +291,12 @@ export function exportPostgresCohort(
  * understands `panel_intervals` — an unresolved `active_panel_ids` would
  * export the whole cohort while the table shows the panel-restricted set.
  */
-export function prepareCohortExportParams(
+export async function prepareCohortExportParams(
   getDb: () => DatabaseService,
   params: CohortSearchParams
-): CohortSearchParams {
-  return resolveCohortPanelOnCallingThread(getDb(), params, 'export')
+): Promise<CohortSearchParams> {
+  const genome_build = params.genome_build ?? DEFAULT_PANEL_GENOME_BUILD
+  return readDb(getDb(), 'cohort:resolvePanels', { ...params, genome_build })
 }
 
 /**
@@ -314,11 +315,8 @@ export async function exportCohort(
   // The export reads the cohort summary. While it is being refreshed the file
   // would silently carry outdated values: wait a bounded time, else fail with
   // CohortSummaryRefreshingError.
-  await waitForCurrentCohortSummary(
-    () => db.cohortSummary.getStatus().is_stale,
-    options.refreshWaitMs
-  )
-  const params = prepareCohortExportParams(getDb, requestedParams)
+  await waitForCurrentCohortSummary(() => readDb(db, 'cohort:isStale'), options.refreshWaitMs)
+  const params = await prepareCohortExportParams(getDb, requestedParams)
   return runExportJob('cohort', (ctx) =>
     runWorkerExport(ctx, callbacks, (client, hooks) =>
       client.startCohort({

@@ -31,7 +31,9 @@ import { installWebContentsSecurityGuards } from './security/web-contents-guard'
 import { beginDatabaseStartup, completeDatabaseStartup } from './database/startup-gate'
 import { openDefaultDatabaseAfterWindow, startSqliteHousekeeping } from './startup-sequence'
 import { triggerStartupRebuildIfNeeded } from './ipc/handlers/cohort'
-import { installQuitCleanup } from './quit-cleanup'
+import { safeEmit } from './ipc/utils/safeEmit'
+import { installQuitCleanup, QUIT_CLEANUP_TIMEOUT_MS } from './quit-cleanup'
+import { isAnyThreadStuck } from './services/drive/stuck-threads'
 import { sweepStaleZipTempDirs } from './import/TempDirectoryManager'
 import { cleanupAllZipExtractions } from './ipc/handlers/batch-import-logic'
 import { cancelActiveExport } from './ipc/handlers/export-logic'
@@ -326,6 +328,7 @@ if (gotTheLock !== true) {
         initDatabaseManagerSafe()
       },
       onSettled: () => {
+        getDatabaseManager().onDriveState = (state) => safeEmit('database:driveState', state)
         completeDatabaseStartup()
         markMilestone('database-ready')
       },
@@ -356,7 +359,7 @@ if (gotTheLock !== true) {
   // Hold the quit until active workers are cancelled, the database is closed,
   // and decrypted ZIP extractions are removed (in that order so workers don't
   // read deleted temp files).
-  installQuitCleanup(app, async () => {
+  const cleanUp = async (): Promise<void> => {
     const activeJobs = jobRunner
       .list()
       .filter((j) => j.status === 'running' || j.status === 'queued')
@@ -367,6 +370,16 @@ if (gotTheLock !== true) {
     await jobRunner.waitForIdle(2_500)
     await closeDatabaseManager()
     cleanupAllZipExtractions()
+  }
+  installQuitCleanup(app, cleanUp, QUIT_CLEANUP_TIMEOUT_MS, {
+    isAny: isAnyThreadStuck,
+    hideWindows: () => BrowserWindow.getAllWindows().forEach((window) => window.hide()),
+    endWithoutThem: () => {
+      mainLogger.warn('A thread still waits for a drive; ending without it', 'app')
+      session.defaultSession.flushStorageData()
+      // Electron waits for its threads after this event, for ever.
+      app.once('quit', () => process.kill(process.pid, 'SIGKILL'))
+    }
   })
 
   // Quit when all windows are closed, except on macOS. There, it's common

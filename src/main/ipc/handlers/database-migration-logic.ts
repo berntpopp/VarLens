@@ -13,8 +13,6 @@
  * directly.
  */
 import { resolve } from 'path'
-import { existsSync } from 'fs'
-import { unlink } from 'fs/promises'
 import { mainLogger } from '../../services/MainLogger'
 import {
   assertNoActiveDatabaseWork,
@@ -31,8 +29,12 @@ import type {
   MigrateToEncryptedResult
 } from '../../../shared/ipc/domains/database'
 import { afterOpening, type DatabaseLifecycleCallbacks } from './database-lifecycle-logic'
-import { removeRecoverySidecar } from '../../database/recovery-sidecar'
-import { fsyncContainingDirectory } from '../../database/fs-durability'
+import {
+  assertDriveAnswers,
+  DRIVE_LIMIT_MS,
+  dropRecoverySidecar,
+  onDrive
+} from '../../services/drive/drive-files'
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -80,6 +82,9 @@ export async function migrateCurrentToEncrypted(
       ? options.recoveryPassphrase
       : undefined
 
+  // Before a key is stored that would not be used.
+  await assertDriveAnswers(currentPath)
+
   // Migration keys are persisted as pending. In-process failures remove
   // them; a hard crash is reconciled on the next verified open: plaintext
   // removes the abandoned entry, encrypted activates it.
@@ -101,7 +106,7 @@ export async function migrateCurrentToEncrypted(
   } else if (recoveryPassphrase !== undefined) {
     // safeStorage unavailable: fall back to a passphrase-only wrap. This is
     // the ONLY case where a passphrase is required rather than optional.
-    const wrapped = keyStore.wrapNewPendingDekWithPassphrase(currentPath, recoveryPassphrase)
+    const wrapped = await keyStore.wrapNewPendingDekWithPassphrase(currentPath, recoveryPassphrase)
     if (!wrapped.ok) {
       throw new DatabaseError(
         'This database path already has a registered encryption key -- it may already be ' +
@@ -143,7 +148,7 @@ export async function migrateCurrentToEncrypted(
       // We minted a key-store entry above but never touched the database file
       // -- roll the entry back so a retry at the same path isn't burned.
       keyStore.removeKey(keyId)
-      if (passphraseOnly) removeRecoverySidecarBestEffort(currentPath)
+      if (passphraseOnly) await dropRecoverySidecar(currentPath)
       throw error
     }
 
@@ -156,7 +161,7 @@ export async function migrateCurrentToEncrypted(
       migrationCompleted = true
 
       if (managed.ok && recoveryPassphrase !== undefined) {
-        const setResult = keyStore.setPassphrase(keyId, recoveryPassphrase)
+        const setResult = await keyStore.setPassphrase(keyId, recoveryPassphrase)
         recoveryPassphraseSet = setResult.ok
         sidecarWritten = setResult.ok ? setResult.sidecarWritten : false
         if (!setResult.ok) {
@@ -218,7 +223,7 @@ export async function migrateCurrentToEncrypted(
       }
 
       if (passphraseOnly && !migrationCompleted) {
-        removeRecoverySidecarBestEffort(currentPath)
+        await dropRecoverySidecar(currentPath)
       }
 
       if (error instanceof PlaintextMigrationError || error instanceof DatabaseError) {
@@ -230,17 +235,6 @@ export async function migrateCurrentToEncrypted(
       )
     }
   })
-}
-
-function removeRecoverySidecarBestEffort(dbPath: string): void {
-  try {
-    removeRecoverySidecar(dbPath)
-  } catch (error) {
-    mainLogger.warn(
-      `Failed to remove a recovery sidecar while rolling back migration: ${errorMessage(error)}`,
-      'plaintext-migration'
-    )
-  }
 }
 
 /**
@@ -283,20 +277,8 @@ export async function deletePlaintextBackup(
   }
 
   const resolvedBackup = resolve(backupPath)
-  if (!existsSync(resolvedBackup)) {
-    return { success: true }
-  }
-
-  // Remove plaintext-bearing sidecars first. If one fails, keep the main
-  // backup and fail the action rather than claiming all plaintext is gone.
-  for (const suffix of ['-wal', '-shm']) {
-    const sidecarPath = `${resolvedBackup}${suffix}`
-    if (existsSync(sidecarPath)) {
-      await unlink(sidecarPath)
-    }
-  }
-  await unlink(resolvedBackup)
-  fsyncContainingDirectory(resolvedBackup)
+  const existed = await onDrive({ task: 'deleteBackup', limitMs: DRIVE_LIMIT_MS }, resolvedBackup)
+  if (!existed) return { success: true }
 
   mainLogger.info(`Deleted plaintext backup: ${resolvedBackup}`, 'database')
   return { success: true }

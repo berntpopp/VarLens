@@ -1,5 +1,5 @@
 import { basename } from 'path'
-import type { DatabaseService } from '../database/DatabaseService'
+import type { CaseRepository } from '../database/CaseRepository'
 import {
   deriveCaseName,
   legacyCaseName,
@@ -149,7 +149,7 @@ export function buildDuplicateReport(
  * Check which files have duplicate case names in the database.
  */
 export function checkDuplicates(
-  db: DatabaseService,
+  db: { cases: Pick<CaseRepository, 'getExistingCaseNames'> },
   filePaths: string[],
   stripText?: string
 ): { files: DuplicateCheckItem[]; duplicateCount: number } {

@@ -5,7 +5,7 @@ import { UniProtApiClient } from '../../services/api/UniProtApiClient'
 import { InterProApiClient } from '../../services/api/InterProApiClient'
 import { AlphaFoldApiClient } from '../../services/api/AlphaFoldApiClient'
 import { EnsemblApiClient } from '../../services/api/EnsemblApiClient'
-import { ApiCache } from '../../services/api/ApiCache'
+import { SessionApiCache } from '../../services/api/SessionApiCache'
 import { apiFixturesEnabled } from '../../services/api/ApiFixtureLoader'
 import { networkStatus } from '../../services/network/NetworkStatus'
 import { mainLogger } from '../../services/MainLogger'
@@ -26,13 +26,13 @@ let uniprotClient: UniProtApiClient | null = null
 let interproClient: InterProApiClient | null = null
 let alphafoldClient: AlphaFoldApiClient | null = null
 let ensemblClient: EnsemblApiClient | null = null
-let apiCache: ApiCache | null = null
+let apiCache: SessionApiCache | null = null
 
 export function registerProteinHandlers({ ipcMain, getDb }: HandlerDependencies): void {
-  function getSharedCache(): ApiCache | null {
+  function getSharedCache(): SessionApiCache | null {
     if (!apiCache) {
       if (apiFixturesEnabled()) return null
-      apiCache = new ApiCache(() => getDb().database)
+      apiCache = new SessionApiCache(getDb)
     }
     return apiCache
   }

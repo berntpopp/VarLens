@@ -116,20 +116,13 @@ export function registerGeneListHandlers({
       }
 
       const session = getDbManager().getCurrentSession()
-      if (session.capabilities.backend === 'postgres') {
-        await session.getWriteExecutor().execute({
-          type: 'gene-lists:setGenes',
-          params: [validated.data.listId, validated.data.genes]
-        })
-        return await session
-          .getReadExecutor()
-          .execute({ type: 'gene-lists:getGenes', params: [validated.data.listId] })
-      }
       await session.getWriteExecutor().execute({
         type: 'gene-lists:setGenes',
         params: [validated.data.listId, validated.data.genes]
       })
-      return getDb().geneLists.getGeneListGenes(validated.data.listId)
+      return await session
+        .getReadExecutor()
+        .execute({ type: 'gene-lists:getGenes', params: [validated.data.listId] })
     })
   })
 

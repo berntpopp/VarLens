@@ -1,6 +1,11 @@
 import type { DatabaseService } from '../../database/DatabaseService'
 import type { DbPool } from '../../database/DbPool'
 import { DatabaseError } from '../../database/errors'
+import { readDb } from '../../database/read-db'
+import { AppError } from '../../ipc/errors'
+import { mainLogger } from '../../services/MainLogger'
+import { DATABASE_CONFIG } from '../../../shared/config'
+import { ErrorCode } from '../../../shared/types/errors'
 import { assertNoActiveDatabaseWork } from '../../services/jobs/database-activity'
 import type { Case } from '../../../shared/types/database'
 import type { StorageImportExecutor } from '../import-executor'
@@ -16,6 +21,9 @@ import {
   withPhenotypeWriteScores,
   type PhenotypeScoreReadExecutor
 } from '../phenotype-score-executor'
+
+/** Once the drive answers again: so long later writes wait for the one that hung. */
+const HUNG_WRITE_LIMIT_MS = 15_000
 
 interface SqliteStorageSessionOptions {
   databaseService: DatabaseService
@@ -103,6 +111,7 @@ export class SqliteStorageSession implements StorageSession {
   private readonly writeExecutor: SqliteWriteExecutor
   private readonly publicWriteExecutor: StorageWriteExecutor
   private readonly importExecutor: StorageImportExecutor
+  private isGivenUp = false
 
   constructor(options: SqliteStorageSessionOptions) {
     this.databaseService = options.databaseService
@@ -116,7 +125,16 @@ export class SqliteStorageSession implements StorageSession {
       this.writeExecutor
     )
     this.publicWriteExecutor = withPhenotypeWriteScores(this.writeExecutor, this.readExecutor)
-    this.routeAuthWrites()
+    if (this.dbPool?.hasWorkers() === true && this.writeExecutor.usesWorker) {
+      const [pool, writer] = [this.dbPool, this.writeExecutor]
+      this.databaseService.offThread = {
+        read: (name, args) => pool.read(name, args),
+        write: (name, args) => writer.executeSessionWrite(name, args)
+      }
+    }
+    const { auth } = this.databaseService
+    auth.setWriter((op) => this.writeExecutor.executeAuthWrite(op))
+    auth.setUserReader((username) => readDb(this.databaseService, 'accounts:user', username))
     this.importExecutor = new SqliteImportExecutor({
       getDatabaseService: () => this.databaseService,
       // `getSession` is a deferred closure: it is only invoked at import time
@@ -135,11 +153,6 @@ export class SqliteStorageSession implements StorageSession {
       name: dbPath.split(/[\\/]/).pop() ?? 'varlens.db',
       encrypted: this.databaseService.isEncrypted()
     }
-  }
-
-  /** Auth writes (failed-login counters, user admin) join the writer thread. */
-  private routeAuthWrites(): void {
-    this.databaseService.auth.setWriter((op) => this.writeExecutor.executeAuthWrite(op))
   }
 
   getDatabaseService(): DatabaseService {
@@ -181,10 +194,10 @@ export class SqliteStorageSession implements StorageSession {
   /**
    * Change the database password.
    *
-   * The file is replaced by a copy under the new key, so the main connection
-   * must be the only one open. So: refuse while a job or rebuild worker is using
-   * the file, then — inside the write queue, with the writer thread stopped and
-   * the read pool suspended — let a worker build the copy and swap it in. Reads
+   * The file is replaced by a copy under the new key, so nobody may have it open.
+   * So: refuse while a job or rebuild worker is using the file, then — inside the
+   * write queue, with the writer thread stopped and the read pool suspended — let a
+   * worker build the copy and swap it in. Reads
    * and writes issued meanwhile wait and then run against the new key; on
    * failure they run against the unchanged old one.
    *
@@ -204,11 +217,13 @@ export class SqliteStorageSession implements StorageSession {
         await this.dbPool?.suspend()
         // A job may have started while the writer and pool drained, or while the
         // copy was built; from the last check on the swap is synchronous.
-        const assertUnused = (): void => assertNoActiveDatabaseWork('change the database password')
+        const assertUnused = (): void => {
+          if (this.isGivenUp) throw new Error('The drive of the database does not answer.')
+          assertNoActiveDatabaseWork('change the database password')
+        }
         assertUnused()
         await this.databaseService.rekey(newPassword, assertUnused)
       } finally {
-        this.routeAuthWrites()
         // Always: the session must never be left without a working pool. The
         // key is the new one only if the re-key succeeded.
         this.dbPool?.resume(this.databaseService.getEncryptionKey())
@@ -220,21 +235,57 @@ export class SqliteStorageSession implements StorageSession {
     })
   }
 
-  async close(): Promise<void> {
-    await this.writeExecutor.close()
-
-    if (this.dbPool !== null) {
-      await this.dbPool.destroy()
+  async close({ waitForReads } = { waitForReads: false }): Promise<void> {
+    if (waitForReads) await this.dbPool?.suspend()
+    await this.dbPool?.destroy()
+    if (this.databaseService.offThread !== null) {
+      await this.writeExecutor.executeSessionWrite('finish', []).catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error)
+        mainLogger.warn(`Failed to optimize/checkpoint on close: ${message}`, 'database')
+      })
     }
-
+    await this.writeExecutor.close()
     this.databaseService.close()
+  }
+
+  /**
+   * The drive does not answer. Reads fail with `error` at once, and so does every write
+   * that was not started; the one that was is answered when the drive is back.
+   */
+  driveLost(error: Error): void {
+    if (this.dbPool !== null) {
+      this.dbPool.refusal = error
+      this.dbPool.giveUpWorkers(error)
+    }
+    this.writeExecutor.refuse(error)
+  }
+
+  driveIsBack(): void {
+    if (this.dbPool !== null) this.dbPool.refusal = null
+    this.writeExecutor.resume(this.unconfirmed(), HUNG_WRITE_LIMIT_MS)
+  }
+
+  /** Instead of `close` when the drive does not answer: waits for nothing. */
+  giveUp(error: Error): void {
+    this.isGivenUp = true
+    this.driveLost(error)
+    this.writeExecutor.giveUp(error, this.unconfirmed())
+    this.databaseService.close()
+  }
+
+  private unconfirmed(): Error {
+    return new AppError(
+      ErrorCode.DB_ERROR,
+      'The drive did not confirm a write',
+      DATABASE_CONFIG.MESSAGES.NOT_CONFIRMED
+    )
   }
 
   async health(): Promise<StorageHealth> {
     const startedAt = Date.now()
 
     try {
-      this.databaseService.database.prepare('SELECT 1').get()
+      await readDb(this.databaseService, 'accounts:state', null)
 
       return {
         ok: true,

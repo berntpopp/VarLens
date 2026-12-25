@@ -237,7 +237,7 @@ describe('GnomadApiClient', () => {
       // Add a VEP entry that should NOT be cleared
       cache.set('vep:17:7674220:C:T', JSON.stringify([]), 30)
 
-      client.clearCache()
+      await client.clearCache()
 
       expect(cache.get(cacheKey)).toBe(null)
       expect(cache.get('vep:17:7674220:C:T')).not.toBe(null)

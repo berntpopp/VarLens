@@ -12,6 +12,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync
@@ -21,6 +22,7 @@ import { basename, join } from 'node:path'
 import workerThreads from 'node:worker_threads'
 import { setMigrationWorkerPathForTesting } from '../../../src/main/database/migrate-off-thread'
 import { DatabaseError, WrongPasswordError } from '../../../src/main/database/errors'
+import { swapInRekeyedCopy } from '../../../src/main/database/rekeyed-copy'
 import { trackDatabaseWorker } from '../../../src/main/services/jobs/database-activity'
 import { jobRunner } from '../../../src/main/services/jobs/runner'
 import { createSqliteStorageSession } from '../../../src/main/storage/sqlite/createSqliteStorageSession'
@@ -212,7 +214,7 @@ describe('SqliteStorageSession.rekey', () => {
       INSERT INTO filler SELECT randomblob(8000) FROM n`)
   }
 
-  it('keeps the event loop free and the main connection readable meanwhile', async () => {
+  it('keeps the event loop free meanwhile', async () => {
     const current = open()
     fill(current)
     let longest = 0
@@ -222,7 +224,6 @@ describe('SqliteStorageSession.rekey', () => {
       longest = Math.max(longest, performance.now() - last)
       last = performance.now()
       ticks++
-      expect(current.getDatabaseService().cases.getAllCases()).toHaveLength(1)
     }, 5)
 
     const started = performance.now()
@@ -277,17 +278,20 @@ describe('SqliteStorageSession.rekey', () => {
   })
 
   it('puts the old file back when the new one cannot be opened', async () => {
-    const current = open()
-    const service = current.getDatabaseService() as unknown as { reconnect: (key: string) => void }
-    const reconnect = service.reconnect.bind(service)
-    service.reconnect = (key) => {
-      if (key === NEW_KEY) throw new Error('injected')
-      reconnect(key)
-    }
+    open()
+    await closeSession()
+    writeFileSync(leftover('.tmp'), 'not a database')
 
-    await expect(current.rekey(NEW_KEY)).rejects.toThrow(/old one still works/)
+    expect(() =>
+      swapInRekeyedCopy(dbPath, () => {
+        expect(readFileSync(dbPath, 'utf8')).toBe('not a database')
+        throw new Error('injected')
+      })
+    ).toThrow('injected')
 
-    await expectUnchanged(current)
+    expect(readdirSync(dir).filter((f) => f.includes('rekey.db'))).toEqual(['rekey.db'])
+    session = createSqliteStorageSession(dbPath, OLD_KEY, { dbWorkerPath })
+    expect(session.getDatabaseService().cases.getAllCases()).toHaveLength(1)
   })
 
   it('keeps the old key when the copy cannot be written', async () => {

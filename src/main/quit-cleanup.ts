@@ -13,6 +13,16 @@ export interface QuitApp {
 }
 
 export const QUIT_CLEANUP_TIMEOUT_MS = 5_000
+/** So much longer when a thread still works on a drive, which may only be slow. */
+const STUCK_TIMEOUT_MS = 10_000
+
+export interface StuckThreads {
+  isAny: () => boolean
+  /** Before the second wait: the user is not to look at a window that does nothing. */
+  hideWindows: () => void
+  /** The process must end although one of its threads never does. */
+  endWithoutThem: () => void
+}
 
 /**
  * The first `before-quit` is cancelled, `cleanup` runs, then `app.quit()` is
@@ -23,7 +33,8 @@ export const QUIT_CLEANUP_TIMEOUT_MS = 5_000
 export function installQuitCleanup(
   app: QuitApp,
   cleanup: () => Promise<void>,
-  timeoutMs = QUIT_CLEANUP_TIMEOUT_MS
+  timeoutMs = QUIT_CLEANUP_TIMEOUT_MS,
+  stuck?: StuckThreads
 ): void {
   let quitting = false
   app.on('before-quit', (event) => {
@@ -31,19 +42,32 @@ export function installQuitCleanup(
     quitting = true
     event.preventDefault()
 
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const timeout = new Promise<void>((resolve) => {
-      timer = setTimeout(() => {
-        mainLogger.warn(`Quit cleanup did not finish within ${timeoutMs} ms; quitting`, 'app')
-        resolve()
-      }, timeoutMs)
-    })
     const done = cleanup().catch((e: unknown) => {
       mainLogger.warn(`Quit cleanup failed: ${e instanceof Error ? e.message : String(e)}`, 'app')
     })
-    void Promise.race([done, timeout]).finally(() => {
-      clearTimeout(timer)
+    void (async () => {
+      const isDone = await isDoneWithin(done, timeoutMs)
+      if (!isDone && stuck?.isAny() === true) {
+        stuck.hideWindows()
+        await isDoneWithin(done, STUCK_TIMEOUT_MS)
+      }
+      if (stuck?.isAny() === true) stuck.endWithoutThem()
       app.quit()
-    })
+    })()
   })
+}
+
+async function isDoneWithin(done: Promise<void>, timeoutMs: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<false>((resolve) => {
+    timer = setTimeout(() => {
+      mainLogger.warn(`Quit cleanup did not finish within ${timeoutMs} ms; quitting`, 'app')
+      resolve(false)
+    }, timeoutMs)
+  })
+  try {
+    return await Promise.race([done.then(() => true), timeout])
+  } finally {
+    clearTimeout(timer)
+  }
 }

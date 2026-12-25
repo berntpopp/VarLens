@@ -1,4 +1,5 @@
 import { DatabaseError } from '../../database/errors'
+import { keepAsStuck } from '../drive/stuck-threads'
 import { jobRunner } from './runner'
 
 /**
@@ -13,16 +14,13 @@ import { jobRunner } from './runner'
  * or that replace the open session (open, create, switch) refuse to start
  * while this list is non-empty -- see `assertNoActiveDatabaseWork`.
  */
-const untrackedWorkers = new Map<string, number>()
+let untrackedWorkers = new Set<{ label: string; work: Promise<unknown> }>()
 
 /** Register a database worker that runs outside the JobRunner until `work` settles. */
 export function trackDatabaseWorker<T>(label: string, work: Promise<T>): Promise<T> {
-  untrackedWorkers.set(label, (untrackedWorkers.get(label) ?? 0) + 1)
-  const release = (): void => {
-    const remaining = (untrackedWorkers.get(label) ?? 1) - 1
-    if (remaining > 0) untrackedWorkers.set(label, remaining)
-    else untrackedWorkers.delete(label)
-  }
+  const entry = { label, work }
+  untrackedWorkers.add(entry)
+  const release = (): void => void untrackedWorkers.delete(entry)
   work.then(release, release)
   return work
 }
@@ -30,7 +28,7 @@ export function trackDatabaseWorker<T>(label: string, work: Promise<T>): Promise
 /** Human-readable labels of everything currently working against the database. */
 export function listActiveDatabaseWork(): string[] {
   const jobs = jobRunner.list({ status: 'running' }).map((job) => job.kind.replace(/_/g, ' '))
-  return [...new Set([...jobs, ...untrackedWorkers.keys()])]
+  return [...new Set([...jobs, ...[...untrackedWorkers].map(({ label }) => label)])]
 }
 
 /** Throws while anything is working against the database. `action` completes "Cannot ...". */
@@ -42,4 +40,19 @@ export function assertNoActiveDatabaseWork(action: string): void {
         'Wait for it to finish and try again.'
     )
   }
+}
+
+/**
+ * The drive of the database does not answer, and the user opens another one. What works
+ * against the old one is cancelled and not waited for: its threads may hang for ever.
+ */
+export function giveUpDatabaseWork(error: Error): void {
+  for (const job of jobRunner.list({ status: 'running' })) {
+    jobRunner.giveUp(job.id, error)
+  }
+  for (const { work } of untrackedWorkers) {
+    const isOver = keepAsStuck()
+    work.then(isOver, isOver)
+  }
+  untrackedWorkers = new Set()
 }

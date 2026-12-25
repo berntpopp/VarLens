@@ -185,7 +185,12 @@ describe('carrier cap (#455), SQLite', () => {
       const dir = mkdtempSync(join(tmpdir(), 'varlens-max-carriers-'))
       try {
         const file = join(dir, 'cohort.xlsx')
-        const result = await runCohortExport(service.db, { carrier_count_max: 1 }, file, () => {})
+        const result = await runCohortExport(
+          service.database,
+          { carrier_count_max: 1 },
+          file,
+          () => {}
+        )
         const book = XLSX.read(readFileSync(file))
         const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(
           book.Sheets['Cohort Variants']

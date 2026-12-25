@@ -1,7 +1,7 @@
 import { wrapHandler } from '../errorHandler'
 import type { HandlerDependencies } from '../types'
 import { MyVariantApiClient, resolveMyVariantAssembly } from '../../services/api/MyVariantApiClient'
-import { ApiCache } from '../../services/api/ApiCache'
+import { SessionApiCache } from '../../services/api/SessionApiCache'
 import { OFFLINE_WITHOUT_CACHE } from '../../services/api/offline-result'
 import { networkStatus } from '../../services/network/NetworkStatus'
 import { VariantCoordsSchema } from '../../../shared/types/ipc-schemas'
@@ -15,12 +15,12 @@ import { mainLogger } from '../../services/MainLogger'
 
 // Singleton instances - lazy initialization
 let myVariantClient: MyVariantApiClient | null = null
-let apiCache: ApiCache | null = null
+let apiCache: SessionApiCache | null = null
 
 export function registerMyVariantHandlers({ ipcMain, getDb }: HandlerDependencies): void {
   function getMyVariantClient(): MyVariantApiClient {
     if (!myVariantClient) {
-      apiCache = new ApiCache(() => getDb().database)
+      apiCache = new SessionApiCache(getDb)
       myVariantClient = new MyVariantApiClient(apiCache)
     }
     return myVariantClient
@@ -58,7 +58,7 @@ export function registerMyVariantHandlers({ ipcMain, getDb }: HandlerDependencie
         // If offline, answer from the cache
         if (!isOnline) {
           const { chr, pos, ref, alt } = validated.data
-          return client.cachedScores(chr, pos, ref, alt, assembly) ?? OFFLINE_WITHOUT_CACHE
+          return (await client.cachedScores(chr, pos, ref, alt, assembly)) ?? OFFLINE_WITHOUT_CACHE
         }
 
         // Online - fetch normally

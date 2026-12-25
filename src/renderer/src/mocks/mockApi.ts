@@ -261,7 +261,6 @@ export const mockApi: WindowAPI = {
     },
     updateDomains: async () => {}
   },
-
   database: {
     selectFile: async () => '/mock/database.db',
     selectSaveLocation: async () => '/mock/new-database.db',
@@ -273,6 +272,7 @@ export const mockApi: WindowAPI = {
     finishWrites: async () => true,
     viewsReplaced: async () => undefined,
     cancelSwitch: async () => undefined,
+    onDriveState: () => () => {},
     rekey: async () => ({ success: true }),
     migrateToEncrypted: async () => ({ success: true }),
     deletePlaintextBackup: async () => ({ success: true }),

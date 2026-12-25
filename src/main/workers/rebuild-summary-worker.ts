@@ -8,6 +8,7 @@ import { parentPort } from 'worker_threads'
 import Database from 'better-sqlite3-multiple-ciphers'
 import type { Database as DatabaseType } from 'better-sqlite3-multiple-ciphers'
 import { DATABASE_CONFIG } from '../../shared/config'
+import { applyMmapSize } from '../database/mmap-size'
 import { assertNotHexLiteralKey } from '../database/sqlcipher-key-guard'
 import { repairInterruptedImportSession } from './import-finalization'
 import { runWithWriteLock } from './write-lock'
@@ -102,7 +103,7 @@ port.on('message', async (msg: RebuildWorkerRequest) => {
     db.pragma(`cache_size = ${DATABASE_CONFIG.CACHE_SIZE_KB}`)
     const isEncrypted = msg.encryptionKey !== undefined && msg.encryptionKey !== ''
     db.pragma(isEncrypted ? 'temp_store = MEMORY' : 'temp_store = DEFAULT')
-    db.pragma(`mmap_size = ${DATABASE_CONFIG.MMAP_SIZE_BYTES}`)
+    applyMmapSize(db)
     db.pragma(`analysis_limit = ${DATABASE_CONFIG.ANALYSIS_LIMIT}`)
 
     // Before the rebuild: it clears the marker this keys off.

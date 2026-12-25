@@ -1,12 +1,11 @@
 /**
  * Startup ordering: show the window, then open the default database.
  *
- * Opening the database runs synchronously on the main thread (schema
- * checks, migrations, key derivation). If it starts before the window has
- * painted, `ready-to-show` cannot be delivered and the user stares at
- * nothing until it finishes. Waiting for the first paint (bounded, so a
- * renderer that never paints cannot stall startup) lets the window and the
- * renderer's lightweight "Opening database…" state appear first.
+ * Opening the database can take long (schema checks, migrations, a drive that does not
+ * answer). It runs in a worker, but nobody is to look at nothing until it finishes.
+ * Waiting for the first paint (bounded, so a renderer that never paints cannot stall
+ * startup) lets the window and the renderer's lightweight "Opening database…" state
+ * appear first.
  */
 
 import type { DatabaseService } from './database/DatabaseService'

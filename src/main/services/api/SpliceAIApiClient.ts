@@ -13,7 +13,7 @@ import Bottleneck from 'bottleneck'
 import { bareContig } from '../../../shared/utils/contig'
 import { canonicalGenomeBuildId } from '../../../shared/config/genome-builds.config'
 import { z } from 'zod'
-import { ApiCache } from './ApiCache'
+import type { ResponseCache } from './ApiCache'
 import { mainLogger } from '../MainLogger'
 import { API_CONFIG } from '../../../shared/config'
 import { apiFetch } from './http-fetch'
@@ -104,13 +104,13 @@ function spliceAiCacheKey(assembly: '38' | '37', variantId: string): string {
 }
 
 export class SpliceAIApiClient {
-  private cache: ApiCache
+  private cache: ResponseCache
   private limiter: Bottleneck
   // Broad Institute's public SpliceAI API on Google Cloud Run
   private readonly baseUrl38 = 'https://spliceai-38-xwkwwwxdwq-uc.a.run.app'
   private readonly baseUrl37 = 'https://spliceai-37-xwkwwwxdwq-uc.a.run.app'
 
-  constructor(cache: ApiCache) {
+  constructor(cache: ResponseCache) {
     this.cache = cache
 
     // Courtesy rate limiting - 5 req/sec
@@ -153,7 +153,7 @@ export class SpliceAIApiClient {
     const variantId = buildSpliceAiVariantId(chr, pos, ref, alt)
     const cacheKey = spliceAiCacheKey(assembly, variantId)
 
-    const cached = this.cachedScores(chr, pos, ref, alt, assembly)
+    const cached = await this.cachedScores(chr, pos, ref, alt, assembly)
     if (cached !== null) return cached
 
     try {
@@ -268,15 +268,15 @@ export class SpliceAIApiClient {
   }
 
   /** The stored scores of a variant, or null; same result shape as a fresh lookup. */
-  cachedScores(
+  async cachedScores(
     chr: string,
     pos: number,
     ref: string,
     alt: string,
     assembly: '38' | '37' = '38'
-  ): SpliceAIFetchResult | null {
+  ): Promise<SpliceAIFetchResult | null> {
     const cacheKey = spliceAiCacheKey(assembly, buildSpliceAiVariantId(chr, pos, ref, alt))
-    const cached = this.cache.get(cacheKey)
+    const cached = await this.cache.get(cacheKey)
     if (!cached) return null
 
     try {
@@ -293,7 +293,7 @@ export class SpliceAIApiClient {
     }
   }
 
-  clearCache(): void {
-    this.cache.clearByPrefix('spliceai:')
+  async clearCache(): Promise<void> {
+    await this.cache.clearByPrefix('spliceai:')
   }
 }
