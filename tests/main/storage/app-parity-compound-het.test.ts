@@ -26,8 +26,13 @@ const filled = vi.hoisted(() => [] as string[])
 vi.mock('../../../src/main/storage/compound-het-fill', async (importOriginal) => {
   const actual =
     await importOriginal<typeof import('../../../src/main/storage/compound-het-fill')>()
-  const fillCompoundHetIndexFor: typeof actual.fillCompoundHetIndexFor = (search, database, fill) =>
-    actual.fillCompoundHetIndexFor(search, database, () => {
+  const fillCompoundHetIndexFor: typeof actual.fillCompoundHetIndexFor = (
+    search,
+    database,
+    rowsLeft,
+    fill
+  ) =>
+    actual.fillCompoundHetIndexFor(search, database, rowsLeft, () => {
       filled.push(database)
       return fill()
     })

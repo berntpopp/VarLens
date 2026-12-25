@@ -26,6 +26,8 @@ import {
   KEEP_SUMMARY_IDS_SQL,
   KEPT_SUMMARY_IDS_TABLE_SQL,
   MARK_STALE_SQL,
+  SUMMARY_IDS_BACK_SQL,
+  SUMMARY_IDS_KEPT_SQL,
   TOUCH_SUMMARY_CONTENT_SQL,
   TOUCH_VARIANT_EDIT_SQL,
   geneBurdenInsertSql,
@@ -54,10 +56,13 @@ const isCounted = (gene: string | null): gene is string => gene !== null && gene
 /** Recompute every summary row (all types and builds) of one coordinate. */
 export function recomputeSummaryCoordinate(db: DatabaseType, coordinate: SummaryCoordinate): void {
   const at = { chr: coordinate.chr, pos: coordinate.pos, ref: coordinate.ref, alt: coordinate.alt }
-  db.exec(`${KEPT_SUMMARY_IDS_TABLE_SQL} DELETE FROM temp.kept_summary_ids;`)
+  db.exec(
+    `${KEPT_SUMMARY_IDS_TABLE_SQL} DELETE FROM temp.kept_summary_ids; ${SUMMARY_IDS_KEPT_SQL}`
+  )
   db.prepare(`${KEEP_SUMMARY_IDS_SQL}${COORDINATE}`).run(at)
   db.prepare(`DELETE FROM cohort_variant_summary WHERE ${COORDINATE}`).run(at)
   db.prepare(variantSummaryInsertSql(AT_COORDINATE, true)).run(at)
+  db.exec(SUMMARY_IDS_BACK_SQL)
   db.prepare(perCaseAnnotationFlagsSql(AT_COORDINATE)).run(at)
   db.exec(TOUCH_SUMMARY_CONTENT_SQL)
 }

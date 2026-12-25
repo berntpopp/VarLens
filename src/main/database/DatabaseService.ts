@@ -341,6 +341,10 @@ export class DatabaseService {
     this._encryptionKey = newPassword
   }
 
+  isOpen(): boolean {
+    return !this.isClosed
+  }
+
   /**
    * Close the database connection
    */

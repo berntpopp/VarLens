@@ -196,10 +196,12 @@ export async function querySummaryPage(
     rows = await readPage(ctx.table, partsOfStep(window))
     complete = window.ids.length < windowSize
   }
-  if (rows.length < limit && !complete) rows = await readPage(ctx.table)
+  const readsAll = rows.length < limit && !complete
+  if (readsAll) rows = await readPage(ctx.table)
 
-  // No row at an offset: the matches, if any, are on the pages before.
-  const counted = countsItself && (rows.length > 0 || offset === 0)
+  // A window knows only its own matches. No row at an offset: the matches, if any, are on
+  // the pages before.
+  const counted = countsItself && readsAll && (rows.length > 0 || offset === 0)
   if (counted) totalCount = toCount(rows[0]?._total_count)
   const last = rows.length > 0 ? rows[rows.length - 1] : undefined
   const nextCursor =

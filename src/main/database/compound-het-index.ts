@@ -3,44 +3,45 @@
  * whether a search can use it, and filling it. The rebuild worker fills it in the
  * background (`fillCompoundHetIndex`); the triggers of schema v65 note what is outdated.
  *
- * It knows a summary row by its rowid. SQLite keeps those, except in a VACUUM by another
- * program or a re-key: those number the rows anew, in the same order. The last row tells:
- * any gap before it moves it (`ANCHOR_HOLDS_SQL`).
+ * It knows a summary row by its rowid. A trigger notes when rows are deleted and written
+ * again; ./compound-het-anchor.ts tells when SQLite has numbered them anew.
  *
  * Runs in worker threads as well: no MainLogger / Electron imports.
  */
 import type { Database as DatabaseType } from 'better-sqlite3-multiple-ciphers'
 import { RESET_COMPOUND_HET_INDEX_SQL } from '../../shared/sql/cohort-summary-rebuild'
 import {
-  clearSlotsSql,
   compoundHetFillSql,
+  forgetSlotsSql,
+  forgottenBitsSql,
+  freeSlotNumbers,
+  nextBatch,
+  partEndSql,
+  rowsLeftSql,
+  twinSummaryIdsSql,
+  unfilledSlotsSql,
+  type CompoundHetStep,
+  type StepSize,
+  type UnfilledSlot
+} from '../../shared/sql/compound-het-fill-sql'
+import {
   compoundHetGapSql,
   COMPOUND_HET_MODES,
   compoundHetModes,
-  firstSlots,
-  freeSlotNumbers,
-  missingSlotsSql,
-  outdatedSlotsSql,
-  twinSummaryIdsSql,
+  SLOT_FILLED,
+  SLOT_FILLING,
+  SLOT_IN_USE,
   type CompoundHetTables
 } from '../../shared/sql/compound-het-index-sql'
 import { windowGenesSql, type CompoundHetWindow } from '../../shared/sql/compound-het-window-sql'
+import { anchorHolds, setAnchor } from './compound-het-anchor'
 import { isImportSessionOpen } from './cohort-summary-case-add'
 import { isCohortSummaryStale } from './cohort-summary-case-removal'
 
 const TABLES: CompoundHetTables = { dialect: 'sqlite', table: (name) => name }
 
-/** Variant rows read under one write lock, and at least one case: a second or two. */
-const ROWS_PER_BATCH = 500_000
-
-const ANCHOR_KEY = 'compound_het_anchor'
-const ANCHOR_VALUE_SQL =
-  "s.rowid || ' ' || s.chr || ' ' || s.pos || ' ' || s.ref || ' ' || s.alt || ' ' || s.variant_type || ' ' || COALESCE(s.genome_build, '')"
-const ANCHOR_HOLDS_SQL = `SELECT EXISTS (
-    SELECT 1 FROM cohort_summary_meta m
-    JOIN cohort_variant_summary s ON s.rowid = CAST(m.value AS INTEGER)
-    WHERE m.key = '${ANCHOR_KEY}' AND m.value = ${ANCHOR_VALUE_SQL}
-  )`
+/** Index rows changed under one write lock when slots are forgotten. */
+const ROWS_PER_DELETE = 100_000
 
 /** Bit aggregates that SQLite lacks; every connection that reads or fills the index needs them. */
 export function registerBitAggregates(db: DatabaseType): void {
@@ -60,8 +61,6 @@ export function registerBitAggregates(db: DatabaseType): void {
     result: (seen) => seen.twice >>> 0
   })
 }
-
-const anchorHolds = (db: DatabaseType): boolean => db.prepare(ANCHOR_HOLDS_SQL).pluck().get() === 1
 
 /** How to read the index for these modes now; null when a case or a family they need is missing. */
 export function readableCompoundHetIndex(
@@ -88,68 +87,138 @@ export function compoundHetIndexNeedsFill(db: DatabaseType): boolean {
   return readableCompoundHetIndex(db, COMPOUND_HET_MODES) === null
 }
 
-interface Slot {
-  case_id: number
-  group_id: number
+/** About how many variant rows are not in the index; null: nothing is missing, or it must wait. */
+export function compoundHetRowsLeft(db: DatabaseType): number | null {
+  if (!compoundHetIndexNeedsFill(db)) return null
+  return db.prepare(rowsLeftSql(TABLES)).pluck().get() as number
 }
 
-function nextMissing(db: DatabaseType, maxRows: number): Slot[] {
-  const missing = COMPOUND_HET_MODES.map((mode) => missingSlotsSql(TABLES, mode))
-  const slots = db
-    .prepare(
-      `SELECT m.case_id, m.group_id, c.variant_count FROM (${missing.join(' UNION ALL ')}) m
-         JOIN cases c ON c.id = m.case_id ORDER BY m.case_id, m.group_id`
-    )
-    .all() as Array<Slot & { variant_count: number }>
-  return firstSlots(slots, maxRows)
-}
+const exists = (db: DatabaseType, from: string): boolean =>
+  db.prepare(`SELECT 1 FROM ${from} LIMIT 1`).get() !== undefined
 
-/** Forgets what is outdated: the slots of changed cases and families, or all of them. */
-function dropOutdated(db: DatabaseType): void {
-  if (!anchorHolds(db)) {
+/** Forgets what is outdated: the slots of changed cases and families, or everything. */
+function forgetChanged(db: DatabaseType): void {
+  if (!anchorHolds(db) || exists(db, 'compound_het_changes WHERE case_id < 0')) {
     db.exec(RESET_COMPOUND_HET_INDEX_SQL)
-  } else if (db.prepare('SELECT 1 FROM compound_het_changes LIMIT 1').get() !== undefined) {
-    const outdated = outdatedSlotsSql(TABLES, 'compound_het_changes')
-    db.exec(`${clearSlotsSql(TABLES, outdated)};
-      DELETE FROM compound_het_carriers WHERE het | paternal | maternal = 0;
-      DELETE FROM compound_het_slots WHERE slot IN (${outdated});`)
+  } else {
+    db.exec(forgetSlotsSql(TABLES, 'compound_het_changes'))
   }
   db.exec('DELETE FROM compound_het_changes')
 }
 
-/**
- * Index the next cases and families that are missing. Call in a write transaction, until
- * it returns false: nothing is missing, or the summary waits for its rebuild.
- */
-export function fillCompoundHetIndex(db: DatabaseType, maxRows = ROWS_PER_BATCH): boolean {
-  if (!compoundHetIndexNeedsFill(db)) return false
-  dropOutdated(db)
+/** Takes bits of forgotten slots off the index, then the slots themselves. */
+function removeForgotten(db: DatabaseType): void {
+  db.exec(`
+    CREATE TEMP TABLE IF NOT EXISTS compound_het_found
+      (gene_symbol TEXT, word INTEGER, summary_id INTEGER, het INTEGER, paternal INTEGER, maternal INTEGER);
+    DELETE FROM temp.compound_het_found;`)
+  const { changes } = db
+    .prepare(
+      `INSERT INTO temp.compound_het_found
+       SELECT b.gene_symbol, b.word, b.summary_id, b.het & ~f.bits, b.paternal & ~f.bits, b.maternal & ~f.bits
+       FROM compound_het_carriers b CROSS JOIN (${forgottenBitsSql(TABLES)}) f
+       WHERE f.word = b.word AND (b.het | b.paternal | b.maternal) & f.bits <> 0
+       LIMIT ${ROWS_PER_DELETE}`
+    )
+    .run()
+  const key = 'gene_symbol, word, summary_id'
+  db.exec(
+    changes === 0
+      ? 'DELETE FROM compound_het_slots WHERE case_id IS NULL'
+      : `DELETE FROM compound_het_carriers WHERE (${key}) IN (
+           SELECT ${key} FROM temp.compound_het_found WHERE het | paternal | maternal = 0);
+         UPDATE compound_het_carriers AS b SET het = f.het, paternal = f.paternal, maternal = f.maternal
+         FROM temp.compound_het_found f
+         WHERE f.het | f.paternal | f.maternal <> 0 AND b.gene_symbol = f.gene_symbol
+           AND b.word = f.word AND b.summary_id = f.summary_id;`
+  )
+}
+
+/** Reads the next variants into the index, small cases together. */
+function readVariants(db: DatabaseType, size: StepSize) {
+  const batch = nextBatch(db.prepare(unfilledSlotsSql(TABLES)).all() as UnfilledSlot[], size)
+  const [first] = batch.slots
+  const locus = { afterChr: first.filled_chr, afterPos: first.filled_pos }
+  const after = first.filled_chr === null ? null : '@afterChr, @afterPos'
+  const end =
+    batch.variants === null
+      ? undefined
+      : (db
+          .prepare(partEndSql(TABLES, '@caseId', after, batch.variants))
+          .get({ ...locus, caseId: first.case_id }) as { chr: string; pos: number } | undefined)
+  const taken = db.prepare('SELECT slot FROM compound_het_slots').pluck().all() as number[]
+  const free = freeSlotNumbers(taken, batch.slots.length)
   db.exec(`
     CREATE TEMP TABLE IF NOT EXISTS compound_het_targets
       (slot INTEGER PRIMARY KEY, case_id INTEGER, group_id INTEGER);
     DELETE FROM temp.compound_het_targets;`)
   const addTarget = db.prepare('INSERT INTO temp.compound_het_targets VALUES (?, ?, ?)')
-  const batch = nextMissing(db, maxRows)
-  const taken = db.prepare('SELECT slot FROM compound_het_slots').pluck().all() as number[]
-  const numbers = freeSlotNumbers(taken, batch.length)
-  batch.forEach((slot, i) => addTarget.run(numbers[i], slot.case_id, slot.group_id))
-  db.exec(`
-    INSERT INTO compound_het_carriers (summary_id, gene_symbol, word, het, paternal, maternal)
-    ${compoundHetFillSql(TABLES, 'temp.compound_het_targets', 'CROSS JOIN')}
-    ON CONFLICT (gene_symbol, word, summary_id) DO UPDATE SET
-      het = het | excluded.het, paternal = paternal | excluded.paternal,
-      maternal = maternal | excluded.maternal;
-    INSERT INTO compound_het_slots (slot, case_id, group_id)
-      SELECT slot, case_id, group_id FROM temp.compound_het_targets;
-    INSERT OR REPLACE INTO cohort_summary_meta (key, value)
-      SELECT '${ANCHOR_KEY}', ${ANCHOR_VALUE_SQL} FROM cohort_variant_summary s
-      ORDER BY s.rowid DESC LIMIT 1;`)
-  const twins = db.prepare(twinSummaryIdsSql(TABLES)).pluck().all()
+  batch.slots.forEach((slot, i) => addTarget.run(slot.slot ?? free[i], slot.case_id, slot.group_id))
+  const to = end === undefined ? null : '@toChr, @toPos'
+  db.prepare(
+    `INSERT INTO compound_het_carriers (summary_id, gene_symbol, word, het, paternal, maternal)
+     ${compoundHetFillSql(TABLES, 'temp.compound_het_targets', { after, to })}
+     ON CONFLICT (gene_symbol, word, summary_id) DO UPDATE SET
+       het = het | excluded.het, paternal = paternal | excluded.paternal,
+       maternal = maternal | excluded.maternal`
+  ).run({ ...locus, toChr: end?.chr, toPos: end?.pos })
+  db.prepare(
+    `INSERT OR REPLACE INTO compound_het_slots (slot, case_id, group_id, stage, filled_chr, filled_pos)
+     SELECT slot, case_id, group_id, ?, ?, ? FROM temp.compound_het_targets`
+  ).run(end === undefined ? SLOT_FILLED : SLOT_FILLING, end?.chr ?? null, end?.pos ?? null)
+  setAnchor(db)
+  // The last part of a slot may be small: how long it takes says nothing.
+  return batch.variants !== null && end === undefined ? undefined : batch
+}
+
+/** Marks the twins, and takes the filled slots into use. */
+function finish(db: DatabaseType, twins: readonly unknown[]): void {
   if (twins.length > 0) {
     db.prepare(
       `UPDATE compound_het_carriers SET twin = 1
         WHERE twin = 0 AND +summary_id IN (SELECT value FROM json_each(?))`
     ).run(JSON.stringify(twins))
   }
-  return compoundHetIndexNeedsFill(db)
+  db.exec(`UPDATE compound_het_slots SET stage = ${SLOT_IN_USE}
+    WHERE stage = ${SLOT_FILLED} AND case_id IS NOT NULL`)
+}
+
+type Kind = 'changed' | 'forgotten' | 'unfilled' | 'filled'
+
+function nextKind(db: DatabaseType): Kind | null {
+  if (!compoundHetIndexNeedsFill(db)) return null
+  if (exists(db, 'compound_het_changes') || !(anchorHolds(db) || isEmpty(db))) return 'changed'
+  if (exists(db, 'compound_het_slots WHERE case_id IS NULL')) return 'forgotten'
+  return exists(db, `(${unfilledSlotsSql(TABLES)})`) ? 'unfilled' : 'filled'
+}
+
+const isEmpty = (db: DatabaseType): boolean =>
+  !exists(db, 'compound_het_slots') && !exists(db, 'compound_het_carriers')
+
+/**
+ * One step of filling the index (compound-het-fill-sql.ts), in the write transaction that
+ * `locked` opens for it. What takes long in a large cohort is read before.
+ */
+export async function fillCompoundHetIndexStep(
+  db: DatabaseType,
+  size: StepSize,
+  locked: (work: () => void) => Promise<unknown>
+): Promise<CompoundHetStep> {
+  const planned = nextKind(db)
+  if (planned === null) return { done: true }
+  const twins = planned === 'filled' ? db.prepare(twinSummaryIdsSql(TABLES)).pluck().all() : []
+  let step: CompoundHetStep = { done: false }
+  await locked(() => {
+    const start = performance.now()
+    const kind = nextKind(db)
+    if (kind === 'changed') forgetChanged(db)
+    else if (kind === 'forgotten') removeForgotten(db)
+    else if (kind === 'unfilled') {
+      const batch = readVariants(db, size)
+      if (batch !== undefined) {
+        step = { done: false, stored: { batch, lockedMs: performance.now() - start } }
+      }
+    } else if (kind === 'filled' && planned === 'filled') finish(db, twins)
+  })
+  return step
 }

@@ -27,6 +27,12 @@ export const KEPT_SUMMARY_IDS_TABLE_SQL = `
     PRIMARY KEY (${SUMMARY_KEY.join(', ')})
   );
 `
+/**
+ * While rows are deleted and written again with their rowids, in one transaction: tells the
+ * trigger of the compound-het index that they come back (compound-het-index-migration.ts).
+ */
+export const SUMMARY_IDS_KEPT_SQL = 'INSERT OR IGNORE INTO compound_het_changes VALUES (-2, -2)'
+export const SUMMARY_IDS_BACK_SQL = 'DELETE FROM compound_het_changes WHERE case_id = -2'
 /** Notes the rowids of the summary rows that meet the condition appended to it. */
 export const KEEP_SUMMARY_IDS_SQL = `
   INSERT INTO temp.kept_summary_ids

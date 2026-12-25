@@ -31,7 +31,7 @@ type Queryable = Pick<PoolClient, 'query'>
 const LOCK_KEY_SQL = "hashtext($1), hashtext('varlens-summary-publish')"
 
 const LOCK_POLL_START_MS = 25
-const LOCK_POLL_MAX_MS = 250
+export const LOCK_POLL_MAX_MS = 250
 /** Far longer than any publication or rebuild should hold the lock. */
 const LOCK_WAIT_LIMIT_MS = 60 * 60 * 1000
 
