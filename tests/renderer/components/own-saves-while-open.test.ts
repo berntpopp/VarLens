@@ -11,6 +11,7 @@ import * as directives from 'vuetify/directives'
 
 import CaseDataInfoTab from '@renderer/components/CaseDataInfoTab.vue'
 import CaseFilterSnapshotControls from '@renderer/components/CaseFilterSnapshotControls.vue'
+import { invalidateServerData } from '@renderer/queries/invalidation'
 import { AppStateKey, createAppState } from '@renderer/composables/useAppState'
 import { CASE_FILTER_SNAPSHOT_ID_TYPE } from '../../../src/shared/filters/case-filter-snapshot'
 import { createFilterState } from '../../../src/shared/filters/filterDefaults'
@@ -19,6 +20,7 @@ import { createMockApi, type MockApi } from '../../utils/mock-api'
 import { refusalOf } from '../helpers/guarded-save'
 import { createQueryPinia, queryPlugins } from '../helpers/with-queries'
 
+const showSnack = vi.fn()
 let api: MockApi
 let wrapper: VueWrapper
 
@@ -28,13 +30,14 @@ async function show(component: Component, props: object, provide: object = {}): 
     attachTo: document.body,
     global: {
       plugins: [createVuetify({ components, directives }), ...queryPlugins(createQueryPinia())],
-      provide: { [AppStateKey as symbol]: { ...createAppState(), showSnack: vi.fn() }, ...provide }
+      provide: { [AppStateKey as symbol]: { ...createAppState(), showSnack }, ...provide }
     }
   })
   await flushPromises()
 }
 
 beforeEach(() => {
+  showSnack.mockReset()
   api = createMockApi()
   window.api = api as unknown as typeof window.api
 })
@@ -69,6 +72,17 @@ describe('the platform, whose list stays open while it saves itself', () => {
     platform().vm.$emit('update:menu', true)
   })
   const platform = () => wrapper.findComponent(components.VCombobox)
+  /** The next save reaches the database only after `release`. */
+  function holdSave(): { release: () => void } {
+    const store = save.getMockImplementation()!
+    const held = { release: (): void => undefined }
+    const released = new Promise<void>((resolve) => (held.release = resolve))
+    save.mockImplementationOnce(async (...args) => {
+      await released
+      return store(...args)
+    })
+    return held
+  }
   async function typeAndPause(text: string, saves: number): Promise<void> {
     platform().vm.$emit('update:modelValue', text)
     await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(saves), { timeout: 3000 })
@@ -86,6 +100,44 @@ describe('the platform, whose list stays open while it saves itself', () => {
     await typeAndPause('Genome', 1)
     await typeAndPause('Panel', 2)
     expect(info.platform).toBe('Panel')
+  })
+
+  it('stores what is typed after a save that failed', async () => {
+    save.mockRejectedValueOnce(new Error('drive'))
+    await typeAndPause('Exo', 1)
+    platform().vm.$emit('update:modelValue', 'Panel')
+    await flushPromises()
+    await typeAndPause('Exome', 2)
+    expect(info.platform).toBe('Exome')
+    expect(wrapper.text()).not.toContain('changed meanwhile')
+  })
+
+  it('stores the old value again when the user goes back to it before the answer', async () => {
+    const answer = holdSave()
+    await typeAndPause('Exo', 1)
+    platform().vm.$emit('update:modelValue', 'Panel')
+    // The pause ends, and with it the last occasion to save, before the answer.
+    await new Promise((resolve) => setTimeout(resolve, 700))
+    answer.release()
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(2))
+    await flushPromises()
+    expect(info.platform).toBe('Panel')
+    expect(platform().props('modelValue')).toBe('Panel')
+    expect(wrapper.text()).not.toContain('changed meanwhile')
+  })
+
+  it("replaces another user's value that arrives while a save is under way", async () => {
+    const answer = holdSave()
+    await typeAndPause('Exo', 1)
+    info = { ...info, platform: 'Nanopore' }
+    await wrapper.vm.$.appContext.app.runWithContext(() => invalidateServerData('data-changed'))
+    await flushPromises()
+    const replace = wrapper.findAll('button').find((b) => b.text() === 'Replace with my value')!
+    // Not before the user can have read the notice.
+    await vi.waitFor(() => expect(replace.attributes('disabled')).toBeUndefined())
+    await replace.trigger('click')
+    answer.release()
+    await vi.waitFor(() => expect(info.platform).toBe('Exo'))
   })
 
   it("still does not replace another user's value", async () => {
@@ -154,6 +206,27 @@ describe('the saved filter state of a case', () => {
     await flushPromises()
     await saveButton().trigger('click')
     await flushPromises()
+    expect(saves).toEqual([[1, 'stored']])
+  })
+
+  it('says what is wrong when the stored one could not be read', async () => {
+    const { listExternalIds } = window.api.caseMetadata
+    vi.mocked(listExternalIds)
+      .mockRejectedValueOnce(new Error('drive'))
+      .mockRejectedValueOnce(new Error('drive'))
+    await showControls()
+    const messages: string[] = []
+    for (let i = 0; i < 3; i++) {
+      await saveButton().trigger('click')
+      await flushPromises()
+      messages.push(showSnack.mock.lastCall?.[0])
+      showSnack.mockClear()
+    }
+    expect(messages).toEqual([
+      expect.stringContaining('could not be read'),
+      expect.stringContaining('already has a saved state'),
+      undefined
+    ])
     expect(saves).toEqual([[1, 'stored']])
   })
 

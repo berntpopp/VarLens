@@ -106,6 +106,7 @@
 import { computed, inject, ref, watch } from 'vue'
 import { mdiAlertOutline, mdiBookmarkPlusOutline, mdiHistory, mdiRestore } from '@mdi/js'
 import { useApiService } from '../composables/useApiService'
+import { NotSentError } from '../composables/annotation-messages'
 import { unwrapDeleted, unwrapSaved } from '../composables/refused-saves'
 import { useSaveErrorSnack } from '../composables/useSaveErrorSnack'
 import { logService } from '../services/LogService'
@@ -133,6 +134,7 @@ const savedSnapshot = ref<CaseFilterSnapshotPayload | null>(null)
 let savedText: string | null = null
 /** Nothing is saved over a snapshot that is not read yet. */
 const isLoaded = ref(false)
+let couldNotRead = false
 const reportSaveError = useSaveErrorSnack('filters')
 const saving = ref(false)
 const restoring = ref(false)
@@ -181,6 +183,7 @@ async function loadSavedSnapshot(caseId: number): Promise<void> {
   driftWarnings.value = []
   savedText = null
   isLoaded.value = false
+  couldNotRead = false
   if (!api || caseId <= 0) {
     savedSnapshot.value = null
     isLoaded.value = true
@@ -197,8 +200,17 @@ async function loadSavedSnapshot(caseId: number): Promise<void> {
     if (drawerState !== undefined && drawerState.caseId.value !== caseId) return
     logService.warn(`Failed to load case filter snapshot: ${String(e)}`, 'filters')
     savedSnapshot.value = null
+    couldNotRead = true
     isLoaded.value = true
   }
+}
+
+/** After a failed read: a stored snapshot is shown before it can be replaced. */
+async function readAgain(caseId: number): Promise<void> {
+  await loadSavedSnapshot(caseId)
+  if (couldNotRead) throw new NotSentError('The stored one could not be read. Please try again.')
+  if (savedText === null) return
+  throw new NotSentError('This case already has a saved state. Save again to replace it.')
 }
 
 if (drawerState) {
@@ -216,9 +228,11 @@ const handleSaveSnapshot = (): Promise<void> => trackSave(saveSnapshot())
 async function saveSnapshot(): Promise<void> {
   if (!drawerState || !api) return
   const caseId = drawerState.caseId.value
-  const shown = savedText
   saving.value = true
   try {
+    if (couldNotRead) await readAgain(caseId)
+    if (drawerState.caseId.value !== caseId) return
+    const shown = savedText
     const stamp = (await buildCurrentStamp(caseId)) ?? {
       genome_build: 'GRCh38',
       hpo_data_key: 'none',
