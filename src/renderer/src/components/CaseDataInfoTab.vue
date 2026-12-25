@@ -49,6 +49,7 @@
           clearable
           placeholder="e.g. Exome, Genome, Panel"
           @update:model-value="onPlatformChange"
+          @update:menu="onMenu('platform', $event)"
           @blur="savePlatformNow"
         />
       </v-col>
@@ -90,6 +91,7 @@
       :region-file-items="regionFileItems"
       @save="save"
       @open-gene-list-editor="openGeneListEditor"
+      @menu="onMenu"
       @open-region-file-import="openRegionFileImport"
     />
 
@@ -148,11 +150,13 @@ import PrefilteringSection from './case-data-info/PrefilteringSection.vue'
 import KeptFieldsList from './case-data-info/KeptFieldsList.vue'
 import RegionFileImportDialog from './case-data-info/RegionFileImportDialog.vue'
 import { mdiChip, mdiFileImportOutline, mdiNoteTextOutline } from '@mdi/js'
+import { useReadValue } from '../composables/read-values'
 import { notSaved, unwrapSaved } from '../composables/refused-saves'
 import { expectedOf, type SeenComments } from '../composables/useCommentDraft'
 import { useDataInfoForm, type DataInfoField } from '../composables/useDataInfoForm'
 import { useSaveErrorSnack } from '../composables/useSaveErrorSnack'
 import type { IpcResult } from '../../../shared/types/errors'
+import type { CaseExternalId } from '../../../shared/types/api'
 import { isInternalCaseExternalIdType } from '../../../shared/filters/case-filter-snapshot'
 import { caseDataInfoQuery } from '../queries/case-data-info'
 import { queryApi } from '../queries/gate'
@@ -202,6 +206,7 @@ const {
   selectedRegionFileId,
   conflicts,
   isReady: isFormReady,
+  onMenu,
   save: saveForm,
   keepStored,
   replaceStored
@@ -265,18 +270,31 @@ const shownConflicts = computed(() =>
   conflicts.value.map(({ field, stored }) => ({ field, stored: nameOf(field, stored) }))
 )
 
+const shownIds = useReadValue(
+  () => loaded.value?.externalIds,
+  () => props.caseId
+)
+/** The user stored this ID of the type. */
+const ownId = (idType: string, idValue: string): void =>
+  shownIds.own((ids) => [
+    ...ids.filter((item) => item.id_type !== idType),
+    { id_type: idType, id_value: idValue } as CaseExternalId
+  ])
+
 /** Run an external-id write for the current case, then refetch its data. True when written. */
 async function writeExternalId(
   action: string,
   /** Shown when somebody else changed it: nothing was written then. */
   refusal: string,
-  run: (caseId: number) => Promise<IpcResult<unknown>>
+  run: (caseId: number) => Promise<IpcResult<unknown>>,
+  onSaved = (): void => {}
 ): Promise<boolean> {
   const caseId = props.caseId
   if (!isFormReady(caseId)) return false
   const key = queryKeys.caseDataInfo(caseId)
   try {
     await unwrapSaved(await run(caseId), refusal, () => refetchAfterWrite(key))
+    if (caseId === props.caseId) onSaved()
     await refetchAfterWrite(key)
     return true
   } catch (e) {
@@ -288,14 +306,18 @@ async function writeExternalId(
 /** Replaces an ID of this type only if it is a `seen` one. */
 function addExternalId(idType: string, idValue: string, seen: SeenComments): Promise<boolean> {
   const expected = { id_value: expectedOf(seen) }
-  return writeExternalId('add the external ID', notSaved('ID of this type'), (caseId) =>
-    queryApi().caseMetadata.upsertExternalId(caseId, idType, idValue, expected)
+  return writeExternalId(
+    'add the external ID',
+    notSaved('ID of this type'),
+    (caseId) => queryApi().caseMetadata.upsertExternalId(caseId, idType, idValue, expected),
+    () => ownId(idType, idValue)
   )
 }
 
 function deleteExternalId(idType: string): Promise<boolean> {
-  const shown = externalIds.value.find((item) => item.id_type === idType)
-  const expected = shown && { id_value: [shown.id_value] }
+  const shown = shownIds.read()?.find((item) => item.id_type === idType)
+  // None: it has just come, and is refused as well.
+  const expected = { id_value: [shown?.id_value ?? null] }
   return writeExternalId(
     'delete the external ID',
     'It was changed meanwhile. Check it and delete it again.',

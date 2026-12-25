@@ -88,9 +88,10 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import type { FilterPreset } from '../../../shared/types/filter-presets'
+import { asRead, notEmpty, useReadValue } from '../composables/read-values'
 import { mdiAccount, mdiClose, mdiDelete, mdiEye, mdiEyeOff, mdiLock } from '@mdi/js'
 
-defineProps<{
+const props = defineProps<{
   modelValue: boolean
   presets: FilterPreset[]
 }>()
@@ -102,11 +103,12 @@ const emit = defineEmits<{
   delete: [shown: FilterPreset]
 }>()
 
+const shownPresets = useReadValue(() => notEmpty(props.presets))
 const showDeleteConfirm = ref(false)
 const presetToDelete = ref<FilterPreset | null>(null)
 
 function confirmDelete(preset: FilterPreset): void {
-  presetToDelete.value = preset
+  presetToDelete.value = asRead(shownPresets.read(), preset)
   showDeleteConfirm.value = true
 }
 

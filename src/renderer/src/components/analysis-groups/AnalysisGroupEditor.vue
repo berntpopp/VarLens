@@ -1,12 +1,6 @@
 <template>
   <div ref="root" data-testid="analysis-group-editor" :inert="saving">
-    <CommentConflictNotice
-      v-if="record.conflict.value !== null"
-      what="family"
-      :stored="record.conflict.value"
-      @replace="replaceStored"
-      @keep="record.keepStored()"
-    />
+    <RecordNotice what="family" :record="record" @replace="replaceStored" />
     <v-text-field v-model="draft.name" label="Group name" class="mb-3" hide-details="auto" />
     <div class="text-caption text-medium-emphasis mb-1">Members</div>
     <div
@@ -65,7 +59,7 @@
       <v-btn
         color="primary"
         variant="flat"
-        :disabled="problem !== null || record.conflict.value !== null"
+        :disabled="problem !== null || record.isBlocked.value"
         :loading="saving"
         data-testid="analysis-group-save"
         @click="save"
@@ -79,12 +73,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { mdiClose, mdiPlus } from '@mdi/js'
-import CommentConflictNotice from '../CommentConflictNotice.vue'
+import RecordNotice from '../RecordNotice.vue'
 import { useApiService } from '../../composables/useApiService'
 import { useRecordDraft } from '../../composables/useRecordDraft'
 import { useOpenForm } from '../../composables/useDialogClose'
 import { useUnsavedText } from '../../composables/useTypedText'
-import { unwrapIpcResult } from '../../../../shared/types/errors'
+import { isIpcError, unwrapIpcResult } from '../../../../shared/types/errors'
 import { describeFailure } from '../../utils/ipc-result'
 import {
   AFFECTED_STATUSES,
@@ -124,7 +118,14 @@ const record = useRecordDraft<GroupDraft>({
   what: 'family',
   kind: 'families',
   id: () => props.original?.id ?? null,
-  read: async (id) => draftFromGroup(unwrapIpcResult(await api!.analysisGroups.get(id))),
+  read: async (id) => {
+    const { get, list } = api!.analysisGroups
+    const answer = await get(id)
+    // It fails for one that is not there, without saying why.
+    if (isIpcError(answer) && !unwrapIpcResult(await list()).some((group) => group.id === id))
+      return null
+    return draftFromGroup(unwrapIpcResult(answer))
+  },
   textOf,
   valuesOf: groupValues,
   fill: (stored) => (draft.value = cloneDraft(stored)),

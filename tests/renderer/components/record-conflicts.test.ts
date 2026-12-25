@@ -137,17 +137,24 @@ beforeEach(() => {
     listeners.add(listener)
     return () => listeners.delete(listener)
   })
-  const genes = () => stored.map((symbol) => ({ symbol, hgnc_id: symbol }))
+  const genes = () => (stored ?? []).map((symbol) => ({ symbol, hgnc_id: symbol }))
+  /** `stored` is null once it was deleted. */
+  const listed = async () => (stored === null ? [] : [{ id: 5 }])
+  const failure = { code: 'UNKNOWN', message: 'not found', userMessage: 'An unexpected error' }
   Object.assign(api.panels, {
     list: vi.fn(async () => []),
-    get: vi.fn(async () => ({ id: 5, name: 'P', version: null, description: null })),
+    get: vi.fn(async () =>
+      stored === null ? null : { id: 5, name: 'P', version: null, description: null }
+    ),
     getGenes: vi.fn(async () => genes()),
     validateSymbols: vi.fn(async (symbols: string[]) =>
       symbols.map((symbol) => ({ input: symbol, status: 'approved', symbol, hgncId: symbol }))
     )
   })
-  api.geneLists.getGenes = vi.fn(async () => [...stored])
-  api.analysisGroups.get = vi.fn(async () => family()) as never
+  api.geneLists.getGenes = vi.fn(async () => [...(stored ?? [])])
+  api.geneLists.list = vi.fn(listed) as never
+  api.analysisGroups.get = vi.fn(async () => (stored === null ? failure : family())) as never
+  api.analysisGroups.list = vi.fn(listed) as never
   window.api = api as unknown as typeof window.api
 })
 afterEach(() => {
@@ -205,6 +212,54 @@ describe.each(Object.entries(EDITORS))(
       expect(editor.holds()).toEqual(editor.second)
       expect(editor.entered()).not.toBe(editor.mine)
       expect(conflict()).toBeNull()
+    })
+
+    it.each(['live', 'by its save'])(
+      'was deleted, which the form learns %s: it says so and keeps what was entered',
+      async (how) => {
+        editor.edit()
+        await settle()
+        stored = null as never
+        editor
+          .writes()
+          .mockResolvedValue(refusalOf({ updated_at: [1] }, null, { updated_at: 2 }) as never)
+        button('Save').focus()
+        if (how === 'live')
+          for (const listener of listeners)
+            listener({ caseId: null, kind: editor.kind, id: 5, elsewhere: true })
+        else button('Save').click()
+        await settle()
+        const notice = document.body.querySelector('[data-testid="deleted-notice"]')
+        expect(notice?.textContent).toContain(
+          `This ${what === 'panel' ? 'gene panel' : what} was deleted meanwhile and can no longer be saved.`
+        )
+        expect(document.body.textContent).not.toMatch(/unexpected|not found/i)
+        expect(editor.entered()).toBe(editor.mine)
+        expect(conflict()).toBeNull()
+        expect((button('Save') as HTMLButtonElement).disabled).toBe(true)
+        expect((button('Cancel') as HTMLButtonElement).disabled).toBe(false)
+        expect(document.activeElement).toBe(notice)
+      }
+    )
+
+    it('takes the focus from Save, which is switched off, but from nothing else', async () => {
+      editor.edit()
+      await settle()
+      button('Save').focus()
+      await saveElsewhere()
+      expect(document.activeElement).toBe(conflict())
+
+      button('Keep the stored value').click()
+      await settle()
+      editor.edit()
+      stored = [...editor.first]
+      const field = document.querySelector<HTMLElement>('.v-field input')!
+      field.focus()
+      for (const listener of listeners)
+        listener({ caseId: null, kind: editor.kind, id: 5, elsewhere: true })
+      await settle()
+      expect(conflict()).not.toBeNull()
+      expect(document.activeElement).toBe(field)
     })
 
     // As on a desktop that shares its database: nothing is announced there.

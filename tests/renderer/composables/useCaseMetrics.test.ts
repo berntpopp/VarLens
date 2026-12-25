@@ -13,6 +13,7 @@ import type { CaseMetricWithDefinition, MetricDefinition } from '../../../src/sh
 import { invalidateServerData } from '../../../src/renderer/src/queries/invalidation'
 import { useDatabaseStore } from '../../../src/renderer/src/stores/databaseStore'
 import { createQueryPinia, withQueries } from '../helpers/with-queries'
+import { letPass } from '../helpers/read-pause'
 
 vi.mock('../../../src/renderer/src/services/LogService', () => ({
   logService: { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() }
@@ -153,6 +154,7 @@ describe('useCaseMetrics', () => {
     await expect(upsertMetric(7, { numeric_value: 30 }, null)).rejects.toThrow('meanwhile')
     expect(saves).toEqual([])
     expect(metrics.value).toEqual([theirs])
+    letPass(2000)
     await upsertMetric(7, { numeric_value: 30 }, theirs)
     expect(saves).toEqual([{ numeric_value: 30 }])
   })
@@ -172,7 +174,7 @@ describe('useCaseMetrics', () => {
     listForCase.mockClear()
 
     remove.mockResolvedValue(failure)
-    await expect(deleteMetric(7)).rejects.toMatchObject({ code: 'DB_ERROR' })
+    await expect(deleteMetric(metric(1))).rejects.toMatchObject({ code: 'DB_ERROR' })
     expect(listForCase).not.toHaveBeenCalled()
 
     listForCase.mockResolvedValueOnce([metric(1)]).mockResolvedValue(failure)

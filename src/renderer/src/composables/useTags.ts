@@ -10,7 +10,7 @@ import { useQuery } from '@pinia/colada'
 import type { Tag } from '../../../shared/types/database-entities'
 import { unwrapIpcResult } from '../../../shared/types/errors'
 import { loadIfAllowed, queryApi } from '../queries/gate'
-import { notSaved, unwrapDeleted, unwrapSaved } from './refused-saves'
+import { deletedMeanwhile, notSaved, unwrapDeleted, unwrapSaved } from './refused-saves'
 import { invalidateTags, tagListQuery } from '../queries/tags'
 
 type ShownTag = Pick<Tag, 'id' | 'name' | 'color'>
@@ -45,8 +45,7 @@ export function useTags() {
     const expected = Object.fromEntries(fields.map((field) => [field, [shown[field]]]))
     await unwrapSaved(
       await queryApi().tags.update(shown.id, updates, expected),
-      ({ stored }) =>
-        stored === null ? 'This tag was deleted meanwhile.' : notSaved(fields.join(' or ')),
+      ({ stored }) => (stored === null ? deletedMeanwhile('tag') : notSaved(fields.join(' or '))),
       () => invalidateTags(true)
     )
     await invalidateTags(true)

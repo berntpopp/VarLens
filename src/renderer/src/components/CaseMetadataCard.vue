@@ -72,6 +72,7 @@
           <div class="flex-grow-1">
             <HpoTermSelector
               :model-value="currentHpoTerms"
+              :as-read="termAsRead"
               @add:term="handleAssignHpoTerm"
               @update:term="handleAssignHpoTerm"
               @remove:term="handleRemoveHpoTerm"
@@ -91,12 +92,13 @@ import CohortCombobox from './CohortCombobox.vue'
 import HpoTermSelector from './HpoTermSelector.vue'
 import type { HpoTermChange } from '../utils/hpo-term-status'
 import { useCaseMetadata } from '../composables/useCaseMetadata'
+import { asRead } from '../composables/read-values'
 import { useShownAtOpening } from '../composables/useShownAtOpening'
 import { useAppState } from '../composables/useAppState'
 import { formatError } from '../utils/ipc-result'
 import { logService } from '../services/LogService'
 import { APP_CONFIG } from '../../../shared/config/app.config'
-import type { AffectedStatus, CaseSex, CohortGroup } from '../../../shared/types/api'
+import type { AffectedStatus, CaseHpoTerm, CaseSex, CohortGroup } from '../../../shared/types/api'
 import type { HpoTermFlags } from '../../../shared/types/hpo-profile'
 import { mdiGenderMaleFemale } from '@mdi/js'
 
@@ -112,6 +114,7 @@ const {
   showMetadata,
   loadCohortGroups,
   getMetadata,
+  readableMetadata,
   isLoading,
   updateStatus,
   updateSex,
@@ -138,8 +141,12 @@ const loading = computed(() => isLoading(props.caseId))
 const metadata = computed(() => getMetadata(props.caseId))
 const currentStatus = computed(() => metadata.value?.metadata?.affected_status ?? 'unknown')
 const currentSex = computed(() => metadata.value?.metadata?.sex ?? 'unknown')
-const statusMenu = useShownAtOpening(() => metadata.value?.metadata?.affected_status ?? null)
-const sexMenu = useShownAtOpening(() => metadata.value?.metadata?.sex ?? null)
+const shownAtOpening = <K extends 'affected_status' | 'sex'>(field: K) =>
+  useShownAtOpening(() => readableMetadata(props.caseId)?.metadata?.[field] ?? null)
+const statusMenu = shownAtOpening('affected_status')
+const sexMenu = shownAtOpening('sex')
+const termAsRead = (term: CaseHpoTerm): CaseHpoTerm =>
+  asRead(readableMetadata(props.caseId)?.hpoTerms, term)
 const currentAge = computed(() => metadata.value?.metadata?.age ?? null)
 const currentDob = computed(() => metadata.value?.metadata?.date_of_birth ?? null)
 const currentCohorts = computed(() => metadata.value?.cohorts ?? [])

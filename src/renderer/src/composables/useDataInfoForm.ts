@@ -13,6 +13,7 @@ import { caseDataInfoQuery } from '../queries/case-data-info'
 import { queryApi } from '../queries/gate'
 import { openDatabaseCheck } from '../stores/databaseStore'
 import { NotSentError } from './annotation-messages'
+import { useReadValue } from './read-values'
 import { notSaved } from './refused-saves'
 import { expectedOf, normalizedComment, useCommentDraft } from './useCommentDraft'
 import { useUnsavedEdit } from './useUnsavedEdit'
@@ -35,6 +36,12 @@ type StoredInfo = CaseDataInfo | null | undefined
 const textOf = (info: StoredInfo, field: DataInfoField): string | null =>
   normalizedComment(info?.[field]?.toString())
 
+/** Only what the user changed: the rest of the answer may be somebody else's. */
+const withSaved = (info: StoredInfo, saved: CaseDataInfo, changes: Change[]): CaseDataInfo => ({
+  ...(info ?? saved),
+  ...Object.fromEntries(changes.map(({ field }) => [field, saved[field]]))
+})
+
 interface Change {
   field: DataInfoField
   text: string | null
@@ -51,12 +58,19 @@ export function useDataInfoForm(
     FIELDS.map((field) => [field, useCommentDraft(() => textOf(stored(), field))])
   ) as Record<DataInfoField, ReturnType<typeof useCommentDraft>>
 
+  const shown = useReadValue(stored, caseId)
+  /** What an open menu showed when it opened. */
+  const atOpening = new Map<DataInfoField, string | null>()
+
   /** The case the fields are filled for. */
   const formCaseId = ref<number | null>(null)
   watch(
     [caseId, stored],
     ([id, info], [previousId]) => {
-      if (id !== previousId) formCaseId.value = null
+      if (id !== previousId) {
+        formCaseId.value = null
+        atOpening.clear()
+      }
       const isNew = formCaseId.value !== id
       for (const draft of Object.values(drafts)) {
         if (!isNew && !draft.isUntouched.value) continue
@@ -108,7 +122,10 @@ export function useDataInfoForm(
       const conflict = storedValueConflict(answer)
       if (conflict === null) {
         const saved = unwrapIpcResult(answer)
-        if (isSameDatabase()) setStored(id, saved)
+        if (isSameDatabase()) {
+          if (caseId() === id) shown.own((info) => withSaved(info, saved, allowed))
+          setStored(id, saved)
+        }
         break
       }
       for (const field of conflict.changed) refused.add(field)
@@ -153,19 +170,34 @@ export function useDataInfoForm(
     return next
   }
 
+  /** The first change of a field replaces what the user can have read there, nothing newer. */
+  function enter(field: DataInfoField, text: string): void {
+    const draft = drafts[field]
+    if (draft.isUntouched.value)
+      draft.open(atOpening.has(field) ? atOpening.get(field) : textOf(shown.read(), field))
+    draft.text.value = text
+    // Back to what was there before somebody else's change: nothing to save.
+    if (draft.isUntouched.value && draft.value.value !== textOf(stored(), field)) draft.open()
+  }
+
   const textField = (field: DataInfoField) =>
     computed({
       get: () => drafts[field].text.value,
-      set: (text: string | null) => (drafts[field].text.value = text ?? '')
+      set: (text: string | null) => enter(field, text ?? '')
     })
   const idField = (field: DataInfoField) =>
     computed({
       get: () => (drafts[field].text.value === '' ? null : Number(drafts[field].text.value)),
-      set: (id: number | null) => (drafts[field].text.value = id?.toString() ?? '')
+      set: (id: number | null) => enter(field, id?.toString() ?? '')
     })
 
   return {
     isReady,
+    onMenu: (field: DataInfoField, isOpen: boolean): void => {
+      if (!isOpen) return void atOpening.delete(field)
+      const { isUntouched, value } = drafts[field]
+      atOpening.set(field, isUntouched.value ? textOf(shown.read(), field) : value.value)
+    },
     save,
     platform: textField('platform'),
     platformDetails: textField('platform_details'),

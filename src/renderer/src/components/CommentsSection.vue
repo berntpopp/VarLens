@@ -100,6 +100,7 @@ import {
   caseRow,
   globalRow,
   rowKey,
+  shownAnnotation,
   variantKey,
   type AnnotationRowRef
 } from '../composables/annotation-cache'
@@ -199,15 +200,25 @@ const savePerCase = computed(() => saverOf(caseTarget.value, 'per_case_comment',
 /** The comment in question, as it was when the question was asked. */
 let deleteShown: string | null = null
 
+/** Without what somebody else changed just now. */
+const commentAsRead = (
+  row: AnnotationRowRef | null,
+  field: 'global_comment' | 'per_case_comment',
+  now: string | null
+): string | null => {
+  const shown = row === null ? undefined : shownAnnotation(row)[0]
+  return shown === undefined ? now : (shown?.[field] ?? null)
+}
+
 const confirmDeleteGlobal = () => {
   deleteTarget.value = 'global'
-  deleteShown = globalComment.value
+  deleteShown = commentAsRead(globalTarget.value, 'global_comment', globalComment.value)
   deleteDialogOpen.value = true
 }
 
 const confirmDeletePerCase = () => {
   deleteTarget.value = 'case'
-  deleteShown = perCaseComment.value
+  deleteShown = commentAsRead(caseTarget.value, 'per_case_comment', perCaseComment.value)
   deleteDialogOpen.value = true
 }
 

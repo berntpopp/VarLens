@@ -319,7 +319,13 @@ import {
   ACMG_CLASSIFICATIONS,
   AnnotationBuildKey
 } from '../composables/useAnnotations'
-import { caseRow, globalRow } from '../composables/annotation-cache'
+import {
+  caseRow,
+  globalRow,
+  shownAnnotation,
+  type CaseRowRef,
+  type GlobalRowRef
+} from '../composables/annotation-cache'
 import { mdiClipboardCheckOutline, mdiClose, mdiHistory } from '@mdi/js'
 import { isWebRuntime } from '../utils/runtime-mode'
 import { useCapabilityStore } from '../stores/capabilityStore'
@@ -425,15 +431,16 @@ const fetchVepForBuild = (chr: string, pos: number, ref: string, alt: string): P
   fetchVep(chr, pos, ref, alt, genomeBuild.value ?? undefined)
 
 // The stored annotations: loaded when the variant changes, and the editor waits for its row.
-const globalAnnotation = useStoredAnnotation(() =>
+const globalTarget = (): GlobalRowRef | null =>
   props.variant === null ? null : globalRow(genomeBuild.value, props.variant)
-)
-const caseAnnotation = useStoredAnnotation(() => {
+const caseTarget = (): CaseRowRef | null => {
   const { variant, caseId, mode } = props
   return variant === null || mode !== 'case' || caseId === null || !('id' in variant)
     ? null
     : caseRow(caseId, variant.id, variant)
-})
+}
+const globalAnnotation = useStoredAnnotation(globalTarget)
+const caseAnnotation = useStoredAnnotation(caseTarget)
 /** The row this panel classifies. */
 const scopedAnnotation = computed(() => (props.mode === 'case' ? caseAnnotation : globalAnnotation))
 
@@ -480,9 +487,18 @@ const currentQuickClassification = computed(
   () => scopedAnnotation.value.stored.value?.acmg_classification ?? null
 )
 
+/** A second click on the class takes it off, if the user can have read that it is set. */
+const classAsRead = (): AcmgClassification | null => {
+  const row = props.mode === 'case' ? caseTarget() : globalTarget()
+  const shown = row === null ? undefined : shownAnnotation(row)[0]
+  return shown === undefined
+    ? currentQuickClassification.value
+    : (shown?.acmg_classification ?? null)
+}
+
 const handleQuickClassify = async (classification: AcmgClassification | null): Promise<void> => {
   if (props.variant === null || acmgLocked.value) return
-  const val = classification === currentQuickClassification.value ? null : classification
+  const val = classification === classAsRead() ? null : classification
   const { chr, pos, ref: r, alt: a } = props.variant
   if (props.mode === 'case' && props.caseId !== null) {
     await setAcmgClassification(props.caseId, (props.variant as Variant).id, chr, pos, r, a, val)

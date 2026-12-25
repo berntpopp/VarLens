@@ -105,6 +105,8 @@
 import { computed, inject, ref, watch } from 'vue'
 import { mdiAlertOutline, mdiBookmarkPlusOutline, mdiHistory, mdiRestore } from '@mdi/js'
 import { useApiService } from '../composables/useApiService'
+import { unwrapDeleted, unwrapSaved } from '../composables/refused-saves'
+import { useSaveErrorSnack } from '../composables/useSaveErrorSnack'
 import { logService } from '../services/LogService'
 import { unwrapIpcResult } from '../../../shared/types/errors'
 import { isFromOtherDatabase } from '../utils/ipc-result'
@@ -125,6 +127,9 @@ const drawerState = inject<FilterDrawerState | undefined>('filterDrawerState', u
 const { api } = useApiService()
 
 const savedSnapshot = ref<CaseFilterSnapshotPayload | null>(null)
+/** As it is stored: the case's snapshot is shared, and only the one shown here is replaced. */
+let savedText: string | null = null
+const reportSaveError = useSaveErrorSnack('filters')
 const saving = ref(false)
 const restoring = ref(false)
 const showResetDialog = ref(false)
@@ -168,6 +173,7 @@ async function buildCurrentStamp(caseId: number): Promise<CaseFilterSnapshotStam
 
 async function loadSavedSnapshot(caseId: number): Promise<void> {
   driftWarnings.value = []
+  savedText = null
   if (!api || caseId <= 0) {
     savedSnapshot.value = null
     return
@@ -176,7 +182,8 @@ async function loadSavedSnapshot(caseId: number): Promise<void> {
     const list = unwrapIpcResult(await api.caseMetadata.listExternalIds(caseId))
     if (drawerState !== undefined && drawerState.caseId.value !== caseId) return
     const row = list.find((item) => item.id_type === CASE_FILTER_SNAPSHOT_ID_TYPE)
-    savedSnapshot.value = parseCaseFilterSnapshot(row?.id_value)
+    savedText = row?.id_value ?? null
+    savedSnapshot.value = parseCaseFilterSnapshot(savedText)
   } catch (e) {
     if (drawerState !== undefined && drawerState.caseId.value !== caseId) return
     logService.warn(`Failed to load case filter snapshot: ${String(e)}`, 'filters')
@@ -197,6 +204,7 @@ if (drawerState) {
 async function handleSaveSnapshot(): Promise<void> {
   if (!drawerState || !api) return
   const caseId = drawerState.caseId.value
+  const shown = savedText
   saving.value = true
   try {
     const stamp = (await buildCurrentStamp(caseId)) ?? {
@@ -219,13 +227,19 @@ async function handleSaveSnapshot(): Promise<void> {
       searchQuery
     }
     const raw = serializeCaseFilterSnapshot(payload)
-    unwrapIpcResult(
-      await api.caseMetadata.upsertExternalId(caseId, CASE_FILTER_SNAPSHOT_ID_TYPE, raw)
+    await unwrapSaved(
+      await api.caseMetadata.upsertExternalId(caseId, CASE_FILTER_SNAPSHOT_ID_TYPE, raw, {
+        id_value: [shown]
+      }),
+      'Another snapshot was saved for this case meanwhile. Save again to replace it.',
+      () => loadSavedSnapshot(caseId)
     )
+    if (drawerState.caseId.value !== caseId) return
+    savedText = raw
     savedSnapshot.value = payload
     driftWarnings.value = []
   } catch (e) {
-    logService.warn(`Failed to save case filter snapshot: ${String(e)}`, 'filters')
+    reportSaveError('save the case state', e)
   } finally {
     saving.value = false
   }
@@ -267,16 +281,19 @@ async function handleResetDefaults(deleteSnapshot: boolean): Promise<void> {
   drawerState.onDslClear?.()
   driftWarnings.value = []
   if (deleteSnapshot && api && savedSnapshot.value !== null) {
+    const caseId = drawerState.caseId.value
     try {
-      unwrapIpcResult(
-        await api.caseMetadata.deleteExternalId(
-          drawerState.caseId.value,
-          CASE_FILTER_SNAPSHOT_ID_TYPE
-        )
+      await unwrapDeleted(
+        await api.caseMetadata.deleteExternalId(caseId, CASE_FILTER_SNAPSHOT_ID_TYPE, {
+          id_value: [savedText]
+        }),
+        'snapshot',
+        () => loadSavedSnapshot(caseId)
       )
+      savedText = null
       savedSnapshot.value = null
     } catch (e) {
-      logService.warn(`Failed to delete case filter snapshot: ${String(e)}`, 'filters')
+      reportSaveError('delete the snapshot', e)
     }
   }
 }

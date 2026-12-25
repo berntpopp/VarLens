@@ -15,6 +15,7 @@ import { useApiService } from './useApiService'
 import { logService } from '../services/LogService'
 import type { ExpectedValues } from '../../../shared/types/expected-values'
 import { unwrapIpcResult } from '../../../shared/types/errors'
+import { asRead, createReadValue, withRow } from './read-values'
 import { unwrapDeleted } from './refused-saves'
 import { formatError, isFromOtherDatabase } from '../utils/ipc-result'
 
@@ -72,6 +73,8 @@ export interface UsePanelManagerReturn {
   /** Refused when the panel does not hold `expected`: what the user has seen of it. */
   deletePanel: (id: number, expected: ExpectedValues) => Promise<void>
   duplicatePanel: (id: number, newName: string) => Promise<number | undefined>
+  /** A panel of the list as the user can have read it: without what others changed just now. */
+  panelAsRead: (panel: PanelListItem) => PanelListItem
   getGenes: (panelId: number) => Promise<PanelGene[]>
 }
 
@@ -80,6 +83,7 @@ export interface UsePanelManagerReturn {
 // ---------------------------------------------------------------------------
 
 const _panels = ref<PanelListItem[]>([])
+const _readPanels = createReadValue<PanelListItem[]>()
 const _loaded = ref(false)
 const _loading = ref(false)
 const _error = ref<string | null>(null)
@@ -90,6 +94,7 @@ export function _resetPanelManagerState(): void {
   _loadSequence++
   _loaded.value = false
   _panels.value = []
+  _readPanels.forget()
   _loading.value = false
   _error.value = null
 }
@@ -125,6 +130,7 @@ export function usePanelManager(): UsePanelManagerReturn {
       // A slower, older answer must not replace a newer list.
       if (sequence !== _loadSequence) return
       panels.value = list
+      _readPanels.show(list)
       _loaded.value = true
     } catch (e) {
       if (isFromOtherDatabase(e)) throw e
@@ -186,7 +192,8 @@ export function usePanelManager(): UsePanelManagerReturn {
     if (!api) return
 
     await run('update panel', async () => {
-      unwrapIpcResult(await api.panels.update({ id, ...updates }, expected))
+      const saved = unwrapIpcResult(await api.panels.update({ id, ...updates }, expected))
+      _readPanels.own(withRow(id, saved))
       await readPanels()
     })
   }
@@ -241,6 +248,7 @@ export function usePanelManager(): UsePanelManagerReturn {
     updatePanel,
     deletePanel,
     duplicatePanel,
+    panelAsRead: (panel) => asRead(_readPanels.read(), panel),
     getGenes
   }
 }

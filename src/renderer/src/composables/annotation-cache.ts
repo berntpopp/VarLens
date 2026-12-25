@@ -17,6 +17,7 @@ import type {
 } from '../../../shared/types/database-entities'
 import { LruMap } from '../../../shared/utils/lru-map'
 import { useDatabaseStore } from '../stores/databaseStore'
+import { createReadValue, type ReadValue } from './read-values'
 
 export interface VariantCoords {
   chr: string
@@ -39,6 +40,8 @@ export const MAX_CACHED_ROWS = 10_000
 const confirmed = new LruMap<string, AnnotationRow | null>(MAX_CACHED_ROWS, (key) =>
   outdated.delete(key)
 )
+/** The changing rows, as the user can have read them. */
+const readRows = new LruMap<string, ReadValue<AnnotationRow | null>>(MAX_CACHED_ROWS)
 /** Changes the database has not answered yet, oldest first. */
 const unanswered = new Map<string, AnnotationRow[]>()
 /** Triggered after every change of the two maps above; read it to depend on them. */
@@ -74,11 +77,31 @@ const globalKey = (build: string, at: VariantCoords): string => `global:${build}
 export const rowKey = (row: AnnotationRowRef): string =>
   row.kind === 'case' ? caseKey(row.caseId, row.variantId) : globalKey(row.build, row)
 
-function read(key: string): AnnotationRow | null | undefined {
-  void changes.value
-  const stored = confirmed.get(key)
+function withUnanswered<T extends AnnotationRow | null | undefined>(
+  key: string,
+  stored: T
+): T | AnnotationRow {
   const changesOfRow = unanswered.get(key)
   return changesOfRow === undefined ? stored : Object.assign({}, stored, ...changesOfRow)
+}
+
+function read(key: string): AnnotationRow | null | undefined {
+  void changes.value
+  return withUnanswered(key, confirmed.get(key))
+}
+
+/** Every change of a confirmed row goes through here. `own`: what the user changed in it. */
+function confirm(key: string, value: AnnotationRow | null, own?: AnnotationRow): void {
+  const before = confirmed.get(key)
+  confirmed.set(key, value)
+  if (before === undefined) return void readRows.delete(key) // shown for the first time
+  let row = readRows.get(key)
+  if (row === undefined) {
+    readRows.set(key, (row = createReadValue()))
+    row.show(before)
+  }
+  if (own !== undefined) row.own((shown) => ({ ...shown, ...own }))
+  row.show(value)
 }
 
 /** `null`: nothing stored; `undefined`: not loaded. */
@@ -106,14 +129,17 @@ export function confirmedAnnotation(row: AnnotationRowRef): AnnotationRow | null
   return confirmed.get(rowKey(row))
 }
 
-/** What a row shows, with and without its unanswered changes. */
+/** What the user can have read of a row, with and without its unanswered changes. */
 export type ShownAnnotation = ReadonlyArray<AnnotationRow | null | undefined>
 
-/** Take it when a menu opens: by the click, another user's change may be in the list. */
-export const shownAnnotation = (row: AnnotationRowRef): ShownAnnotation => [
-  readAnnotation(row),
-  confirmedAnnotation(row)
-]
+/** Take it at the click, or when a menu opens: later, another user's change may be in the list. */
+export function shownAnnotation(row: AnnotationRowRef): ShownAnnotation {
+  const key = rowKey(row)
+  const stored = confirmedAnnotation(row)
+  const read = stored === undefined ? undefined : readRows.get(key)?.read()
+  const shown = read === undefined ? stored : read
+  return [withUnanswered(key, shown), shown]
+}
 
 /** The stored value is known. A write on a row that was never loaded shows only its own fields. */
 export function isAnnotationKnown(row: AnnotationRowRef): boolean {
@@ -174,7 +200,7 @@ export function storeRead(
   if (!isCurrentRead(row, startedAt)) return
   const key = rowKey(row)
   valueTime.set(key, startedAt)
-  confirmed.set(key, value)
+  confirm(key, value)
   outdated.delete(key)
 }
 
@@ -211,10 +237,18 @@ export function outdateRows(changed: ChangedRows): void {
 
 export const announceOutdated = (): void => void outdatedCount.value++
 
-/** Stores what a write left in the database. A row never loaded needs the `whole` row. */
-export function storeWritten(row: AnnotationRowRef, patch: AnnotationRow, whole: boolean): void {
+/**
+ * Stores what a write left in the database. A row never loaded needs the
+ * `whole` row. `own`: what of it the user changed; the rest may be somebody else's.
+ */
+export function storeWritten(
+  row: AnnotationRowRef,
+  patch: AnnotationRow,
+  whole: boolean,
+  own?: AnnotationRow
+): void {
   const key = rowKey(row)
-  if (whole || confirmed.has(key)) confirmed.set(key, { ...confirmed.get(key), ...patch })
+  if (whole || confirmed.has(key)) confirm(key, { ...confirmed.get(key), ...patch }, own)
 }
 
 /** Shows `patch` on these rows until the returned function is called. */
@@ -271,6 +305,7 @@ export function databaseSession(): number {
 /** Forget the loaded rows (case switch: read them anew). Unanswered writes stay visible. */
 export function clearAnnotationCache(): void {
   confirmed.clear()
+  readRows.clear()
   outdated.clear()
   annotationsChanged()
 }

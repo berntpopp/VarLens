@@ -223,6 +223,9 @@ export function useCaseMetadata() {
     return metadataCache.value.get(caseId)
   }
 
+  /** At a click or a menu's opening: what the user can have read, without what others just changed. */
+  const readableMetadata = (caseId: number): FullCaseMetadata | undefined => entries.read(caseId)
+
   // Check if loading
   function isLoading(caseId: number): boolean {
     return loadingStates.value.get(caseId) ?? false
@@ -241,7 +244,7 @@ export function useCaseMetadata() {
   ): Promise<void> {
     if (!api) return
     const generation = cacheGeneration
-    const shownNow = metadataCache.value.get(caseId)?.metadata?.[field] ?? null
+    const shownNow = readableMetadata(caseId)?.metadata?.[field] ?? null
     const run = async (known: SeenComments): Promise<void> => {
       try {
         const updated = await unwrapSaved(
@@ -250,7 +253,11 @@ export function useCaseMetadata() {
           () => isCurrentGeneration(generation) && readMetadata(caseId)
         )
         if (!isCurrentGeneration(generation)) return
-        entries.patchStored(caseId, () => ({ metadata: updated }))
+        entries.patchStored(
+          caseId,
+          () => ({ metadata: updated }),
+          ({ metadata }) => ({ metadata: { ...(metadata ?? updated), [field]: updated[field] } })
+        )
         if (field === 'sex') notifyPhenotypeChanged(caseId, 'sex')
       } catch (error) {
         if (!isCurrentGeneration(generation)) return
@@ -403,8 +410,7 @@ export function useCaseMetadata() {
       }
     }
     const shown = hpoStatus(
-      change.shown ??
-        metadataCache.value.get(caseId)?.hpoTerms.find((term) => term.hpo_id === hpoId)
+      change.shown ?? readableMetadata(caseId)?.hpoTerms.find((term) => term.hpo_id === hpoId)
     )
     const lift = entries.lay(caseId, ({ hpoTerms }) => ({ hpoTerms: change.update(hpoTerms) }))
     await seenWhileQueued
@@ -510,6 +516,7 @@ export function useCaseMetadata() {
     readChangedMetadata,
     loadCohortGroups,
     getMetadata,
+    readableMetadata,
     isLoading,
     updateStatus,
     updateSex,
