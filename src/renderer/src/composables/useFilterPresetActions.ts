@@ -3,6 +3,7 @@
  * case toolbar and the cohort filter bar.
  */
 import { computed, inject, ref, watch, type Ref } from 'vue'
+import type { FilterPreset } from '../../../shared/types/filter-presets'
 import type { FilterState } from '../../../shared/types/filters'
 import { isTrioMode } from '../../../shared/types/inheritance'
 import { unwrapIpcResult } from '../../../shared/types/errors'
@@ -180,10 +181,10 @@ export function useFilterPresetActions(options: FilterPresetActionsOptions) {
     await store.updatePreset(id, { isVisible: visible })
   }
 
-  async function handleDeletePreset(id: number): Promise<void> {
+  async function handleDeletePreset(shown: FilterPreset): Promise<void> {
     if (!(await canUsePresets())) return
     try {
-      await store.deletePreset(id)
+      await store.deletePreset(shown)
     } catch (error) {
       reportSaveError('delete the preset', error)
     }

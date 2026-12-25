@@ -405,7 +405,7 @@ it('says that a preset which somebody else changed was not deleted', async () =>
     refusalOf(expected, { ...PRESETS[4], name: 'CADD 25' })
   ) as never
   const { actions } = await open('case')
-  await actions.handleDeletePreset(5)
+  await actions.handleDeletePreset(PRESETS[4])
   expect(showSnack).toHaveBeenCalledWith(
     'Could not delete the preset: The preset was changed meanwhile, so it was not deleted. Check it and delete it again.',
     'error'

@@ -26,6 +26,7 @@ import { useCaseMetadata } from '../../../src/renderer/src/composables/useCaseMe
 import { AppStateKey, createAppState } from '../../../src/renderer/src/composables/useAppState'
 import { createMockApi } from '../../utils/mock-api'
 import { logService } from '../../../src/renderer/src/services/LogService'
+import { untilRead } from '../helpers/read-pause'
 
 vi.mock('../../../src/renderer/src/services/LogService', () => ({
   logService: {
@@ -346,6 +347,7 @@ describe('CaseMetadataCard: age and date of birth', () => {
       await flushPromises()
     }
     async function choose(wrapper: Awaited<ReturnType<typeof card>>['wrapper'], label: string) {
+      await untilRead()
       const button = wrapper.findAll('button').find((b) => b.text() === label)
       await button!.trigger('click')
       await flushPromises()

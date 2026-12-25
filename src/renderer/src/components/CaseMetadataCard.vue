@@ -12,6 +12,7 @@
             :model-value="currentStatus"
             aria-label="Affected status"
             style="max-width: 180px"
+            @update:menu="statusMenu.onMenu"
             @update:model-value="handleStatusChange"
           />
         </div>
@@ -30,6 +31,7 @@
             hide-details
             style="max-width: 180px"
             :prepend-inner-icon="mdiGenderMaleFemale"
+            @update:menu="sexMenu.onMenu"
             @update:model-value="handleSexChange"
           />
         </div>
@@ -89,11 +91,13 @@ import CohortCombobox from './CohortCombobox.vue'
 import HpoTermSelector from './HpoTermSelector.vue'
 import type { HpoTermChange } from '../utils/hpo-term-status'
 import { useCaseMetadata } from '../composables/useCaseMetadata'
+import { useShownAtOpening } from '../composables/useShownAtOpening'
 import { useAppState } from '../composables/useAppState'
 import { formatError } from '../utils/ipc-result'
 import { logService } from '../services/LogService'
 import { APP_CONFIG } from '../../../shared/config/app.config'
 import type { AffectedStatus, CaseSex, CohortGroup } from '../../../shared/types/api'
+import type { HpoTermFlags } from '../../../shared/types/hpo-profile'
 import { mdiGenderMaleFemale } from '@mdi/js'
 
 const props = defineProps<{
@@ -134,6 +138,8 @@ const loading = computed(() => isLoading(props.caseId))
 const metadata = computed(() => getMetadata(props.caseId))
 const currentStatus = computed(() => metadata.value?.metadata?.affected_status ?? 'unknown')
 const currentSex = computed(() => metadata.value?.metadata?.sex ?? 'unknown')
+const statusMenu = useShownAtOpening(() => metadata.value?.metadata?.affected_status ?? null)
+const sexMenu = useShownAtOpening(() => metadata.value?.metadata?.sex ?? null)
 const currentAge = computed(() => metadata.value?.metadata?.age ?? null)
 const currentDob = computed(() => metadata.value?.metadata?.date_of_birth ?? null)
 const currentCohorts = computed(() => metadata.value?.cohorts ?? [])
@@ -164,11 +170,13 @@ async function runMutation(
 }
 
 async function handleStatusChange(status: AffectedStatus) {
-  await runMutation('update status', () => updateStatus(props.caseId, status))
+  const shown = statusMenu.shown()
+  await runMutation('update status', () => updateStatus(props.caseId, status, shown))
 }
 
 async function handleSexChange(sex: CaseSex) {
-  await runMutation('update sex', () => updateSex(props.caseId, sex))
+  const shown = sexMenu.shown()
+  await runMutation('update sex', () => updateSex(props.caseId, sex, shown))
 }
 
 async function handleCohortsChange(cohorts: CohortGroup[]) {
@@ -184,15 +192,18 @@ async function handleAssignHpoTerm(term: HpoTermChange) {
   await runMutation(
     'assign HPO term',
     () =>
-      assignHpoTerm(props.caseId, term.hpoId, term.hpoLabel, {
-        excluded: term.excluded,
-        key: term.key
-      }),
+      assignHpoTerm(
+        props.caseId,
+        term.hpoId,
+        term.hpoLabel,
+        { excluded: term.excluded, key: term.key },
+        term.shown
+      ),
     true
   )
 }
 
-async function handleRemoveHpoTerm(hpoId: string) {
-  await runMutation('remove HPO term', () => removeHpoTerm(props.caseId, hpoId), true)
+async function handleRemoveHpoTerm(hpoId: string, shown?: HpoTermFlags) {
+  await runMutation('remove HPO term', () => removeHpoTerm(props.caseId, hpoId, shown), true)
 }
 </script>

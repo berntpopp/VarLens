@@ -42,8 +42,8 @@ describe('BulkTriageActionBar', () => {
     expect(wrapper.emitted('apply')).toEqual([
       [{ starred: true }],
       [{ starred: false }],
-      [{ acmg_classification: 'Likely pathogenic' }],
-      [{ acmg_classification: null }],
+      [{ acmg_classification: 'Likely pathogenic' }, undefined],
+      [{ acmg_classification: null }, undefined],
       [{ tag_id: 5 }]
     ])
     wrapper.unmount()
@@ -56,7 +56,7 @@ describe('BulkTriageActionBar', () => {
     [0, true, undefined]
   ])('says how many classes a pick replaces (%i, all known: %s)', async (count, all, text) => {
     const wrapper = mount(BulkTriageActionBar, {
-      props: { selectedCount: 3, countClassified: () => ({ count, isComplete: all }) },
+      props: { selectedCount: 3, shownClasses: () => ({ count, isComplete: all, seen: {} }) },
       global: { plugins: [vuetify, createPinia()] },
       attachTo: document.body
     })

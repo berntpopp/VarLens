@@ -92,10 +92,17 @@ import type { AnnotationScope } from '../../../../shared/types/annotations'
 import type { Variant } from '../../../../shared/types/api'
 import type { CohortVariant } from '../../../../shared/types/cohort'
 import { ACMG_COLORS, ACMG_ABBREV } from '../../composables/useAnnotations'
+import {
+  caseRow,
+  globalRow,
+  shownAnnotation,
+  type ShownAnnotation
+} from '../../composables/annotation-cache'
+import { buildGetter } from '../../composables/annotation-scope'
 import { CellChip, CellIcon } from './cell-components'
 import AcmgQuickMenu from './AcmgQuickMenu.vue'
 import { withShortcut } from '../../config/keyboardShortcuts'
-import { createAcmgQuickMenuState, injectAcmgQuickMenu } from './acmg-quick-menu'
+import { createAcmgQuickMenuState, injectAcmgQuickMenu, type AcmgPick } from './acmg-quick-menu'
 import {
   mdiClipboardCheckOutline,
   mdiCommentText,
@@ -144,7 +151,7 @@ interface Props {
 
 interface Emits {
   (e: 'star-toggle'): void
-  (e: 'acmg-select', classification: AcmgClassification | null): void
+  (e: 'acmg-select', ...pick: AcmgPick): void
   (e: 'acmg-evidence-click'): void
   (e: 'comment-click'): void
 }
@@ -194,18 +201,32 @@ const sharedMenu = injectAcmgQuickMenu()
 const localMenu = sharedMenu ? null : createAcmgQuickMenuState()
 const menu = sharedMenu ?? localMenu!
 const acmgButtonRef = ref<HTMLButtonElement | null>(null)
+const build = buildGetter({})
+
+/** Of the row that a pick changes. */
+function shownNow(): ShownAnnotation | undefined {
+  const { variant, annotationScope } = props
+  if (variant === undefined) return undefined
+  const row =
+    annotationScope === 'case' && 'case_id' in variant
+      ? caseRow(variant.case_id, variant.id, variant)
+      : globalRow(build(), variant)
+  return row === null ? undefined : shownAnnotation(row)
+}
 
 function openAcmgMenu(): void {
   if (!acmgButtonRef.value) return
+  const shown = shownNow()
   menu.toggle(acmgButtonRef.value, {
-    // Read while the menu is open too: another user may change the class meanwhile.
+    // Read while the menu is open too: another user may change the class meanwhile. A pick
+    // is then refused all the same: it may have been made before the change showed.
     get current() {
       return displayAcmg.value ?? null
     },
     get locked() {
       return props.acmgLocked
     },
-    select: (classification) => emit('acmg-select', classification),
+    select: (classification) => emit('acmg-select', classification, shown),
     openEvidence: () => emit('acmg-evidence-click'),
     variant: props.variant,
     readOnly: props.readOnly === true

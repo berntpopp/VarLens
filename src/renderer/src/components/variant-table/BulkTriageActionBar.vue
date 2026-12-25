@@ -38,7 +38,7 @@
       </v-btn>
 
       <!-- ACMG Menu -->
-      <v-menu>
+      <v-menu @update:model-value="(isOpen) => isOpen && (seenClasses = shownClasses?.().seen)">
         <template #activator="{ props: menuProps }">
           <v-btn
             v-bind="menuProps"
@@ -59,7 +59,7 @@
             v-for="acmg in acmgOptions"
             :key="acmg.value"
             :data-testid="`bulk-acmg-option-${acmg.short.toLowerCase()}`"
-            @click="emit('apply', { acmg_classification: acmg.value })"
+            @click="emit('apply', { acmg_classification: acmg.value }, seenClasses)"
           >
             <template #prepend>
               <CellChip :color="acmg.color" size="x-small" label class="mr-2">
@@ -71,7 +71,7 @@
           <v-divider class="my-1" />
           <v-list-item
             data-testid="bulk-acmg-option-clear"
-            @click="emit('apply', { acmg_classification: null })"
+            @click="emit('apply', { acmg_classification: null }, seenClasses)"
           >
             <v-list-item-title class="text-medium-emphasis">Clear classification</v-list-item-title>
           </v-list-item>
@@ -123,12 +123,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, shallowRef } from 'vue'
 import { getActivePinia } from 'pinia'
 import { mdiStar, mdiStarOutline, mdiClipboardCheck, mdiTagOutline, mdiClose } from '@mdi/js'
 import { CellChip } from '../table-cells/cell-components'
 import { useTags } from '../../composables/useTags'
+import type { ShownClasses } from '../../composables/useBulkTriageSelection'
 import type { BatchPerCaseAnnotationUpdates } from '../../../../shared/types/api'
+import type { ExpectedValuesByVariant } from '../../../../shared/types/expected-values'
 import {
   ACMG_ABBREV,
   ACMG_CLASSIFICATIONS,
@@ -139,14 +141,17 @@ import type { Tag } from '../../../../shared/types/database-entities'
 const props = defineProps<{
   selectedCount: number
   isExecuting?: boolean
-  /** Selected rows with a class; asked for when the ACMG menu opens. */
-  countClassified?: () => { count: number; isComplete: boolean }
+  /** The classes of the selected rows; asked for when the ACMG menu opens. */
+  shownClasses?: () => ShownClasses
 }>()
 
 const emit = defineEmits<{
-  (e: 'apply', updates: BatchPerCaseAnnotationUpdates): void
+  (e: 'apply', updates: BatchPerCaseAnnotationUpdates, seen?: ExpectedValuesByVariant): void
   (e: 'clear'): void
 }>()
+
+/** As they were when the menu opened: another user may change one before the click. */
+const seenClasses = shallowRef<ExpectedValuesByVariant>()
 
 let tagComposable: ReturnType<typeof useTags> | null = null
 if (getActivePinia()) {
@@ -160,7 +165,7 @@ if (getActivePinia()) {
 const tags = computed<Tag[]>(() => tagComposable?.getTags() ?? [])
 
 function classifiedHint(): string | null {
-  const { count, isComplete } = props.countClassified?.() ?? { count: 0, isComplete: true }
+  const { count, isComplete } = props.shownClasses?.() ?? { count: 0, isComplete: true }
   if (isComplete && count === 0) return null
   if (count === 0) return 'Some selected variants may have a class'
   return `${isComplete ? '' : 'At least '}${count} selected already ${count === 1 ? 'has' : 'have'} a class`

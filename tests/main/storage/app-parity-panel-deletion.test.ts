@@ -135,7 +135,8 @@ describe.each(APP_BACKENDS)('deleting an active gene panel: %s', (_name, start) 
       await expect(app.exportCohort(filters)).rejects.toThrow(/panel/i)
       await views.manager.loadPanels()
     } else {
-      await views.manager.deletePanel(id)
+      const panel = views.manager.panels.value.find((p) => p.id === id)!
+      await views.manager.deletePanel(id, { updated_at: [panel.updated_at] })
     }
     await flushPromises()
 

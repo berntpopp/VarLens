@@ -388,7 +388,7 @@ describe('useShortlistRankingEditor — persistence', () => {
     expect(deletePreset).not.toHaveBeenCalled()
     e.select(3)
     await e.remove()
-    expect(deletePreset).toHaveBeenCalledWith(3)
+    expect(deletePreset).toHaveBeenCalledWith(expect.objectContaining({ id: 3 }))
     expect(settings.defaultShortlistPresetId).toBeNull()
     expect(e.selectedId.value).toBe(1)
   })

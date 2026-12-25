@@ -112,7 +112,7 @@ describe('AnnotationsCell with a table-provided ACMG menu', () => {
     expect(acmgButton.attributes('aria-expanded')).toBe('true')
     state().payload.value?.select('Benign')
     state().payload.value?.openEvidence()
-    expect(cells[1].emitted('acmg-select')).toEqual([['Benign']])
+    expect(cells[1].emitted('acmg-select')).toEqual([['Benign', undefined]])
     expect(cells[1].emitted('acmg-evidence-click')).toHaveLength(1)
     expect(cells[0].emitted('acmg-select')).toBeUndefined()
     wrapper.unmount()

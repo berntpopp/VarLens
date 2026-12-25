@@ -99,7 +99,7 @@
           :variant="item"
           tag-source="case"
           @star-toggle="annotationDialogsRef?.handleStarToggle(item)"
-          @acmg-select="(c) => annotationDialogsRef?.handleQuickAcmgSelect(item, c)"
+          @acmg-select="(...pick) => annotationDialogsRef?.handleQuickAcmgSelect(item, ...pick)"
           @acmg-evidence-click="annotationDialogsRef?.openAcmgEvidenceDialog(item)"
           @comment-click="annotationDialogsRef?.openCommentDialog(item)"
         />
@@ -233,7 +233,7 @@
       v-if="canBulkWrite"
       :selected-count="bulkSelection.selectedCount.value"
       :is-executing="bulkSelection.isExecuting.value"
-      :count-classified="bulkSelection.countClassified"
+      :shown-classes="bulkSelection.shownClasses"
       @apply="bulkSelection.applyBulkTriage"
       @clear="bulkSelection.clearSelection"
     />

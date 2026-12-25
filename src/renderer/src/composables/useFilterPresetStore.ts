@@ -135,17 +135,17 @@ export function useFilterPresetStore(scope: PresetScope = 'case') {
     return updated
   }
 
-  /** Refused when the preset was changed since the list was read. */
-  async function deletePreset(id: number): Promise<void> {
-    const shown = presets.value.find((preset) => preset.id === id)
-    const expected = shown && {
+  /** Refused when another preset is stored by now than `shown`, the one the user was asked about. */
+  async function deletePreset(shown: FilterPreset): Promise<void> {
+    const { id } = shown
+    const expected = {
       name: [shown.name],
       description: [shown.description],
       filterJson: [toRaw(shown.filterJson)]
     }
     await unwrapDeleted(
       await queryApi().presets.delete(id, expected),
-      shown !== undefined && isShortlistPreset(shown) ? 'ranking' : 'preset',
+      isShortlistPreset(shown) ? 'ranking' : 'preset',
       reloadPresets
     )
     // Reassign Set to trigger Vue reactivity (in-place Set.delete doesn't)

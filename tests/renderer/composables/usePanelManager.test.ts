@@ -189,7 +189,7 @@ describe('usePanelManager', () => {
     expect((window.api as any).panels.list).toHaveBeenCalled()
   })
 
-  it('deletes a panel as it was shown and reloads list', async () => {
+  it('deletes a panel that was seen and reloads list', async () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     ;(window.api as any).panels.list.mockResolvedValue(mockPanels)
     const [result, appInstance] = withSetup(() => usePanelManager())
@@ -198,7 +198,7 @@ describe('usePanelManager', () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     ;(window.api as any).panels.list.mockResolvedValue([mockPanels[1]])
 
-    await result.deletePanel(1)
+    await result.deletePanel(1, { updated_at: [mockPanels[0].updated_at] })
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     expect((window.api as any).panels.delete).toHaveBeenCalledWith(1, {

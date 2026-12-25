@@ -18,6 +18,7 @@ import { AppStateKey, createAppState } from '../../../src/renderer/src/composabl
 import { refusalOf } from '../helpers/guarded-save'
 import { createMockApi, type MockApi } from '../../utils/mock-api'
 import { createQueryPinia, queryPlugins } from '../helpers/with-queries'
+import { untilRead } from '../helpers/read-pause'
 
 const vuetify = createVuetify({ components, directives })
 const NO_VALUE = { numeric_value: null, text_value: null, date_value: null }
@@ -163,6 +164,7 @@ describe('failed saves are shown', () => {
     expect(field('Value (cm)').value).toBe('175')
     expect(conflict()?.textContent).toContain('160')
 
+    await untilRead()
     await click('Replace with my value')
     expect(api.caseMetrics.upsert).toHaveBeenCalledWith(
       1,
@@ -198,6 +200,7 @@ describe('failed saves are shown', () => {
     expect(editor().value).toBe('mine')
     expect(conflict()?.textContent).toContain('theirs')
 
+    await untilRead()
     await click('Replace with my text')
     expect(content).toBe('mine')
     expect(conflict()).toBeNull()
@@ -219,6 +222,7 @@ describe('failed saves are shown', () => {
     editor.dispatchEvent(new Event('input', { bubbles: true }))
     rows = []
     await click('Save')
+    await untilRead()
     await click('Replace with my text')
     expect(api.caseComments.create).toHaveBeenCalledWith(1, 'Treatment', 'mine')
   })

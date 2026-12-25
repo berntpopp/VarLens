@@ -411,7 +411,7 @@ export function useShortlistRankingEditor() {
   async function remove(): Promise<void> {
     const preset = selected.value
     if (preset === null || preset.isBuiltIn) return
-    await store.deletePreset(preset.id)
+    await store.deletePreset(preset)
     if (settings.defaultShortlistPresetId === preset.id) settings.defaultShortlistPresetId = null
     select(rankings.value[0]?.id ?? null)
   }

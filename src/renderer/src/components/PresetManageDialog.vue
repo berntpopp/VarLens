@@ -98,7 +98,8 @@ defineProps<{
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
   'toggle-visibility': [id: number, visible: boolean]
-  delete: [id: number]
+  /** As it was when the user was asked. */
+  delete: [shown: FilterPreset]
 }>()
 
 const showDeleteConfirm = ref(false)
@@ -111,7 +112,7 @@ function confirmDelete(preset: FilterPreset): void {
 
 function doDelete(): void {
   if (presetToDelete.value) {
-    emit('delete', presetToDelete.value.id)
+    emit('delete', presetToDelete.value)
   }
   showDeleteConfirm.value = false
   presetToDelete.value = null

@@ -142,12 +142,13 @@ describe('useShortlistQuery — changes of the selected ranking', () => {
 
   it('selects another ranking when the shown one is deleted', async () => {
     const { result, unmount } = await setup()
-    await result.store.deletePreset(1)
+    const [first, second] = stored
+    await result.store.deletePreset(first)
     await settle()
     expect(result.query.selectedPresetId.value).toBe(2)
     expect(shownTopN(result.query)).toBe(20)
 
-    await result.store.deletePreset(2)
+    await result.store.deletePreset(second)
     await settle()
     expect(result.query.selectedPresetId.value).toBeNull()
     expect(result.query.result.value).toBeNull()

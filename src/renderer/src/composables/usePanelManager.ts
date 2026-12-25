@@ -69,8 +69,8 @@ export interface UsePanelManagerReturn {
   loadPanels: () => Promise<void>
   createPanel: (input: CreatePanelInput) => Promise<number | undefined>
   updatePanel: (id: number, updates: PanelUpdates, expected?: ExpectedValues) => Promise<void>
-  /** Refused when the panel was changed since the list was read, or does not hold `expected`. */
-  deletePanel: (id: number, expected?: ExpectedValues) => Promise<void>
+  /** Refused when the panel does not hold `expected`: what the user has seen of it. */
+  deletePanel: (id: number, expected: ExpectedValues) => Promise<void>
   duplicatePanel: (id: number, newName: string) => Promise<number | undefined>
   getGenes: (panelId: number) => Promise<PanelGene[]>
 }
@@ -194,16 +194,11 @@ export function usePanelManager(): UsePanelManagerReturn {
   /**
    * Delete a panel and reload the list
    */
-  const deletePanel = async (id: number, expected?: ExpectedValues): Promise<void> => {
+  const deletePanel = async (id: number, expected: ExpectedValues): Promise<void> => {
     if (!api) return
-    const shown = panels.value.find((panel) => panel.id === id)
 
     await run('delete panel', async () => {
-      await unwrapDeleted(
-        await api.panels.delete(id, expected ?? (shown && { updated_at: [shown.updated_at] })),
-        'panel',
-        readPanels
-      )
+      await unwrapDeleted(await api.panels.delete(id, expected), 'panel', readPanels)
       // Drop it at once: the filters follow this list, also if the reload fails.
       panels.value = panels.value.filter((panel) => panel.id !== id)
       await readPanels()

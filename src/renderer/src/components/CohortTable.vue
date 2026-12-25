@@ -144,7 +144,7 @@ import type { ColumnFiltersParam } from '../../../shared/types/column-filters'
 import { canonicalCohortFilterKey } from '../../../shared/filters/cohort-column-filter-keys'
 import { isIpcError, unwrapIpcResult } from '../../../shared/types/errors'
 import { areSlowModes } from '../../../shared/types/inheritance'
-import type { AcmgClassification } from '../../../shared/config/domain.config'
+import type { AcmgPick } from './table-cells/acmg-quick-menu'
 import { getCurrentUnsupportedReason } from '../utils/backend-capabilities'
 import { stripVueProxies } from '../utils/stripVueProxies'
 import { useCapabilityStore } from '../stores/capabilityStore'
@@ -488,11 +488,8 @@ const handleStarToggle = (item: CohortVariant) => {
   annotationDialogsRef.value?.handleStarToggle(item)
 }
 
-const handleAcmgSelect = (payload: {
-  item: CohortVariant
-  classification: AcmgClassification | null
-}) => {
-  annotationDialogsRef.value?.handleQuickAcmgSelect(payload.item, payload.classification)
+const handleAcmgSelect = (item: CohortVariant, ...pick: AcmgPick) => {
+  annotationDialogsRef.value?.handleQuickAcmgSelect(item, ...pick)
 }
 
 const handleAcmgEvidenceClick = (item: CohortVariant) => {
