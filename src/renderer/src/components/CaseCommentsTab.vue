@@ -98,7 +98,7 @@
                 size="x-small"
                 variant="text"
                 color="error"
-                @click="handleDelete(comment.id)"
+                @click="handleDelete(comment)"
               />
             </div>
           </div>
@@ -252,9 +252,9 @@ async function handleUpdate(): Promise<void> {
   }
 }
 
-async function handleDelete(commentId: number): Promise<void> {
+async function handleDelete(comment: CaseComment): Promise<void> {
   try {
-    await deleteComment(commentId)
+    await deleteComment(comment)
   } catch (error) {
     reportSaveError('delete the comment', error)
   }

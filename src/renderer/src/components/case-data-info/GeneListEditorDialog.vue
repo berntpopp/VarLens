@@ -257,6 +257,7 @@ const record = useRecordDraft<string[]>({
   id: () => (props.modelValue ? editingGeneList.value : null),
   read: async (listId) => unwrapIpcResult(await api!.geneLists.getGenes(listId)),
   textOf: textOfGenes,
+  valuesOf: (genes) => ({ genes }),
   fill: (genes) => {
     filledWith.value = geneListGenesText.value = genes.join('\n')
   },
@@ -293,7 +294,6 @@ async function saveGeneList(): Promise<void> {
     let listId: number
     if (editingGeneList.value != null) {
       listId = editingGeneList.value
-      await record.requireSeen()
     } else {
       const { record: created } = await createList(
         (list) => list.name === name && list.gene_count === 0,
@@ -306,7 +306,9 @@ async function saveGeneList(): Promise<void> {
       record.markSeen([])
     }
     const genes = parseGeneText(geneListGenesText.value)
-    unwrapIpcResult(await geneListsApi.setGenes(listId, genes))
+    await record.save(async (expected) =>
+      unwrapIpcResult(await geneListsApi.setGenes(listId, genes, expected))
+    )
 
     const updatedLists = unwrapIpcResult(await geneListsApi.list())
     emit('saved', { listId, geneLists: updatedLists })
@@ -319,9 +321,13 @@ async function saveGeneList(): Promise<void> {
 }
 
 async function deleteCurrentGeneList(): Promise<void> {
-  if (editingGeneList.value == null || !api) return
+  const listId = editingGeneList.value
+  if (listId == null || !api) return
   try {
-    unwrapIpcResult(await api.geneLists.delete(editingGeneList.value))
+    await record.save(
+      async (expected) => unwrapIpcResult(await api.geneLists.delete(listId, expected)),
+      'Its genes were changed meanwhile. Check them and delete it again.'
+    )
     const updatedLists = unwrapIpcResult(await api.geneLists.list())
     emit('deleted', { geneLists: updatedLists })
     emit('update:modelValue', false)

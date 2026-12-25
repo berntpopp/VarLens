@@ -10,7 +10,10 @@ import { useQuery } from '@pinia/colada'
 import type { Tag } from '../../../shared/types/database-entities'
 import { unwrapIpcResult } from '../../../shared/types/errors'
 import { loadIfAllowed, queryApi } from '../queries/gate'
+import { notSaved, unwrapDeleted, unwrapSaved } from './refused-saves'
 import { invalidateTags, tagListQuery } from '../queries/tags'
+
+type ShownTag = Pick<Tag, 'id' | 'name' | 'color'>
 
 export function useTags() {
   const { data, refresh } = useQuery(tagListQuery)
@@ -31,14 +34,31 @@ export function useTags() {
     return tag
   }
 
-  async function updateTag(id: number, updates: { name?: string; color?: string }): Promise<Tag> {
-    const tag = unwrapIpcResult(await queryApi().tags.update(id, updates))
+  /**
+   * Stores what differs from the tag that the form was filled with (`shown`).
+   * Refused when somebody else has changed the same meanwhile.
+   */
+  async function updateTag(shown: ShownTag, entered: Omit<ShownTag, 'id'>): Promise<void> {
+    const fields = (['name', 'color'] as const).filter((field) => entered[field] !== shown[field])
+    if (fields.length === 0) return
+    const updates = Object.fromEntries(fields.map((field) => [field, entered[field]]))
+    const expected = Object.fromEntries(fields.map((field) => [field, [shown[field]]]))
+    await unwrapSaved(
+      await queryApi().tags.update(shown.id, updates, expected),
+      ({ stored }) =>
+        stored === null ? 'This tag was deleted meanwhile.' : notSaved(fields.join(' or ')),
+      () => invalidateTags(true)
+    )
     await invalidateTags(true)
-    return tag
   }
 
-  async function deleteTag(id: number): Promise<void> {
-    unwrapIpcResult(await queryApi().tags.delete(id))
+  /** Refused when the tag has another name or color by now than `shown`. */
+  async function deleteTag({ id, name, color }: ShownTag): Promise<void> {
+    await unwrapDeleted(
+      await queryApi().tags.delete(id, { name: [name], color: [color] }),
+      'tag',
+      () => invalidateTags(true)
+    )
     await invalidateTags(true)
   }
 

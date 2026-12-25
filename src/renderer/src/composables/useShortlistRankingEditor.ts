@@ -155,6 +155,7 @@ export function useShortlistRankingEditor() {
       return preset
     },
     textOf,
+    valuesOf: ({ name, description, filterJson }) => ({ name, description, filterJson }),
     shown: (preset) =>
       COPY.storedRanking(
         preset.name,
@@ -391,11 +392,11 @@ export function useShortlistRankingEditor() {
     const fields = fieldsOf(d)
     const { name } = fields
     const sent = clone(d)
-    await record.requireSeen()
+    const { presetId } = d
     const saved =
-      d.presetId === null
+      presetId === null
         ? await store.savePreset({ ...fields, kind: 'shortlist', isVisible: true })
-        : await store.updatePreset(d.presetId, fields)
+        : await record.save((expected) => store.updatePreset(presetId, fields, expected))
     // Another ranking may be open by now; in this one the user may have typed on.
     if (draft.value !== d) return saved
     selectedId.value = saved.id

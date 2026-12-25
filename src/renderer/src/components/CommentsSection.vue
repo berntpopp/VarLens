@@ -93,7 +93,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, type Ref } from 'vue'
-import { useAnnotationSaver } from '../composables/useAnnotations'
+import { commentOptions, useAnnotationSaver } from '../composables/useAnnotations'
 import { buildGetter } from '../composables/annotation-scope'
 import {
   annotationTimestamps,
@@ -187,7 +187,7 @@ const saverOf =
   async (text: string | null, seen: SeenComments): Promise<boolean> => {
     saving.value = true
     try {
-      return await save(row, { [field]: text }, 'comment', { seen })
+      return await save(row, { [field]: text }, 'comment', commentOptions(field, seen))
     } finally {
       saving.value = false
     }

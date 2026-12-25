@@ -62,7 +62,8 @@ describe('CommentsSection inline comment save', () => {
       'A',
       'T',
       { global_comment: 'likely causal' },
-      'GRCh38'
+      'GRCh38',
+      { global_comment: [null] }
     )
     expect(wrapper.find('textarea').exists()).toBe(true)
     expect(wrapper.find('textarea').element.value).toBe('likely causal')

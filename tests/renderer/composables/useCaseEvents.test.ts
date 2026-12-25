@@ -1,4 +1,7 @@
 /** Web: what others change about a case is read again where it is shown, and forgotten elsewhere. */
+import type { ExpectedValues } from '../../../src/shared/types/expected-values'
+import { hpoTermStatus } from '../../../src/shared/utils/hpo-term-flags'
+import { refusalOf } from '../helpers/guarded-save'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import { useQuery } from '@pinia/colada'
@@ -304,9 +307,10 @@ describe('definitions that cases share, changed elsewhere', () => {
 
 describe('case metadata is not written over what another user stored', () => {
   beforeEach(() => {
-    api.caseMetadata.get = vi.fn(async (caseId: number) => ({ age: db.get(caseId)!.age }) as never)
     api.caseMetadata.upsert = vi.fn(
-      async (caseId: number, patch: object) => ({ case_id: caseId, ...patch }) as never
+      async (caseId: number, patch: object, expected?: ExpectedValues) =>
+        (refusalOf(expected, { age: db.get(caseId)!.age }, patch) ??
+          Object.assign(db.get(caseId)!, patch, { case_id: caseId })) as never
     )
   })
 
@@ -315,10 +319,10 @@ describe('case metadata is not written over what another user stored', () => {
     await later()
     db.set(1, { age: 35, hpo: [] })
     await expect(useCaseMetadata().updateAge(1, 31)).rejects.toThrow('changed meanwhile')
-    expect(api.caseMetadata.upsert).not.toHaveBeenCalled()
+    expect(db.get(1)!.age).toBe(35)
     expect(shownAge(1)).toBe(35)
     await useCaseMetadata().updateAge(1, 31)
-    expect(api.caseMetadata.upsert).toHaveBeenCalledWith(1, { age: 31 })
+    expect(db.get(1)!.age).toBe(31)
   })
 
   describe('at the click, while the read for an event is still under way', () => {
@@ -339,11 +343,19 @@ describe('case metadata is not written over what another user stored', () => {
         hpoTerms: [term(false)]
       }
       api.caseMetadata.listCohorts = vi.fn(async () => [1, 2, 3].map(group) as never)
-      api.caseMetadata.get = vi.fn(async () => stored.metadata as never)
-      api.caseMetadata.upsert = vi.fn(async (_id: number, patch: object) => {
-        stored.metadata = { ...stored.metadata, ...patch }
-        return stored.metadata as never
-      })
+      api.caseMetadata.upsert = vi.fn(
+        async (_id: number, patch: object, expected?: ExpectedValues) => {
+          const refusal = refusalOf(expected, stored.metadata, patch)
+          if (refusal === null) stored.metadata = { ...stored.metadata, ...patch }
+          return (refusal ?? stored.metadata) as never
+        }
+      )
+      const changeTerm = async (expected?: ExpectedValues) => {
+        const status = hpoTermStatus(stored.hpoTerms[0])
+        return (refusalOf(expected, { status }) ?? (stored.hpoTerms = [])) as never
+      }
+      api.caseMetadata.assignHpoTerm = vi.fn(async (...args) => changeTerm(args[4]))
+      api.caseMetadata.removeHpoTerm = vi.fn(async (...args) => changeTerm(args[2]))
       api.caseMetadata.getFullMetadata = vi.fn(async () => ({ ...stored }) as never)
       host = withQueries(() => {
         useCaseEvents()
@@ -373,7 +385,7 @@ describe('case metadata is not written over what another user stored', () => {
       const write = expect(click()).rejects.toThrow('changed meanwhile')
       finishRead()
       await write
-      expect(api.caseMetadata.upsert).not.toHaveBeenCalled()
+      expect(stored.metadata).toMatchObject({ [field]: theirs })
       expect(useCaseMetadata().getMetadata(1)?.metadata).toMatchObject({ [field]: theirs })
     })
 
@@ -402,8 +414,7 @@ describe('case metadata is not written over what another user stored', () => {
       const write = expect(click()).rejects.toThrow('changed meanwhile')
       finishRead()
       await write
-      expect(api.caseMetadata.assignHpoTerm).not.toHaveBeenCalled()
-      expect(api.caseMetadata.removeHpoTerm).not.toHaveBeenCalled()
+      expect(stored.hpoTerms).toEqual([term(true)])
       expect(useCaseMetadata().getMetadata(1)?.hpoTerms).toEqual([term(true)])
     })
 

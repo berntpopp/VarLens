@@ -12,7 +12,7 @@
  * not isolated (P0-3).
  */
 
-import { ref, computed, type Ref } from 'vue'
+import { ref, computed, toRaw, type Ref } from 'vue'
 import { useQuery, useQueryCache } from '@pinia/colada'
 import type {
   FilterPreset,
@@ -20,7 +20,9 @@ import type {
   FilterPresetUpdate
 } from '../../../shared/types/filter-presets'
 import type { AnnotationScope } from '../../../shared/types/annotations'
+import type { ExpectedValues } from '../../../shared/types/expected-values'
 import { unwrapIpcResult } from '../../../shared/types/errors'
+import { unwrapDeleted } from './refused-saves'
 import { filterPresetsQuery } from '../queries/filter-presets'
 import { loadIfAllowed, queryApi } from '../queries/gate'
 import { queryKeys } from '../queries/keys'
@@ -122,14 +124,30 @@ export function useFilterPresetStore(scope: PresetScope = 'case') {
     return created
   }
 
-  async function updatePreset(id: number, updates: FilterPresetUpdate): Promise<FilterPreset> {
-    const updated = unwrapIpcResult(await queryApi().presets.update(id, updates))
+  /** Without expected values for a switch only: it is set as the user sets it. */
+  async function updatePreset(
+    id: number,
+    updates: FilterPresetUpdate,
+    expected?: ExpectedValues
+  ): Promise<FilterPreset> {
+    const updated = unwrapIpcResult(await queryApi().presets.update(id, updates, expected))
     await reloadPresets()
     return updated
   }
 
+  /** Refused when the preset was changed since the list was read. */
   async function deletePreset(id: number): Promise<void> {
-    unwrapIpcResult(await queryApi().presets.delete(id))
+    const shown = presets.value.find((preset) => preset.id === id)
+    const expected = shown && {
+      name: [shown.name],
+      description: [shown.description],
+      filterJson: [toRaw(shown.filterJson)]
+    }
+    await unwrapDeleted(
+      await queryApi().presets.delete(id, expected),
+      shown !== undefined && isShortlistPreset(shown) ? 'ranking' : 'preset',
+      reloadPresets
+    )
     // Reassign Set to trigger Vue reactivity (in-place Set.delete doesn't)
     const newSet = new Set(activePresetIds.value)
     newSet.delete(id)

@@ -109,7 +109,8 @@ describe('comment dialog', () => {
     expect(api.annotations.upsertPerCase).toHaveBeenCalledWith(
       7,
       42,
-      expect.objectContaining({ per_case_comment: 'segregates' })
+      expect.objectContaining({ per_case_comment: 'segregates' }),
+      { per_case_comment: [null] }
     )
     expect(api.annotations.upsertGlobal).not.toHaveBeenCalled()
     expect(dialogIsOpen()).toBe(false)

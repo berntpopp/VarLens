@@ -13,7 +13,9 @@ import { ref } from 'vue'
 import type { Ref } from 'vue'
 import { useApiService } from './useApiService'
 import { logService } from '../services/LogService'
+import type { ExpectedValues } from '../../../shared/types/expected-values'
 import { unwrapIpcResult } from '../../../shared/types/errors'
+import { unwrapDeleted } from './refused-saves'
 import { formatError, isFromOtherDatabase } from '../utils/ipc-result'
 
 // ---------------------------------------------------------------------------
@@ -49,6 +51,14 @@ export interface PanelGene {
   symbol: string
 }
 
+/** What is left out stays; `genes` replaces all genes, in one step with the rest. */
+export interface PanelUpdates {
+  name?: string
+  description?: string | null
+  version?: string | null
+  genes?: PanelGene[]
+}
+
 /** Return type for usePanelManager composable */
 export interface UsePanelManagerReturn {
   panels: Ref<PanelListItem[]>
@@ -58,13 +68,10 @@ export interface UsePanelManagerReturn {
   error: Ref<string | null>
   loadPanels: () => Promise<void>
   createPanel: (input: CreatePanelInput) => Promise<number | undefined>
-  updatePanel: (
-    id: number,
-    updates: { name?: string; description?: string | null; version?: string | null }
-  ) => Promise<void>
-  deletePanel: (id: number) => Promise<void>
+  updatePanel: (id: number, updates: PanelUpdates, expected?: ExpectedValues) => Promise<void>
+  /** Refused when the panel was changed since the list was read, or does not hold `expected`. */
+  deletePanel: (id: number, expected?: ExpectedValues) => Promise<void>
   duplicatePanel: (id: number, newName: string) => Promise<number | undefined>
-  setGenes: (panelId: number, genes: PanelGene[]) => Promise<void>
   getGenes: (panelId: number) => Promise<PanelGene[]>
 }
 
@@ -173,12 +180,13 @@ export function usePanelManager(): UsePanelManagerReturn {
    */
   const updatePanel = async (
     id: number,
-    updates: { name?: string; description?: string | null; version?: string | null }
+    updates: PanelUpdates,
+    expected?: ExpectedValues
   ): Promise<void> => {
     if (!api) return
 
     await run('update panel', async () => {
-      unwrapIpcResult(await api.panels.update({ id, ...updates }))
+      unwrapIpcResult(await api.panels.update({ id, ...updates }, expected))
       await readPanels()
     })
   }
@@ -186,11 +194,16 @@ export function usePanelManager(): UsePanelManagerReturn {
   /**
    * Delete a panel and reload the list
    */
-  const deletePanel = async (id: number): Promise<void> => {
+  const deletePanel = async (id: number, expected?: ExpectedValues): Promise<void> => {
     if (!api) return
+    const shown = panels.value.find((panel) => panel.id === id)
 
     await run('delete panel', async () => {
-      unwrapIpcResult(await api.panels.delete(id))
+      await unwrapDeleted(
+        await api.panels.delete(id, expected ?? (shown && { updated_at: [shown.updated_at] })),
+        'panel',
+        readPanels
+      )
       // Drop it at once: the filters follow this list, also if the reload fails.
       panels.value = panels.value.filter((panel) => panel.id !== id)
       await readPanels()
@@ -208,18 +221,6 @@ export function usePanelManager(): UsePanelManagerReturn {
       const result = unwrapIpcResult(await api.panels.duplicate(id, newName))
       await readPanels()
       return result.id
-    })
-  }
-
-  /**
-   * Set the genes for a panel and reload the list
-   */
-  const setGenes = async (panelId: number, genes: PanelGene[]): Promise<void> => {
-    if (!api) return
-
-    await run('set panel genes', async () => {
-      unwrapIpcResult(await api.panels.setGenes(panelId, genes))
-      await readPanels()
     })
   }
 
@@ -245,7 +246,6 @@ export function usePanelManager(): UsePanelManagerReturn {
     updatePanel,
     deletePanel,
     duplicatePanel,
-    setGenes,
     getGenes
   }
 }

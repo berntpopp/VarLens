@@ -304,7 +304,7 @@ const {
   approvedGenes
 } = useGeneValidation()
 
-const { createPanel, updatePanel, deletePanel, setGenes, getGenes } = usePanelManager()
+const { createPanel, updatePanel, deletePanel, getGenes } = usePanelManager()
 const { api } = useApiService()
 
 const panelName = ref('')
@@ -369,6 +369,7 @@ const record = useRecordDraft<StoredPanel>({
     return { name, version, description, genes: await getGenes(panelId) }
   },
   textOf,
+  valuesOf: ({ name, version, description, genes }) => ({ name, version, description, genes }),
   fill: async ({ name, version, description, genes }) => {
     const current = session
     editable.value = false
@@ -508,12 +509,9 @@ async function save(): Promise<void> {
   saving.value = true
   errorMessage.value = ''
   try {
-    if (targetPanelId.value !== null) {
-      await record.requireSeen()
-      await updatePanel(targetPanelId.value, metadata)
-      // Should the genes fail, trying again does not meet a stranger's change.
-      if (record.stored.value) record.markSeen({ ...record.stored.value, ...metadata })
-      await setGenes(targetPanelId.value, genes)
+    const id = targetPanelId.value
+    if (id !== null) {
+      await record.save((expected) => updatePanel(id, { ...metadata, genes }, expected))
     } else {
       await createWithGenes(metadata, genes)
     }
@@ -538,7 +536,7 @@ async function createWithGenes(
   metadata: { name: string; description: string | null; version: string | null },
   genes: ApprovedGene[]
 ): Promise<void> {
-  const { record: panel, isFound } = await createOnly(
+  const { record: panel } = await createOnly(
     (stored) => stored.name === metadata.name && stored.gene_count === 0,
     async () => {
       const id = await createPanel({ ...metadata, source: 'manual' })
@@ -548,12 +546,12 @@ async function createWithGenes(
   )
   const panelId = panel.id
   try {
-    if (isFound) await updatePanel(panelId, metadata)
-    await setGenes(panelId, genes)
+    // Only while it is still without genes: somebody else may have filled it.
+    await updatePanel(panelId, { ...metadata, genes }, { genes: [[]] })
   } catch (e) {
     if (isFromOtherDatabase(e)) throw e
     try {
-      await deletePanel(panelId)
+      await deletePanel(panelId, { genes: [[], genes] })
     } catch {
       // Logged by deletePanel; save() names the leftover panel.
       unfinishedPanelId.value = panelId

@@ -6,10 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, ref } from 'vue'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createViewFilterState } from '../../../src/shared/filters/filterDefaults'
+import type { ExpectedValues } from '../../../src/shared/types/expected-values'
 import type { FilterState } from '../../../src/shared/types/filters'
 import { AppStateKey } from '../../../src/renderer/src/composables/useAppState'
 import { useFilterPresetActions } from '../../../src/renderer/src/composables/useFilterPresetActions'
 import { __resetFilterPresetStoreForTest } from '../../../src/renderer/src/composables/useFilterPresetStore'
+import { refusalOf } from '../helpers/guarded-save'
 import { createMockApi } from '../../utils/mock-api'
 import { createQueryPinia, queryPlugins } from '../helpers/with-queries'
 
@@ -396,4 +398,16 @@ describe.each(['case', 'cohort'] as const)('any order of clicks and edits, %s vi
       )
     }
   })
+})
+
+it('says that a preset which somebody else changed was not deleted', async () => {
+  window.api.presets.delete = vi.fn(async (_id: number, expected: ExpectedValues) =>
+    refusalOf(expected, { ...PRESETS[4], name: 'CADD 25' })
+  ) as never
+  const { actions } = await open('case')
+  await actions.handleDeletePreset(5)
+  expect(showSnack).toHaveBeenCalledWith(
+    'Could not delete the preset: The preset was changed meanwhile, so it was not deleted. Check it and delete it again.',
+    'error'
+  )
 })

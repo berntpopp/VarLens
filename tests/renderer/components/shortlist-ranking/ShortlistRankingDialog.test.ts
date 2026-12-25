@@ -119,7 +119,11 @@ describe('ShortlistRankingDialog', () => {
     expect(w.find('[data-testid="ranking-problems"]').exists()).toBe(false)
     await w.find('[data-testid="ranking-save"]').trigger('click')
     await flushPromises()
-    expect(updatePreset).toHaveBeenCalledWith(3, expect.objectContaining({ name: 'My lab' }))
+    expect(updatePreset).toHaveBeenCalledWith(
+      3,
+      expect.objectContaining({ name: 'My lab' }),
+      expect.objectContaining({ description: [null] })
+    )
     expect(w.find('[data-testid="ranking-saved"]').text()).toContain('My lab')
   })
 
@@ -240,7 +244,8 @@ describe('ShortlistRankingDialog', () => {
             baseFilters: expect.objectContaining({ considerPhasing: true })
           })
         }
-      })
+      }),
+      expect.anything()
     )
   })
 })

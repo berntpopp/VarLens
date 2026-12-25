@@ -16,6 +16,7 @@ import type {
   WindowAPI
 } from '../../../shared/types/api'
 import type { VariantAnnotation } from '../../../shared/types/database-entities'
+import { storedValueConflict, type ExpectedValues } from '../../../shared/types/expected-values'
 import { unwrapIpcResult, type IpcResult } from '../../../shared/types/errors'
 import { logService } from '../services/LogService'
 import { useApiService } from './useApiService'
@@ -34,7 +35,7 @@ import {
   type VariantCoords
 } from './annotation-cache'
 import { errorText, loadAnnotationRows, type LoadVariant } from './annotation-loads'
-import { requireSeenComment, type SeenComments } from './useCommentDraft'
+import { COMMENT_CHANGED, expectedOf, type SeenComments } from './useCommentDraft'
 import { buildGetter, type UseAnnotationsOptions } from './annotation-scope'
 import { lateMessage, NotSentError } from './annotation-messages'
 import { OtherDatabaseError, WriteNotAnsweredError, writeAnnotations } from './annotation-writes'
@@ -56,21 +57,25 @@ export function storedChange({ starred, ...rest }: AnnotationUpdates): Annotatio
 function send(
   api: WindowAPI,
   row: AnnotationRowRef,
-  updates: AnnotationUpdates
+  updates: AnnotationUpdates,
+  expected: ExpectedValues | undefined
 ): Promise<IpcResult<AnnotationRow>> {
   if (row.kind === 'case') {
-    return api.annotations.upsertPerCase(row.caseId, row.variantId, updates)
+    return api.annotations.upsertPerCase(row.caseId, row.variantId, updates, expected)
   }
   const { chr, pos, ref, alt, build } = row
-  return api.annotations.upsertGlobal(chr, pos, ref, alt, updates, build)
+  return api.annotations.upsertGlobal(chr, pos, ref, alt, updates, build, expected)
 }
 
 export interface SaveOptions {
   logSource?: string
-  /** Runs before the save is sent, in its turn; a `NotSentError` calls it off. */
-  beforeSend?: () => Promise<void>
-  /** Of a comment: the save is called off when another one is stored by then. */
-  seen?: SeenComments
+  /**
+   * Runs before the save is sent, in its turn; a `NotSentError` calls it off.
+   * Gives the values that the save may replace; without them it replaces any.
+   */
+  beforeSend?: () => Promise<ExpectedValues>
+  /** What the user reads when the database holds another value: nothing was saved then. */
+  onConflict?: (stored: AnnotationRow) => string
 }
 
 export type SaveAnnotation = (
@@ -85,8 +90,9 @@ export type SaveAnnotation = (
 export function useAnnotationSaver(): SaveAnnotation {
   const { api } = useApiService()
   const appState = hasInjectionContext() ? inject(AppStateKey, null) : null
-  return async (row, updates, what, { logSource = 'annotations', beforeSend, seen } = {}) => {
+  return async (row, updates, what, { logSource = 'annotations', beforeSend, onConflict } = {}) => {
     if (api === undefined) return false
+    let expected: ExpectedValues | undefined
     try {
       if (row === null) throw new Error('genome build unknown; global annotation not saved')
       if (row.kind === 'global' && !GENOME_BUILDS.some((b) => b.id === row.build)) {
@@ -95,18 +101,9 @@ export function useAnnotationSaver(): SaveAnnotation {
       await writeAnnotations(api, {
         rows: [row],
         change: storedChange(updates),
-        send: async () => unwrapIpcResult(await send(api, row, updates)),
+        send: async () => unwrapIpcResult(await send(api, row, updates, expected)),
         storedRow: (stored) => stored,
-        beforeSend:
-          seen === undefined
-            ? beforeSend
-            : () =>
-                requireSeenComment(
-                  api,
-                  row,
-                  'global_comment' in updates ? 'global_comment' : 'per_case_comment',
-                  seen
-                ),
+        beforeSend: async () => void (expected = await beforeSend?.()),
         onLate: (outcome) => appState?.showSnack(...lateMessage(outcome))
       })
       return true
@@ -114,6 +111,11 @@ export function useAnnotationSaver(): SaveAnnotation {
       const scope = row?.kind === 'case' ? '' : 'global '
       logService.error(`Failed to save ${scope}${what}: ` + errorText(error), logSource)
       if (isFromOtherDatabase(error)) return false // the view is gone
+      const conflict = storedValueConflict(error)
+      if (conflict !== null && onConflict !== undefined) {
+        appState?.showSnack(onConflict(conflict.stored ?? {}), 'error')
+        return false
+      }
       const isExplained =
         error instanceof NotSentError ||
         error instanceof OtherDatabaseError ||
@@ -136,6 +138,19 @@ export interface ToggleStarOptions {
   logSource?: string
 }
 
+/** Of a comment: refused when another one is stored than the user has seen. */
+export const commentOptions = (
+  field: 'global_comment' | 'per_case_comment',
+  /** Without them the save replaces any comment. */
+  seen: SeenComments | undefined
+): SaveOptions =>
+  seen === undefined
+    ? {}
+    : {
+        beforeSend: async () => ({ [field]: expectedOf(seen) }),
+        onConflict: () => COMMENT_CHANGED
+      }
+
 /** Case and global saves of one field each. */
 function bindSaves(save: SaveAnnotation, build: () => string | null) {
   const inCase = (caseId: number, variantId: number, locus: Locus): AnnotationRowRef =>
@@ -148,7 +163,6 @@ function bindSaves(save: SaveAnnotation, build: () => string | null) {
       stored?.starred === undefined ? opts.initialStarred === true : stored.starred === 1
     return save(row, { starred: !isStarred }, 'star', { logSource: opts.logSource })
   }
-  const comment = 'comment'
 
   return {
     toggleStar: (
@@ -160,15 +174,24 @@ function bindSaves(save: SaveAnnotation, build: () => string | null) {
 
     upsertGlobalComment: (
       ...[chr, pos, ref, alt, text, seen]: [...Locus, string | null, SeenComments?]
-    ) => save(everywhere([chr, pos, ref, alt]), { global_comment: text }, comment, { seen }),
+    ) =>
+      save(
+        everywhere([chr, pos, ref, alt]),
+        { global_comment: text },
+        'comment',
+        commentOptions('global_comment', seen)
+      ),
     upsertPerCaseComment: (
       caseId: number,
       variantId: number,
       ...[chr, pos, ref, alt, text, seen]: [...Locus, string | null, SeenComments?]
     ) =>
-      save(inCase(caseId, variantId, [chr, pos, ref, alt]), { per_case_comment: text }, comment, {
-        seen
-      })
+      save(
+        inCase(caseId, variantId, [chr, pos, ref, alt]),
+        { per_case_comment: text },
+        'comment',
+        commentOptions('per_case_comment', seen)
+      )
   }
 }
 

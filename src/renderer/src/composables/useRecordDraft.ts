@@ -7,9 +7,12 @@
  */
 import { computed, shallowRef } from 'vue'
 import type { CaseChangeEvent } from '../../../shared/types/case-events'
+import { storedValueConflict, type ExpectedValues } from '../../../shared/types/expected-values'
 import { logService } from '../services/LogService'
 import { formatError } from '../utils/ipc-result'
 import { NotSentError } from './annotation-messages'
+import { notSaved } from './refused-saves'
+import { expectedOf } from './useCommentDraft'
 import { isOneOf, useCaseChanges } from './useCaseEvents'
 
 export function useRecordDraft<T>(options: {
@@ -22,6 +25,8 @@ export function useRecordDraft<T>(options: {
   read: (id: number) => Promise<T>
   /** Everything that a save replaces. */
   textOf: (record: T) => string
+  /** The same by stored field, for the database to compare. */
+  valuesOf: (record: T) => Record<string, unknown>
   /** In words, where the text is not made for reading. */
   shown?: (record: T) => string
   /** Puts the record into the editor. */
@@ -33,7 +38,8 @@ export function useRecordDraft<T>(options: {
 }) {
   const { what, id, read, textOf, shown = textOf } = options
   const stored = shallowRef<T | null>(null)
-  const seen = shallowRef<ReadonlySet<string>>(new Set())
+  /** The records the user has seen, by their text. */
+  const seen = shallowRef<ReadonlyMap<string, T>>(new Map())
   let filledWith = ''
   /** One after the other: filling an editor can take a while. */
   let last: Promise<unknown> = Promise.resolve()
@@ -44,7 +50,7 @@ export function useRecordDraft<T>(options: {
 
   async function fill(record: T): Promise<void> {
     stored.value = record
-    seen.value = new Set([textOf(record)])
+    seen.value = new Map([[textOf(record), record]])
     await options.fill(record)
     filledWith = options.entered()
   }
@@ -86,23 +92,35 @@ export function useRecordDraft<T>(options: {
         ? null
         : shown(stored.value)
     ),
-    /** Call before a save: calls it off when it would replace a record the user has not seen. */
-    requireSeen: async (): Promise<void> => {
+    /**
+     * Runs a save, or a delete, that the database refuses when it would replace a
+     * record the user has not seen. That one is then read, for the notice.
+     */
+    save: async <R>(
+      send: (expected: ExpectedValues) => Promise<R>,
+      message: string = notSaved(what)
+    ): Promise<R> => {
       const opened = id()
-      if (opened === null) return
-      // Before the read: an unchanged editor may follow a newer record meanwhile, and the
-      // caller may already hold what was entered.
-      const known = new Set([...seen.value, options.mine()])
-      const record = await read(opened)
-      stored.value = record
-      if (known.has(textOf(record))) return
-      throw new NotSentError(`The stored ${what} changed meanwhile, so yours was not saved.`)
+      const records = expectedOf(seen.value.values()).map(options.valuesOf)
+      const expected = Object.fromEntries(
+        Object.keys(records[0] ?? {}).map((field) => [field, records.map((r) => r[field])])
+      )
+      try {
+        return await send(expected)
+      } catch (error) {
+        if (storedValueConflict(error) === null) throw error
+        if (opened !== null) {
+          const record = await read(opened) // rejects when it was deleted
+          if (id() === opened) stored.value = record
+        }
+        throw new NotSentError(message)
+      }
     },
     /** The user has seen this record, or saved it. */
     markSeen: (record: T | null = stored.value): void => {
       if (record === null) return
       stored.value = record
-      seen.value = new Set([...seen.value, textOf(record)])
+      seen.value = new Map([...seen.value, [textOf(record), record]])
     },
     /** The editor was closed. */
     forget: (): void => {

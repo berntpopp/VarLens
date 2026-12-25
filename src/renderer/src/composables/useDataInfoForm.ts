@@ -7,11 +7,14 @@
 import { computed, ref, watch } from 'vue'
 import { useQueryCache } from '@pinia/colada'
 import type { CaseDataInfo, CaseDataInfoUpdates } from '../../../shared/types/api'
+import { storedValueConflict } from '../../../shared/types/expected-values'
 import { unwrapIpcResult } from '../../../shared/types/errors'
 import { caseDataInfoQuery } from '../queries/case-data-info'
 import { queryApi } from '../queries/gate'
 import { openDatabaseCheck } from '../stores/databaseStore'
-import { normalizedComment, requireSeenValue, useCommentDraft } from './useCommentDraft'
+import { NotSentError } from './annotation-messages'
+import { notSaved } from './refused-saves'
+import { expectedOf, normalizedComment, useCommentDraft } from './useCommentDraft'
 import { useUnsavedEdit } from './useUnsavedEdit'
 
 export const DATA_INFO_LABELS = {
@@ -77,34 +80,46 @@ export function useDataInfoForm(
     if (loaded !== undefined) cache.setQueryData(key, { ...loaded, dataInfo })
   }
 
-  /** Stops when another database is open: `id` is another case there. */
+  /**
+   * Stops when another database is open: `id` is another case there. A field that
+   * somebody else changed does not hold up the others: they are sent once more.
+   */
   async function write(
     id: number,
     changes: Change[],
     isSameDatabase: () => boolean
   ): Promise<void> {
-    if (!isSameDatabase()) return
     const { caseMetadata } = queryApi()
-    const current = unwrapIpcResult(await caseMetadata.getDataInfo(id))
-    if (!isSameDatabase()) return
-    const isSeen = ({ field, text, seen }: Change): boolean =>
-      seen.has(textOf(current, field)) || textOf(current, field) === text
-    const allowed = changes.filter(isSeen)
-    if (allowed.length === 0) setStored(id, current)
-    else {
+    const refused = new Set<string>()
+    for (;;) {
+      if (!isSameDatabase()) return
+      const allowed = changes.filter(({ field }) => !refused.has(field))
+      if (allowed.length === 0) break
       const updates = Object.fromEntries(
         allowed.map(({ field, text }) => [
           field,
           isIdField(field) && text !== null ? Number(text) : text
         ])
       ) as CaseDataInfoUpdates
-      const saved = unwrapIpcResult(await caseMetadata.upsertDataInfo(id, updates))
-      if (!isSameDatabase()) return
-      setStored(id, saved)
+      const expected = Object.fromEntries(
+        allowed.map(({ field, seen }) => [field, expectedOf(seen)])
+      )
+      const answer = await caseMetadata.upsertDataInfo(id, updates, expected)
+      const conflict = storedValueConflict(answer)
+      if (conflict === null) {
+        const saved = unwrapIpcResult(answer)
+        if (isSameDatabase()) setStored(id, saved)
+        break
+      }
+      for (const field of conflict.changed) refused.add(field)
     }
-    for (const change of changes.filter((change) => !isSeen(change))) {
-      requireSeenValue(DATA_INFO_LABELS[change.field], textOf(current, change.field), change.seen)
+    const [first] = changes.filter(({ field }) => refused.has(field))
+    if (first === undefined || !isSameDatabase()) return
+    if (refused.size === changes.length) {
+      const current = unwrapIpcResult(await caseMetadata.getDataInfo(id))
+      if (isSameDatabase()) setStored(id, current)
     }
+    throw new NotSentError(notSaved(DATA_INFO_LABELS[first.field]))
   }
 
   useUnsavedEdit(

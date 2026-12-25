@@ -168,6 +168,30 @@ describe('a write without an answer', () => {
   it.each(['answer', 'lose'] as const)(
     'shows what is stored when it lands after the next one (then: %s)',
     async (end) => {
+      const { annotations } = setup()
+      await annotations.loadAnnotationsBatch(CASE, [ROW])
+      holdWrites()
+      void annotations.toggleStar(CASE, 11, ...AT)
+      await settle(WRITE_TIMEOUT_MS)
+      const [lost] = openWrites()
+      db.hold = () => false
+      expect(await annotations.toggleStar(CASE, 11, ...AT, { initialStarred: true })).toBe(true)
+
+      lost.land()
+      lost[end]()
+      await settle(60_000)
+      expect(db.caseAnnotation(CASE, 11)?.starred).toBe(1)
+      expect(annotations.getCaseAnnotation(CASE, 11)?.starred).toBe(1)
+      expect(snacks.map((s) => s.message)).toEqual([
+        NOT_ANSWERED,
+        'An earlier change arrived after your last one and replaced it. Stored now: starred. Please check it.'
+      ])
+    }
+  )
+
+  it.each(['answer', 'lose'] as const)(
+    'of a class does not replace the next one when it lands after it (then: %s)',
+    async (end) => {
       const { annotations, acmg } = setup()
       await annotations.loadAnnotationsBatch(CASE, [ROW])
       holdWrites()
@@ -180,13 +204,9 @@ describe('a write without an answer', () => {
       lost.land()
       lost[end]()
       await settle(60_000)
-      expect(classInDb()).toBe('Pathogenic')
-      expect(annotations.getCaseAnnotation(CASE, 11)?.acmg_classification).toBe('Pathogenic')
-      expect(snacks.map((s) => s.message)).toEqual([
-        NOT_ANSWERED,
-        'Classified as Benign',
-        'An earlier change arrived after your last one and replaced it. Stored now: Pathogenic. Please check it.'
-      ])
+      expect(classInDb()).toBe('Benign')
+      expect(annotations.getCaseAnnotation(CASE, 11)?.acmg_classification).toBe('Benign')
+      expect(snacks.map((s) => s.message)).toEqual([NOT_ANSWERED, 'Classified as Benign'])
     }
   )
 

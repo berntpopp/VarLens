@@ -87,7 +87,10 @@ const FORMS: Record<string, Form> = {
   'tag of the overview': {
     component: OverviewTagsSection,
     props: { tags: [tag] },
-    fill: (vm) => vm.startEditTag(tag),
+    fill: (vm) => {
+      vm.startEditTag(tag)
+      ;(vm.tagEditForm as unknown as { name: string }).name = 'a'
+    },
     save: 'saveTagEdit',
     label: 'Tag Name',
     sent: (api) => (api.tags.update = pending() as never)

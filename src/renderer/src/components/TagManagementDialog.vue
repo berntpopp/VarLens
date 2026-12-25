@@ -133,6 +133,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
+import { NotSentError } from '../composables/annotation-messages'
 import { useTags, TAG_COLORS } from '../composables/useTags'
 import ColorSwatchPicker from './ColorSwatchPicker.vue'
 import type { Tag } from '../../../shared/types/database-entities'
@@ -219,6 +220,19 @@ const cancelEdit = (): void => {
   isAddMode.value = false
 }
 
+/** The list shows what somebody else stored: the next save may replace it. What was entered stays. */
+const startFromStored = (): void => {
+  const shown = editingTag.value
+  const stored = tags.value.find((tag) => tag.id === shown?.id)
+  if (shown === null || stored === undefined) return
+  const { name, color } = editForm.value
+  editForm.value = {
+    name: name === shown.name ? stored.name : name,
+    color: color === shown.color ? stored.color : color
+  }
+  editingTag.value = stored
+}
+
 const saveEdit = async (): Promise<void> => {
   if (!isFormValid.value || editingTag.value === null || isSaving.value) return
 
@@ -227,13 +241,14 @@ const saveEdit = async (): Promise<void> => {
     if (isAddMode.value) {
       await createTag(editForm.value.name.trim(), editForm.value.color)
     } else {
-      await updateTag(editingTag.value.id, {
+      await updateTag(editingTag.value, {
         name: editForm.value.name.trim(),
         color: editForm.value.color
       })
     }
     cancelEdit()
   } catch (error) {
+    if (error instanceof NotSentError) startFromStored()
     reportSaveError('save the tag', error)
   } finally {
     isSaving.value = false
@@ -257,7 +272,7 @@ const executeDelete = async (): Promise<void> => {
 
   isDeleting.value = true
   try {
-    await deleteTag(tagToDelete.value.id)
+    await deleteTag(tagToDelete.value)
     // If we were editing this tag, close the edit form
     if (editingTag.value?.id === tagToDelete.value.id) {
       cancelEdit()

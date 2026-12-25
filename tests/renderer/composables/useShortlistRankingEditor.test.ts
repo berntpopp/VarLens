@@ -1,3 +1,4 @@
+import { refusalOf } from '../helpers/guarded-save'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ref, type Ref } from 'vue'
 import { setActivePinia, createPinia } from 'pinia'
@@ -93,9 +94,15 @@ beforeEach(() => {
   savePreset
     .mockReset()
     .mockImplementation(async (p) => store(preset(10, p.name, p.filterJson.shortlist)))
-  updatePreset
-    .mockReset()
-    .mockImplementation(async (id, p) => store(preset(id, p.name, p.filterJson.shortlist)))
+  updatePreset.mockReset().mockImplementation(async (id, p, expected) => {
+    const refusal = refusalOf(
+      expected,
+      presets.value.find((one) => one.id === id)!,
+      p
+    )
+    if (refusal !== null) throw refusal
+    return store(preset(id, p.name, p.filterJson.shortlist))
+  })
   deletePreset.mockReset().mockImplementation(async (id: number) => {
     presets.value = presets.value.filter((p) => p.id !== id)
   })
@@ -296,7 +303,8 @@ describe('useShortlistRankingEditor — persistence', () => {
     await e.save()
     expect(updatePreset).toHaveBeenCalledWith(
       10,
-      expect.objectContaining({ name: 'My evidence ranking' })
+      expect.objectContaining({ name: 'My evidence ranking' }),
+      expect.objectContaining({ name: ['My evidence ranking'], description: [null] })
     )
   })
 
@@ -306,13 +314,13 @@ describe('useShortlistRankingEditor — persistence', () => {
     const theirs = { ...mine, description: 'Theirs' }
     presets.value = presets.value.map((p) => (p.id === 3 ? theirs : p))
     await expect(e.save()).rejects.toThrow('changed meanwhile')
-    expect(updatePreset).not.toHaveBeenCalled()
+    expect(presets.value).toContainEqual(theirs)
     expect(e.draft.value?.name).toBe('My change')
     expect(e.record.conflict.value).toContain('Theirs')
 
     e.record.markSeen()
     await e.save()
-    expect(updatePreset).toHaveBeenCalledOnce()
+    expect(updatePreset).toHaveBeenCalledTimes(2)
     expect(e.record.conflict.value).toBeNull()
 
     e.draft.value!.name = 'Again'
@@ -349,7 +357,8 @@ describe('useShortlistRankingEditor — persistence', () => {
     await e.save()
     expect(updatePreset).toHaveBeenLastCalledWith(
       3,
-      expect.objectContaining({ name: 'First', description: 'typed during the save' })
+      expect.objectContaining({ name: 'First', description: 'typed during the save' }),
+      expect.objectContaining({ name: ['My lab', 'First'] })
     )
     expect(e.dirty.value).toBe(false)
     expect(e.unsavedText()).toBeNull()

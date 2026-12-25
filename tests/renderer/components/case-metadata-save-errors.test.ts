@@ -15,10 +15,12 @@ import CaseMetricsTab from '../../../src/renderer/src/components/CaseMetricsTab.
 import TagManagementDialog from '../../../src/renderer/src/components/TagManagementDialog.vue'
 import GeneListEditorDialog from '../../../src/renderer/src/components/case-data-info/GeneListEditorDialog.vue'
 import { AppStateKey, createAppState } from '../../../src/renderer/src/composables/useAppState'
+import { refusalOf } from '../helpers/guarded-save'
 import { createMockApi, type MockApi } from '../../utils/mock-api'
 import { createQueryPinia, queryPlugins } from '../helpers/with-queries'
 
 const vuetify = createVuetify({ components, directives })
+const NO_VALUE = { numeric_value: null, text_value: null, date_value: null }
 const busy = { code: 'DATABASE', message: 'SQLITE_BUSY', userMessage: 'The database is busy.' }
 
 describe('failed saves are shown', () => {
@@ -145,20 +147,29 @@ describe('failed saves are shown', () => {
     }
     api.caseMetrics.listDefinitions = vi.fn(async () => [definition])
     api.caseMetrics.listForCase = vi.fn(async () => [])
-    api.caseMetrics.upsert = vi.fn(async () => ({}))
+    let stored: object | null = null
+    api.caseMetrics.upsert = vi.fn(
+      async (_case, _metric, value, expected) =>
+        refusalOf(expected, { ...NO_VALUE, ...stored }, value) ?? {}
+    )
     await open(CaseMetricsTab, { caseId: 1 })
     ;(wrapper.vm as unknown as { selectedDefinition: unknown }).selectedDefinition = definition
     await flushPromises()
     await type('Value (cm)', '175')
     const theirs = { metric_id: 3, name: 'Height', metric_category: 'Body' }
+    stored = { numeric_value: 160 }
     api.caseMetrics.listForCase = vi.fn(async () => [{ ...theirs, numeric_value: 160 }])
     await click('Save')
-    expect(api.caseMetrics.upsert).not.toHaveBeenCalled()
     expect(field('Value (cm)').value).toBe('175')
     expect(conflict()?.textContent).toContain('160')
 
     await click('Replace with my value')
-    expect(api.caseMetrics.upsert).toHaveBeenCalledWith(1, 3, { numeric_value: 175 })
+    expect(api.caseMetrics.upsert).toHaveBeenCalledWith(
+      1,
+      3,
+      { numeric_value: 175 },
+      { numeric_value: [160, null], text_value: [null], date_value: [null] }
+    )
     expect(conflict()).toBeNull()
   })
 
@@ -167,9 +178,10 @@ describe('failed saves are shown', () => {
     api.caseComments.list = vi.fn(async () => [
       { id: 4, case_id: 1, category: 'Treatment', content, created_at: 0, updated_at: null }
     ])
-    api.caseComments.update = vi.fn(async (_id: number, text: string) => {
-      content = text
-      return {}
+    api.caseComments.update = vi.fn(async (_id, text, expected) => {
+      const refusal = refusalOf(expected, { content }, { content: text })
+      if (refusal === null) content = text
+      return refusal ?? {}
     })
     await open(CaseCommentsTab, { caseId: 1 })
     await click('Edit comment')
@@ -182,7 +194,7 @@ describe('failed saves are shown', () => {
     await flushPromises()
     content = 'theirs'
     await click('Save')
-    expect(api.caseComments.update).not.toHaveBeenCalled()
+    expect(content).toBe('theirs')
     expect(editor().value).toBe('mine')
     expect(conflict()?.textContent).toContain('theirs')
 
@@ -197,6 +209,7 @@ describe('failed saves are shown', () => {
     ]
     api.caseComments.list = vi.fn(async () => rows)
     api.caseComments.create = vi.fn(async () => ({}))
+    api.caseComments.update = vi.fn(async (_id, _text, expected) => refusalOf(expected, null))
     await open(CaseCommentsTab, { caseId: 1 })
     await click('Edit comment')
     const editor = [...document.body.querySelectorAll('textarea:not([aria-hidden])')].at(
@@ -257,6 +270,35 @@ describe('failed saves are shown', () => {
     expectSnack('delete the tag "Follow up"')
   })
 
+  it('a tag that somebody else changed: saving again replaces what is shown by then', async () => {
+    let stored = { id: 3, name: 'Follow up', color: '#123456' }
+    api.tags.list = vi.fn(async () => [stored])
+    api.tags.update = vi.fn(async (_id, updates, expected) => {
+      const refusal = refusalOf(expected, stored, updates)
+      if (refusal === null) stored = { ...stored, ...updates }
+      return refusal ?? stored
+    })
+    await open(TagManagementDialog)
+    ;(wrapper.vm as unknown as { show: () => void }).show()
+    await flushPromises()
+    await click('Edit tag Follow up')
+    await type('Tag Name', 'Ours')
+    stored = { id: 3, name: 'Theirs', color: '#abcdef' }
+
+    await click('Save')
+    expect(showSnack).toHaveBeenLastCalledWith(
+      'Could not save the tag: The stored name changed meanwhile, so yours was not saved.',
+      'error'
+    )
+    expect(stored.name).toBe('Theirs')
+    expect(document.body.textContent).toContain('Edit "Theirs"')
+    expect(field('Tag Name').value).toBe('Ours')
+
+    await click('Save')
+    // Their color stays: nobody entered another one here.
+    expect(stored).toEqual({ id: 3, name: 'Ours', color: '#abcdef' })
+  })
+
   describe('gene list', () => {
     const error = () => document.body.querySelector('[data-testid="gene-list-error"]')?.textContent
 
@@ -284,7 +326,7 @@ describe('failed saves are shown', () => {
       api.geneLists.setGenes = vi.fn(async () => undefined)
       await click('Save')
       expect(api.geneLists.create).toHaveBeenCalledOnce()
-      expect(api.geneLists.setGenes).toHaveBeenCalledWith(12, ['BRCA1'])
+      expect(api.geneLists.setGenes).toHaveBeenCalledWith(12, ['BRCA1'], { genes: [[]] })
       expect(wrapper.emitted('update:modelValue')).toEqual([[false]])
     })
 

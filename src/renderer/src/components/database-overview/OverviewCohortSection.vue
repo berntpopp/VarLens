@@ -168,7 +168,7 @@
 import { ref, computed, reactive, watch } from 'vue'
 import type { OverviewCohortGroup } from '../../../../shared/types/database-overview'
 import { useApiService } from '../../composables/useApiService'
-import { requireSeenValue, useCommentDraft } from '../../composables/useCommentDraft'
+import { expectedOf, useCommentDraft } from '../../composables/useCommentDraft'
 import { useOpenForm } from '../../composables/useDialogClose'
 import CommentConflictNotice from '../CommentConflictNotice.vue'
 import {
@@ -180,10 +180,11 @@ import {
   mdiDelete,
   mdiPencil
 } from '@mdi/js'
-import { NotSentError } from '../../composables/annotation-messages'
+import { notSaved, unwrapDeleted, unwrapSaved } from '../../composables/refused-saves'
 import { logService } from '../../services/LogService'
 import { formatError } from '../../utils/ipc-result'
-import { isIpcError, unwrapIpcResult } from '../../../../shared/types/errors'
+import { isIpcError } from '../../../../shared/types/errors'
+import type { ExpectedValues } from '../../../../shared/types/expected-values'
 
 const props = defineProps<{
   cohortGroups: OverviewCohortGroup[]
@@ -284,24 +285,30 @@ async function saveCohortEdit(): Promise<void> {
     // through as if it had succeeded, closing the edit form and refreshing
     // the parent as though nothing went wrong.
     const { id } = editingCohort.value
-    const stored = unwrapIpcResult(await api!.caseMetadata.listCohorts()).find((g) => g.id === id)
     const updates: { name?: string; description?: string | null } = {}
+    const expected: ExpectedValues = {}
     // Only what the user changed: another user may have changed the other field.
     if (!nameDraft.isUntouched.value) {
-      if (stored) requireSeenValue('group name', stored.name, nameDraft.seen.value)
+      expected.name = expectedOf(nameDraft.seen.value)
       updates.name = cohortEditForm.name.trim()
     }
     if (!descriptionDraft.isUntouched.value) {
-      if (stored) requireSeenValue('description', stored.description, descriptionDraft.seen.value)
+      expected.description = expectedOf(descriptionDraft.seen.value)
       updates.description = descriptionDraft.value.value
     }
     if (Object.keys(updates).length > 0) {
-      unwrapIpcResult(await api!.caseMetadata.updateCohort(id, updates))
+      await unwrapSaved(
+        await api!.caseMetadata.updateCohort(id, updates, expected),
+        ({ stored, changed }) =>
+          stored === null
+            ? 'This group was deleted meanwhile, so nothing was saved.'
+            : notSaved(changed.includes('name') ? 'group name' : 'description'),
+        () => emit('refresh')
+      )
     }
     cancelCohortEdit()
     emit('refresh')
   } catch (err) {
-    if (err instanceof NotSentError) emit('refresh') // shows what is stored now
     const message = describeError(err)
     logService.error('Failed to update cohort group: ' + message, 'cohort')
     errorSnackbarText.value = message
@@ -325,7 +332,12 @@ async function executeDeleteCohort(): Promise<void> {
   try {
     // Same discard-write hazard as saveCohortEdit: unwrap so a failed
     // delete throws instead of silently running the success branch below.
-    unwrapIpcResult(await api!.caseMetadata.deleteCohort(cohortToDelete.value.id))
+    const { id, name, description } = cohortToDelete.value
+    await unwrapDeleted(
+      await api!.caseMetadata.deleteCohort(id, { name: [name], description: [description] }),
+      'group',
+      () => emit('refresh')
+    )
 
     // If we're editing the deleted group, close the edit form
     if (editingCohort.value?.id === cohortToDelete.value.id) {

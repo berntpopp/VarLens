@@ -135,9 +135,12 @@ describe('useBulkTriageSelection', () => {
     bulk.toggleSelect(101)
     bulk.toggleSelect(102)
     await bulk.applyBulkTriage({ starred: true })
-    expect(window.api.annotations.batchUpsertPerCase).toHaveBeenCalledWith(42, [101, 102], {
-      starred: true
-    })
+    expect(window.api.annotations.batchUpsertPerCase).toHaveBeenCalledWith(
+      42,
+      [101, 102],
+      { starred: true },
+      undefined
+    )
     expect(onTriageApplied).toHaveBeenCalledTimes(1)
     expect(bulk.selectedCount.value).toBe(0)
   })
@@ -249,9 +252,12 @@ describe('useBulkTriageSelection', () => {
     ]
 
     await bulk.applyBulkTriage({ starred: true })
-    expect(window.api.annotations.batchUpsertPerCase).toHaveBeenCalledWith(42, [102], {
-      starred: true
-    })
+    expect(window.api.annotations.batchUpsertPerCase).toHaveBeenCalledWith(
+      42,
+      [102],
+      { starred: true },
+      undefined
+    )
     expect(bulk.selectedCount.value).toBe(0)
   })
 

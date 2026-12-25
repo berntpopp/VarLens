@@ -228,7 +228,7 @@ async function saveTagEdit(): Promise<void> {
 
   tagSaving.value = true
   try {
-    await updateTag(editingTag.value.id, {
+    await updateTag(editingTag.value, {
       name: tagEditForm.value.name.trim(),
       color: tagEditForm.value.color.trim()
     })
@@ -253,7 +253,7 @@ async function executeDeleteTag(): Promise<void> {
 
   tagDeleting.value = true
   try {
-    await deleteTag(tagToDelete.value.id)
+    await deleteTag(tagToDelete.value)
 
     // If we're editing the deleted tag, close the edit form
     if (editingTag.value?.id === tagToDelete.value.id) {

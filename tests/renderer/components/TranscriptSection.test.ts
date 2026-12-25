@@ -174,17 +174,21 @@ describe('TranscriptSection', () => {
       await use.trigger('click')
       await flushPromises()
 
-      expect(window.api.transcripts.insertAndSwitch).toHaveBeenCalledWith(1, {
-        transcript_id: 'ENST00000222222',
-        gene_symbol: 'BRCA1',
-        consequence: 'MODERATE',
-        func: 'missense_variant&splice_region_variant',
-        cdna: 'ENST00000222222.4:c.5A>G',
-        aa_change: 'ENSP00000111111.1:p.Lys2Arg',
-        hpo_sim_score: null,
-        moi: null,
-        is_selected: 0
-      })
+      expect(window.api.transcripts.insertAndSwitch).toHaveBeenCalledWith(
+        1,
+        {
+          transcript_id: 'ENST00000222222',
+          gene_symbol: 'BRCA1',
+          consequence: 'MODERATE',
+          func: 'missense_variant&splice_region_variant',
+          cdna: 'ENST00000222222.4:c.5A>G',
+          aa_change: 'ENSP00000111111.1:p.Lys2Arg',
+          hpo_sim_score: null,
+          moi: null,
+          is_selected: 0
+        },
+        { transcript: ['ENST00000357654'] }
+      )
       expect(wrapper.emitted('transcript-switched')).toHaveLength(1)
     })
 
@@ -224,7 +228,8 @@ describe('TranscriptSection', () => {
         expect.objectContaining({
           transcript_id: 'ENST00000222222',
           cdna: 'ENST00000222222.4:c.5A>G'
-        })
+        }),
+        { transcript: ['ENST00000357654'] }
       )
     })
 
