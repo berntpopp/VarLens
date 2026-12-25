@@ -5,7 +5,11 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { expectedArgument, splitExpectedArgument } from '../../../src/main/ipc/expected-argument'
+import {
+  expectedArgument,
+  expectedByVariantArgument,
+  splitExpectedArgument
+} from '../../../src/main/ipc/expected-argument'
 import { mayWrite, storedRecordOf } from '../../../src/main/storage/stored-record'
 import type { StorageWriteTask } from '../../../src/main/storage/write-executor'
 import {
@@ -53,6 +57,9 @@ describe('expected values of a save', () => {
   it('are optional: null means the same as none, as a client may send it', () => {
     expect(expectedArgument('tags:update', undefined)).toBeUndefined()
     expect(expectedArgument('tags:update', null)).toBeUndefined()
+    expect(expectedArgument('tags:update', { name: ['A'], color: undefined })).toMatchObject({
+      name: ['A']
+    })
     expect(splitExpectedArgument('tags:update', [1, { name: 'B' }, null])).toEqual({
       args: [1, { name: 'B' }],
       expected: undefined
@@ -63,6 +70,20 @@ describe('expected values of a save', () => {
     for (const value of [{ colour: ['A'] }, { name: 'A' }, { name: [] }, 'A']) {
       expect(() => expectedArgument('tags:update', value)).toThrow()
     }
+  })
+
+  // `null` instead of `[null]`, "I saw nothing stored", must not pass as "compare nothing".
+  it.each(WRITES)('%s refuses null for a field', (write) => {
+    for (const field of fieldsOf(write)) {
+      expect(() => expectedArgument(write as never, { [field]: null })).toThrow(field)
+    }
+  })
+
+  it('annotations refuse null for a field, alone and in bulk', () => {
+    const comment = { per_case_comment: null }
+    expect(() => expectedArgument('annotations:upsertPerCase', comment)).toThrow('per_case_comment')
+    expect(() => expectedByVariantArgument({ 7: comment })).toThrow('per_case_comment')
+    expect(() => expectedByVariantArgument({ 7: null })).toThrow()
   })
 
   it('are taken out of the arguments of a web call', () => {

@@ -13,7 +13,8 @@ export const EXPECTED_VALUES_DESCRIPTION =
   'Optional: per field, the values you have read. The save is refused with status 409 and code ' +
   'STORED_VALUE_CHANGED, and nothing is written, when a field holds neither one of them nor ' +
   'the new value; `details.stored` has what is stored now (null: deleted), `details.changed` ' +
-  'the fields. Leave a field out to replace whatever is stored in it.'
+  'the fields. [null] stands for a field in which nothing is stored. Leave a field out to replace ' +
+  'whatever is stored in it.'
 
 const scalar = z.union([z.string(), z.number(), z.boolean(), z.null()])
 const gene = z.object({ hgncId: z.string(), symbol: z.string() })
@@ -24,7 +25,8 @@ const member = z.object({
   individualId: z.string().nullish()
 })
 
-const seen = (value: z.ZodType): z.ZodType => z.array(value).min(1).max(MAX_SEEN_VALUES).nullish()
+/** Not null: that would read like "nothing stored", which is `[null]`, but compare nothing. */
+const seen = (value: z.ZodType): z.ZodType => z.array(value).min(1).max(MAX_SEEN_VALUES).optional()
 const list = (entry: z.ZodType): z.ZodType => seen(z.array(entry))
 
 function fields(names: readonly string[], more: Record<string, z.ZodType> = {}): z.ZodType {
