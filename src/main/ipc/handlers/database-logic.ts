@@ -417,6 +417,9 @@ export async function deleteDbFile(
     )
   }
 
+  // On Windows a file that is open cannot be deleted.
+  await manager.whenLeftAlone(canonicalPath)
+
   // Failure here is fatal; the WAL/SHM companions are cleaned up best-effort.
   let existed: boolean
   try {

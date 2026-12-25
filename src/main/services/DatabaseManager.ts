@@ -395,8 +395,9 @@ export class DatabaseManager {
     this.leftWork.leave(dbPath, removal)
   }
 
-  private async whenLeftAlone(dbPath: string): Promise<void> {
-    const work = this.leftWork.on(dbPath)
+  /** Until nothing works on that file any more. */
+  async whenLeftAlone(dbPath: string): Promise<void> {
+    const work = this.leftWork.whenAlone(dbPath)
     if (work !== undefined) await this.switches.unlessGivenUp(dbPath, work)
   }
 
@@ -527,7 +528,7 @@ export class DatabaseManager {
   async rekey(newPassword: string): Promise<void> {
     await this.withLifecycleLock(async () => {
       const path = this.getCurrentPath()
-      if (path !== null) await this.leftWork.on(path)
+      if (path !== null) await this.leftWork.whenAlone(path)
       await this.getCurrentSession().rekey(newPassword)
     })
   }

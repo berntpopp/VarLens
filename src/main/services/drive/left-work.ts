@@ -15,29 +15,39 @@ const CLOSE_LIMIT_MS = 5_000
  */
 export class LeftWork {
   private readonly byPath = new Map<string, Promise<unknown>>()
+  /** The index that was being filled: no change of the user, but its thread has the file open. */
+  private readonly fills = new Map<string, Promise<unknown>>()
 
-  leave(path: string, work: Promise<unknown>): void {
-    const left = Promise.all([this.byPath.get(path), work.catch(() => undefined)]).finally(() => {
-      if (this.byPath.get(path) === left) this.byPath.delete(path)
+  leave(path: string, work: Promise<unknown>, among = this.byPath): void {
+    const left = Promise.all([among.get(path), work.catch(() => undefined)]).finally(() => {
+      if (among.get(path) === left) among.delete(path)
     })
-    this.byPath.set(path, left)
+    among.set(path, left)
   }
 
+  /** What may still store a change. */
   on(path: string): Promise<unknown> | undefined {
     return this.byPath.get(path)
+  }
+
+  /** Until nothing uses the file any more, for who closes, replaces or opens it. */
+  whenAlone(path: string): Promise<unknown> | undefined {
+    const [work, fill] = [this.byPath.get(path), this.fills.get(path)]
+    return fill === undefined ? work : Promise.all([work, fill])
   }
 
   /**
    * For a step that closes or replaces `session`, or needs its file for itself. The index of
    * the cohort is filled in the background, for minutes in a large one. That goes on another
-   * time, so no step waits for it or is refused. Returns what lets it start again.
+   * time, so no step waits for it or is refused. Returns what lets it start again. The
+   * statement that it is at ends first, which can take long although the drive is healthy.
    */
   holdIndexFill(session: StorageSession | null): () => void {
     if (session === null) return () => undefined
     const { workspace } = session
     const isFile = workspace.kind === 'sqlite'
     const { stopped, release } = holdCompoundHetFill(isFile ? workspace.path : workspace.schema)
-    if (isFile && stopped !== undefined) this.leave(workspace.path, stopped)
+    if (isFile && stopped !== undefined) this.leave(workspace.path, stopped, this.fills)
     return release
   }
 
@@ -56,7 +66,8 @@ export class LeftWork {
     }
     let isGivenUp = false
     const isClosed = keepAsStuck()
-    const left = session.workspace.kind === 'sqlite' ? this.on(session.workspace.path) : undefined
+    const { workspace } = session
+    const left = workspace.kind === 'sqlite' ? this.whenAlone(workspace.path) : undefined
     const close = async (): Promise<void> => (isGivenUp ? undefined : session.close(options))
     const closed = (left === undefined ? close() : left.then(close)).finally(isClosed)
     if (drive === null) return closed
