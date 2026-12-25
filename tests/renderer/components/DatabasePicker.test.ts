@@ -170,6 +170,63 @@ describe('DatabasePicker', () => {
     expect(mockApi.database.deleteFile).not.toHaveBeenCalled()
   })
 
+  describe('deleting a file', () => {
+    const dialog = (): HTMLElement =>
+      document.querySelector('[data-testid="delete-database-dialog"]')!
+    const isShown = (): boolean =>
+      dialog()?.closest<HTMLElement>('.v-overlay__content')?.style.display === ''
+    const buttons = (): string[] =>
+      [...dialog().querySelectorAll('button')].map((button) => button.textContent!.trim())
+    const click = async (label: string): Promise<void> => {
+      const all = [...dialog().querySelectorAll('button')]
+      all.find((button) => button.textContent!.trim() === label)!.click()
+      await flushPromises()
+    }
+
+    beforeEach(async () => {
+      useDatabaseStore().recentDatabases = [{ path: '/tmp/a.db', name: 'a.db', lastOpened: 1 }]
+      mountPicker()
+      await openPickerMenu()
+      clickAction('Delete file from disk')
+      await flushPromises()
+    })
+
+    it('shows that it runs, and cannot be left until it is over', async () => {
+      let finish!: (answer: unknown) => void
+      const deleteFile = vi.fn(() => new Promise((done) => (finish = done)))
+      mockApi.database.deleteFile = deleteFile
+      expect(buttons()).toEqual(['Cancel', 'Delete'])
+      await click('Delete')
+
+      expect(deleteFile).toHaveBeenCalledWith('/tmp/a.db')
+      expect(dialog().textContent).toContain('Deleting a.db')
+      expect(dialog().querySelector('[role="progressbar"]')).not.toBeNull()
+      expect(buttons()).toEqual([])
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      document.querySelector<HTMLElement>('.v-dialog .v-overlay__scrim')!.click()
+      await flushPromises()
+      expect(isShown()).toBe(true)
+
+      finish({ success: true })
+      await vi.waitFor(() => expect(isShown()).toBe(false))
+      expect(mockApi.database.recentList).toHaveBeenCalled()
+    })
+
+    it('stays open with the reason when the file was not deleted', async () => {
+      const refusal = { code: 'CONFLICT', message: 'x', userMessage: '"a.db" is open.' }
+      mockApi.database.deleteFile = vi.fn().mockResolvedValue(refusal)
+      await click('Delete')
+
+      expect(dialog().querySelector('[role="alert"]')!.textContent).toContain('"a.db" is open.')
+      expect(isShown()).toBe(true)
+      expect(buttons()).toEqual(['Close', 'Try again'])
+
+      mockApi.database.deleteFile = vi.fn().mockResolvedValue({ success: true })
+      await click('Try again')
+      await vi.waitFor(() => expect(isShown()).toBe(false))
+    })
+  })
+
   it('asks for the password when "Open..." picks an encrypted database', async () => {
     mockApi.database.selectFile = vi.fn().mockResolvedValue('/x.db')
     mockApi.database.open = vi.fn().mockResolvedValue({ success: false, needsPassword: true })

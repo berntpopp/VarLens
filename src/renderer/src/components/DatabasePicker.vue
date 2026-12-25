@@ -252,21 +252,7 @@
     @error="handlePostgresError"
   />
 
-  <!-- Delete confirmation dialog -->
-  <v-dialog v-model="deleteDialog" max-width="440">
-    <v-card>
-      <v-card-title>Delete Database</v-card-title>
-      <v-card-text>
-        Permanently delete <strong>{{ pendingDeleteDb?.name }}</strong> from disk? This cannot be
-        undone.
-      </v-card-text>
-      <v-card-actions>
-        <v-spacer />
-        <v-btn @click="deleteDialog = false">Cancel</v-btn>
-        <v-btn color="error" variant="elevated" @click="confirmDeleteFile">Delete</v-btn>
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
+  <DeleteDatabaseDialog ref="deleteDialogRef" />
 </template>
 
 <script setup lang="ts">
@@ -278,6 +264,7 @@ import { useApiService } from '../composables/useApiService'
 import { useCapabilityStore } from '../stores/capabilityStore'
 import PasswordDialog from './PasswordDialog.vue'
 import CreateDatabaseDialog from './CreateDatabaseDialog.vue'
+import DeleteDatabaseDialog from './DeleteDatabaseDialog.vue'
 import DatabaseSwitchDialog from './DatabaseSwitchDialog.vue'
 import ChangePasswordDialog from './ChangePasswordDialog.vue'
 import SetRecoveryPassphraseDialog from './SetRecoveryPassphraseDialog.vue'
@@ -316,15 +303,12 @@ const changePasswordDialogRef = ref<InstanceType<typeof ChangePasswordDialog> | 
 const setRecoveryPassphraseDialogRef = ref<InstanceType<typeof SetRecoveryPassphraseDialog> | null>(
   null
 )
+const deleteDialogRef = ref<InstanceType<typeof DeleteDatabaseDialog> | null>(null)
 const encryptDialogRef = ref<InstanceType<typeof EncryptDatabaseDialog> | null>(null)
 const postgresDialogRef = ref<InstanceType<typeof PostgresConnectionDialog> | null>(null)
 
 // Track pending password authentication
 const pendingOpenPath = ref<string | null>(null)
-
-// Delete confirmation state
-const deleteDialog = ref(false)
-const pendingDeleteDb = ref<RecentDatabase | null>(null)
 
 // Emits
 const emit = defineEmits<{
@@ -539,25 +523,7 @@ async function handleShowInFolder(path: string): Promise<void> {
 }
 
 function handleDeleteFile(db: RecentDatabase): void {
-  pendingDeleteDb.value = db
-  deleteDialog.value = true
-}
-
-async function confirmDeleteFile(): Promise<void> {
-  if (!pendingDeleteDb.value) return
-  try {
-    if (!api) return
-    unwrapIpcResult(await api.database.deleteFile(pendingDeleteDb.value.path))
-    await databaseStore.fetchRecent()
-  } catch (e) {
-    emit(
-      'error',
-      e instanceof Error ? e.message : isIpcError(e) ? (e.userMessage ?? e.message) : String(e)
-    )
-  } finally {
-    deleteDialog.value = false
-    pendingDeleteDb.value = null
-  }
+  deleteDialogRef.value?.show(db)
 }
 </script>
 
