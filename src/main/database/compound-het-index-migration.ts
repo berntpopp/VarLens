@@ -4,6 +4,7 @@
  * fills it (compound-het-index.ts), and searches read the carriers until it has.
  */
 import type { Database as DatabaseType } from 'better-sqlite3-multiple-ciphers'
+import { SUMMARY_DELETED_TRIGGER_SQL } from '../../shared/sql/cohort-summary-rebuild'
 import { hasTable } from './contig-rename-sqlite'
 
 /** Notes a changed case or family (0: none), once: single writer, so the row stays until it is used. */
@@ -41,20 +42,6 @@ const CASE_DELETED_TRIGGER = `
     AFTER DELETE ON cases BEGIN ${note('OLD.id', '0')}
   END;`
 
-/**
- * Rows written again have new rowids. Noticed here, not where it happens: an earlier version
- * of the app, which knows no index, may do it. A row that lost its last carrier is in no
- * slot. A note with a negative case makes the next fill start anew, and one is enough; this
- * version leaves one while it writes rows under their old rowids (SUMMARY_IDS_KEPT_SQL).
- */
-const SUMMARY_DELETED_TRIGGER = `
-  CREATE TRIGGER IF NOT EXISTS compound_het_summary_deleted
-    AFTER DELETE ON cohort_variant_summary
-    WHEN OLD.carrier_count > 0 AND EXISTS (SELECT 1 FROM compound_het_slots)
-      AND NOT EXISTS (SELECT 1 FROM compound_het_changes WHERE case_id < 0)
-    BEGIN ${note('-1', '-1')}
-  END;`
-
 export function migrateCompoundHetIndex(db: DatabaseType): void {
   const create = `
     CREATE TABLE IF NOT EXISTS compound_het_slots (
@@ -86,7 +73,7 @@ export function migrateCompoundHetIndex(db: DatabaseType): void {
       ON compound_het_carriers (gene_symbol, word, summary_id) WHERE twin = 1;
     ${hasTable(db, 'analysis_group_members') ? MEMBER_TRIGGERS : ''}
     ${hasTable(db, 'cases') ? CASE_DELETED_TRIGGER : ''}
-    ${hasTable(db, 'cohort_variant_summary') ? SUMMARY_DELETED_TRIGGER : ''}
+    ${hasTable(db, 'cohort_variant_summary') ? SUMMARY_DELETED_TRIGGER_SQL : ''}
     ${noteChange(db, 'cases', 'id', CASE_COLUMNS)}
     ${noteChange(db, 'variants', 'case_id', VARIANT_COLUMNS)}
     PRAGMA user_version = 65;

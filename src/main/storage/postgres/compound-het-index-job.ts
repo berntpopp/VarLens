@@ -47,7 +47,7 @@ import { liftClientQueryTimeout, runOrDestroy } from './long-running-client'
 
 interface ScopedPool {
   /** `ending`: the session was closed. */
-  pool: Pick<Pool, 'connect'> & { readonly ending?: boolean }
+  pool: Pick<Pool, 'connect' | 'query'> & { readonly ending?: boolean }
   schema: string
 }
 
@@ -129,26 +129,41 @@ async function forgetChanged({ client, tables, changes, slots, carriers }: Job):
   )
 }
 
-/** Takes bits of forgotten slots off the index, then the slots themselves. */
+/**
+ * Takes the bits of forgotten slots off the next rows of the index; after the last one, the
+ * slots themselves. `filled_pos` of such a slot is the summary row that it has reached.
+ */
 async function removeForgotten({ client, tables, slots, carriers }: Job): Promise<void> {
-  const { rows } = await client.query<{ found: string }>(
+  // Whatever the statistics say: a scan of the whole index would keep the lock for seconds.
+  await client.query('SET LOCAL enable_seqscan = off')
+  const { rows } = await client.query<{ after: string; to: string | null }>(
+    `SELECT p.after, (
+       SELECT b.summary_id FROM ${carriers} b WHERE b.summary_id > p.after
+       ORDER BY b.summary_id LIMIT 1 OFFSET ${ROWS_PER_DELETE - 1}
+     ) AS to
+     FROM (SELECT MIN(COALESCE(filled_pos, 0)) AS after FROM ${slots} WHERE case_id IS NULL) p`
+  )
+  const [{ after, to }] = rows
+  await client.query(
     `WITH found AS MATERIALIZED (
        SELECT b.ctid AS id, b.het & ~f.bits AS het, b.paternal & ~f.bits AS paternal,
          b.maternal & ~f.bits AS maternal
        FROM ${carriers} b JOIN (${forgottenBitsSql(tables)}) f ON f.word = b.word
-       WHERE (b.het | b.paternal | b.maternal) & f.bits <> 0 LIMIT ${ROWS_PER_DELETE}
+       WHERE b.summary_id > $1::bigint ${to === null ? '' : 'AND b.summary_id <= $2::bigint'}
+         AND (b.het | b.paternal | b.maternal) & f.bits <> 0
      ), emptied AS (
        DELETE FROM ${carriers} b USING found f
        WHERE b.ctid = f.id AND f.het | f.paternal | f.maternal = 0
-     ), kept AS (
-       UPDATE ${carriers} b SET het = f.het, paternal = f.paternal, maternal = f.maternal
-       FROM found f WHERE b.ctid = f.id AND f.het | f.paternal | f.maternal <> 0
      )
-     SELECT COUNT(*) AS found FROM found`
+     UPDATE ${carriers} b SET het = f.het, paternal = f.paternal, maternal = f.maternal
+     FROM found f WHERE b.ctid = f.id AND f.het | f.paternal | f.maternal <> 0`,
+    to === null ? [after] : [after, to]
   )
-  if (Number(rows[0].found) === 0) {
-    await client.query(`DELETE FROM ${slots} WHERE case_id IS NULL`)
-  }
+  await client.query(
+    to === null
+      ? `DELETE FROM ${slots} WHERE case_id IS NULL`
+      : `UPDATE ${slots} SET filled_pos = ${to} WHERE case_id IS NULL`
+  )
 }
 
 /** Reads the next variants, small cases together. */
@@ -161,7 +176,11 @@ async function readVariants(job: Job, unfilled: UnfilledSlot[], size: StepSize):
   if (batch.variants !== null) {
     const locus = after.length > 0 ? '$2::text, $3::bigint' : null
     const { rows } = await client.query<{ chr: string; pos: string }>(
-      partEndSql(tables, '$1::bigint', locus, batch.variants),
+      partEndSql(
+        `${tables.table('variants_all')} v WHERE v.case_id = $1::bigint`,
+        locus,
+        batch.variants
+      ),
       [first.case_id, ...after]
     )
     if (rows.length > 0) end = [rows[0].chr, rows[0].pos]
@@ -260,7 +279,8 @@ async function prepareStep(job: Job, size: StepSize): Promise<Prepared | null> {
 /** One step of filling the index, in one transaction (compound-het-fill-sql.ts). */
 export async function fillCompoundHetIndexStep(
   { pool, schema }: ScopedPool,
-  size: StepSize
+  size: StepSize,
+  stop?: AbortSignal
 ): Promise<CompoundHetStep> {
   if (pool.ending === true) return { done: true }
   const tables = tablesOf(schema)
@@ -274,6 +294,13 @@ export async function fillCompoundHetIndexStep(
     changes: tables.table(COMPOUND_HET_CHANGES)
   }
   let failure: Error | undefined
+  const { processID } = client as { processID?: number }
+  const cancel = (): void => {
+    // The statement may take seconds, and whoever closes the database waits for it.
+    failure = new Error('stopped')
+    pool.query('SELECT pg_cancel_backend($1)', [processID]).catch(() => undefined)
+  }
+  stop?.addEventListener('abort', cancel, { once: true })
   const end = async (result: CompoundHetStep, statement = 'ROLLBACK'): Promise<CompoundHetStep> => {
     await client.query(statement)
     return result
@@ -306,17 +333,19 @@ export async function fillCompoundHetIndexStep(
     if (step.batch === undefined) return { done: false }
     return { done: false, stored: { batch: step.batch, lockedMs: performance.now() - lockedAt } }
   } catch (error) {
-    failure = await runOrDestroy(client, 'ROLLBACK')
+    failure = (await runOrDestroy(client, 'ROLLBACK')) ?? failure
     throw error
   } finally {
+    stop?.removeEventListener('abort', cancel)
     restoreQueryTimeout()
+    // Not used again after `stop`, which may reach it late.
     client.release(failure)
   }
 }
 
 /** Starts the job if a case or a family is missing, also before a cohort search (../compound-het-fill.ts). */
 export async function prepareCompoundHetIndex(
-  scope: ScopedPool & { pool: Pick<Pool, 'query'> },
+  scope: ScopedPool,
   search: { inheritance_modes?: readonly string[] } = {}
 ): Promise<void> {
   const tables = tablesOf(scope.schema)
@@ -328,7 +357,7 @@ export async function prepareCompoundHetIndex(
   const rowsLeft = Number(left.rows[0]?.left_rows ?? 0)
   await fillCompoundHetIndexFor(search, scope.schema, rowsLeft, async (stop) => {
     const isFilled = await runCompoundHetSteps(
-      (size) => fillCompoundHetIndexStep(scope, size),
+      (size) => fillCompoundHetIndexStep(scope, size, stop),
       LOCK_POLL_MAX_MS + 50,
       stop
     )

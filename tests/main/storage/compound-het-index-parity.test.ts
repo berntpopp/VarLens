@@ -505,6 +505,8 @@ describe.skipIf(!RUN)('compound het with and without the index — PostgreSQL', 
       `INSERT INTO variants (case_id, chr, pos, ref, alt, variant_type, gene_symbol, gt_num)
          SELECT 1, '1', n, 'A', 'C', 'snv', 'GENE' || n / 10, '0/1' FROM generate_series(1, 60000) n`
     )
+    // The rebuild needs them; without, autovacuum decides how long it takes.
+    await client.query('ANALYZE variants_all, cases_all')
     await backend.rebuild()
     // As autovacuum leaves it after a rebuild of the summary.
     await client.query('VACUUM ANALYZE compound_het_carriers')

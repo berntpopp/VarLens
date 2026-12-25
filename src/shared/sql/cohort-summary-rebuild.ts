@@ -114,8 +114,28 @@ export const RESET_COMPOUND_HET_INDEX_SQL = `
   DELETE FROM compound_het_carriers;
 `
 
-export const REBUILD_VARIANT_SUMMARY_SQL = `${RESET_COMPOUND_HET_INDEX_SQL}
+/**
+ * Rows written again have new rowids. Noticed here, not where it happens: an earlier version
+ * of the app, which knows no index, may do it. A row that lost its last carrier is in no
+ * slot. A note with a negative case makes the next fill start anew, and one is enough; this
+ * version leaves one while it writes rows under their old rowids (SUMMARY_IDS_KEPT_SQL).
+ */
+export const SUMMARY_DELETED_TRIGGER_SQL = `
+  CREATE TRIGGER IF NOT EXISTS compound_het_summary_deleted
+    AFTER DELETE ON cohort_variant_summary
+    WHEN OLD.carrier_count > 0 AND EXISTS (SELECT 1 FROM compound_het_slots)
+      AND NOT EXISTS (SELECT 1 FROM compound_het_changes WHERE case_id < 0)
+    BEGIN INSERT OR IGNORE INTO compound_het_changes VALUES (-1, -1);
+  END;`
+
+/** All rows of the summary, without the trigger: with one, SQLite deletes them one by one. */
+export const EMPTY_SUMMARY_SQL = `${RESET_COMPOUND_HET_INDEX_SQL}
+  DROP TRIGGER IF EXISTS compound_het_summary_deleted;
   DELETE FROM cohort_variant_summary;
+  ${SUMMARY_DELETED_TRIGGER_SQL}
+`
+
+export const REBUILD_VARIANT_SUMMARY_SQL = `${EMPTY_SUMMARY_SQL}
 ${variantSummaryInsertSql()}`
 
 /**

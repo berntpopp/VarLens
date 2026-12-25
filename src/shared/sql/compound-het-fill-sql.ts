@@ -49,18 +49,31 @@ export function unfilledSlotsSql(tables: CompoundHetTables): string {
       ORDER BY w.case_id, w.group_id`
 }
 
+/** Taking the bits of a forgotten slot off goes over the whole index, but so much faster. */
+const VARIANTS_PER_ROW_LEFT = 10
+
 /** One number: about how many variant rows the job still has to read. */
 export function rowsLeftSql(tables: CompoundHetTables): string {
   const wanted = COMPOUND_HET_MODES.map((mode) => wantedSlotsSql(tables, mode))
-  return `SELECT COALESCE(SUM(c.variant_count * CASE WHEN w.group_id = 0 THEN 1 ELSE 3 END), 0) AS left_rows
+  const [slots, changes, cases] = [COMPOUND_HET_SLOTS, COMPOUND_HET_CHANGES, 'cases'].map(
+    tables.table
+  )
+  return `SELECT COALESCE(SUM(c.variant_count * CASE WHEN w.group_id = 0 THEN 1 ELSE 3 END), 0) + CASE
+        WHEN EXISTS (
+          SELECT 1 FROM ${slots} sl WHERE sl.case_id IS NULL OR EXISTS (
+            SELECT 1 FROM ${changes} ch
+            WHERE ch.case_id = sl.case_id OR (sl.group_id <> 0 AND ch.group_id = sl.group_id)
+          )
+        ) THEN (SELECT SUM(variant_count) / ${VARIANTS_PER_ROW_LEFT} FROM ${cases}) ELSE 0
+      END AS left_rows
       FROM (${wanted.join(' UNION ALL ')}) w
-      JOIN ${tables.table('cases')} c ON c.id = w.case_id
+      JOIN ${cases} c ON c.id = w.case_id
       WHERE NOT EXISTS (
-          SELECT 1 FROM ${tables.table(COMPOUND_HET_SLOTS)} sl
+          SELECT 1 FROM ${slots} sl
           WHERE sl.case_id = w.case_id AND sl.group_id = w.group_id AND sl.stage > ${SLOT_FILLING}
         )
         OR EXISTS (
-          SELECT 1 FROM ${tables.table(COMPOUND_HET_CHANGES)} ch
+          SELECT 1 FROM ${changes} ch
           WHERE ch.case_id < 0 OR ch.case_id = w.case_id
              OR (w.group_id <> 0 AND ch.group_id = w.group_id)
         )`
@@ -99,17 +112,11 @@ export function nextBatch<T extends UnfilledSlot>(
   return { slots: [unfilled[0]], variants: size[kindOf(unfilled[0])], share: 1 }
 }
 
-/** The end of the next `variants` of a case, after the locus `after` (SQL of chr, pos): no row at the last part. */
-export function partEndSql(
-  { dialect, table }: CompoundHetTables,
-  caseId: string,
-  after: string | null,
-  variants: number
-): string {
-  const variant = table(dialect === 'postgres' ? 'variants_all' : 'variants')
-  return `SELECT v.chr, v.pos FROM ${variant} v WHERE v.case_id = ${caseId}
+/** The locus of the last of the next `rows` of `from` (`v`), after the locus `after` (SQL of chr, pos): none at the last part. */
+export function partEndSql(from: string, after: string | null, rows: number): string {
+  return `SELECT v.chr, v.pos FROM ${from}
       ${after === null ? '' : `AND (v.chr, v.pos) > (${after})`}
-      ORDER BY v.chr, v.pos LIMIT 1 OFFSET ${variants - 1}`
+      ORDER BY v.chr, v.pos LIMIT 1 OFFSET ${rows - 1}`
 }
 
 /** A stretch of the genome: after one locus, up to and including another; null: no limit. */
@@ -117,6 +124,10 @@ export interface GenomePart {
   after: string | null
   to: string | null
 }
+
+const inPartSql = (alias: string, { after, to }: GenomePart): string =>
+  (after === null ? '' : ` AND (${alias}.chr, ${alias}.pos) > (${after})`) +
+  (to === null ? '' : ` AND (${alias}.chr, ${alias}.pos) <= (${to})`)
 
 /**
  * The index rows of the slots `targets` (slot, case_id, group_id) in `part`: who is het
@@ -132,9 +143,7 @@ export function compoundHetFillSql(
   // SQLite then reads the variants of the targets, not the targets of each variant.
   const join = dialect === 'postgres' ? 'JOIN' : 'CROSS JOIN'
   const variants = table(dialect === 'postgres' ? 'variants_all' : 'variants')
-  const inPart = (alias: string): string =>
-    (part.after === null ? '' : ` AND (${alias}.chr, ${alias}.pos) > (${part.after})`) +
-    (part.to === null ? '' : ` AND (${alias}.chr, ${alias}.pos) <= (${part.to})`)
+  const inPart = (alias: string): string => inPartSql(alias, part)
   // PostgreSQL knows an array before it reads, and takes these cases from the index by case.
   const ofCases = (alias: string, cases: string): string =>
     dialect === 'postgres' ? ` AND ${alias}.case_id = ANY(ARRAY(${cases}))` : ''
@@ -177,21 +186,26 @@ export function compoundHetFillSql(
       GROUP BY ${summaryIdSql('s', dialect)}, r.gene_symbol, ${wordOf('r.slot')}`
 }
 
-/** Ids of the summary rows whose variant the summary has under another type as well. */
-export function twinSummaryIdsSql({ dialect, table }: CompoundHetTables): string {
-  const summary = table('cohort_variant_summary')
+/**
+ * Ids of the summary rows in `part` whose variant the summary has under another type as well.
+ * Per locus, not per variant: a part ends between two of them.
+ */
+export function twinSummaryIdsSql(tables: CompoundHetTables, part?: GenomePart): string {
+  const summary = tables.table('cohort_variant_summary')
   const locus = 'chr, pos, ref, alt, genome_build'
-  return `SELECT ${summaryIdSql('s', dialect)} AS id FROM ${summary} s JOIN (
-        SELECT ${locus} FROM ${summary} GROUP BY ${locus} HAVING COUNT(*) > 1
+  return `SELECT ${summaryIdSql('s', tables.dialect)} AS id FROM ${summary} s JOIN (
+        SELECT ${locus.replace(/\w+/g, 'p.$&')} FROM ${summary} p
+        WHERE 1 = 1${part === undefined ? '' : inPartSql('p', part)}
+        GROUP BY ${locus.replace(/\w+/g, 'p.$&')} HAVING COUNT(*) > 1
       ) d ON ${SAME_LOCUS('s', 'd')} AND s.genome_build = d.genome_build`
 }
 
 /**
  * Leaves the slots of the cases and families in `changes` (an SQL relation of case_id and
- * group_id) to nobody: their bits go next.
+ * group_id) to nobody: their bits go next, from the beginning of the index.
  */
 export function forgetSlotsSql({ table }: CompoundHetTables, changes: string): string {
-  return `UPDATE ${table(COMPOUND_HET_SLOTS)} SET case_id = NULL
+  return `UPDATE ${table(COMPOUND_HET_SLOTS)} SET case_id = NULL, filled_chr = NULL, filled_pos = NULL
       WHERE case_id IN (SELECT ch.case_id FROM ${changes} ch)
          OR (group_id <> 0 AND (
            group_id IN (SELECT ch.group_id FROM ${changes} ch)

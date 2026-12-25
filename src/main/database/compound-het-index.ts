@@ -50,8 +50,11 @@ import { isCohortSummaryStale } from './cohort-summary-case-removal'
 
 const TABLES: CompoundHetTables = { dialect: 'sqlite', table: (name) => name }
 
-/** Index rows changed under one write lock when slots are forgotten. */
-const ROWS_PER_DELETE = 100_000
+/**
+ * No statement reads more rows than this: SQLite cannot be interrupted in one, and whoever
+ * closes the database waits for it.
+ */
+const ROWS_PER_STATEMENT = 50_000
 
 /** Bit aggregates that SQLite lacks; every connection that reads or fills the index needs them. */
 export function registerBitAggregates(db: DatabaseType): void {
@@ -140,32 +143,37 @@ function forgetChanged(db: DatabaseType): void {
   db.exec('DELETE FROM compound_het_changes')
 }
 
-/** Takes bits of forgotten slots off the index, then the slots themselves. */
+/**
+ * Takes the bits of forgotten slots off the next genes of the index; after the last one, the
+ * slots themselves. `filled_chr` of such a slot is the gene that it has reached.
+ */
 function removeForgotten(db: DatabaseType): void {
-  db.exec(`
-    CREATE TEMP TABLE IF NOT EXISTS compound_het_found
-      (gene_symbol TEXT, word INTEGER, summary_id INTEGER, het INTEGER, paternal INTEGER, maternal INTEGER);
-    DELETE FROM temp.compound_het_found;`)
-  const { changes } = db
+  const forgotten = 'compound_het_slots WHERE case_id IS NULL'
+  const isNew = exists(db, `${forgotten} AND filled_chr IS NULL`)
+  const after = isNew
+    ? null
+    : (db.prepare(`SELECT MIN(filled_chr) FROM ${forgotten}`).pluck().get() as string)
+  const part = after === null ? '1 = 1' : 'b.gene_symbol > @after'
+  const to = db
     .prepare(
-      `INSERT INTO temp.compound_het_found
-       SELECT b.gene_symbol, b.word, b.summary_id, b.het & ~f.bits, b.paternal & ~f.bits, b.maternal & ~f.bits
-       FROM compound_het_carriers b CROSS JOIN (${forgottenBitsSql(TABLES)}) f
-       WHERE f.word = b.word AND (b.het | b.paternal | b.maternal) & f.bits <> 0
-       LIMIT ${ROWS_PER_DELETE}`
+      `SELECT b.gene_symbol FROM compound_het_carriers b WHERE ${part}
+       ORDER BY b.gene_symbol LIMIT 1 OFFSET ${ROWS_PER_STATEMENT - 1}`
     )
-    .run()
-  const key = 'gene_symbol, word, summary_id'
-  db.exec(
-    changes === 0
-      ? 'DELETE FROM compound_het_slots WHERE case_id IS NULL'
-      : `DELETE FROM compound_het_carriers WHERE (${key}) IN (
-           SELECT ${key} FROM temp.compound_het_found WHERE het | paternal | maternal = 0);
-         UPDATE compound_het_carriers AS b SET het = f.het, paternal = f.paternal, maternal = f.maternal
-         FROM temp.compound_het_found f
-         WHERE f.het | f.paternal | f.maternal <> 0 AND b.gene_symbol = f.gene_symbol
-           AND b.word = f.word AND b.summary_id = f.summary_id;`
-  )
+    .pluck()
+    .get(after === null ? {} : { after }) as string | undefined
+  const genes = `${part}${to === undefined ? '' : ' AND b.gene_symbol <= @to'}`
+  const bound = { ...(after === null ? {} : { after }), ...(to === undefined ? {} : { to }) }
+  db.prepare(
+    `UPDATE compound_het_carriers AS b SET het = b.het & ~f.bits,
+       paternal = b.paternal & ~f.bits, maternal = b.maternal & ~f.bits
+     FROM (${forgottenBitsSql(TABLES)}) f
+     WHERE ${genes} AND f.word = b.word AND (b.het | b.paternal | b.maternal) & f.bits <> 0`
+  ).run(bound)
+  db.prepare(
+    `DELETE FROM compound_het_carriers AS b WHERE ${genes} AND het | paternal | maternal = 0`
+  ).run(bound)
+  if (to === undefined) db.exec(`DELETE FROM ${forgotten}`)
+  else db.prepare(`UPDATE compound_het_slots SET filled_chr = ? WHERE case_id IS NULL`).run(to)
 }
 
 /** Reads the next variants into the index, small cases together. */
@@ -178,7 +186,7 @@ function readVariants(db: DatabaseType, size: StepSize) {
     batch.variants === null
       ? undefined
       : (db
-          .prepare(partEndSql(TABLES, '@caseId', after, batch.variants))
+          .prepare(partEndSql('variants v WHERE v.case_id = @caseId', after, batch.variants))
           .get({ ...locus, caseId: first.case_id }) as { chr: string; pos: number } | undefined)
   const taken = db.prepare('SELECT slot FROM compound_het_slots').pluck().all() as number[]
   const free = freeSlotNumbers(taken, batch.slots.length)
@@ -205,14 +213,42 @@ function readVariants(db: DatabaseType, size: StepSize) {
   return batch.variants !== null && end === undefined ? undefined : batch
 }
 
-/** Marks the twins, and takes the filled slots into use. */
-function finish(db: DatabaseType, twins: readonly unknown[]): void {
-  if (twins.length > 0) {
-    db.prepare(
-      `UPDATE compound_het_carriers SET twin = 1
-        WHERE twin = 0 AND +summary_id IN (SELECT value FROM json_each(?))`
-    ).run(JSON.stringify(twins))
+type IndexKey = [gene: string, word: number, summaryId: number]
+
+/** The index rows with a twin that are not marked. */
+function findTwins(db: DatabaseType): IndexKey[] {
+  const ids = new Set<number>()
+  let after: string | null = null
+  for (let from: object = {}, isLast = false; !isLast;) {
+    const endSql = partEndSql('cohort_variant_summary v WHERE 1 = 1', after, ROWS_PER_STATEMENT)
+    const end = db.prepare(endSql).get(from) as { chr: string; pos: number } | undefined
+    isLast = end === undefined
+    const to = isLast ? null : '@toChr, @toPos'
+    const bound = isLast ? from : { ...from, toChr: end!.chr, toPos: end!.pos }
+    const found = db.prepare(twinSummaryIdsSql(TABLES, { after, to })).pluck().all(bound)
+    for (const id of found as number[]) ids.add(id)
+    from = { afterChr: end?.chr, afterPos: end?.pos }
+    after = '@afterChr, @afterPos'
   }
+  if (ids.size === 0) return []
+  const unmarked = db
+    .prepare('SELECT gene_symbol, word, summary_id FROM compound_het_carriers WHERE twin = 0')
+    .raw()
+  const keys: IndexKey[] = []
+  for (const key of unmarked.iterate() as IterableIterator<IndexKey>) {
+    if (ids.has(key[2]) && keys.push(key) > ROWS_PER_STATEMENT) break
+  }
+  return keys
+}
+
+/** Marks the twins, and takes the filled slots into use. */
+function finish(db: DatabaseType, twins: readonly IndexKey[]): void {
+  const mark = db.prepare(
+    'UPDATE compound_het_carriers SET twin = 1 WHERE gene_symbol = ? AND word = ? AND summary_id = ?'
+  )
+  for (const key of twins) mark.run(...key)
+  // There may be more of them.
+  if (twins.length > ROWS_PER_STATEMENT) return
   db.exec(`UPDATE compound_het_slots SET stage = ${SLOT_IN_USE}
     WHERE stage = ${SLOT_FILLED} AND case_id IS NOT NULL`)
 }
@@ -240,7 +276,7 @@ export async function fillCompoundHetIndexStep(
 ): Promise<CompoundHetStep> {
   const planned = nextKind(db)
   if (planned === null) return { done: true }
-  const twins = planned === 'filled' ? db.prepare(twinSummaryIdsSql(TABLES)).pluck().all() : []
+  const twins = planned === 'filled' ? findTwins(db) : []
   let step: CompoundHetStep = { done: false }
   await locked(() => {
     const start = performance.now()
