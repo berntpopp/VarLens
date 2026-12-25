@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { spawnRebuildWorker } from '../../../../src/main/ipc/handlers/cohort-logic'
 import {
+  assertNoActiveDatabaseWork,
   giveUpDatabaseWork,
   listActiveDatabaseWork,
   trackDatabaseWorker
@@ -54,9 +55,11 @@ describe('database activity', () => {
     const job = jobRunner.enqueue('case_delete', {}, () => hungJob.promise)
     void trackDatabaseWorker('rebuild', hungWorker.promise)
 
-    giveUpDatabaseWork(new Error('the drive is lost'))
-    await expect(job.result).rejects.toThrow('the drive is lost')
-    expect(listActiveDatabaseWork()).toEqual([])
+    const isTold = expect(job.result).rejects.toThrow('the drive is lost')
+    await giveUpDatabaseWork(new Error('the drive is lost'))
+    // Whoever gave it up goes on at once, with another database.
+    expect(() => assertNoActiveDatabaseWork('switch database')).not.toThrow()
+    await isTold
     expect(isAnyThreadStuck()).toBe(true)
     const next = jobRunner.enqueue('case_delete', {}, async () => 'done')
     await expect(next.result).resolves.toBe('done')

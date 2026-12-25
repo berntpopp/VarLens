@@ -124,22 +124,32 @@ export class SqliteWriteExecutor implements StorageWriteExecutor {
   }
 
   /**
-   * The drive answers again. Later writes wait for the one that hung, so that they come
-   * after it, and get a connection of their own: the old one may be broken for good.
+   * Of the write that hung when the drive was lost: until it is answered. After `limitMs` it
+   * fails with `unsaved` and is not done any more, unless it is being stored just then.
    */
-  resume(hungFor: Error, limitMs: number): void {
-    this.refusal = null
-    const timer = setTimeout(() => this.worker?.giveUp(hungFor), limitMs)
-    this.enqueue(async () => {
-      clearTimeout(timer)
-      await this.worker?.close()
-    }).catch(() => undefined)
+  async whenHungWriteIsOver(unsaved: Error, limitMs: number): Promise<void> {
+    if (this.refusal === null) return
+    const timer = setTimeout(() => this.worker?.giveUpUnsaved(unsaved), limitMs)
+    await this.writeTail
+    clearTimeout(timer)
   }
 
-  /** Without waiting for a thread that hangs: nobody may write here any more. */
-  giveUp(unsent: Error, unconfirmed: Error): void {
-    this.refuse(unsent)
-    this.worker?.giveUp(unconfirmed)
+  /**
+   * The drive answers again. Later writes come after the one that hung, and get a
+   * connection of their own: the old one may be broken for good.
+   */
+  resume(): void {
+    this.refusal = null
+    this.writeTail = this.writeTail.then(() => this.worker?.close())
+  }
+
+  /**
+   * Without waiting for a thread that hangs: nobody may write here any more. The promise is
+   * of a write that is being stored just now, see `WriteWorkerClient.giveUp`.
+   */
+  giveUp(unsaved: Error, unconfirmed: Error): Promise<void> | null {
+    this.refuse(unsaved)
+    return this.worker?.giveUp(unsaved, unconfirmed) ?? null
   }
 
   /**

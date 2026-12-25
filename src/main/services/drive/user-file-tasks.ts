@@ -20,6 +20,7 @@ import type { JsonFieldPreviewResult, VcfMultiPreviewResult } from '../../../sha
 import { isImportableVariantFileName } from '../../../shared/utils/importable-file'
 import { DecompressedSizeExceededError } from '../../import/stream-utils'
 import type { VcfPreviewResult } from '../../import/vcf/types'
+import { beginChange } from './change-gate'
 
 /** Tells a file that was reserved from one that somebody put in its place. */
 type FileIdentity = { dev: number; ino: number }
@@ -70,7 +71,10 @@ export const USER_FILE_TASKS = {
     copyFileSync(path, target)
   },
 
-  writeTextFile: (path: string, text: string): void => writeFileSync(path, text, 'utf-8'),
+  writeTextFile(path: string, text: string): void {
+    beginChange()
+    writeFileSync(path, text, 'utf-8')
+  },
 
   removeFile: (path: string): void => rmSync(path, { force: true }),
 

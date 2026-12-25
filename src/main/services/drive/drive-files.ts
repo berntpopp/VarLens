@@ -7,66 +7,135 @@
  * their own (`file-worker.ts`), and whoever waits for one can give up on it.
  */
 import { existsSync } from 'node:fs'
-import { basename, resolve } from 'node:path'
+import { basename, dirname, resolve } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { ErrorCode } from '../../../shared/types/errors'
 import type { PassphraseWrap } from '../../database/db-key-passphrase'
 import { decodeWorkerError, type EncodedWorkerError } from '../../database/worker-error-codec'
 import { AppError } from '../../ipc/errors'
 import { mainLogger } from '../MainLogger'
+import { giveUpChange, isGivenUp, newChangeGate, type ChangeGate } from './change-gate'
 import { DRIVE_FILE_TASKS, type DriveFileTask } from './drive-file-tasks'
 import { keepAsStuck, leaveBehind } from './stuck-threads'
 
 /** How long an operation may take that the user has no Cancel for. */
 export const DRIVE_LIMIT_MS = 10_000
 
-/** So many threads may hang; what is asked after that is refused at once. */
+/** So many threads may hang for one folder; what is asked there after that is refused at once. */
 const MAX_THREADS = 16
 
+/** Tasks that change something. All others on the same path wait until such a one is over. */
+const CHANGES: ReadonlySet<DriveFileTask> = new Set([
+  'writeRecoverySidecar',
+  'removeRecoverySidecar',
+  'removeRekeyLeftovers',
+  'removeNewDatabase',
+  'deleteDatabase',
+  'deleteBackup',
+  'writeTextFile'
+])
+
 export class DriveNotAnsweringError extends AppError {
-  constructor(path: string) {
+  /** `hasBegun`: a change that nobody can stop any more. */
+  constructor(path: string, hasBegun = false) {
+    const drive = `The drive with "${basename(path)}" does not answer.`
     super(
       ErrorCode.DB_ERROR,
       'The drive does not answer',
-      `The drive with "${basename(path)}" does not answer. Check the connection and try again.`
+      hasBegun
+        ? `${drive} The change had already begun and may still be finished when it answers again.`
+        : `${drive} Check the connection and try again.`
     )
     this.name = 'DriveNotAnsweringError'
   }
 }
 
+let workerPathOverride: string | undefined
+
+/** Test hook: point at a worker (undefined restores the default). */
+export function setFileWorkerPathForTesting(path: string | undefined): void {
+  workerPathOverride = path
+}
+
 const idle: Worker[] = []
-let running = 0
+/** How many threads work, by folder. */
+const running = new Map<string, number>()
+/** Changes that are not over, by path, also those that nobody waits for any more. */
+const changes = new Map<string, Promise<unknown>>()
 
 type Tasks = typeof DRIVE_FILE_TASKS
+type Args<T extends DriveFileTask> = Parameters<Tasks[T]>
 type Result<T extends DriveFileTask> = Awaited<ReturnType<Tasks[T]>>
+/** Main → file worker. */
+export type FileWorkerRequest = { task: DriveFileTask; args: unknown[]; gate: ChangeGate }
 type Answer = { result?: unknown; error?: EncodedWorkerError }
+
+/** A task that runs outside the main thread. */
+interface Started<T extends DriveFileTask> {
+  answer: Promise<Result<T>>
+  /** Nobody waits any more: a change that has not begun is not made. Returns what to say. */
+  giveUp: () => Error
+}
 
 /**
  * Runs `task` outside the main thread. The first argument of each is a path, or several. With
- * `limitMs` it rejects with DriveNotAnsweringError after that time; the operation itself
- * cannot be stopped then and may still be done later.
+ * `limitMs` it rejects with DriveNotAnsweringError after that time.
  */
 export function onDrive<T extends DriveFileTask>(
   { task, limitMs }: { task: T; limitMs?: number },
-  ...args: Parameters<Tasks[T]>
+  ...args: Args<T>
 ): Promise<Result<T>> {
-  const workerPath = resolve(__dirname, 'file-worker.js')
+  const { answer, giveUp } = startOnDrive(task, ...args)
+  return limitMs === undefined ? answer : within(limitMs, answer, giveUp)
+}
+
+export function startOnDrive<T extends DriveFileTask>(task: T, ...args: Args<T>): Started<T> {
+  const path = [args[0]].flat()[0]
+  const workerPath = workerPathOverride ?? resolve(__dirname, 'file-worker.js')
   if (!existsSync(workerPath)) {
     // Unit tests run the sources, where no bundle is.
     const run = DRIVE_FILE_TASKS[task] as (...args: unknown[]) => Result<T>
-    return Promise.resolve().then(() => run(...args))
+    const answer = Promise.resolve().then(() => run(...args))
+    return { answer, giveUp: () => new DriveNotAnsweringError(path) }
   }
-  const path = [args[0]].flat()[0]
-  if (running >= MAX_THREADS) return Promise.reject(new DriveNotAnsweringError(path))
+  const gate = newChangeGate()
+  const run = (): Promise<Result<T>> => {
+    if (isGivenUp(gate)) return Promise.reject(new DriveNotAnsweringError(path))
+    return runInThread<T>(workerPath, path, { task, args, gate })
+  }
+  // The question whether the drive answers is not about this file.
+  const before = task === 'touch' ? undefined : changes.get(path)
+  const answer = before === undefined ? run() : before.then(run)
+  if (CHANGES.has(task)) {
+    const isOver = answer
+      .catch(() => undefined)
+      .finally(() => {
+        if (changes.get(path) === isOver) changes.delete(path)
+      })
+    changes.set(path, isOver)
+  }
+  return {
+    answer,
+    giveUp: () => new DriveNotAnsweringError(path, !giveUpChange(gate) && CHANGES.has(task))
+  }
+}
+
+function runInThread<T extends DriveFileTask>(
+  workerPath: string,
+  path: string,
+  request: FileWorkerRequest
+): Promise<Result<T>> {
+  const folder = dirname(path)
+  const others = running.get(folder) ?? 0
+  if (others >= MAX_THREADS) return Promise.reject(new DriveNotAnsweringError(path))
 
   const worker = idle.pop() ?? new Worker(workerPath)
   worker.unref()
-  running++
+  running.set(folder, others + 1)
   const isAnswered = keepAsStuck()
-  let timer: ReturnType<typeof setTimeout> | undefined
   let isAlive = true
 
-  const answer = new Promise<Result<T>>((done, fail) => {
+  return new Promise<Result<T>>((done, fail) => {
     const died = (error: Error): void => {
       isAlive = false
       fail(error)
@@ -82,21 +151,30 @@ export function onDrive<T extends DriveFileTask>(
       exit: (code: number) => died(new Error(`The file worker exited with code ${code}`))
     }
     for (const [event, listener] of Object.entries(listeners)) worker.on(event, listener)
-    worker.postMessage({ task, args })
+    worker.postMessage(request)
   }).finally(() => {
-    running--
+    const left = (running.get(folder) ?? 1) - 1
+    if (left === 0) running.delete(folder)
+    else running.set(folder, left)
     isAnswered()
     if (isAlive && idle.length === 0) idle.push(worker)
     else leaveBehind(worker)
   })
-  if (limitMs === undefined) return answer
-  answer.catch(() => undefined)
-  return Promise.race([
-    answer,
-    new Promise<never>((_, fail) => {
-      timer = setTimeout(() => fail(new DriveNotAnsweringError(path)), limitMs)
-    })
-  ]).finally(() => clearTimeout(timer))
+}
+
+async function within<T>(limitMs: number, work: Promise<T>, giveUp: () => Error): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  work.catch(() => undefined)
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_, fail) => {
+        timer = setTimeout(() => fail(giveUp()), limitMs)
+      })
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 /** Rejects when the drive with this file does not answer in time. The file need not exist. */
@@ -129,10 +207,14 @@ export async function tryWriteRecoverySidecar(
   }
 }
 
-/** Of a database that was not created, or is gone. Best effort. */
+/**
+ * Of a database that was not created or encrypted, or is gone. Best effort, but it is still
+ * done when the drive answers after the limit, and after a sidecar that is written so late.
+ */
 export async function dropRecoverySidecar(dbPath: string): Promise<void> {
   try {
-    await onDrive({ task: 'removeRecoverySidecar', limitMs: DRIVE_LIMIT_MS }, dbPath)
+    const { answer } = startOnDrive('removeRecoverySidecar', dbPath)
+    await within(DRIVE_LIMIT_MS, answer, () => new DriveNotAnsweringError(dbPath))
   } catch (error) {
     mainLogger.warn(
       `Failed to remove a recovery sidecar: ${error instanceof Error ? error.message : String(error)}`,

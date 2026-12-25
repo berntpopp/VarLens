@@ -6,7 +6,7 @@
 import { dirname } from 'node:path'
 import type { DatabaseDriveState } from '../../../shared/ipc/domains/database'
 import type { DRIVE_FILE_TASKS, DriveFileTask } from './drive-file-tasks'
-import { DriveNotAnsweringError, onDrive } from './drive-files'
+import { DriveNotAnsweringError, onDrive, startOnDrive } from './drive-files'
 
 export type DriveState = DatabaseDriveState
 
@@ -27,10 +27,11 @@ export interface DriveWatchOptions {
   readonly onChange: (state: DriveState) => void
   /** Whether something works on the database that may keep the drive busy. */
   isBusy?: () => boolean
+  /** Instead of `touch` alone. */
   ask?: (path: string) => Promise<void>
 }
 
-const touch = (path: string): Promise<void> => onDrive({ task: 'touch' }, path)
+export const touch = (path: string): Promise<void> => onDrive({ task: 'touch' }, path)
 
 export class DriveWatch {
   state: DriveState = 'answers'
@@ -42,6 +43,7 @@ export class DriveWatch {
   private failures = 0
   private hasSlept = false
   private isStopped = false
+  private onLost: Array<() => void> = []
 
   constructor(
     readonly path: string,
@@ -54,6 +56,17 @@ export class DriveWatch {
   stop(): void {
     clearInterval(this.timer)
     this.isStopped = true
+  }
+
+  /** Calls `run` when the drive is lost for the next time, or now if it is. */
+  onceLost(run: () => void): void {
+    if (this.state === 'lost') run()
+    else this.onLost.push(run)
+  }
+
+  /** Something on the file is known to hang although the drive may answer otherwise. */
+  lose(): void {
+    this.change('lost')
   }
 
   private tick(): void {
@@ -98,6 +111,10 @@ export class DriveWatch {
     if (this.isStopped || this.state === state) return
     this.state = state
     this.options.onChange(state)
+    if (state !== 'lost') return
+    const waiting = this.onLost
+    this.onLost = []
+    for (const run of waiting) run()
   }
 }
 
@@ -125,7 +142,10 @@ export async function whileDriveAnswers<T>(
 }
 
 /** Runs `task` for as long as that takes, but gives up when the drive is lost meanwhile. */
-export const onDriveWhileItAnswers = <T extends DriveFileTask>(
+export function onDriveWhileItAnswers<T extends DriveFileTask>(
   task: T,
   ...args: Parameters<(typeof DRIVE_FILE_TASKS)[T]>
-): ReturnType<typeof onDrive<T>> => whileDriveAnswers(args[0], onDrive({ task }, ...args))
+): ReturnType<typeof onDrive<T>> {
+  const { answer, giveUp } = startOnDrive(task, ...args)
+  return whileDriveAnswers(args[0], answer, giveUp)
+}

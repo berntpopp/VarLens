@@ -16,7 +16,6 @@ import { readDb } from '../../../src/main/database/read-db'
 import { DriveNotAnsweringError } from '../../../src/main/services/drive/drive-files'
 import { createSqliteStorageSession } from '../../../src/main/storage/sqlite/createSqliteStorageSession'
 import type { SqliteStorageSession } from '../../../src/main/storage/sqlite/SqliteStorageSession'
-import { DATABASE_CONFIG } from '../../../src/shared/config'
 import { toSerializableError } from '../../../src/main/ipc/serializable-error'
 import { bundleWorker } from '../../utils/bundle-worker'
 
@@ -112,11 +111,33 @@ describe('SqliteStorageSession on a drive that may stop answering', () => {
     expect(storedTags()).toEqual(['my first', 'my next', 'my sent'])
   })
 
-  it('says of a write that nobody will confirm that it is not known', async () => {
+  it('does not store a write any more that was given up before it was being stored', async () => {
     const [sent] = await hang()
-    session.giveUp(LOST)
-    expect(await sent).toBe(DATABASE_CONFIG.MESSAGES.NOT_CONFIRMED)
+    expect(session.giveUp(LOST)).toBeNull()
+    expect(await sent).toMatch(/does not answer/)
     expect(await createTag('my late')).toMatch(/does not answer/)
+
+    // The file is opened again, and only then the old thread goes on.
+    const old = session
+    session = createSqliteStorageSession(file, undefined, paths, true)
+    const next = createTag('my next')
     blocker.exec('COMMIT')
+    expect(await next).toBe('saved')
+    await old.close()
+    await new Promise((done) => setTimeout(done, 300))
+    expect(storedTags()).toEqual(['my first', 'my next'])
   })
+
+  it('goes on after a write that still hangs when the drive is back, without storing it', async () => {
+    const [sent] = await hang()
+    // It hangs for another reason, so this ends only after a limit.
+    await session.whenHungWriteIsOver()
+    expect(await sent).toMatch(/does not answer/)
+    session.driveIsBack()
+    const next = createTag('my next')
+    blocker.exec('COMMIT')
+    expect(await next).toBe('saved')
+    await new Promise((done) => setTimeout(done, 300))
+    expect(storedTags()).toEqual(['my first', 'my next'])
+  }, 20_000)
 })

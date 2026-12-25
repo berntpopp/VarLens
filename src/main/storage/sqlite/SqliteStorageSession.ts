@@ -3,6 +3,7 @@ import type { DbPool } from '../../database/DbPool'
 import { DatabaseError } from '../../database/errors'
 import { readDb } from '../../database/read-db'
 import { AppError } from '../../ipc/errors'
+import { DriveNotAnsweringError } from '../../services/drive/drive-files'
 import { mainLogger } from '../../services/MainLogger'
 import { DATABASE_CONFIG } from '../../../shared/config'
 import { ErrorCode } from '../../../shared/types/errors'
@@ -22,8 +23,8 @@ import {
   type PhenotypeScoreReadExecutor
 } from '../phenotype-score-executor'
 
-/** Once the drive answers again: so long later writes wait for the one that hung. */
-const HUNG_WRITE_LIMIT_MS = 15_000
+/** Once the drive answers again: so long the write that hung may take to go on. */
+const HUNG_WRITE_LIMIT_MS = 5_000
 
 interface SqliteStorageSessionOptions {
   databaseService: DatabaseService
@@ -262,23 +263,29 @@ export class SqliteStorageSession implements StorageSession {
 
   driveIsBack(): void {
     if (this.dbPool !== null) this.dbPool.refusal = null
-    this.writeExecutor.resume(this.unconfirmed(), HUNG_WRITE_LIMIT_MS)
+    this.writeExecutor.resume()
+  }
+
+  /** Before `driveIsBack`. Until then nobody knows whether that write is stored. */
+  whenHungWriteIsOver(): Promise<void> {
+    const unsaved = new DriveNotAnsweringError(this.databaseService.getPath())
+    return this.writeExecutor.whenHungWriteIsOver(unsaved, HUNG_WRITE_LIMIT_MS)
   }
 
   /** Instead of `close` when the drive does not answer: waits for nothing. */
-  giveUp(error: Error): void {
+  giveUp(error: Error): Promise<void> | null {
     this.isGivenUp = true
     this.driveLost(error)
-    this.writeExecutor.giveUp(error, this.unconfirmed())
-    this.databaseService.close()
-  }
-
-  private unconfirmed(): Error {
-    return new AppError(
-      ErrorCode.DB_ERROR,
-      'The drive did not confirm a write',
-      DATABASE_CONFIG.MESSAGES.NOT_CONFIRMED
+    const unfinished = this.writeExecutor.giveUp(
+      error,
+      new AppError(
+        ErrorCode.DB_ERROR,
+        'The drive did not confirm a write',
+        DATABASE_CONFIG.MESSAGES.NOT_CONFIRMED
+      )
     )
+    this.databaseService.close()
+    return unfinished
   }
 
   async health(): Promise<StorageHealth> {

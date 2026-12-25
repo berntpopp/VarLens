@@ -14,10 +14,13 @@ export function keepAsStuck(): () => void {
   }
 }
 
-/** Ends a thread without waiting for it; it is gone at once unless it hangs. */
-export function leaveBehind(worker: { terminate: () => Promise<unknown> }): void {
+/**
+ * Ends a thread without waiting for it; it is gone at once unless it hangs. Resolves when
+ * it is gone, and never rejects.
+ */
+export function leaveBehind(worker: { terminate: () => Promise<unknown> }): Promise<void> {
   const isGone = keepAsStuck()
-  worker.terminate().then(isGone, isGone)
+  return worker.terminate().then(isGone, isGone)
 }
 
 export const isAnyThreadStuck = (): boolean => stuck > 0

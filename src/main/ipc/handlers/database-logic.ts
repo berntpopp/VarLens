@@ -26,7 +26,7 @@ import type { DatabaseService } from '../../database/DatabaseService'
 import type { DatabaseManager } from '../../services/DatabaseManager'
 import type { DbPool } from '../../database/DbPool'
 import type { DbKeyStore } from '../../database/db-key-store'
-import { DRIVE_LIMIT_MS, onDrive } from '../../services/drive/drive-files'
+import { DRIVE_LIMIT_MS, dropRecoverySidecar, onDrive } from '../../services/drive/drive-files'
 import type { StorageSession } from '../../storage/session'
 import type { DatabaseOpenResult } from '../../../shared/ipc/domains/database'
 import type {
@@ -437,7 +437,7 @@ export async function deleteDbFile(
   }
 
   if (keyId !== null) keyStore.removeKey(keyId)
-  await onDrive({ task: 'removeRecoverySidecar', limitMs: DRIVE_LIMIT_MS }, canonicalPath)
+  await dropRecoverySidecar(canonicalPath)
   manager.removeRecentDatabase(canonicalPath)
   if (existed) mainLogger.info('Deleted database file', 'database')
   return { success: true }

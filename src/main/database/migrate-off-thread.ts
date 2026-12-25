@@ -179,6 +179,8 @@ export async function rekeyOffThread(
     return
   }
 
+  // After an earlier removal of leftovers that hung: it would take away the new copy.
+  await onDrive({ task: 'hasFile', limitMs: DRIVE_LIMIT_MS }, params.dbPath)
   const worker = startWorker(workerPath)
   let veto: unknown = null
   try {

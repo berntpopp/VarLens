@@ -46,7 +46,7 @@ export function assertNoActiveDatabaseWork(action: string): void {
  * The drive of the database does not answer, and the user opens another one. What works
  * against the old one is cancelled and not waited for: its threads may hang for ever.
  */
-export function giveUpDatabaseWork(error: Error): void {
+export async function giveUpDatabaseWork(error: Error): Promise<void> {
   for (const job of jobRunner.list({ status: 'running' })) {
     jobRunner.giveUp(job.id, error)
   }
@@ -55,4 +55,6 @@ export function giveUpDatabaseWork(error: Error): void {
     work.then(isOver, isOver)
   }
   untrackedWorkers = new Set()
+  // A job is only marked as ended after whoever started it was told.
+  await jobRunner.waitForIdle()
 }

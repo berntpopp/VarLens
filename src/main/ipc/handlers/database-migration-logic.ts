@@ -117,6 +117,8 @@ export async function migrateCurrentToEncrypted(
     keyId = wrapped.keyId
     if (!wrapped.sidecarWritten) {
       keyStore.removeKey(keyId)
+      // It may be written later, when the drive did not answer.
+      void dropRecoverySidecar(currentPath)
       throw new DatabaseError(
         'The required recovery sidecar could not be written. The database was not migrated; ' +
           'check the database directory permissions and try again.'

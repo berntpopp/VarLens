@@ -359,6 +359,8 @@ export async function createDatabase(
     }
     if (!wrapped.sidecarWritten) {
       keyStore.removeKey(wrapped.keyId)
+      // It may be written later, when the drive did not answer.
+      void dropRecoverySidecar(params.path)
       return { success: false, error: RECOVERY_SIDECAR_REQUIRED_ERROR }
     }
     try {

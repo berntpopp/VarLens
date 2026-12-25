@@ -27,8 +27,12 @@ const copyPath = (dbPath: string): string => `${dbPath}.varlens-rekey.tmp`
 const previousPath = (dbPath: string): string => `${dbPath}.varlens-rekey-old`
 
 /** Remove what a password change that was cut off left behind. Best effort: the next open retries. */
-export function removeRekeyLeftovers(dbPath: string): void {
+export function removeRekeyLeftovers(
+  dbPath: string,
+  beforeRemoval: () => void = () => undefined
+): void {
   const file = existsSync(dbPath) ? realpathSync(dbPath) : dbPath
+  beforeRemoval()
   for (const base of [copyPath(file), previousPath(file)]) {
     for (const suffix of ['', '-journal', '-wal', '-shm']) {
       try {

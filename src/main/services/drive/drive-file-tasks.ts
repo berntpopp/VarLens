@@ -31,6 +31,7 @@ import { removeRekeyLeftovers } from '../../database/rekeyed-copy'
 import { isNotADatabaseError } from '../../database/sqlite-error'
 import { InvalidParametersError } from '../../ipc/errors'
 import { readPathFacts, tryRealpath } from '../../security/path-facts'
+import { beginChange } from './change-gate'
 import { USER_FILE_TASKS } from './user-file-tasks'
 
 const COMPANIONS = ['-wal', '-shm']
@@ -76,13 +77,13 @@ export const DRIVE_FILE_TASKS = {
   readRecoverySidecar: (path: string): RecoverySidecar | null => readRecoverySidecar(path),
 
   writeRecoverySidecar: (path: string, passWrap: RecoverySidecar['passWrap']): void =>
-    writeRecoverySidecar(path, passWrap),
+    writeRecoverySidecar(path, passWrap, beginChange),
 
   removeRecoverySidecar: (path: string): void => removeRecoverySidecar(path),
 
   detectEncryption,
 
-  removeRekeyLeftovers: (path: string): void => removeRekeyLeftovers(path),
+  removeRekeyLeftovers: (path: string): void => removeRekeyLeftovers(path, beginChange),
 
   /** A database that was just created and is not wanted. */
   removeNewDatabase(path: string): void {
@@ -92,6 +93,7 @@ export const DRIVE_FILE_TASKS = {
   /** False when there was no such file. */
   deleteDatabase(path: string): { existed: boolean; leftovers: Leftover[] } {
     if (!existsSync(path)) return { existed: false, leftovers: [] }
+    beginChange()
     rmSync(path)
     const leftovers: Leftover[] = []
     for (const suffix of COMPANIONS) {
@@ -110,6 +112,7 @@ export const DRIVE_FILE_TASKS = {
    */
   deleteBackup(path: string): boolean {
     if (!existsSync(path)) return false
+    beginChange()
     for (const suffix of [...COMPANIONS, '']) rmSync(path + suffix, { force: true })
     fsyncContainingDirectory(path)
     return true

@@ -1,12 +1,14 @@
 import { Worker } from 'worker_threads'
 import { mainLogger } from '../../services/MainLogger'
+import { giveUpChange, newChangeGate, reopenGate } from '../../services/drive/change-gate'
 import { leaveBehind } from '../../services/drive/stuck-threads'
 import type { SessionWrite, SessionWriteArgs } from '../../database/session-writes'
 import { decodeWorkerError } from '../../database/worker-error-codec'
-import type {
-  WriteWorkerData,
-  WriteWorkerRequest,
-  WriteWorkerResponse
+import {
+  isCommitGated,
+  type WriteWorkerData,
+  type WriteWorkerRequest,
+  type WriteWorkerResponse
 } from '../../workers/write-worker-protocol'
 import type { StorageWriteTask } from '../write-executor'
 import type { AuthWriteOp } from '../../services/auth/auth-writes'
@@ -24,12 +26,13 @@ interface Pending {
  */
 export class WriteWorkerClient {
   private worker: Worker | null = null
+  private gate = newChangeGate()
   private nextId = 1
   private readonly pending = new Map<number, Pending>()
 
   constructor(
     private readonly workerPath: string,
-    private readonly getWorkerData: () => WriteWorkerData
+    private readonly getWorkerData: () => Omit<WriteWorkerData, 'gate'>
   ) {}
 
   run(task: StorageWriteTask, actor?: RequestActor): Promise<unknown> {
@@ -49,7 +52,9 @@ export class WriteWorkerClient {
     const id = this.nextId++
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject })
-      worker.postMessage(build(id))
+      const request = build(id)
+      reopenGate(this.gate, isCommitGated(request))
+      worker.postMessage(request)
     })
   }
 
@@ -61,18 +66,34 @@ export class WriteWorkerClient {
     await worker.terminate()
   }
 
-  /** Without waiting for a thread that hangs; what it was sent is answered with `error`. */
-  giveUp(error: Error): void {
+  /**
+   * Without waiting for a thread that hangs. The write that it was sent is answered with
+   * `unsaved` if it is not stored later either. If it may be, with `unconfirmed`, and the
+   * promise resolves when that is over.
+   */
+  giveUp(unsaved: Error, unconfirmed: Error): Promise<void> | null {
+    if (this.giveUpUnsaved(unsaved)) return null
+    const worker = this.worker!
+    this.discard(worker, unconfirmed)
+    return leaveBehind(worker)
+  }
+
+  /** The same, but does nothing and returns false if the write is being stored just now. */
+  giveUpUnsaved(error: Error): boolean {
     const worker = this.worker
-    if (worker === null) return
+    if (worker === null) return true
+    if (this.pending.size > 0 && !giveUpChange(this.gate)) return false
     this.discard(worker, error)
-    leaveBehind(worker)
+    void leaveBehind(worker)
+    return true
   }
 
   private ensureWorker(): Worker {
     if (this.worker !== null) return this.worker
 
-    const worker = new Worker(this.workerPath, { workerData: this.getWorkerData() })
+    this.gate = newChangeGate()
+    const workerData: WriteWorkerData = { ...this.getWorkerData(), gate: this.gate }
+    const worker = new Worker(this.workerPath, { workerData })
     worker.on('message', (response: WriteWorkerResponse) => {
       const entry = this.pending.get(response.id)
       if (entry === undefined) return

@@ -25,7 +25,9 @@ export interface StorageSession {
   close(options?: { waitForReads: boolean }): Promise<void>
   /** Only of a file, whose drive may stop answering; see SqliteStorageSession. */
   driveLost?(error: Error): void
+  whenHungWriteIsOver?(): Promise<void>
   driveIsBack?(): void
-  giveUp?(error: Error): void
+  /** The promise is of a change that is stored just now and cannot be stopped any more. */
+  giveUp?(error: Error): Promise<void> | null
   health(): Promise<StorageHealth>
 }

@@ -22,8 +22,8 @@ import { mainLogger } from './MainLogger'
 import { createSqliteStorageSession } from '../storage/sqlite/createSqliteStorageSession'
 import { migrateSqliteOffThread } from '../database/migrate-off-thread'
 import { DriveNotAnsweringError, onDrive } from './drive/drive-files'
-import { keepAsStuck } from './drive/stuck-threads'
-import { DriveWatch, type DriveState } from './drive/drive-watch'
+import { DriveWatch, touch, type DriveState } from './drive/drive-watch'
+import { LeftWork } from './drive/left-work'
 import {
   assertNoActiveDatabaseWork,
   giveUpDatabaseWork,
@@ -44,9 +44,6 @@ const LOCK_LOST =
   'The drive with the database stopped answering meanwhile. Nothing is lost, but this may still ' +
   'be finished when the drive answers again. If the new password does not open the database ' +
   'then, use the old one.'
-
-/** How long the closing of the database before is waited for; it goes on after that. */
-const CLOSE_LIMIT_MS = 5_000
 
 /**
  * DatabaseManager class
@@ -70,8 +67,7 @@ export class DatabaseManager {
   private readonly callScope = new AsyncLocalStorage<{ sessionId: string | null }>()
   /** Openings on their way that the user may cancel, see `runSwitch`. */
   private readonly switches = new CancellableSwitches()
-  /** What still works on a file although nobody waits for it, by path: the next one does. */
-  private readonly leftWork = new Map<string, Promise<unknown>>()
+  private readonly leftWork = new LeftWork()
   private lastOpening: Promise<unknown> | null = null
   /** Of the drive with the open file; stays while the file is encrypted. */
   private drive: DriveWatch | null = null
@@ -153,7 +149,7 @@ export class DatabaseManager {
   }
 
   private async createDatabaseUnlocked(dbPath: string, key?: string): Promise<void> {
-    this.assertIdle('create a database')
+    await this.assertIdle('create a database')
     let isNewFile = false
     try {
       await this.whenLeftAlone(dbPath)
@@ -194,15 +190,19 @@ export class DatabaseManager {
   }
 
   private async switchDatabaseUnlocked(newPath: string, key?: string): Promise<void> {
-    this.assertIdle('switch database')
+    await this.assertIdle('switch database')
     let newSession: StorageSession | null = null
     try {
       this.switches.assertNotCancelled()
       await this.whenLeftAlone(newPath)
+      if (newPath === this.getCurrentPath()) {
+        const isOver = this.currentSession?.whenHungWriteIsOver?.() ?? Promise.resolve()
+        await this.switches.unlessGivenUp(newPath, isOver)
+      }
       newSession = await this.createSqliteSession(newPath, key)
       await this.replaceSession(newSession, newPath)
     } catch (error) {
-      if (newSession !== null) await closeBestEffort(newSession, 'new')
+      if (newSession !== null) await closeBestEffort(newSession)
       if (
         error instanceof WrongPasswordError ||
         error instanceof DatabaseSwitchCancelledError ||
@@ -226,8 +226,10 @@ export class DatabaseManager {
     this.switches.assertNotCancelled()
     const previous = this.currentSession
     const previousDrive = this.drive
+    // It goes on for as long as the previous session is not closed.
+    this.drive = null
     this.currentSession = session
-    this.watchDrive(session)
+    const drive = this.watchDrive(session)
     this.sessionIds = [randomUUID()]
     if (recentPath !== null) {
       try {
@@ -236,7 +238,9 @@ export class DatabaseManager {
         mainLogger.warn(`Could not store the recent databases: ${text(error)}`, 'DatabaseManager')
       }
     }
-    if (previous !== null) await this.closePrevious(previous, previousDrive)
+    if (previous !== null) await this.leftWork.closePrevious(previous, previousDrive)
+    // The same file again, where a change may still be stored: see `watchDrive`.
+    if (recentPath !== null && this.leftWork.on(recentPath) !== undefined) drive?.lose()
   }
 
   /** Runs an opening that `cancelSwitch` can stop. */
@@ -261,7 +265,7 @@ export class DatabaseManager {
     }
 
     return this.serialize(async () => {
-      this.assertIdle('switch database')
+      await this.assertIdle('switch database')
       await this.replaceSession(session, null)
     })
   }
@@ -317,12 +321,7 @@ export class DatabaseManager {
       const session = this.currentSession
       this.currentSession = null
       this.sessionIds = []
-      if (this.drive !== null && this.drive.state !== 'answers') {
-        session.giveUp?.(new DriveNotAnsweringError(this.drive.path))
-      } else {
-        const isClosed = keepAsStuck()
-        await session.close({ waitForReads: this.lock !== null }).finally(isClosed)
-      }
+      await this.leftWork.close(session, this.drive, { waitForReads: this.lock !== null })
     }
     // In the lock the file is still in use, and opened again afterwards.
     if (this.lock === null) this.watchDrive(null)
@@ -336,14 +335,23 @@ export class DatabaseManager {
   }
 
   /** `null`: no file is open. */
-  private watchDrive(session: StorageSession | null): void {
+  private watchDrive(session: StorageSession | null): DriveWatch | null {
     this.drive?.stop()
     this.drive = null
-    if (session?.workspace.kind !== 'sqlite' || session.driveLost === undefined) return
+    if (session?.workspace.kind !== 'sqlite' || session.driveLost === undefined) return null
     const { path } = session.workspace
-    this.drive = new DriveWatch(path, {
+    const drive = new DriveWatch(path, {
+      // While an earlier change may still be stored, nothing else is: it could be older, or
+      // the user would make it a second time because it is not shown yet.
+      ask: async () => {
+        await touch(path)
+        await this.leftWork.on(path)
+        await session.whenHungWriteIsOver?.()
+      },
       isBusy: () => this.lock !== null || listActiveDatabaseWork().length > 0,
       onChange: (state) => {
+        // Of the previous database, while that is still being closed.
+        if (this.drive !== drive) return
         mainLogger.warn(`The drive of the open database: ${state}`, 'DatabaseManager')
         if (state === 'lost') {
           this.currentSession?.driveLost?.(new DriveNotAnsweringError(path))
@@ -353,6 +361,8 @@ export class DatabaseManager {
         this.onDriveState(state)
       }
     })
+    this.drive = drive
+    return drive
   }
 
   /** Whether the drive of the open database answers, and what a call is told when it is lost. */
@@ -363,28 +373,11 @@ export class DatabaseManager {
   }
 
   /** Work that hangs with the drive of the old database must not keep the user there. */
-  private assertIdle(action: string): void {
+  private async assertIdle(action: string): Promise<void> {
     if (this.drive?.state === 'lost') {
-      giveUpDatabaseWork(new DriveNotAnsweringError(this.drive.path))
+      await giveUpDatabaseWork(new DriveNotAnsweringError(this.drive.path))
     }
     assertNoActiveDatabaseWork(action)
-  }
-
-  private async closePrevious(session: StorageSession, drive: DriveWatch | null): Promise<void> {
-    const giveUp = (): void =>
-      session.giveUp?.(new DriveNotAnsweringError(drive?.path ?? 'the database'))
-    if (drive !== null && drive.state !== 'answers') return giveUp()
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const tooLong = new Promise<'tooLong'>((resolve) => {
-      timer = setTimeout(() => resolve('tooLong'), CLOSE_LIMIT_MS)
-    })
-    const closed = closeBestEffort(session, 'previous')
-    const isOver = keepAsStuck()
-    void closed.then(isOver)
-    if ((await Promise.race([closed, tooLong])) === 'tooLong') {
-      mainLogger.warn('Closing the previous database takes long and goes on', 'DatabaseManager')
-    }
-    clearTimeout(timer)
   }
 
   private removeNew(dbPath: string): void {
@@ -394,20 +387,11 @@ export class DatabaseManager {
       .catch((error: unknown) =>
         mainLogger.warn(`Could not remove a cancelled database: ${text(error)}`, 'DatabaseManager')
       )
-    this.leaveWork(dbPath, removal)
-  }
-
-  private leaveWork(dbPath: string, work: Promise<unknown>): void {
-    const left = work
-      .catch(() => undefined)
-      .finally(() => {
-        if (this.leftWork.get(dbPath) === left) this.leftWork.delete(dbPath)
-      })
-    this.leftWork.set(dbPath, left)
+    this.leftWork.leave(dbPath, removal)
   }
 
   private async whenLeftAlone(dbPath: string): Promise<void> {
-    const work = this.leftWork.get(dbPath)
+    const work = this.leftWork.on(dbPath)
     if (work !== undefined) await this.switches.unlessGivenUp(dbPath, work)
   }
 
@@ -566,7 +550,7 @@ export class DatabaseManager {
     if (this.lock !== null && this.drive?.state === 'lost') {
       // A password change or encryption hangs with the drive: it must not keep the user there.
       this.lock.isGivenUp = true
-      this.leaveWork(this.drive.path, this.lock.work)
+      this.leftWork.leave(this.drive.path, this.lock.work)
       this.lock = null
       this.lifecycleTail = Promise.resolve()
       this.lockReleased = Promise.resolve()
@@ -589,10 +573,10 @@ export class DatabaseManager {
 
 const text = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
-async function closeBestEffort(session: StorageSession, which: string): Promise<void> {
+async function closeBestEffort(session: StorageSession): Promise<void> {
   try {
     await session.close()
   } catch (error) {
-    mainLogger.warn(`Failed to close the ${which} session: ${text(error)}`, 'DatabaseManager')
+    mainLogger.warn(`Failed to close the new session: ${text(error)}`, 'DatabaseManager')
   }
 }
