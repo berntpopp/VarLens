@@ -297,6 +297,56 @@ async function readsNoCarrier(backend: Backend): Promise<void> {
   expect([...found].sort()).toEqual([...COMPOUND_HET_MODES].sort())
 }
 
+/** Pages of a filter on the carrier come from the beginning of the index, which is not all. */
+async function pagesReachAll(backend: Backend): Promise<void> {
+  for (const table of ROOT_TABLES) await backend.run(`DELETE FROM ${table}`)
+  await backend.run(
+    `INSERT INTO cases (id, name, file_path, file_size, created_at) VALUES
+       (1, 'child', '/1', 0, 0), (2, 'father', '/2', 0, 0), (3, 'mother', '/3', 0, 0)`
+  )
+  await backend.run(
+    "INSERT INTO analysis_groups (id, name, group_type, created_at, updated_at) VALUES (1, 'F', 'family', 0, 0)"
+  )
+  await backend.run(
+    `INSERT INTO analysis_group_members (group_id, case_id, role, affected_status) VALUES
+       (1, 1, 'proband', 'affected'), (1, 2, 'father', 'unaffected'), (1, 3, 'mother', 'unaffected')`
+  )
+  // 60 variants of one gene, in turn from each parent; every third has a low depth.
+  const calls: string[] = []
+  for (let n = 1; n <= 60; n++) {
+    const info = `'{"DP": ${n % 3 === 0 ? 5 : 40}}'`
+    for (const id of [1, 2 + (n % 2)]) {
+      calls.push(`(${id}, '1', ${n}, 'A', 'C', 'snv', 'GENE1', '0/1', ${info})`)
+    }
+  }
+  await backend.run(
+    `INSERT INTO variants (case_id, chr, pos, ref, alt, variant_type, gene_symbol, gt_num, info_json)
+       VALUES ${calls.join(', ')}`
+  )
+  await backend.rebuild()
+  while (await backend.fill());
+  expect(await backend.readable()).not.toBeNull()
+
+  const column_filters = { 'info.DP': { operator: '>=' as const, value: 30 } }
+  for (const mode of COMPOUND_HET_MODES) {
+    for (const sort_by of [undefined, 'pos']) {
+      const filter = { inheritance_modes: [mode], column_filters, sort_by }
+      const paged: string[] = []
+      let pages = 0
+      for (let isLast = false; !isLast; pages++) {
+        const paging = { limit: 3, offset: paged.length, _count_needed: false }
+        const page = await backend.cohortView({ ...filter, ...paging })
+        const label = `${mode}, ${sort_by}, from ${paged.length}`
+        if (page.counted === true) expect(page.total_count, label).toBe(40)
+        paged.push(...page.data.map(keyOf))
+        isLast = page.data.length < 3
+      }
+      expect(pages).toBe(14)
+      expect(new Set(paged).size).toBe(40)
+    }
+  }
+}
+
 const valuesSql = ({ rows }: TableRows): string =>
   rows
     .map((row) => `(${row.map((v) => (typeof v === 'string' ? `'${v}'` : `${v}`)).join(', ')})`)
@@ -363,6 +413,8 @@ describe('compound het with and without the index — SQLite', () => {
 
   it('a search with the index reads no carrier', () => readsNoCarrier(backend))
 
+  it('small pages with a filter on the carrier reach every match', () => pagesReachAll(backend))
+
   it('notices that the rows of the summary were numbered anew', async () => {
     const db = service.database
     for (const table of ROOT_TABLES) await backend.run(`DELETE FROM ${table}`)
@@ -385,7 +437,8 @@ describe.skipIf(!RUN)('compound het with and without the index — PostgreSQL', 
   let backend: Backend
 
   beforeAll(async () => {
-    pool = new Pool({ connectionString: PG_URL, max: 4 })
+    // Without JIT, as createPostgresPool.
+    pool = new Pool({ connectionString: PG_URL, max: 4, options: '-c jit=off' })
     client = await pool.connect()
     await client.query(`CREATE SCHEMA "${schema}"`)
     await new PostgresMigrationRunner(pool, schema, POSTGRES_MIGRATIONS).migrate()
@@ -440,6 +493,8 @@ describe.skipIf(!RUN)('compound het with and without the index — PostgreSQL', 
   )
 
   it('a search with the index reads no carrier', () => readsNoCarrier(backend), 60_000)
+
+  it('small pages with a filter on the carrier reach every match', () => pagesReachAll(backend))
 
   it('fills the index in seconds when the statistics say that it is empty', async () => {
     for (const table of ROOT_TABLES) await backend.run(`DELETE FROM ${table}`)

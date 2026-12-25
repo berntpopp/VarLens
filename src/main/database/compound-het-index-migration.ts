@@ -45,7 +45,7 @@ const CASE_DELETED_TRIGGER = `
  * Rows written again have new rowids. Noticed here, not where it happens: an earlier version
  * of the app, which knows no index, may do it. A row that lost its last carrier is in no
  * slot. A note with a negative case makes the next fill start anew, and one is enough; this
- * version leaves one while it writes rows under their old rowids (KEEP_SUMMARY_IDS_SQL).
+ * version leaves one while it writes rows under their old rowids (SUMMARY_IDS_KEPT_SQL).
  */
 const SUMMARY_DELETED_TRIGGER = `
   CREATE TRIGGER IF NOT EXISTS compound_het_summary_deleted
