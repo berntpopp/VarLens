@@ -3,36 +3,25 @@
  * user learns that it is not; what was reported as failed is not done later; and an older
  * change never comes after a newer one.
  */
-import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { existsSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { showOpenDatabase } from './helpers/electron-app'
-import { quit, withHangingDrive, type HangingDrive } from './helpers/hanging-drive'
+import {
+  becomes,
+  isAsked,
+  open,
+  quit,
+  stateOf,
+  watchQuestion,
+  withHangingDrive,
+  type HangingDrive
+} from './helpers/hanging-drive'
 import { stubOpenDialog, stubSaveDialog } from './helpers/seeded-app'
 import { PASSPHRASE } from './helpers/two-databases'
 
 test.setTimeout(170_000)
-
-type State = 'answers' | 'slow' | 'lost'
-
-const stateOf = (page: Page): Promise<State> =>
-  page.evaluate(async () => {
-    const info = await window.api.database.info()
-    return info !== null && 'drive' in info && info.drive !== undefined ? info.drive : 'answers'
-  })
-const becomes = (page: Page, state: State): Promise<void> =>
-  expect.poll(() => stateOf(page), { timeout: 60_000 }).toBe(state)
-
-/** Opens a database without the page, and then shows it. */
-async function open(page: Page, path: string, password?: string): Promise<unknown> {
-  const answer = await page.evaluate(
-    ([file, key]) => window.api.database.open(file as string, key),
-    [path, password]
-  )
-  await showOpenDatabase(page)
-  return answer
-}
 
 /** Types a comment for the first variant, and leaves the field. */
 async function saveComment(page: Page, text: string, beforeItIsSent: () => void): Promise<void> {
@@ -74,26 +63,6 @@ test('a save on a drive that pauses is stored although the app is quit meanwhile
     expect(inFile(driveFile, COMMENTS)).toEqual(['typed text'])
   })
 })
-
-/** The question at quit; the real one is a dialog of the operating system. */
-async function watchQuestion(app: ElectronApplication, answer: number | null): Promise<void> {
-  await app.evaluate(({ dialog }, button) => {
-    dialog.showMessageBox = ((_window: unknown, options: Electron.MessageBoxOptions) => {
-      process.stdout.write(`QUESTION ${options.message}\n`)
-      return new Promise((done) => {
-        const response = button ?? options.cancelId ?? 0
-        if (button !== null) done({ response, checkboxChecked: false })
-        options.signal?.addEventListener('abort', () => done({ response, checkboxChecked: false }))
-      })
-    }) as unknown as typeof dialog.showMessageBox
-  }, answer)
-}
-const isAsked = (app: ElectronApplication): Promise<string> =>
-  new Promise((done) => {
-    app.process().stdout?.on('data', (data) => {
-      if (String(data).includes('QUESTION')) done(String(data))
-    })
-  })
 
 test('at quit the user is asked about a save on its way, until it is stored', async () => {
   await withHangingDrive(async ({ app, page, driveFile, hang, comeBack }) => {
