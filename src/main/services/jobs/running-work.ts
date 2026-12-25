@@ -45,6 +45,14 @@ const KEY_CHANGE: RunningWork = {
     'next time, use the old one.'
 }
 
+const FILE_DELETION: RunningWork = {
+  name: 'the deletion of a database file',
+  atQuit: 'the file may stay.'
+}
+
+/** Deletions of database files, each until it is over. */
+export const fileDeletions = new Set<unknown>()
+
 export function describeRunningWork(workers: readonly string[] = []): RunningWork[] {
   const jobs = jobRunner.list({ status: 'running' }).map(({ kind }) => JOBS[kind])
   return [...new Set([...jobs, ...workers.map((name) => WORKERS[name] ?? { name })])]
@@ -60,6 +68,7 @@ export function describeWorkLostAtQuit(keyChange: object | null): LostWork[] {
   const running: Array<[RunningWork, unknown]> = jobRunner
     .list({ status: 'running' })
     .map(({ kind, id }) => [JOBS[kind], id])
+  for (const deletion of fileDeletions) running.unshift([FILE_DELETION, deletion])
   if (keyChange !== null) running.unshift([KEY_CHANGE, keyChange])
   const lost = new Map<string, LostWork>()
   for (const [{ name, atQuit }, part] of running) {

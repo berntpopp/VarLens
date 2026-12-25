@@ -7,6 +7,7 @@ import {
   UniqueConstraintError,
   WrongPasswordError
 } from '../database/errors'
+import { isCannotOpenError } from '../database/sqlite-error'
 import { DATABASE_CONFIG } from '../../shared/config'
 import { AppError, InvalidParametersError } from './errors'
 import { importInputError } from './import-input-error'
@@ -103,6 +104,15 @@ export function toSerializableError(error: unknown): SerializableError {
       code: ErrorCode.CONFLICT,
       message: error.message,
       userMessage: DATABASE_CONFIG.MESSAGES.SWITCHED
+    }
+  }
+
+  if (isCannotOpenError(error) || (error instanceof Error && isCannotOpenError(error.cause))) {
+    const { message } = error as Error
+    return {
+      code: ErrorCode.DB_ERROR,
+      message,
+      userMessage: DATABASE_CONFIG.MESSAGES.FILE_NOT_OPENED
     }
   }
 

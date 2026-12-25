@@ -23,6 +23,7 @@ import {
   type MigratePlaintextToEncryptedParams,
   type MigratePlaintextToEncryptedResult
 } from './plaintext-migration'
+import { FileNotOpenedError } from './opening-error'
 import { prepareRekey, type RekeyedCopyParams } from './rekeyed-copy'
 import { decodeWorkerError } from './worker-error-codec'
 
@@ -31,6 +32,8 @@ export interface OffThreadMigrationResult {
   fromVersion?: number
   toVersion?: number
   elapsedMs?: number
+  /** The file was not there before. */
+  created?: boolean
   /** Why the database cannot be opened. */
   error?: Error
 }
@@ -51,11 +54,15 @@ function startWorker(workerPath: string): Worker {
 
 export function migrateSqliteOffThread(
   dbPath: string,
-  encryptionKey?: string
+  encryptionKey?: string,
+  mayCreate = false
 ): Promise<OffThreadMigrationResult> {
   const workerPath = workerPathOverride ?? resolve(__dirname, 'migration-worker.js')
-  if (dbPath === ':memory:' || dbPath === '' || !existsSync(workerPath)) {
-    return Promise.resolve({ ran: false })
+  if (dbPath === ':memory:' || dbPath === '') return Promise.resolve({ ran: false })
+  if (!existsSync(workerPath)) {
+    const isMissing = !existsSync(dbPath)
+    const error = isMissing && !mayCreate ? new FileNotOpenedError() : undefined
+    return Promise.resolve({ ran: false, created: isMissing, error })
   }
 
   return new Promise((done) => {
@@ -80,6 +87,7 @@ export function migrateSqliteOffThread(
       } else if (msg.type === 'error') {
         finish({
           ran: false,
+          created: msg.created,
           error: msg.cause !== undefined ? decodeWorkerError(msg.cause) : new Error(msg.error)
         })
       } else {
@@ -93,7 +101,7 @@ export function migrateSqliteOffThread(
     worker.once('exit', (code) =>
       finish({ ran: false, error: new Error(`migration worker exited with code ${code}`) })
     )
-    worker.postMessage({ dbPath, encryptionKey } satisfies MigrationWorkerRequest)
+    worker.postMessage({ dbPath, encryptionKey, mayCreate } satisfies MigrationWorkerRequest)
   })
 }
 

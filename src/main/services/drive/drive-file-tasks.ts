@@ -27,10 +27,11 @@ import {
   writeRecoverySidecar,
   type RecoverySidecar
 } from '../../database/recovery-sidecar'
+import { FileNotOpenedError } from '../../database/opening-error'
 import { removeRekeyLeftovers } from '../../database/rekeyed-copy'
-import { isNotADatabaseError } from '../../database/sqlite-error'
+import { isCannotOpenError, isNotADatabaseError } from '../../database/sqlite-error'
 import { InvalidParametersError } from '../../ipc/errors'
-import { readPathFacts, tryRealpath } from '../../security/path-facts'
+import { readPathFacts, realPathOf, tryRealpath } from '../../security/path-facts'
 import { beginChange } from './change-gate'
 import { USER_FILE_TASKS } from './user-file-tasks'
 
@@ -70,9 +71,9 @@ export const DRIVE_FILE_TASKS = {
 
   pathFacts: readPathFacts,
 
-  /** Each path without links, or as it is when nothing is there yet. */
+  /** Each path without links; what is not there yet may be in a linked folder. */
   realPaths: (path: string, others: string[] = []): string[] =>
-    [path, ...others].map((each) => tryRealpath(resolve(each)) ?? resolve(each)),
+    [path, ...others].map((each) => realPathOf(resolve(each))),
 
   readRecoverySidecar: (path: string): RecoverySidecar | null => readRecoverySidecar(path),
 
@@ -133,6 +134,7 @@ function detectEncryption(dbPath: string): { needsPassword: boolean } {
       assertNoPlaintextSignature(dbPath)
       return { needsPassword: true }
     }
+    if (isCannotOpenError(error)) throw new FileNotOpenedError(error)
     throw new DatabaseError(
       `Failed to read database at ${dbPath}`,
       error instanceof Error ? error : undefined

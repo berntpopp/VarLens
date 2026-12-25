@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { bindIpcCallsToDatabase } from '../../../src/main/ipc/database-call-scope'
 import { wrapHandler } from '../../../src/main/ipc/errorHandler'
 import { DatabaseManager } from '../../../src/main/services/DatabaseManager'
+import type { DatabaseFiles } from '../../../src/main/services/drive/database-files'
 import { DriveNotAnsweringError } from '../../../src/main/services/drive/drive-files'
 import { RecentDatabasesService } from '../../../src/main/services/RecentDatabasesService'
 import { DATABASE_CONFIG } from '../../../src/shared/config'
@@ -34,7 +35,8 @@ describe('bindIpcCallsToDatabase', () => {
     received.mockReset()
     dir = mkdtempSync(join(tmpdir(), 'varlens-call-scope-'))
     manager = new DatabaseManager(new RecentDatabasesService(join(dir, 'settings.json')))
-    await manager.open(file('a.db'))
+    await manager.createDatabase(file('b.db'))
+    await manager.createDatabase(file('a.db'))
     handlers = new Map()
     const ipcMain = bindIpcCallsToDatabase(
       { handle: (channel: string, listener: Listener) => handlers.set(channel, listener) } as never,
@@ -72,10 +74,10 @@ describe('bindIpcCallsToDatabase', () => {
 
   it('opens nothing for a page that was loaded again meanwhile', async () => {
     const tag = { varlensDatabaseSession: id() }
-    const late = handlers.get('database:create')!({ senderFrame: null }, file('b.db'), tag)
+    const late = handlers.get('database:create')!({ senderFrame: null }, file('new.db'), tag)
     expect(await late).toMatchObject({ code: 'CONFLICT' })
     expect(manager.getCurrent().getPath()).toBe(file('a.db'))
-    expect(existsSync(file('b.db'))).toBe(false)
+    expect(existsSync(file('new.db'))).toBe(false)
   })
 
   it('refuses what needs the database while its drive does not answer, and keeps nothing', async () => {
@@ -219,13 +221,11 @@ describe('bindIpcCallsToDatabase', () => {
     })
 
     it('removes the file of a creation that was stopped, but none that was there', async () => {
-      const steps = manager as unknown as {
-        createSqliteSession: (path: string) => Promise<unknown>
-      }
-      const createSession = steps.createSqliteSession.bind(manager)
+      const { files } = manager as unknown as { files: DatabaseFiles }
+      const open = files.open.bind(files)
       const existed: boolean[] = []
-      vi.spyOn(steps, 'createSqliteSession').mockImplementation(async (path) => {
-        const session = await createSession(path)
+      vi.spyOn(files, 'open').mockImplementation(async (path, ...options) => {
+        const session = await open(path, ...options)
         existed.push(existsSync(path))
         manager.cancelSwitch()
         return session

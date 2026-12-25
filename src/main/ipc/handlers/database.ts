@@ -305,7 +305,9 @@ export function registerDatabaseHandlers({
       if (!(await isAllowedDatabasePath(validated.data.path, getDbManager))) {
         throwUnallowedDatabasePath('database:open', validated.data.path)
       }
-      return openDatabase(validated.data, getDb, getDbManager, lifecycleCallbacks, getDbKeyStore())
+      return getDbManager().whileFileIsUsed(validated.data.path, () =>
+        openDatabase(validated.data, getDb, getDbManager, lifecycleCallbacks, getDbKeyStore())
+      )
     })
   })
 
@@ -324,7 +326,9 @@ export function registerDatabaseHandlers({
         if (!(await isAllowedDatabasePath(validated.data.path, getDbManager))) {
           throwUnallowedDatabasePath('database:create', validated.data.path)
         }
-        return createDatabase(validated.data, getDbManager, getDbKeyStore())
+        return getDbManager().whileFileIsUsed(validated.data.path, () =>
+          createDatabase(validated.data, getDbManager, getDbKeyStore())
+        )
       })
     }
   )

@@ -64,6 +64,9 @@ export const DATABASE_CONFIG = {
   /** User-facing copy for database-file problems. */
   MESSAGES: {
     NOT_A_DATABASE: 'This file is not a VarLens database or is damaged.',
+    FILE_NOT_OPENED:
+      'The database file could not be opened. Check that it was not moved, renamed or deleted, ' +
+      'that its drive is connected and that you are allowed to use it.',
     NO_DATABASE_OPEN:
       'No database is open. Create or open one from the database menu in the toolbar.',
     SWITCHED: 'Another database was opened before this could be done. Nothing was changed.',

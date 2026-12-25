@@ -182,7 +182,7 @@ export async function startDesktop(): Promise<AppBackend> {
     return init.call(this, path, key, { ...opts, workerPath, maxThreads: 1 })
   })
   const manager = new DatabaseManager(new RecentDatabasesService(join(dir, 'settings.json')))
-  await manager.open(join(dir, 'workspace.db'))
+  await manager.createDatabase(join(dir, 'workspace.db'))
   electron.manager = manager
   registerIpcHandlers()
   databaseSwitchGate.install(ipcRenderer)

@@ -103,7 +103,7 @@ port.on('message', async (msg: RebuildWorkerRequest) => {
       assertNotHexLiteralKey(msg.encryptionKey)
     }
 
-    db = new Database(msg.dbPath)
+    db = new Database(msg.dbPath, { fileMustExist: true })
 
     if (msg.encryptionKey !== undefined && msg.encryptionKey !== '') {
       const safeKey = msg.encryptionKey.split("'").join("''")

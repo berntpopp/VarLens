@@ -18,7 +18,7 @@ const recent = { addRecent: vi.fn() } as unknown as RecentDatabasesService
 describe('while the compound-het index is filled', () => {
   let folder: string
   let manager: DatabaseManager
-  let [a, b] = ['', '']
+  let [a, b, c] = ['', '', '']
   /** What happened, in this order. */
   let events: string[]
 
@@ -37,10 +37,11 @@ describe('while the compound-het index is filled', () => {
 
   beforeEach(async () => {
     folder = mkdtempSync(join(tmpdir(), 'varlens-fill-'))
-    ;[a, b] = [join(folder, 'a.db'), join(folder, 'b.db')]
+    ;[a, b, c] = ['a.db', 'b.db', 'c.db'].map((name) => join(folder, name))
     events = []
     manager = new DatabaseManager(recent)
-    await manager.open(a, 'first')
+    await manager.createDatabase(b)
+    await manager.createDatabase(a, 'first')
     void fillCompoundHetIndexFor(SEARCH, a, fill)
   })
   afterEach(async () => {
@@ -50,7 +51,7 @@ describe('while the compound-het index is filled', () => {
 
   it.each([
     ['another database is opened', () => manager.switchDatabase(b), () => b],
-    ['one is created', () => manager.createDatabase(b), () => b],
+    ['one is created', () => manager.createDatabase(c), () => c],
     ['the same one is opened again', () => manager.switchDatabase(a, 'first'), () => a],
     ['its password is changed', () => manager.rekey('second'), () => a],
     ['it is closed', () => manager.close(), () => null]

@@ -155,7 +155,7 @@ function errorMessage(error: unknown): string {
  * without duplicating the content-signal algorithm in test code.
  */
 export function realVerifyEncrypted(filePath: string, dek: string): ContentSignal {
-  const db = new Database(filePath)
+  const db = new Database(filePath, { fileMustExist: true })
   try {
     // CRITICAL: the key pragma must be the first pragma issued (matches
     // `DatabaseService`'s constructor ordering).
@@ -201,7 +201,7 @@ function assertPlaintextAndCaptureSignal(path: string): ContentSignal {
     throw new PlaintextMigrationError(`No database file exists at ${path}`, 'source-missing')
   }
 
-  const db = new Database(path)
+  const db = new Database(path, { fileMustExist: true })
   try {
     db.prepare('SELECT count(*) FROM sqlite_master').get()
   } catch (error) {
@@ -232,7 +232,7 @@ function assertPlaintextAndCaptureSignal(path: string): ContentSignal {
 
 /** Open a PLAINTEXT file with NO key, verify integrity, and return its content signal. */
 function realVerifyPlaintextBackup(filePath: string): ContentSignal {
-  const db = new Database(filePath)
+  const db = new Database(filePath, { fileMustExist: true })
   try {
     const integrity = db.pragma('integrity_check', { simple: true }) as string
     if (integrity !== 'ok') {
@@ -320,7 +320,7 @@ export function migratePlaintextToEncrypted(
   // Step 3: produce the encrypted candidate.
   try {
     copyFileSync(path, tmpPath)
-    const tmpDb = new Database(tmpPath)
+    const tmpDb = new Database(tmpPath, { fileMustExist: true })
     try {
       checkpointOutOfWalMode(tmpDb, 'the encrypting candidate') // rekey requires a non-WAL journal mode
       tmpDb.pragma(`rekey='${quoteSqlLiteral(dek)}'`)

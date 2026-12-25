@@ -35,7 +35,7 @@ if (encryptionKey !== undefined && encryptionKey !== '') {
   assertNotHexLiteralKey(encryptionKey)
 }
 
-const db = new Database(dbPath)
+const db = new Database(dbPath, { fileMustExist: true })
 
 // CRITICAL: Encryption key must be the FIRST pragma issued
 if (encryptionKey !== undefined && encryptionKey !== '') {

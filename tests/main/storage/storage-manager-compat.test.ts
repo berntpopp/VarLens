@@ -31,7 +31,7 @@ describe('DatabaseManager storage-session compatibility', () => {
     const dbPath = join(tempDir, 'test.db')
     const manager = new DatabaseManager(new RecentDatabasesService(settingsPath))
 
-    await manager.open(dbPath)
+    await manager.createDatabase(dbPath)
 
     const session = manager.getCurrentSession()
     expect(session.workspace.kind).toBe('sqlite')
@@ -49,7 +49,7 @@ describe('DatabaseManager storage-session compatibility', () => {
     const dbPath = join(tempDir, 'test.db')
     const manager = new DatabaseManager(new RecentDatabasesService(settingsPath))
 
-    await manager.open(dbPath)
+    await manager.createDatabase(dbPath)
 
     const session = manager.getCurrentSession()
     expect(hasSqlitePool(session)).toBe(true)
@@ -117,7 +117,7 @@ describe('DatabaseManager storage-session compatibility', () => {
     const dbPath = join(tempDir, 'test.db')
     const manager = new DatabaseManager(new RecentDatabasesService(settingsPath))
 
-    await manager.open(dbPath)
+    await manager.createDatabase(dbPath)
     const sqliteSession = manager.getCurrentSession()
 
     await expect(manager.openPostgresSession(sqliteSession)).rejects.toThrow(

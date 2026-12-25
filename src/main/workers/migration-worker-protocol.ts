@@ -4,7 +4,7 @@ import type { RekeyedCopyParams } from '../database/rekeyed-copy'
 
 /** Main → migration worker. */
 export type MigrationWorkerRequest =
-  | { kind?: 'schema'; dbPath: string; encryptionKey?: string }
+  | { kind?: 'schema'; dbPath: string; encryptionKey?: string; mayCreate?: boolean }
   | { kind: 'encrypt-plaintext'; dbPath: string; dek: string; keyId: string }
   | ({ kind: 'rekey' } & RekeyedCopyParams)
 
@@ -13,7 +13,7 @@ export type RekeyDecision = 'swap' | 'discard'
 
 /** Migration worker → main. */
 export type MigrationWorkerResponse =
-  | { type: 'done'; fromVersion: number; toVersion: number; elapsedMs: number }
+  | { type: 'done'; fromVersion: number; toVersion: number; elapsedMs: number; created: boolean }
   | { type: 'encrypted'; backupPath: string }
   | { type: 'rekey-prepared' }
   | { type: 'rekeyed' }
@@ -23,4 +23,5 @@ export type MigrationWorkerResponse =
       reason?: PlaintextMigrationFailureReason
       /** Of an opening: the error for main to throw. */
       cause?: EncodedWorkerError
+      created?: boolean
     }

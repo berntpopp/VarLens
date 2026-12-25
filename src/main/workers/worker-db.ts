@@ -43,7 +43,7 @@ export function openWorkerDatabase(dbPath: string, encryptionKey?: string): Data
     assertNotHexLiteralKey(encryptionKey)
   }
 
-  const db = new Database(dbPath)
+  const db = new Database(dbPath, { fileMustExist: true })
 
   if (encryptionKey !== undefined && encryptionKey !== '') {
     const safeKey = encryptionKey.replace(/'/g, "''")

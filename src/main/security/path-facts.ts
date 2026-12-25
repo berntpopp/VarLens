@@ -1,5 +1,5 @@
 import { lstatSync, realpathSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 /** What the file system says about a path, for the decision whether it may be used. */
 export interface PathFacts {
@@ -28,6 +28,16 @@ export function tryRealpath(path: string): string | null {
     return null
   }
 }
+
+/** Without links as far as it exists: one may create a file in a linked folder. */
+export function realPathOf(path: string): string {
+  const parent = dirname(path)
+  return tryRealpath(path) ?? join(tryRealpath(parent) ?? parent, basename(path))
+}
+
+/** macOS and Windows file systems are case-insensitive by default. */
+export const comparablePath = (path: string): string =>
+  process.platform === 'linux' ? path : path.toLowerCase()
 
 function isSymbolicLink(path: string): boolean {
   try {

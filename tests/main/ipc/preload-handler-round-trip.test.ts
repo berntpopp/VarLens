@@ -131,7 +131,7 @@ beforeAll(async () => {
   manager = new DatabaseManager(
     new RecentDatabasesService(join(bridge.userData, 'varlens-settings.json'))
   )
-  await manager.open(join(bridge.userData, 'round-trip.db'))
+  await manager.createDatabase(join(bridge.userData, 'round-trip.db'))
   bridge.manager = manager
   setApiFetch(async (url) => {
     requested.push(url)

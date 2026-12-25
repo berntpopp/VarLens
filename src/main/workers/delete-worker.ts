@@ -151,7 +151,7 @@ function openDatabase(dbPath: string, encryptionKey?: string): DatabaseType {
     assertNotHexLiteralKey(encryptionKey)
   }
 
-  const db = new Database(dbPath)
+  const db = new Database(dbPath, { fileMustExist: true })
 
   if (encryptionKey !== undefined && encryptionKey !== '') {
     const safeKey = encryptionKey.split("'").join("''")
