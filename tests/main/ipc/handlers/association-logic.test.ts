@@ -101,54 +101,35 @@ describe('association-logic (web in-process runner)', () => {
     expect(result.warnings).toEqual(['Analysis cancelled'])
   })
 
-  /** 60 genes of 1500 samples: a few hundred milliseconds of statistics. */
-  const LARGE_SAMPLES = Array.from({ length: 1500 }, (_, i) => ({
-    group: (i % 2) as 0 | 1,
-    covariate_values: [20 + ((i * 7) % 60)]
-  }))
-  const largeRun = (): PackedGene[] =>
-    Array.from({ length: 60 }, (_, g) => ({
+  it.each([
+    ['after each gene when each takes the whole slice', 10, 60],
+    ['only at the end when no time passes', 0, 1]
+  ])('lets other work run %s', async (_, msPerReading, expectedTurns) => {
+    let now = 0
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += msPerReading))
+    const genes = Array.from({ length: 60 }, (_, g) => ({
       ...packed()[0],
-      gene_symbol: `GENE${g}`,
-      variant_mafs: Array(30).fill(0.01),
-      variant_cadds: Array(30).fill(null),
-      calls: Uint32Array.from(
-        LARGE_SAMPLES.flatMap((_, i) =>
-          Array.from({ length: 30 }, (_, v) => v)
-            .filter((v) => (i * 31 + v * 17 + g) % 97 === 0)
-            .flatMap((v) => [i, v, 1])
-        )
-      )
+      gene_symbol: `GENE${g}`
     }))
-
-  it('lets other work run between genes, by elapsed time and not by gene count', async () => {
-    const genes = largeRun()
-    // The fastest of a few: the first is slower than the run, and so is any on a busy machine.
-    let work = Infinity
-    for (let i = 0; i < 4; i++) {
-      const start = performance.now()
-      for (const gene of genes) computeGeneAssociation(expandGene(gene, LARGE_SAMPLES), 'beta_maf')
-      work = Math.min(work, performance.now() - start)
-    }
-
-    let turns = 0
+    let otherWork = 0
     let running = true
     const tick = (): void => {
-      turns++
+      otherWork++
       if (running) setImmediate(tick)
     }
     setImmediate(tick)
     const onProgress = vi.fn()
-    const result = await runAssociationInProcess(
-      { ...CONFIG, weight_scheme: 'beta_maf' },
-      () => stream([genes], LARGE_SAMPLES),
-      { onProgress, sliceMs: work / 20 }
-    )
+    const result = await runAssociationInProcess(CONFIG, () => stream([genes]), {
+      onProgress,
+      progressIntervalMs: 0,
+      sliceMs: 10
+    })
     running = false
+    clock.mockRestore()
     expect(result.results).toHaveLength(60)
-    // A count of 25 genes per turn gives 3 turns whatever the genes cost.
-    expect(turns).toBeGreaterThan(6)
+    expect(onProgress).toHaveBeenCalledTimes(expectedTurns)
     expect(onProgress).toHaveBeenLastCalledWith({ completed: 60, total: 60 })
+    expect(otherWork).toBeGreaterThanOrEqual(expectedTurns)
   })
 
   it('keeps a gene whose tests throw, with a warning', async () => {
