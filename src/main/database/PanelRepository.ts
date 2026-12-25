@@ -1,4 +1,4 @@
-import { BaseRepository } from './BaseRepository'
+import { BaseRepository, laterStamp } from './BaseRepository'
 import type { GeneReferenceDb } from './GeneReferenceDb'
 import { sqlPlaceholders } from './sql-utils'
 import {
@@ -83,18 +83,30 @@ export class PanelRepository extends BaseRepository {
 
   updatePanel(
     id: number,
-    updates: { name?: string; description?: string | null; version?: string | null }
+    updates: {
+      name?: string
+      description?: string | null
+      version?: string | null
+      genes?: Array<{ hgncId: string; symbol: string }>
+    }
   ): PanelRow | null {
-    const now = Date.now()
-    const updateObj: Record<string, string | number | null> = { updated_at: now }
+    const updateObj: Record<string, string | null> = {}
     if (updates.name !== undefined) updateObj.name = updates.name
     if (updates.description !== undefined) updateObj.description = updates.description
     if (updates.version !== undefined) updateObj.version = updates.version
 
-    const updated = this.execFirst<PanelRow>(
-      this.kysely.updateTable('panels').set(updateObj).where('id', '=', id).returningAll()
-    )
-    return updated ?? null
+    return this.runTransaction(() => {
+      const updated = this.execFirst<PanelRow>(
+        this.kysely
+          .updateTable('panels')
+          .set({ ...updateObj, updated_at: laterStamp() })
+          .where('id', '=', id)
+          .returningAll()
+      )
+      if (updated === undefined) return null
+      if (updates.genes !== undefined) this.replaceGenes(id, updates.genes)
+      return updated
+    })
   }
 
   deletePanel(id: number): void {
@@ -103,17 +115,22 @@ export class PanelRepository extends BaseRepository {
 
   setGenes(panelId: number, genes: Array<{ hgncId: string; symbol: string }>): void {
     this.runTransaction(() => {
-      this.execRun(this.kysely.deleteFrom('panel_genes').where('panel_id', '=', panelId))
-      const insertStmt = this.db.prepare(
-        'INSERT OR IGNORE INTO panel_genes (panel_id, hgnc_id, symbol) VALUES (?, ?, ?)'
-      )
-      for (const gene of genes) {
-        insertStmt.run(panelId, gene.hgncId, gene.symbol)
-      }
+      this.replaceGenes(panelId, genes)
       this.execRun(
-        this.kysely.updateTable('panels').set({ updated_at: Date.now() }).where('id', '=', panelId)
+        this.kysely
+          .updateTable('panels')
+          .set({ updated_at: laterStamp() })
+          .where('id', '=', panelId)
       )
     })
+  }
+
+  private replaceGenes(panelId: number, genes: Array<{ hgncId: string; symbol: string }>): void {
+    this.execRun(this.kysely.deleteFrom('panel_genes').where('panel_id', '=', panelId))
+    const insertStmt = this.db.prepare(
+      'INSERT OR IGNORE INTO panel_genes (panel_id, hgnc_id, symbol) VALUES (?, ?, ?)'
+    )
+    for (const gene of genes) insertStmt.run(panelId, gene.hgncId, gene.symbol)
   }
 
   getGenes(panelId: number): PanelGeneRow[] {

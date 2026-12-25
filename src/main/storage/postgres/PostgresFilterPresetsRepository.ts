@@ -9,7 +9,7 @@ import type {
 } from '../../../shared/types/filter-presets'
 import { quoteIdentifier } from './identifiers'
 import { runNamed } from './named-query'
-import { isUniqueViolation, toBoolean } from './row-values'
+import { isUniqueViolation, laterStampSql, toBoolean } from './row-values'
 import { withTransaction, type TransactionCapablePool } from './transaction'
 
 interface PresetRow extends QueryResultRow {
@@ -141,7 +141,8 @@ export class PostgresFilterPresetsRepository {
         if (updates.sortOrder !== undefined) addAssignment('sort_order', updates.sortOrder)
       }
 
-      addAssignment('updated_at', Date.now())
+      values.push(Date.now())
+      assignments.push(`updated_at = ${laterStampSql(`$${values.length}`)}`)
       values.push(id)
 
       const result = await this.pool.query<PresetRow>(
@@ -186,7 +187,7 @@ export class PostgresFilterPresetsRepository {
       const now = Date.now()
       for (const item of items) {
         await client.query(
-          `UPDATE ${this.tableName()} SET sort_order = $1, updated_at = $2 WHERE id = $3`,
+          `UPDATE ${this.tableName()} SET sort_order = $1, updated_at = ${laterStampSql('$2')} WHERE id = $3`,
           [item.sortOrder, now, item.id]
         )
       }

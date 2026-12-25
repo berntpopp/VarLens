@@ -1,4 +1,5 @@
 import { wrapHandler } from '../errorHandler'
+import { expectedArgument } from '../expected-argument'
 import type { HandlerDependencies } from '../types'
 import {
   CaseCommentCaseIdSchema,
@@ -64,27 +65,31 @@ export function registerCaseCommentHandlers({
     }
   )
 
-  ipcMain.handle('case-comments:update', async (_event, commentId: unknown, content: unknown) => {
-    return wrapHandler(async () => {
-      // ANTI-07: Runtime validation at IPC boundary
-      const validated = CommentUpdateSchema.safeParse({ commentId, content })
-      if (!validated.success) {
-        mainLogger.error(
-          `Invalid case-comments:update params: ${validated.error.message}`,
-          'case-comments'
-        )
-        throw new Error('Invalid parameters')
-      }
+  ipcMain.handle(
+    'case-comments:update',
+    async (_event, commentId: unknown, content: unknown, expected: unknown) => {
+      return wrapHandler(async () => {
+        // ANTI-07: Runtime validation at IPC boundary
+        const validated = CommentUpdateSchema.safeParse({ commentId, content })
+        if (!validated.success) {
+          mainLogger.error(
+            `Invalid case-comments:update params: ${validated.error.message}`,
+            'case-comments'
+          )
+          throw new Error('Invalid parameters')
+        }
 
-      const session = getDbManager().getCurrentSession()
-      return await session.getWriteExecutor().execute({
-        type: 'case-comments:update',
-        params: [validated.data.commentId, validated.data.content]
+        const session = getDbManager().getCurrentSession()
+        return await session.getWriteExecutor().execute({
+          type: 'case-comments:update',
+          params: [validated.data.commentId, validated.data.content],
+          expected: expectedArgument('case-comments:update', expected)
+        })
       })
-    })
-  })
+    }
+  )
 
-  ipcMain.handle('case-comments:delete', async (_event, commentId: unknown) => {
+  ipcMain.handle('case-comments:delete', async (_event, commentId: unknown, expected: unknown) => {
     return wrapHandler(async () => {
       // ANTI-07: Runtime validation at IPC boundary
       const validated = CaseCommentIdSchema.safeParse(commentId)
@@ -97,9 +102,11 @@ export function registerCaseCommentHandlers({
       }
 
       const session = getDbManager().getCurrentSession()
-      await session
-        .getWriteExecutor()
-        .execute({ type: 'case-comments:delete', params: [validated.data] })
+      await session.getWriteExecutor().execute({
+        type: 'case-comments:delete',
+        params: [validated.data],
+        expected: expectedArgument('case-comments:delete', expected)
+      })
       return undefined
     })
   })

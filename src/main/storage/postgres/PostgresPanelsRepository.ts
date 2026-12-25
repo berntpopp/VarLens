@@ -9,7 +9,7 @@ import type {
   PanelWithCount
 } from '../../../shared/types/panels'
 import { quoteIdentifier } from './identifiers'
-import { rowReaders, type Row } from './row-values'
+import { laterStampSql, rowReaders, type Row } from './row-values'
 import { withTransaction } from './transaction'
 import { MAX_BED_FILTER_DECOMPRESSED_BYTES } from '../../import/vcf/bed-filter'
 import { readBedEntries, type BedEntry, type BedReaderOptions } from '../../import/vcf/bed-reader'
@@ -87,9 +87,29 @@ export class PostgresPanelsRepository {
 
   async updatePanel(
     id: number,
+    updates: {
+      name?: string
+      description?: string | null
+      version?: string | null
+      genes?: Array<{ hgncId: string; symbol: string }>
+    }
+  ): Promise<PanelRow | null> {
+    const { genes, ...columns } = updates
+    if (genes === undefined) return await this.updatePanelRow(this.pool, id, columns)
+    return await this.withTransaction(async (client) => {
+      // Locks the panel, so two saves cannot mix their genes.
+      const updated = await this.updatePanelRow(client, id, columns)
+      if (updated !== null) await this.replacePanelGenes(client, id, genes)
+      return updated
+    })
+  }
+
+  private async updatePanelRow(
+    target: Pick<Pool | PoolClient, 'query'>,
+    id: number,
     updates: { name?: string; description?: string | null; version?: string | null }
   ): Promise<PanelRow | null> {
-    const assignments = ['updated_at = $1']
+    const assignments = [`updated_at = ${laterStampSql('$1')}`]
     const values: unknown[] = [Date.now(), id]
     let nextParam = 3
 
@@ -108,7 +128,7 @@ export class PostgresPanelsRepository {
       values.push(updates.version)
     }
 
-    const result = await this.pool.query<Row>(
+    const result = await target.query<Row>(
       `
         UPDATE ${this.table('panels')}
         SET ${assignments.join(', ')}
@@ -126,15 +146,22 @@ export class PostgresPanelsRepository {
 
   async setGenes(panelId: number, genes: Array<{ hgncId: string; symbol: string }>): Promise<void> {
     await this.withTransaction(async (client) => {
-      await client.query(`DELETE FROM ${this.table('panel_genes')} WHERE panel_id = $1`, [panelId])
-      if (genes.length > 0) {
-        await this.insertPanelGenes(client, panelId, genes)
-      }
-      await client.query(`UPDATE ${this.table('panels')} SET updated_at = $1 WHERE id = $2`, [
-        Date.now(),
-        panelId
-      ])
+      // First, as it locks the panel: two saves would mix their genes otherwise.
+      await client.query(
+        `UPDATE ${this.table('panels')} SET updated_at = ${laterStampSql('$1')} WHERE id = $2`,
+        [Date.now(), panelId]
+      )
+      await this.replacePanelGenes(client, panelId, genes)
     })
+  }
+
+  private async replacePanelGenes(
+    client: PoolClient,
+    panelId: number,
+    genes: Array<{ hgncId: string; symbol: string }>
+  ): Promise<void> {
+    await client.query(`DELETE FROM ${this.table('panel_genes')} WHERE panel_id = $1`, [panelId])
+    if (genes.length > 0) await this.insertPanelGenes(client, panelId, genes)
   }
 
   async getGenes(panelId: number): Promise<PanelGeneRow[]> {
@@ -263,7 +290,7 @@ export class PostgresPanelsRepository {
     id: number,
     updates: { name?: string; description?: string | null }
   ): Promise<GeneList | null> {
-    const assignments = ['updated_at = $1']
+    const assignments = [`updated_at = ${laterStampSql('$1')}`]
     const values: unknown[] = [Date.now(), id]
     let nextParam = 3
 
@@ -305,6 +332,11 @@ export class PostgresPanelsRepository {
     const normalizedGenes = genes.map((gene) => gene.trim().toUpperCase()).filter(Boolean)
 
     await this.withTransaction(async (client) => {
+      // First, as it locks the list: two saves would mix their genes otherwise.
+      await client.query(
+        `UPDATE ${this.table('gene_lists')} SET updated_at = ${laterStampSql('$1')} WHERE id = $2`,
+        [Date.now(), listId]
+      )
       await client.query(`DELETE FROM ${this.table('gene_list_items')} WHERE gene_list_id = $1`, [
         listId
       ])
@@ -319,10 +351,6 @@ export class PostgresPanelsRepository {
           [listId, normalizedGenes]
         )
       }
-      await client.query(`UPDATE ${this.table('gene_lists')} SET updated_at = $1 WHERE id = $2`, [
-        Date.now(),
-        listId
-      ])
     })
   }
 

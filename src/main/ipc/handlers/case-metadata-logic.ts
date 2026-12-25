@@ -5,6 +5,7 @@
  * IPC/Electron APIs directly. This makes them testable without mocking
  * Electron internals.
  */
+import type { ExpectedValues } from '../../../shared/types/expected-values'
 import type { HpoTermFlags } from '../../../shared/types/hpo-profile'
 import type { StorageSession } from '../../storage/session'
 import type {
@@ -39,13 +40,15 @@ export async function getMetadata(
 export async function upsertMetadata(
   caseId: number,
   updates: MetadataUpdates,
-  getSession: () => StorageSession
+  getSession: () => StorageSession,
+  expected?: ExpectedValues
 ): Promise<unknown> {
   return await getSession()
     .getWriteExecutor()
     .execute({
       type: 'case-metadata:upsert',
-      params: [caseId, updates]
+      params: [caseId, updates],
+      expected
     })
 }
 
@@ -84,13 +87,15 @@ export async function createCohort(
 export async function updateCohort(
   cohortId: number,
   updates: CohortUpdateParams,
-  getSession: () => StorageSession
+  getSession: () => StorageSession,
+  expected?: ExpectedValues
 ): Promise<unknown> {
   return await getSession()
     .getWriteExecutor()
     .execute({
       type: 'case-metadata:updateCohort',
-      params: [cohortId, updates]
+      params: [cohortId, updates],
+      expected
     })
 }
 
@@ -99,13 +104,15 @@ export async function updateCohort(
  */
 export async function deleteCohort(
   cohortId: number,
-  getSession: () => StorageSession
+  getSession: () => StorageSession,
+  expected?: ExpectedValues
 ): Promise<unknown> {
   return await getSession()
     .getWriteExecutor()
     .execute({
       type: 'case-metadata:deleteCohort',
-      params: [cohortId]
+      params: [cohortId],
+      expected
     })
 }
 
@@ -151,13 +158,15 @@ export async function removeCohort(
 export async function setCohorts(
   caseId: number,
   cohortIds: number[],
-  getSession: () => StorageSession
+  getSession: () => StorageSession,
+  expected?: ExpectedValues
 ): Promise<unknown> {
   return await getSession()
     .getWriteExecutor()
     .execute({
       type: 'case-metadata:setCohorts',
-      params: [caseId, cohortIds]
+      params: [caseId, cohortIds],
+      expected
     })
 }
 
@@ -173,13 +182,15 @@ export async function assignHpoTerm(
   hpoId: string,
   hpoLabel: string,
   getSession: () => StorageSession,
-  flags?: HpoTermFlags
+  flags?: HpoTermFlags,
+  expected?: ExpectedValues
 ): Promise<unknown> {
   return await getSession()
     .getWriteExecutor()
     .execute({
       type: 'case-metadata:assignHpoTerm',
-      params: flags === undefined ? [caseId, hpoId, hpoLabel] : [caseId, hpoId, hpoLabel, flags]
+      params: flags === undefined ? [caseId, hpoId, hpoLabel] : [caseId, hpoId, hpoLabel, flags],
+      expected
     })
 }
 
@@ -189,13 +200,15 @@ export async function assignHpoTerm(
 export async function removeHpoTerm(
   caseId: number,
   hpoId: string,
-  getSession: () => StorageSession
+  getSession: () => StorageSession,
+  expected?: ExpectedValues
 ): Promise<unknown> {
   return await getSession()
     .getWriteExecutor()
     .execute({
       type: 'case-metadata:removeHpoTerm',
-      params: [caseId, hpoId]
+      params: [caseId, hpoId],
+      expected
     })
 }
 
@@ -224,13 +237,15 @@ export async function getDataInfo(
 export async function upsertDataInfo(
   caseId: number,
   updates: DataInfoUpdates,
-  getSession: () => StorageSession
+  getSession: () => StorageSession,
+  expected?: ExpectedValues
 ): Promise<unknown> {
   return await getSession()
     .getWriteExecutor()
     .execute({
       type: 'case-metadata:upsertDataInfo',
-      params: [caseId, updates]
+      params: [caseId, updates],
+      expected
     })
 }
 
@@ -260,13 +275,15 @@ export async function upsertExternalId(
   caseId: number,
   idType: string,
   idValue: string,
-  getSession: () => StorageSession
+  getSession: () => StorageSession,
+  expected?: ExpectedValues
 ): Promise<unknown> {
   return await getSession()
     .getWriteExecutor()
     .execute({
       type: 'case-metadata:upsertExternalId',
-      params: [caseId, idType, idValue]
+      params: [caseId, idType, idValue],
+      expected
     })
 }
 
@@ -276,13 +293,15 @@ export async function upsertExternalId(
 export async function deleteExternalId(
   caseId: number,
   idType: string,
-  getSession: () => StorageSession
+  getSession: () => StorageSession,
+  expected?: ExpectedValues
 ): Promise<unknown> {
   return await getSession()
     .getWriteExecutor()
     .execute({
       type: 'case-metadata:deleteExternalId',
-      params: [caseId, idType]
+      params: [caseId, idType],
+      expected
     })
 }
 

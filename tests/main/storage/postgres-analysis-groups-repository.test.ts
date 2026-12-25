@@ -4,7 +4,7 @@ import { PostgresAnalysisGroupsRepository } from '../../../src/main/storage/post
 
 function makePool(rows: unknown[] = []) {
   const query = vi.fn(async () => ({ rows }))
-  return { query }
+  return { query, connect: vi.fn() }
 }
 
 describe('PostgresAnalysisGroupsRepository', () => {
@@ -138,18 +138,6 @@ describe('PostgresAnalysisGroupsRepository', () => {
         rows: [
           {
             id: 5,
-            name: 'FAM002',
-            group_type: 'family',
-            description: 'Old',
-            created_at: 1000,
-            updated_at: 1000
-          }
-        ]
-      })
-      .mockResolvedValueOnce({
-        rows: [
-          {
-            id: 5,
             name: 'FAM002-v2',
             group_type: 'family',
             description: null,
@@ -166,11 +154,11 @@ describe('PostgresAnalysisGroupsRepository', () => {
     )
     await repo.deleteGroup(5)
 
-    expect(pool.query.mock.calls[1]).toEqual([
+    expect(pool.query.mock.calls[0]).toEqual([
       expect.stringContaining('UPDATE "public"."analysis_groups"'),
-      ['FAM002-v2', null, expect.any(Number), 5]
+      ['FAM002-v2', true, null, expect.any(Number), 5]
     ])
-    expect(pool.query.mock.calls[2]).toEqual([
+    expect(pool.query.mock.calls[1]).toEqual([
       'DELETE FROM "public"."analysis_groups" WHERE id = $1',
       [5]
     ])
@@ -178,32 +166,20 @@ describe('PostgresAnalysisGroupsRepository', () => {
 
   it('adds, removes, and lists members with normalized ids', async () => {
     const pool = makePool()
-    pool.query
-      .mockResolvedValueOnce({
-        rows: [
-          {
-            id: '30',
-            group_id: '5',
-            case_id: '8',
-            role: 'father',
-            affected_status: 'unaffected',
-            individual_id: null
-          }
-        ]
-      })
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({
-        rows: [
-          {
-            id: '30',
-            group_id: '5',
-            case_id: '8',
-            role: 'father',
-            affected_status: 'unaffected',
-            individual_id: null
-          }
-        ]
-      })
+    const member = {
+      id: '30',
+      group_id: '5',
+      case_id: '8',
+      role: 'father',
+      affected_status: 'unaffected',
+      individual_id: null
+    }
+    const client = { query: vi.fn(), release: vi.fn() }
+    pool.connect.mockResolvedValue(client)
+    client.query.mockImplementation(async (sql: string) => ({
+      rows: sql.includes('INSERT INTO') ? [member] : []
+    }))
+    pool.query.mockResolvedValueOnce({ rows: [member] })
     const repo = new PostgresAnalysisGroupsRepository(pool as never, 'public')
 
     await expect(repo.addMember(5, 8, 'father', 'unaffected')).resolves.toEqual({
@@ -217,17 +193,27 @@ describe('PostgresAnalysisGroupsRepository', () => {
     await repo.removeMember(5, 8)
     await expect(repo.getMembers(5)).resolves.toHaveLength(1)
 
-    expect(pool.query.mock.calls[0]).toEqual([
-      expect.stringContaining('INSERT INTO "public"."analysis_group_members"'),
-      [5, 8, 'father', 'unaffected', null]
+    const groupIsTouched = [
+      expect.stringContaining('UPDATE "public"."analysis_groups" SET updated_at'),
+      [expect.any(Number), 5]
+    ]
+    expect(client.query.mock.calls).toEqual([
+      ['BEGIN'],
+      groupIsTouched,
+      [
+        expect.stringContaining('INSERT INTO "public"."analysis_group_members"'),
+        [5, 8, 'father', 'unaffected', null]
+      ],
+      ['COMMIT'],
+      ['BEGIN'],
+      groupIsTouched,
+      [
+        'DELETE FROM "public"."analysis_group_members" WHERE group_id = $1 AND case_id = $2',
+        [5, 8]
+      ],
+      ['COMMIT']
     ])
-    expect(pool.query.mock.calls[1]).toEqual([
-      expect.stringContaining(
-        'DELETE FROM "public"."analysis_group_members" WHERE group_id = $1 AND case_id = $2'
-      ),
-      [5, 8]
-    ])
-    expect(pool.query.mock.calls[2]).toEqual([expect.stringContaining('ORDER BY role'), [5]])
+    expect(pool.query.mock.calls).toEqual([[expect.stringContaining('ORDER BY role'), [5]]])
   })
 
   it('matches SQLite behavior for missing group and unassigned case', async () => {

@@ -175,10 +175,15 @@ export const WINDOW_API_SAMPLE_ARGS: WindowApiSampleArgs = {
   },
   annotations: {
     getGlobal: [...VARIANT, BUILD],
-    upsertGlobal: [...VARIANT, { global_comment: 'note' }, BUILD],
+    upsertGlobal: [...VARIANT, { global_comment: 'note' }, BUILD, { global_comment: [null] }],
     getPerCase: [CASE_ID, VARIANT_ID],
-    upsertPerCase: [CASE_ID, VARIANT_ID, { starred: true }],
-    batchUpsertPerCase: [CASE_ID, [VARIANT_ID], { starred: true }],
+    upsertPerCase: [CASE_ID, VARIANT_ID, { starred: true }, { starred: [false] }],
+    batchUpsertPerCase: [
+      CASE_ID,
+      [VARIANT_ID],
+      { starred: true },
+      { [VARIANT_ID]: { starred: [false, true] } }
+    ],
     getForVariant: [CASE_ID, ...VARIANT],
     batchGet: [null, [{ chr: 'chr17', pos: 7676154, ref: 'G', alt: 'C' }], BUILD]
   },
@@ -193,21 +198,21 @@ export const WINDOW_API_SAMPLE_ARGS: WindowApiSampleArgs = {
   spliceai: { fetch: [...VARIANT, BUILD] },
   caseMetadata: {
     get: [CASE_ID],
-    upsert: [CASE_ID, { sex: 'female' }],
+    upsert: [CASE_ID, { sex: 'female' }, { sex: [null] }],
     listCohorts: [],
     createCohort: ['cohort a', 'description'],
-    updateCohort: [1, { name: 'cohort b' }],
-    deleteCohort: [901],
+    updateCohort: [1, { name: 'cohort b' }, { name: ['cohort a'] }],
+    deleteCohort: [901, { name: ['cohort c'] }],
     assignCohort: [CASE_ID, 1],
     removeCohort: [CASE_ID, 1],
-    setCohorts: [CASE_ID, [1]],
-    assignHpoTerm: [CASE_ID, 'HP:0001250', 'Seizure', { key: true }],
-    removeHpoTerm: [CASE_ID, 'HP:0001250'],
+    setCohorts: [CASE_ID, [1], { cohortIds: [[]] }],
+    assignHpoTerm: [CASE_ID, 'HP:0001250', 'Seizure', { key: true }, { status: [null] }],
+    removeHpoTerm: [CASE_ID, 'HP:0001250', { status: ['key'] }],
     getDataInfo: [CASE_ID],
-    upsertDataInfo: [CASE_ID, {}],
+    upsertDataInfo: [CASE_ID, {}, { platform: [null] }],
     listExternalIds: [CASE_ID],
-    upsertExternalId: [CASE_ID, 'lab', 'X1'],
-    deleteExternalId: [CASE_ID, 'lab'],
+    upsertExternalId: [CASE_ID, 'lab', 'X1', { id_value: [null] }],
+    deleteExternalId: [CASE_ID, 'lab', { id_value: ['X1'] }],
     distinctHpoTerms: [],
     distinctPlatforms: [],
     distinctExternalIdTypes: [],
@@ -217,19 +222,19 @@ export const WINDOW_API_SAMPLE_ARGS: WindowApiSampleArgs = {
   caseComments: {
     list: [CASE_ID],
     create: [CASE_ID, 'Interpretation', 'text'],
-    update: [1, 'other text'],
-    delete: [1]
+    update: [1, 'other text', { content: ['text'] }],
+    delete: [1, { content: ['other text'] }]
   },
   caseMetrics: {
     listDefinitions: [],
     createDefinition: ['depth', 'numeric', 'x', 'qc'],
     listForCase: [CASE_ID],
-    upsert: [CASE_ID, 1, { numeric_value: 3 }],
-    delete: [CASE_ID, 1]
+    upsert: [CASE_ID, 1, { numeric_value: 3 }, { numeric_value: [null] }],
+    delete: [CASE_ID, 1, { numeric_value: [3] }]
   },
   transcripts: {
     list: [VARIANT_ID],
-    switch: [VARIANT_ID, 'ENST00000269305'],
+    switch: [VARIANT_ID, 'ENST00000269305', { transcript: ['ENST00000269305'] }],
     insertAndSwitch: [
       VARIANT_ID,
       {
@@ -242,27 +247,28 @@ export const WINDOW_API_SAMPLE_ARGS: WindowApiSampleArgs = {
         hpo_sim_score: null,
         moi: null,
         is_selected: 0
-      }
+      },
+      { transcript: ['ENST00000269305'] }
     ]
   },
   tags: {
     list: [],
     create: ['tag a', '#ff0000'],
-    update: [1, { name: 'tag b' }],
-    delete: [901],
+    update: [1, { name: 'tag b' }, { name: ['tag a'] }],
+    delete: [901, { name: ['tag c'] }],
     getUsageCount: [1],
     getVariantTags: [CASE_ID, VARIANT_ID],
     assignVariantTag: [CASE_ID, VARIANT_ID, 1],
     removeVariantTag: [CASE_ID, VARIANT_ID, 1],
-    setVariantTags: [CASE_ID, VARIANT_ID, [1]]
+    setVariantTags: [CASE_ID, VARIANT_ID, [1], { tagIds: [[]] }]
   },
   logs: { onMessage: [noop] },
   geneLists: {
     list: [],
     create: ['list a', 'description'],
-    delete: [901],
+    delete: [901, { genes: [['TP53']] }],
     getGenes: [1],
-    setGenes: [1, ['TP53']]
+    setGenes: [1, ['TP53'], { genes: [[]] }]
   },
   regionFiles: {
     list: [],
@@ -297,18 +303,18 @@ export const WINDOW_API_SAMPLE_ARGS: WindowApiSampleArgs = {
   presets: {
     list: [],
     create: [{ name: 'preset a', filterJson: {} }],
-    update: [1, { name: 'preset b' }],
-    delete: [901],
+    update: [1, { name: 'preset b' }, { name: ['preset a'], filterJson: [{}] }],
+    delete: [901, { name: ['preset c'] }],
     reorder: [[{ id: 1, sortOrder: 2 }]]
   },
   panels: {
     list: [],
     get: [1],
     create: [{ name: 'panel a', source: 'manual' }],
-    update: [{ id: 1, name: 'panel b' }],
-    delete: [901],
+    update: [{ id: 1, name: 'panel b' }, { name: ['panel a'] }],
+    delete: [901, { updated_at: [1] }],
     duplicate: [1, 'panel c'],
-    setGenes: [1, [{ hgncId: 'HGNC:11998', symbol: 'TP53' }]],
+    setGenes: [1, [{ hgncId: 'HGNC:11998', symbol: 'TP53' }], { genes: [[]] }],
     getGenes: [1],
     activate: [CASE_ID, 1, 100],
     deactivate: [CASE_ID, 1],
@@ -328,8 +334,8 @@ export const WINDOW_API_SAMPLE_ARGS: WindowApiSampleArgs = {
     list: [],
     get: [1],
     create: [{ name: 'trio', groupType: 'family', description: 'description' }],
-    update: [1, { name: 'trio b' }],
-    delete: [901],
+    update: [1, { name: 'trio b' }, { name: ['trio'] }],
+    delete: [901, { updated_at: [1] }],
     addMember: [{ groupId: 1, caseId: CASE_ID, role: 'proband', affectedStatus: 'affected' }],
     removeMember: [1, CASE_ID],
     getForCase: [CASE_ID]

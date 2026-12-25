@@ -1,5 +1,6 @@
 import type { TranscriptAnnotation, TranscriptInsertRow } from '../../types/transcript'
 import type { IpcResult } from '../../types/errors'
+import type { ExpectedValues } from '../../types/expected-values'
 
 export interface TranscriptSwitchResult {
   success: boolean
@@ -9,9 +10,14 @@ export interface TranscriptSwitchResult {
 
 export interface TranscriptsDomainContract {
   list: (variantId: number) => Promise<IpcResult<TranscriptAnnotation[]>>
-  switch: (variantId: number, transcriptId: string) => Promise<IpcResult<TranscriptSwitchResult>>
+  switch: (
+    variantId: number,
+    transcriptId: string,
+    expected?: ExpectedValues
+  ) => Promise<IpcResult<TranscriptSwitchResult>>
   insertAndSwitch: (
     variantId: number,
-    transcript: TranscriptInsertRow
+    transcript: TranscriptInsertRow,
+    expected?: ExpectedValues
   ) => Promise<IpcResult<TranscriptSwitchResult>>
 }

@@ -1,5 +1,7 @@
 import type { AnalysisGroup, AnalysisGroupMember } from '../../types/api'
 import type { IpcResult } from '../../types/errors'
+import type { ExpectedValues } from '../../types/expected-values'
+import type { AnalysisGroupUpdates } from '../../types/analysis-group-updates'
 
 /** A member without all of its variants: being imported or deleted, or its import failed. */
 export interface UnfinishedFamilyMember {
@@ -22,9 +24,10 @@ export interface AnalysisGroupsDomainContract {
   }) => Promise<IpcResult<AnalysisGroup>>
   update: (
     id: number,
-    params: { name?: string; description?: string }
+    params: AnalysisGroupUpdates,
+    expected?: ExpectedValues
   ) => Promise<IpcResult<AnalysisGroup>>
-  delete: (id: number) => Promise<IpcResult<void>>
+  delete: (id: number, expected?: ExpectedValues) => Promise<IpcResult<void>>
   addMember: (params: {
     groupId: number
     caseId: number

@@ -9,6 +9,7 @@ import type {
 } from '../../types/panels'
 import type { GeneValidationResult, GeneAutocompleteResult } from '../../types/gene-reference'
 import type { IpcResult } from '../../types/errors'
+import type { ExpectedValues } from '../../types/expected-values'
 
 export interface PanelsDomainContract {
   list: () => Promise<IpcResult<PanelWithCount[]>>
@@ -21,17 +22,23 @@ export interface PanelsDomainContract {
     sourceId?: string | null
     sourceMetadata?: Record<string, unknown> | null
   }) => Promise<IpcResult<PanelRow>>
-  update: (params: {
-    id: number
-    name?: string
-    description?: string | null
-    version?: string | null
-  }) => Promise<IpcResult<PanelRow>>
-  delete: (id: number) => Promise<IpcResult<{ success: boolean }>>
+  update: (
+    params: {
+      id: number
+      name?: string
+      description?: string | null
+      version?: string | null
+      /** Replaces all genes in the same transaction. */
+      genes?: Array<{ hgncId: string; symbol: string }>
+    },
+    expected?: ExpectedValues
+  ) => Promise<IpcResult<PanelRow>>
+  delete: (id: number, expected?: ExpectedValues) => Promise<IpcResult<{ success: boolean }>>
   duplicate: (id: number, newName: string) => Promise<IpcResult<PanelRow>>
   setGenes: (
     panelId: number,
-    genes: Array<{ hgncId: string; symbol: string }>
+    genes: Array<{ hgncId: string; symbol: string }>,
+    expected?: ExpectedValues
   ) => Promise<IpcResult<{ success: boolean }>>
   getGenes: (panelId: number) => Promise<IpcResult<PanelGeneRow[]>>
   activate: (

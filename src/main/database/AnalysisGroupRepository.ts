@@ -6,6 +6,7 @@ import type {
   AnalysisGroupRole,
   AffectedStatusValue
 } from './types'
+import type { AnalysisGroupUpdates } from '../../shared/types/analysis-group-updates'
 import type { ListedAnalysisGroup } from '../../shared/ipc/domains/analysis-groups'
 import {
   unfinishedMembersSql,
@@ -61,14 +62,31 @@ export class AnalysisGroupRepository extends BaseRepository {
     return this.getGroup(member.group_id)
   }
 
-  updateGroup(id: number, updates: { name?: string; description?: string | null }): AnalysisGroup {
-    const group = this.getGroup(id)
-    const newDescription =
-      updates.description === undefined ? group.description : updates.description
+  updateGroup(id: number, updates: AnalysisGroupUpdates): AnalysisGroup {
+    this.getGroup(id) // says that there is no such group
+    return this.runTransaction(() => {
+      const group = this.getGroup(id)
+      const description =
+        updates.description === undefined ? group.description : updates.description
+      this.db
+        .prepare('UPDATE analysis_groups SET name = ?, description = ? WHERE id = ?')
+        .run(updates.name ?? group.name, description, id)
+      this.touchGroup(id)
+      if (updates.members !== undefined) {
+        this.db.prepare('DELETE FROM analysis_group_members WHERE group_id = ?').run(id)
+        for (const { caseId, role, affectedStatus, individualId } of updates.members) {
+          this.insertMember(id, caseId, role, affectedStatus, individualId ?? undefined)
+        }
+      }
+      return this.getGroup(id)
+    })
+  }
+
+  /** A change of the members is a change of the group. */
+  private touchGroup(id: number): void {
     this.db
-      .prepare('UPDATE analysis_groups SET name = ?, description = ?, updated_at = ? WHERE id = ?')
-      .run(updates.name ?? group.name, newDescription, Date.now(), id)
-    return this.getGroup(id)
+      .prepare('UPDATE analysis_groups SET updated_at = max(?, updated_at + 1) WHERE id = ?')
+      .run(Date.now(), id)
   }
 
   deleteGroup(id: number): void {
@@ -82,6 +100,19 @@ export class AnalysisGroupRepository extends BaseRepository {
     affectedStatus: AffectedStatusValue = 'unknown',
     individualId?: string
   ): AnalysisGroupMember {
+    return this.runTransaction(() => {
+      this.touchGroup(groupId)
+      return this.insertMember(groupId, caseId, role, affectedStatus, individualId)
+    })
+  }
+
+  private insertMember(
+    groupId: number,
+    caseId: number,
+    role: AnalysisGroupRole,
+    affectedStatus: AffectedStatusValue,
+    individualId?: string
+  ): AnalysisGroupMember {
     const result = this.db
       .prepare(
         'INSERT INTO analysis_group_members (group_id, case_id, role, affected_status, individual_id) VALUES (?, ?, ?, ?, ?)'
@@ -93,9 +124,12 @@ export class AnalysisGroupRepository extends BaseRepository {
   }
 
   removeMember(groupId: number, caseId: number): void {
-    this.db
-      .prepare('DELETE FROM analysis_group_members WHERE group_id = ? AND case_id = ?')
-      .run(groupId, caseId)
+    this.runTransaction(() => {
+      this.touchGroup(groupId)
+      this.db
+        .prepare('DELETE FROM analysis_group_members WHERE group_id = ? AND case_id = ?')
+        .run(groupId, caseId)
+    })
   }
 
   getMembers(groupId: number): AnalysisGroupMember[] {

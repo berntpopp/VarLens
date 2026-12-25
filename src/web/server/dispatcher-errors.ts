@@ -16,6 +16,7 @@ import type { FastifyBaseLogger, FastifyError, FastifyInstance, FastifyReply } f
 
 import { httpStatusForErrorCode } from '../../shared/errors/error-status'
 import { ErrorCode, isIpcError, type SerializableError } from '../../shared/types/errors'
+import { StoredValueChangedError } from '../../main/database/errors'
 import { toSerializableError } from '../../main/ipc/serializable-error'
 
 export const DISPATCHER_JSON_CONTENT_TYPE = 'application/json; charset=utf-8'
@@ -137,7 +138,12 @@ export function toSerializableWebError(error: unknown): SerializableError {
     message,
     userMessage: textOrFallback(source.userMessage, message)
   }
-  const details = sanitizeErrorDetails(source.details)
+  // What a refused save says is stored is user data that the form shows and sends
+  // back when the user replaces it: it must be complete.
+  const details =
+    error instanceof StoredValueChangedError
+      ? { ...error.details }
+      : sanitizeErrorDetails(source.details)
   if (details !== undefined && Object.keys(details).length > 0) result.details = details
   return result
 }

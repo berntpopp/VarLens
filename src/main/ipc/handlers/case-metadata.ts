@@ -1,4 +1,5 @@
 import { wrapHandler } from '../errorHandler'
+import { expectedArgument } from '../expected-argument'
 import { InvalidParametersError } from '../errors'
 import type { HandlerDependencies } from '../types'
 import { CaseIdSchema } from '../../../shared/types/ipc-schemas'
@@ -72,29 +73,37 @@ export function registerCaseMetadataHandlers({ ipcMain, getDbManager }: HandlerD
     })
   })
 
-  ipcMain.handle('case-metadata:upsert', async (_event, caseId: unknown, updates: unknown) => {
-    return wrapHandler(async () => {
-      const validatedId = CaseIdSchema.safeParse(caseId)
-      if (!validatedId.success) {
-        mainLogger.error(
-          `Invalid case-metadata:upsert caseId: ${validatedId.error.message}`,
-          'case-metadata'
-        )
-        throw new Error('Invalid parameters')
-      }
+  ipcMain.handle(
+    'case-metadata:upsert',
+    async (_event, caseId: unknown, updates: unknown, expected: unknown) => {
+      return wrapHandler(async () => {
+        const validatedId = CaseIdSchema.safeParse(caseId)
+        if (!validatedId.success) {
+          mainLogger.error(
+            `Invalid case-metadata:upsert caseId: ${validatedId.error.message}`,
+            'case-metadata'
+          )
+          throw new Error('Invalid parameters')
+        }
 
-      const validatedUpdates = MetadataUpsertSchema.safeParse(updates)
-      if (!validatedUpdates.success) {
-        mainLogger.error(
-          `Invalid case-metadata:upsert updates: ${validatedUpdates.error.message}`,
-          'case-metadata'
-        )
-        throw new Error('Invalid parameters')
-      }
+        const validatedUpdates = MetadataUpsertSchema.safeParse(updates)
+        if (!validatedUpdates.success) {
+          mainLogger.error(
+            `Invalid case-metadata:upsert updates: ${validatedUpdates.error.message}`,
+            'case-metadata'
+          )
+          throw new Error('Invalid parameters')
+        }
 
-      return upsertMetadata(validatedId.data, validatedUpdates.data, getSession)
-    })
-  })
+        return upsertMetadata(
+          validatedId.data,
+          validatedUpdates.data,
+          getSession,
+          expectedArgument('case-metadata:upsert', expected)
+        )
+      })
+    }
+  )
 
   // ============================================================
   // Cohort Group Handlers
@@ -125,7 +134,7 @@ export function registerCaseMetadataHandlers({ ipcMain, getDbManager }: HandlerD
 
   ipcMain.handle(
     'case-metadata:updateCohort',
-    async (_event, cohortId: unknown, updates: unknown) => {
+    async (_event, cohortId: unknown, updates: unknown, expected: unknown) => {
       return wrapHandler(async () => {
         const validatedId = CohortIdSchema.safeParse(cohortId)
         if (!validatedId.success) {
@@ -145,25 +154,37 @@ export function registerCaseMetadataHandlers({ ipcMain, getDbManager }: HandlerD
           throw new Error('Invalid parameters')
         }
 
-        return updateCohort(validatedId.data, validatedUpdates.data, getSession)
+        return updateCohort(
+          validatedId.data,
+          validatedUpdates.data,
+          getSession,
+          expectedArgument('case-metadata:updateCohort', expected)
+        )
       })
     }
   )
 
-  ipcMain.handle('case-metadata:deleteCohort', async (_event, cohortId: unknown) => {
-    return wrapHandler(async () => {
-      const validatedId = CohortIdSchema.safeParse(cohortId)
-      if (!validatedId.success) {
-        mainLogger.error(
-          `Invalid case-metadata:deleteCohort cohortId: ${validatedId.error.message}`,
-          'case-metadata'
-        )
-        throw new Error('Invalid parameters')
-      }
+  ipcMain.handle(
+    'case-metadata:deleteCohort',
+    async (_event, cohortId: unknown, expected: unknown) => {
+      return wrapHandler(async () => {
+        const validatedId = CohortIdSchema.safeParse(cohortId)
+        if (!validatedId.success) {
+          mainLogger.error(
+            `Invalid case-metadata:deleteCohort cohortId: ${validatedId.error.message}`,
+            'case-metadata'
+          )
+          throw new Error('Invalid parameters')
+        }
 
-      return deleteCohort(validatedId.data, getSession)
-    })
-  })
+        return deleteCohort(
+          validatedId.data,
+          getSession,
+          expectedArgument('case-metadata:deleteCohort', expected)
+        )
+      })
+    }
+  )
 
   // ============================================================
   // Case-Cohort Link Handlers
@@ -207,7 +228,7 @@ export function registerCaseMetadataHandlers({ ipcMain, getDbManager }: HandlerD
 
   ipcMain.handle(
     'case-metadata:setCohorts',
-    async (_event, caseId: unknown, cohortIds: unknown) => {
+    async (_event, caseId: unknown, cohortIds: unknown, expected: unknown) => {
       return wrapHandler(async () => {
         const validated = CaseSetCohortsSchema.safeParse({ caseId, cohortIds })
         if (!validated.success) {
@@ -218,7 +239,12 @@ export function registerCaseMetadataHandlers({ ipcMain, getDbManager }: HandlerD
           throw new Error('Invalid parameters')
         }
 
-        return setCohorts(validated.data.caseId, validated.data.cohortIds, getSession)
+        return setCohorts(
+          validated.data.caseId,
+          validated.data.cohortIds,
+          getSession,
+          expectedArgument('case-metadata:setCohorts', expected)
+        )
       })
     }
   )
@@ -229,9 +255,21 @@ export function registerCaseMetadataHandlers({ ipcMain, getDbManager }: HandlerD
 
   ipcMain.handle(
     'case-metadata:assignHpoTerm',
-    async (_event, caseId: unknown, hpoId: unknown, hpoLabel: unknown, flags?: unknown) => {
+    async (
+      _event,
+      caseId: unknown,
+      hpoId: unknown,
+      hpoLabel: unknown,
+      flags: unknown,
+      expected: unknown
+    ) => {
       return wrapHandler(async () => {
-        const validated = HpoTermAssignSchema.safeParse({ caseId, hpoId, hpoLabel, flags })
+        const validated = HpoTermAssignSchema.safeParse({
+          caseId,
+          hpoId,
+          hpoLabel,
+          flags: flags ?? undefined
+        })
         if (!validated.success) {
           mainLogger.error(
             `Invalid case-metadata:assignHpoTerm params: ${validated.error.message}`,
@@ -245,26 +283,35 @@ export function registerCaseMetadataHandlers({ ipcMain, getDbManager }: HandlerD
           validated.data.hpoId,
           validated.data.hpoLabel,
           getSession,
-          validated.data.flags
+          validated.data.flags,
+          expectedArgument('case-metadata:assignHpoTerm', expected)
         )
       })
     }
   )
 
-  ipcMain.handle('case-metadata:removeHpoTerm', async (_event, caseId: unknown, hpoId: unknown) => {
-    return wrapHandler(async () => {
-      const validated = HpoTermRemoveSchema.safeParse({ caseId, hpoId })
-      if (!validated.success) {
-        mainLogger.error(
-          `Invalid case-metadata:removeHpoTerm params: ${validated.error.message}`,
-          'case-metadata'
-        )
-        throw new Error('Invalid parameters')
-      }
+  ipcMain.handle(
+    'case-metadata:removeHpoTerm',
+    async (_event, caseId: unknown, hpoId: unknown, expected: unknown) => {
+      return wrapHandler(async () => {
+        const validated = HpoTermRemoveSchema.safeParse({ caseId, hpoId })
+        if (!validated.success) {
+          mainLogger.error(
+            `Invalid case-metadata:removeHpoTerm params: ${validated.error.message}`,
+            'case-metadata'
+          )
+          throw new Error('Invalid parameters')
+        }
 
-      return removeHpoTerm(validated.data.caseId, validated.data.hpoId, getSession)
-    })
-  })
+        return removeHpoTerm(
+          validated.data.caseId,
+          validated.data.hpoId,
+          getSession,
+          expectedArgument('case-metadata:removeHpoTerm', expected)
+        )
+      })
+    }
+  )
 
   // ============================================================
   // Case Data Info Handlers
@@ -286,7 +333,7 @@ export function registerCaseMetadataHandlers({ ipcMain, getDbManager }: HandlerD
 
   ipcMain.handle(
     'case-metadata:upsertDataInfo',
-    async (_event, caseId: unknown, updates: unknown) => {
+    async (_event, caseId: unknown, updates: unknown, expected: unknown) => {
       return wrapHandler(async () => {
         const validatedId = CaseIdSchema.safeParse(caseId)
         if (!validatedId.success) {
@@ -306,7 +353,12 @@ export function registerCaseMetadataHandlers({ ipcMain, getDbManager }: HandlerD
           throw new Error('Invalid parameters')
         }
 
-        return upsertDataInfo(validatedId.data, validatedUpdates.data, getSession)
+        return upsertDataInfo(
+          validatedId.data,
+          validatedUpdates.data,
+          getSession,
+          expectedArgument('case-metadata:upsertDataInfo', expected)
+        )
       })
     }
   )
@@ -331,7 +383,7 @@ export function registerCaseMetadataHandlers({ ipcMain, getDbManager }: HandlerD
 
   ipcMain.handle(
     'case-metadata:upsertExternalId',
-    async (_event, caseId: unknown, idType: unknown, idValue: unknown) => {
+    async (_event, caseId: unknown, idType: unknown, idValue: unknown, expected: unknown) => {
       return wrapHandler(async () => {
         const validated = ExternalIdUpsertSchema.safeParse({ caseId, idType, idValue })
         if (!validated.success) {
@@ -346,7 +398,8 @@ export function registerCaseMetadataHandlers({ ipcMain, getDbManager }: HandlerD
           validated.data.caseId,
           validated.data.idType,
           validated.data.idValue,
-          getSession
+          getSession,
+          expectedArgument('case-metadata:upsertExternalId', expected)
         )
       })
     }
@@ -354,7 +407,7 @@ export function registerCaseMetadataHandlers({ ipcMain, getDbManager }: HandlerD
 
   ipcMain.handle(
     'case-metadata:deleteExternalId',
-    async (_event, caseId: unknown, idType: unknown) => {
+    async (_event, caseId: unknown, idType: unknown, expected: unknown) => {
       return wrapHandler(async () => {
         const validated = ExternalIdDeleteSchema.safeParse({ caseId, idType })
         if (!validated.success) {
@@ -365,7 +418,12 @@ export function registerCaseMetadataHandlers({ ipcMain, getDbManager }: HandlerD
           throw new Error('Invalid parameters')
         }
 
-        return deleteExternalId(validated.data.caseId, validated.data.idType, getSession)
+        return deleteExternalId(
+          validated.data.caseId,
+          validated.data.idType,
+          getSession,
+          expectedArgument('case-metadata:deleteExternalId', expected)
+        )
       })
     }
   )

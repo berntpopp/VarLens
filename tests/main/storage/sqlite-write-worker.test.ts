@@ -74,6 +74,23 @@ describe('SQLite write worker (single writer thread)', () => {
     expect(ids).toEqual([...ids].sort((x, y) => x - y))
   })
 
+  it('a refused save says what is stored', async () => {
+    const preset = { type: 'presets:create', params: [{ name: 'mine', filterJson: {} }] } as const
+    const { id } = (await executor.execute(preset as never)) as { id: number }
+    const rename = (name: string): Promise<unknown> =>
+      executor.execute({
+        type: 'presets:update',
+        params: [id, { name }],
+        expected: { name: ['mine'] }
+      })
+    const answers = await Promise.allSettled([rename('Ann'), rename('Ben')])
+    expect(answers.map((answer) => answer.status)).toEqual(['fulfilled', 'rejected'])
+    expect(toSerializableError((answers[1] as PromiseRejectedResult).reason)).toMatchObject({
+      code: ErrorCode.STORED_VALUE_CHANGED,
+      details: { stored: { name: 'Ann' }, changed: ['name'] }
+    })
+  })
+
   it('rehydrates domain error classes so IPC error mapping is unchanged', async () => {
     await executor.execute({ type: 'presets:create', params: [{ name: 'dup', filterJson: {} }] })
 

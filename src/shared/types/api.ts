@@ -89,12 +89,11 @@ import type {
 } from './api-enrichment'
 import type { ColumnFilterMeta } from './column-filters'
 import type { VariantPageResult } from './variant-paging'
-import type { FilterPreset, FilterPresetCreate, FilterPresetUpdate } from './filter-presets'
 import type { ShortlistResult } from './shortlist'
 import type { AssociationAPI } from './association-api'
 import type { ValidatedGetShortlistParams } from './ipc-schemas'
 import type { LogMessage } from './log'
-import type { TranscriptAnnotation, TranscriptInsertRow } from './transcript'
+import type { TranscriptInsertRow } from './transcript'
 import type {
   GeneValidationResult,
   GeneAutocompleteResult,
@@ -123,6 +122,12 @@ import type { CasesDomainContract } from '../ipc/domains/cases'
 import type { AnnotationsDomainContract } from '../ipc/domains/annotations'
 import type { DatabaseDomainContract } from '../ipc/domains/database'
 import type { DebugApi } from '../ipc/domains/debug'
+import type { CaseCommentsDomainContract } from '../ipc/domains/case-comments'
+import type { CaseMetricsDomainContract } from '../ipc/domains/case-metrics'
+import type { TagsDomainContract } from '../ipc/domains/tags'
+import type { TranscriptsDomainContract } from '../ipc/domains/transcripts'
+import type { GeneListsDomainContract } from '../ipc/domains/gene-lists'
+import type { FilterPresetsDomainContract } from '../ipc/domains/filter-presets'
 import type { PanelsDomainContract } from '../ipc/domains/panels'
 import type { JobsApi } from '../ipc/domains/jobs'
 import type { ReferenceServicesApi } from '../ipc/domains/reference-services'
@@ -539,16 +544,7 @@ export interface FullCaseMetadata {
  */
 export type CaseMetadataAPI = CaseMetadataDomainContract
 
-export interface CaseCommentsAPI {
-  list: (caseId: number) => Promise<IpcResult<CaseComment[]>>
-  create: (
-    caseId: number,
-    category: CommentCategory,
-    content: string
-  ) => Promise<IpcResult<CaseComment>>
-  update: (commentId: number, content: string) => Promise<IpcResult<CaseComment>>
-  delete: (commentId: number) => Promise<IpcResult<void>>
-}
+export type CaseCommentsAPI = CaseCommentsDomainContract
 
 export interface MetricValue {
   numeric_value?: number | null
@@ -556,42 +552,11 @@ export interface MetricValue {
   date_value?: string | null
 }
 
-export interface CaseMetricsAPI {
-  listDefinitions: () => Promise<IpcResult<MetricDefinition[]>>
-  createDefinition: (
-    name: string,
-    valueType: 'numeric' | 'text' | 'date',
-    unit: string,
-    category: string
-  ) => Promise<IpcResult<MetricDefinition>>
-  listForCase: (caseId: number) => Promise<IpcResult<CaseMetricWithDefinition[]>>
-  upsert: (caseId: number, metricId: number, value: MetricValue) => Promise<IpcResult<CaseMetric>>
-  delete: (caseId: number, metricId: number) => Promise<IpcResult<void>>
-}
+export type CaseMetricsAPI = CaseMetricsDomainContract
 
-export interface TagsAPI {
-  // Tag CRUD
-  list: () => Promise<IpcResult<Tag[]>>
-  create: (name: string, color: string) => Promise<IpcResult<Tag>>
-  update: (id: number, updates: { name?: string; color?: string }) => Promise<IpcResult<Tag>>
-  delete: (id: number) => Promise<IpcResult<void>>
-  getUsageCount: (tagId: number) => Promise<IpcResult<number>>
+export type TagsAPI = TagsDomainContract
 
-  // Variant tag assignments
-  getVariantTags: (caseId: number, variantId: number) => Promise<IpcResult<Tag[]>>
-  assignVariantTag: (caseId: number, variantId: number, tagId: number) => Promise<IpcResult<void>>
-  removeVariantTag: (caseId: number, variantId: number, tagId: number) => Promise<IpcResult<void>>
-  setVariantTags: (caseId: number, variantId: number, tagIds: number[]) => Promise<IpcResult<void>>
-}
-
-export interface TranscriptsAPI {
-  list: (variantId: number) => Promise<IpcResult<TranscriptAnnotation[]>>
-  switch: (variantId: number, transcriptId: string) => Promise<IpcResult<{ success: boolean }>>
-  insertAndSwitch: (
-    variantId: number,
-    transcript: TranscriptInsertRow
-  ) => Promise<IpcResult<{ success: boolean }>>
-}
+export type TranscriptsAPI = TranscriptsDomainContract
 
 export interface LogsAPI {
   onMessage: (callback: (log: LogMessage) => void) => () => void
@@ -599,72 +564,11 @@ export interface LogsAPI {
 
 export type AuditLogAPI = AuditLogDomainContract
 
-export interface GeneListsAPI {
-  list: () => Promise<IpcResult<GeneListWithCount[]>>
-  create: (name: string, description?: string | null) => Promise<IpcResult<GeneList>>
-  delete: (id: number) => Promise<IpcResult<void>>
-  getGenes: (listId: number) => Promise<IpcResult<string[]>>
-  setGenes: (listId: number, genes: string[]) => Promise<IpcResult<string[]>>
-}
+export type GeneListsAPI = GeneListsDomainContract
 
 export type RegionFilesAPI = RegionFilesDomainContract
 
-export interface PanelsAPI {
-  list: () => Promise<IpcResult<PanelWithCount[]>>
-  get: (id: number) => Promise<IpcResult<(PanelRow & { genes: PanelGeneRow[] }) | null>>
-  create: (params: {
-    name: string
-    description?: string | null
-    version?: string | null
-    source?: string
-    sourceId?: string | null
-    sourceMetadata?: Record<string, unknown> | null
-  }) => Promise<IpcResult<PanelRow>>
-  update: (params: {
-    id: number
-    name?: string
-    description?: string | null
-    version?: string | null
-  }) => Promise<IpcResult<PanelRow>>
-  delete: (id: number) => Promise<IpcResult<{ success: boolean }>>
-  duplicate: (id: number, newName: string) => Promise<IpcResult<PanelRow>>
-  setGenes: (
-    panelId: number,
-    genes: Array<{ hgncId: string; symbol: string }>
-  ) => Promise<IpcResult<{ success: boolean }>>
-  getGenes: (panelId: number) => Promise<IpcResult<PanelGeneRow[]>>
-  activate: (
-    caseId: number,
-    panelId: number,
-    paddingBp?: number
-  ) => Promise<IpcResult<{ success: boolean }>>
-  deactivate: (caseId: number, panelId: number) => Promise<IpcResult<{ success: boolean }>>
-  activeForCase: (caseId: number) => Promise<IpcResult<ActivePanelRow[]>>
-  resolutionStatus: PanelsDomainContract['resolutionStatus']
-  validateSymbols: (symbols: string[]) => Promise<IpcResult<GeneValidationResult[]>>
-  autocomplete: (query: string, limit?: number) => Promise<IpcResult<GeneAutocompleteResult[]>>
-  searchPanelApp: (
-    keyword: string,
-    region: 'uk' | 'aus' | 'both'
-  ) => Promise<IpcResult<PanelAppSearchResponse>>
-  importPanelApp: (params: {
-    panelId: number
-    region: 'uk' | 'aus'
-    confidenceThreshold: 'green' | 'green_amber' | 'all'
-    name?: string
-  }) => Promise<IpcResult<PanelRow>>
-  generateStringDb: (params: {
-    seedGenes: string[]
-    requiredScore: number
-    networkType: 'physical' | 'functional'
-    name?: string
-  }) => Promise<IpcResult<PanelRow>>
-  exportBed: (
-    panelId: number,
-    assembly: string,
-    paddingBp: number
-  ) => Promise<IpcResult<{ success: boolean; path?: string; cancelled?: boolean }>>
-}
+export type PanelsAPI = PanelsDomainContract
 
 export interface GeneRefUpdateResult {
   success: boolean
@@ -775,13 +679,7 @@ export type ReferenceServicesAPI = ReferenceServicesApi
 
 export type HpoDataAPI = HpoDataApi
 
-export interface PresetsAPI {
-  list: () => Promise<IpcResult<FilterPreset[]>>
-  create: (params: FilterPresetCreate) => Promise<IpcResult<FilterPreset>>
-  update: (id: number, updates: FilterPresetUpdate) => Promise<IpcResult<FilterPreset>>
-  delete: (id: number) => Promise<IpcResult<void>>
-  reorder: (items: { id: number; sortOrder: number }[]) => Promise<IpcResult<void>>
-}
+export type PresetsAPI = FilterPresetsDomainContract
 
 export type AuthAPI = AuthDomainContract
 

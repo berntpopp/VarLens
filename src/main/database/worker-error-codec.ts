@@ -4,17 +4,20 @@
  * Structured clone drops custom prototypes, so a `UniqueConstraintError`
  * thrown in the write worker would arrive on the main thread as a plain
  * `Error` and `toSerializableError` would classify it as UNKNOWN. This codec
- * carries the class name (plus `code`, `userMessage` and the cause message)
+ * carries the class name (plus `code`, `userMessage`, the cause message and the
+ * details of a refused save)
  * and restores the original class so IPC error mapping is unchanged.
  */
 import {
   DatabaseError,
   EncryptionError,
   NotFoundError,
+  StoredValueChangedError,
   TransactionError,
   UniqueConstraintError,
   WrongPasswordError
 } from './errors'
+import type { StoredValueConflict } from '../../shared/types/expected-values'
 import { AppError, ConflictError, ForbiddenError, InvalidParametersError } from '../ipc/errors'
 import { ColumnFilterValueError } from '../../shared/filters/column-filter-validation'
 import {
@@ -30,12 +33,14 @@ export interface EncodedWorkerError {
   code?: string
   userMessage?: string
   causeMessage?: string
+  details?: StoredValueConflict
 }
 
 const KNOWN_CLASSES: Record<string, { prototype: Error }> = {
   DatabaseError,
   EncryptionError,
   NotFoundError,
+  StoredValueChangedError,
   TransactionError,
   UniqueConstraintError,
   WrongPasswordError,
@@ -60,7 +65,8 @@ export function encodeWorkerError(error: unknown): EncodedWorkerError {
     ...(error.stack !== undefined ? { stack: error.stack } : {}),
     ...(typeof record.code === 'string' ? { code: record.code } : {}),
     ...(typeof record.userMessage === 'string' ? { userMessage: record.userMessage } : {}),
-    ...(record.cause instanceof Error ? { causeMessage: record.cause.message } : {})
+    ...(record.cause instanceof Error ? { causeMessage: record.cause.message } : {}),
+    ...(error instanceof StoredValueChangedError ? { details: error.details } : {})
   }
 }
 
@@ -76,6 +82,9 @@ export function decodeWorkerError(encoded: EncodedWorkerError): Error {
   if (encoded.code !== undefined) target.code = encoded.code
   if (encoded.userMessage !== undefined) {
     Object.defineProperty(error, 'userMessage', { value: encoded.userMessage })
+  }
+  if (encoded.details !== undefined) {
+    Object.defineProperty(error, 'details', { value: encoded.details })
   }
   if (encoded.causeMessage !== undefined) {
     Object.defineProperty(error, 'cause', { value: new Error(encoded.causeMessage) })

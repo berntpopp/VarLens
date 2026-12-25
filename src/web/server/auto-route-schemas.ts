@@ -13,6 +13,7 @@ import { z } from 'zod'
 import { resolveSortColumn } from '../../main/database/variant-filter/sortable-columns'
 
 import { GenomeBuildArgSchema, VariantKeysSchema } from '../../shared/api/schemas/annotations'
+import { AnalysisGroupUpdateSchema } from '../../shared/api/schemas/analysis-groups'
 import { CaseCommentInvokeBodySchemas } from '../../shared/api/schemas/case-comments'
 import {
   CaseSetCohortsSchema,
@@ -29,7 +30,6 @@ import { CaseMetricInvokeBodySchemas } from '../../shared/api/schemas/case-metri
 import { TagsInvokeBodySchemas, VariantTagSetSchema } from '../../shared/api/schemas/tags'
 import { VariantSearchQuerySchema } from '../../shared/api/schemas/variants'
 import {
-  AnalysisGroupUpdateSchema,
   FilterPresetCreateSchema,
   FilterPresetReorderSchema,
   FilterPresetUpdateSchema,

@@ -166,12 +166,20 @@ describe('annotations preload domain behavior', () => {
       'A',
       'T',
       { global_comment: 'test' },
-      'GRCh38'
+      'GRCh38',
+      undefined
     )
     expect(invoke).toHaveBeenNthCalledWith(3, 'annotations:getPerCase', 1, 1)
-    expect(invoke).toHaveBeenNthCalledWith(4, 'annotations:upsertPerCase', 1, 1, {
-      per_case_comment: 'test'
-    })
+    expect(invoke).toHaveBeenNthCalledWith(
+      4,
+      'annotations:upsertPerCase',
+      1,
+      1,
+      {
+        per_case_comment: 'test'
+      },
+      undefined
+    )
     expect(invoke).toHaveBeenNthCalledWith(
       5,
       'annotations:getForVariant',

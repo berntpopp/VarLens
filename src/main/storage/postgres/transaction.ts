@@ -1,5 +1,7 @@
 import type { PoolClient } from 'pg'
 
+import { OpenTransaction } from './open-transaction'
+
 export interface TransactionCapablePool {
   connect: () => Promise<PoolClient>
 }
@@ -14,11 +16,14 @@ export interface TransactionCapablePool {
  * - ROLLBACK on error (catching rollback errors to preserve the original exception)
  * - Releasing the client back to the pool, passing any rollback failure to release(err)
  *   so the pool discards broken connections.
+ *
+ * On an `OpenTransaction` the operation takes part in that one instead.
  */
 export async function withTransaction<T>(
   pool: TransactionCapablePool,
   operation: (client: PoolClient) => Promise<T>
 ): Promise<T> {
+  if (pool instanceof OpenTransaction) return await operation(pool.client)
   const client = await pool.connect()
   let rollbackError: unknown = undefined
   try {

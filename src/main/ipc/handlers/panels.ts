@@ -1,9 +1,10 @@
 import { wrapHandler } from '../errorHandler'
+import { PanelUpdateSchema } from '../../../shared/api/schemas/panels'
+import { expectedArgument } from '../expected-argument'
 import { InvalidParametersError } from '../errors'
 import type { HandlerDependencies } from '../types'
 import {
   PanelCreateSchema,
-  PanelUpdateSchema,
   PanelGenesSchema,
   PanelActivateSchema,
   PanelDeactivateSchema,
@@ -82,7 +83,7 @@ export function registerPanelHandlers({ ipcMain, getDb, getDbManager }: HandlerD
     })
   })
 
-  ipcMain.handle('panels:update', async (_event, params: unknown) => {
+  ipcMain.handle('panels:update', async (_event, params: unknown, expected: unknown) => {
     return wrapHandler(async () => {
       const validated = PanelUpdateSchema.safeParse(params)
       if (!validated.success) {
@@ -97,15 +98,17 @@ export function registerPanelHandlers({ ipcMain, getDb, getDbManager }: HandlerD
           {
             name: validated.data.name,
             description: validated.data.description,
-            version: validated.data.version
+            version: validated.data.version,
+            genes: validated.data.genes
           }
-        ]
+        ],
+        expected: expectedArgument('panels:update', expected)
       })
       return result
     })
   })
 
-  ipcMain.handle('panels:delete', async (_event, id: unknown) => {
+  ipcMain.handle('panels:delete', async (_event, id: unknown, expected: unknown) => {
     return wrapHandler(async () => {
       const validated = PanelIdSchema.safeParse(id)
       if (!validated.success) {
@@ -113,7 +116,11 @@ export function registerPanelHandlers({ ipcMain, getDb, getDbManager }: HandlerD
         throw new Error('Invalid panel ID')
       }
       const session = getDbManager().getCurrentSession()
-      await session.getWriteExecutor().execute({ type: 'panels:delete', params: [validated.data] })
+      await session.getWriteExecutor().execute({
+        type: 'panels:delete',
+        params: [validated.data],
+        expected: expectedArgument('panels:delete', expected)
+      })
       return { success: true }
     })
   })
@@ -137,7 +144,7 @@ export function registerPanelHandlers({ ipcMain, getDb, getDbManager }: HandlerD
   // Panel Genes
   // ============================================================
 
-  ipcMain.handle('panels:setGenes', async (_event, params: unknown) => {
+  ipcMain.handle('panels:setGenes', async (_event, params: unknown, expected: unknown) => {
     return wrapHandler(async () => {
       const validated = PanelGenesSchema.safeParse(params)
       if (!validated.success) {
@@ -150,7 +157,8 @@ export function registerPanelHandlers({ ipcMain, getDb, getDbManager }: HandlerD
       const session = getDbManager().getCurrentSession()
       await session.getWriteExecutor().execute({
         type: 'panels:setGenes',
-        params: [validated.data.panelId, validated.data.genes]
+        params: [validated.data.panelId, validated.data.genes],
+        expected: expectedArgument('panels:setGenes', expected)
       })
       return { success: true }
     })
