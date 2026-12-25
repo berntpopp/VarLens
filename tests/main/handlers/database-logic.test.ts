@@ -1131,16 +1131,19 @@ describe('managed database deletion', () => {
       const manager = {
         getRecentDatabases: () => [{ path: dbPath }],
         getCurrentPath: () => null,
-        // A thread of its last session may still have it open.
-        whenLeftAlone: vi.fn(async () => expect(existsSync(dbPath)).toBe(true)),
+        whileFileIsDeleted: vi.fn(async (_path: string, remove: () => Promise<unknown>) => {
+          expect(existsSync(dbPath)).toBe(true)
+          const result = await remove()
+          expect(existsSync(recoverySidecarPathFor(dbPath))).toBe(false)
+          expect(keyStore.getKeyIdForPath(dbPath)).toBeNull()
+          return result
+        }),
         removeRecentDatabase: vi.fn()
       }
       await logic.deleteDbFile(dbPath, () => manager as never, keyStore)
 
-      expect(manager.whenLeftAlone).toHaveBeenCalledWith(dbPath)
+      expect(manager.whileFileIsDeleted).toHaveBeenCalledWith(dbPath, expect.any(Function))
       expect(existsSync(dbPath)).toBe(false)
-      expect(existsSync(recoverySidecarPathFor(dbPath))).toBe(false)
-      expect(keyStore.getKeyIdForPath(dbPath)).toBeNull()
       expect(keyStore.createManagedKey(dbPath).ok).toBe(true)
     } finally {
       rmSync(tmpDir, { recursive: true, force: true })

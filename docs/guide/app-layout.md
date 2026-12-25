@@ -26,6 +26,11 @@ server does not answer, choose **Cancel** to go on in the current database.
 What was still running for the first database ends there and changes nothing in the other one. If an
 import of several samples stops this way, VarLens names the samples to check in the first database.
 
+**Delete file from disk** in the list of recent databases removes a database that is not open. If
+VarLens is still finishing work on that file, for example a large cohort search, the deletion waits
+for that and the window shows that it is running. Until it is over, the file cannot be opened. If the
+file could not be deleted, the window stays and says why.
+
 If the open database is on a network drive and the drive stops answering, a notice appears above the
 table after a few seconds. Until the drive answers again, nothing can be loaded or saved, and text
 that you typed stays in its field. VarLens then goes on by itself; save the text again. You do not
@@ -46,6 +51,7 @@ choose **Quit anyway**:
 - An import is cancelled. Files that are done stay; the one it is at is not imported.
 - An export writes no file, and an association analysis ends without a result.
 - A deletion of cases stops. Cases that are not deleted yet stay in the database.
+- A deletion of a database file may not take place. Look in the folder whether the file is gone.
 - A password change or encryption is done completely or not at all. If the new password does not open
   the database next time, use the old one.
 

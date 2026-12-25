@@ -27,7 +27,10 @@ import type { DatabaseManager } from '../../services/DatabaseManager'
 import type { DbPool } from '../../database/DbPool'
 import type { DbKeyStore } from '../../database/db-key-store'
 import { DRIVE_LIMIT_MS, dropRecoverySidecar, onDrive } from '../../services/drive/drive-files'
+import type { Leftover } from '../../services/drive/drive-file-tasks'
 import type { StorageSession } from '../../storage/session'
+import { ErrorCode } from '../../../shared/types/errors'
+import { AppError, ConflictError } from '../errors'
 import type { DatabaseOpenResult } from '../../../shared/ipc/domains/database'
 import type {
   PostgresConnectionProfileInput,
@@ -407,41 +410,45 @@ export async function deleteDbFile(
     throw new Error('Can only delete databases that appear in the recent databases list.')
   }
 
-  const currentPath = manager.getCurrentPath()
-  const keyId = keyStore.getKeyIdForPath(canonicalPath)
-
-  // Refuse to delete the currently active database
-  if (currentPath === canonicalPath) {
-    throw new Error(
-      'Cannot delete the currently active database. Switch to a different database first.'
+  if (manager.getCurrentPath() === canonicalPath) {
+    throw new ConflictError(
+      'The open database cannot be deleted',
+      'This database is open, so it cannot be deleted. Open another database first.'
     )
   }
 
-  // On Windows a file that is open cannot be deleted.
-  await manager.whenLeftAlone(canonicalPath)
-
-  // Failure here is fatal; the WAL/SHM companions are cleaned up best-effort.
-  let existed: boolean
-  try {
-    const removed = await onDrive(
-      { task: 'deleteDatabase', limitMs: DRIVE_LIMIT_MS },
-      canonicalPath
-    )
-    existed = removed.existed
-    for (const { suffix, reason } of removed.leftovers) {
+  return manager.whileFileIsDeleted(canonicalPath, async () => {
+    const keyId = keyStore.getKeyIdForPath(canonicalPath)
+    // Failure here is fatal; the WAL/SHM companions are cleaned up best-effort.
+    const { existed, leftovers } = await removeDatabaseFile(canonicalPath)
+    for (const { suffix, reason } of leftovers) {
       mainLogger.warn(`Failed to delete the ${suffix} file of a database: ${reason}`, 'database')
     }
-  } catch (e) {
+    if (keyId !== null) keyStore.removeKey(keyId)
+    await dropRecoverySidecar(canonicalPath)
+    manager.removeRecentDatabase(canonicalPath)
+    if (existed) mainLogger.info('Deleted database file', 'database')
+    return { success: true }
+  })
+}
+
+async function removeDatabaseFile(
+  path: string
+): Promise<{ existed: boolean; leftovers: Leftover[] }> {
+  try {
+    return await onDrive({ task: 'deleteDatabase', limitMs: DRIVE_LIMIT_MS }, path)
+  } catch (error) {
     mainLogger.error(
-      `Failed to delete database file: ${e instanceof Error ? e.message : String(e)}`,
+      `Failed to delete database file: ${error instanceof Error ? error.message : String(error)}`,
       'database'
     )
-    throw e
+    const code = (error as NodeJS.ErrnoException).code ?? ''
+    if (!['EACCES', 'EBUSY', 'EPERM', 'EROFS'].includes(code)) throw error
+    throw new AppError(
+      ErrorCode.DB_ERROR,
+      'The database file could not be deleted',
+      'The file could not be deleted. Another program may have it open, or you are not allowed ' +
+        'to delete it.'
+    )
   }
-
-  if (keyId !== null) keyStore.removeKey(keyId)
-  await dropRecoverySidecar(canonicalPath)
-  manager.removeRecentDatabase(canonicalPath)
-  if (existed) mainLogger.info('Deleted database file', 'database')
-  return { success: true }
 }

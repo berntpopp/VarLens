@@ -80,6 +80,7 @@ function makeDbManager(overrides: {
   recentPaths?: string[]
 }): ReturnType<typeof vi.fn> {
   return vi.fn().mockReturnValue({
+    whileFileIsUsed: (_path: string, work: () => unknown) => work(),
     getCurrentPath: vi.fn().mockReturnValue(overrides.currentPath ?? null),
     getRecentDatabases: vi
       .fn()

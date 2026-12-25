@@ -5,19 +5,26 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { unlinkSync, existsSync, writeFileSync } from 'fs'
+import { unlinkSync, existsSync, statSync, writeFileSync } from 'fs'
 import { DatabaseManager } from '../../../src/main/services/DatabaseManager'
 import { RecentDatabasesService } from '../../../src/main/services/RecentDatabasesService'
 import { DatabaseError } from '../../../src/main/database/errors'
 import { DATABASE_CONFIG } from '../../../src/shared/config'
 import { jobRunner } from '../../../src/main/services/jobs/runner'
 
-// Helper to create a unique temp file path
-function tempDbPath(suffix = ''): string {
+/** A path where nothing is yet. */
+function newDbPath(suffix = ''): string {
   return join(
     tmpdir(),
     `varlens-test-dbmgr-${Date.now()}-${Math.random().toString(36).slice(2)}${suffix}.db`
   )
+}
+
+/** An empty file, which SQLite takes for a database without tables. */
+function tempDbPath(suffix = ''): string {
+  const path = newDbPath(suffix)
+  writeFileSync(path, '')
+  return path
 }
 
 // Helper to clean up temp files including WAL/SHM
@@ -33,6 +40,10 @@ function cleanupDb(dbPath: string): void {
     }
   }
 }
+
+const CANNOT_BE_OPENED = expect.objectContaining({
+  userMessage: DATABASE_CONFIG.MESSAGES.FILE_NOT_OPENED
+})
 
 describe('DatabaseManager', () => {
   let settingsPath: string
@@ -60,7 +71,7 @@ describe('DatabaseManager', () => {
   })
 
   describe('open()', () => {
-    it('opens a new database file', async () => {
+    it('opens a database file', async () => {
       const dbPath = tempDbPath()
       try {
         await manager.open(dbPath)
@@ -108,10 +119,10 @@ describe('DatabaseManager', () => {
       }
     })
 
-    it('throws DatabaseError for invalid path', async () => {
+    it('says that the file cannot be opened for an invalid path', async () => {
       await expect(
         manager.open('/nonexistent/directory/that/does/not/exist/test.db')
-      ).rejects.toThrow(DatabaseError)
+      ).rejects.toThrow(CANNOT_BE_OPENED)
     })
 
     it('throws DatabaseError when trying to open a non-database file', async () => {
@@ -127,7 +138,7 @@ describe('DatabaseManager', () => {
 
   describe('createDatabase()', () => {
     it('creates a new database file', async () => {
-      const dbPath = tempDbPath()
+      const dbPath = newDbPath()
       try {
         await manager.createDatabase(dbPath)
         expect(existsSync(dbPath)).toBe(true)
@@ -168,10 +179,10 @@ describe('DatabaseManager', () => {
       }
     })
 
-    it('throws DatabaseError for invalid path', async () => {
+    it('says that the file cannot be opened for an invalid path', async () => {
       await expect(
         manager.createDatabase('/nonexistent/directory/that/does/not/exist/test.db')
-      ).rejects.toThrow(DatabaseError)
+      ).rejects.toThrow(CANNOT_BE_OPENED)
     })
 
     it('keeps the previous database open when creation fails (#496)', async () => {
@@ -210,7 +221,7 @@ describe('DatabaseManager', () => {
           try {
             await expect(manager[operation](db2)).rejects.toThrow(/in progress \(import batch\)/)
             expect(manager.getCurrentPath()).toBe(db1)
-            expect(existsSync(db2)).toBe(false)
+            expect(statSync(db2).size).toBe(0)
           } finally {
             release()
             await job.result
@@ -256,7 +267,7 @@ describe('DatabaseManager', () => {
 
         await expect(
           manager.switchDatabase('/nonexistent/directory/that/does/not/exist/bad.db')
-        ).rejects.toThrow(DatabaseError)
+        ).rejects.toThrow(CANNOT_BE_OPENED)
 
         expect(manager.getCurrentPath()).toBe(db1)
         expect(manager.getCurrent()).toBeDefined()
@@ -306,7 +317,7 @@ describe('DatabaseManager', () => {
       expect(manager.getCurrentPath()).toBeNull()
 
       await expect(manager.switchDatabase('/nonexistent/directory/bad.db')).rejects.toThrow(
-        DatabaseError
+        CANNOT_BE_OPENED
       )
 
       expect(manager.getCurrentPath()).toBeNull()
@@ -334,7 +345,9 @@ describe('DatabaseManager', () => {
         await manager.open(db1)
         const recentBefore = manager.getRecentDatabases()
 
-        await expect(manager.switchDatabase('/nonexistent/bad.db')).rejects.toThrow(DatabaseError)
+        await expect(manager.switchDatabase('/nonexistent/bad.db')).rejects.toThrow(
+          CANNOT_BE_OPENED
+        )
 
         const recentAfter = manager.getRecentDatabases()
         expect(recentAfter).toEqual(recentBefore)
@@ -344,6 +357,22 @@ describe('DatabaseManager', () => {
       }
     })
   })
+
+  it.each(['open', 'switchDatabase'] as const)(
+    '%s never creates a database where the file is gone',
+    async (operation) => {
+      const [current, gone] = [tempDbPath('-1'), newDbPath('-gone')]
+      try {
+        await manager.open(current)
+        await expect(manager[operation](gone)).rejects.toThrow(CANNOT_BE_OPENED)
+        expect(existsSync(gone)).toBe(false)
+        expect(manager.getRecentDatabases().map(({ path }) => path)).toEqual([current])
+      } finally {
+        await manager.close()
+        cleanupDb(current)
+      }
+    }
+  )
 
   describe('openDetectEncryption()', () => {
     it('detects plaintext database', async () => {
@@ -359,16 +388,16 @@ describe('DatabaseManager', () => {
       }
     })
 
-    it('throws DatabaseError for non-existent file', async () => {
+    it('says that a file that is not there cannot be opened', async () => {
       await expect(manager.openDetectEncryption('/nonexistent/bad.db')).rejects.toThrow(
-        DatabaseError
+        CANNOT_BE_OPENED
       )
     })
 
     it('throws for a missing file in an existing folder and does not create it (#489)', async () => {
-      const missing = tempDbPath('-missing')
+      const missing = newDbPath('-missing')
       try {
-        await expect(manager.openDetectEncryption(missing)).rejects.toThrow(DatabaseError)
+        await expect(manager.openDetectEncryption(missing)).rejects.toThrow(CANNOT_BE_OPENED)
         expect(existsSync(missing)).toBe(false)
       } finally {
         cleanupDb(missing)
@@ -528,7 +557,9 @@ describe('DatabaseManager', () => {
       try {
         await manager.open(db1)
 
-        await expect(manager.switchDatabase('/nonexistent/bad.db')).rejects.toThrow(DatabaseError)
+        await expect(manager.switchDatabase('/nonexistent/bad.db')).rejects.toThrow(
+          CANNOT_BE_OPENED
+        )
         expect(manager.getCurrentPath()).toBe(db1)
 
         await manager.switchDatabase(db2)

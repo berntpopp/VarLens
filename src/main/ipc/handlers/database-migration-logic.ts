@@ -18,7 +18,7 @@ import {
   assertNoActiveDatabaseWork,
   trackDatabaseWorker
 } from '../../services/jobs/database-activity'
-import { DatabaseError } from '../../database/errors'
+import { DatabaseError, DatabaseSwitchedError } from '../../database/errors'
 import { PlaintextMigrationError } from '../../database/plaintext-migration'
 import { migratePlaintextToEncryptedOffThread } from '../../database/migrate-off-thread'
 import type { DatabaseManager } from '../../services/DatabaseManager'
@@ -145,6 +145,7 @@ export async function migrateCurrentToEncrypted(
       // Re-verify under the lifecycle lock in case an import/rebuild started
       // between the initial check and acquiring the lock.
       assertNoActiveDatabaseWork('encrypt the database')
+      if (manager.getCurrentPath() !== currentPath) throw new DatabaseSwitchedError()
       await manager.close()
     } catch (error) {
       // We minted a key-store entry above but never touched the database file
@@ -279,7 +280,9 @@ export async function deletePlaintextBackup(
   }
 
   const resolvedBackup = resolve(backupPath)
-  const existed = await onDrive({ task: 'deleteBackup', limitMs: DRIVE_LIMIT_MS }, resolvedBackup)
+  const existed = await manager.whileFileIsDeleted(resolvedBackup, () =>
+    onDrive({ task: 'deleteBackup', limitMs: DRIVE_LIMIT_MS }, resolvedBackup)
+  )
   if (!existed) return { success: true }
 
   mainLogger.info(`Deleted plaintext backup: ${resolvedBackup}`, 'database')

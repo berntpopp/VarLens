@@ -61,7 +61,7 @@ describe('a key registry that cannot be written after a database was opened', ()
   beforeEach(async () => {
     dir = mkdtempSync(join(tmpdir(), 'varlens-key-registry-'))
     manager = new DatabaseManager(new RecentDatabasesService(file('settings.json')))
-    await manager.open(file('a.db'))
+    await manager.createDatabase(file('a.db'))
   })
 
   afterEach(async () => {

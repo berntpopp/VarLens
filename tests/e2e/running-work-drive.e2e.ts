@@ -16,7 +16,7 @@ import {
   withHangingDrive
 } from './helpers/hanging-drive'
 import { stubOpenDialog, stubSaveDialog } from './helpers/seeded-app'
-import { PASSPHRASE } from './helpers/two-databases'
+import { PASSPHRASE, pickDatabase } from './helpers/two-databases'
 
 test.setTimeout(170_000)
 
@@ -84,6 +84,47 @@ test('another database opens at once while the index of the cohort is filled', a
     expect(await open(page, driveFile)).toMatchObject({ success: true })
     expect(await search(page)).toMatchObject({ total_count: 2 })
     await expect.poll(() => count(driveFile, 'compound_het_slots')).toBeGreaterThan(0)
+  })
+})
+
+test('a database that is being deleted is not opened, and nothing new is created for it', async () => {
+  await withHangingDrive(async ({ page, driveFile, localFile, hang, comeBack }) => {
+    // The deletion waits for the thread that fills the index of a.db.
+    hang('writes')
+    void search(page).catch(() => undefined)
+    await page.waitForTimeout(1_000)
+    const picker = page.getByTestId('database-picker')
+    await pickDatabase(page, 'b.db')
+    // The thread keeps a.db open, which is waited for a while.
+    await expect(picker).toContainText('b.db', { timeout: 15_000 })
+
+    await picker.click()
+    const entry = page.locator('.v-list-item').filter({ hasText: driveFile })
+    await entry.getByRole('button', { name: 'Delete file from disk' }).click()
+    const dialog = page.getByRole('dialog').filter({ hasText: 'Delete Database' })
+    await dialog.getByRole('button', { name: 'Delete' }).click()
+    await expect(dialog).toContainText('Deleting a.db')
+    await expect(dialog.getByRole('progressbar')).toBeVisible()
+    await expect(dialog.getByRole('button')).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await page.mouse.click(5, 5)
+    await page.waitForTimeout(1_000)
+    await expect(dialog).toBeVisible()
+    await page.screenshot({ path: test.info().outputPath('deleting.png') })
+
+    // Such as from a page that was loaded again meanwhile.
+    const api = (call: 'open' | 'create'): Promise<unknown> =>
+      page.evaluate(([name, file]) => window.api.database[name](file), [call, driveFile] as const)
+    const refusal = { userMessage: expect.stringContaining('"a.db" is being deleted') }
+    expect(await api('open')).toMatchObject(refusal)
+    expect(await api('create')).toMatchObject(refusal)
+    expect(existsSync(driveFile)).toBe(true)
+
+    comeBack()
+    await expect(dialog).toBeHidden()
+    expect(existsSync(driveFile)).toBe(false)
+    expect(await page.evaluate(() => window.api.database.info())).toMatchObject({ path: localFile })
+    expect(await page.evaluate(() => window.api.cases.list())).toMatchObject([{ name: 'beta' }])
   })
 })
 

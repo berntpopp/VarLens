@@ -37,7 +37,10 @@ const CHANGES: ReadonlySet<DriveFileTask> = new Set([
 
 export class DriveNotAnsweringError extends AppError {
   /** `hasBegun`: a change that nobody can stop any more. */
-  constructor(path: string, hasBegun = false) {
+  constructor(
+    path: string,
+    readonly hasBegun = false
+  ) {
     const drive = `The drive with "${basename(path)}" does not answer.`
     super(
       ErrorCode.DB_ERROR,
@@ -62,6 +65,9 @@ const idle: Worker[] = []
 const running = new Map<string, number>()
 /** Changes that are not over, by path, also those that nobody waits for any more. */
 const changes = new Map<string, Promise<unknown>>()
+
+/** Settles when the last change of that file is over; missing when there is none. */
+export const changeOn = (path: string): Promise<unknown> | undefined => changes.get(path)
 
 type Tasks = typeof DRIVE_FILE_TASKS
 type Args<T extends DriveFileTask> = Parameters<Tasks[T]>

@@ -3,6 +3,7 @@ import type { DatabaseManager } from '../services/DatabaseManager'
 import { InvalidParametersError } from '../ipc/errors'
 import { DATABASE_CONFIG } from '../../shared/config'
 import { DRIVE_LIMIT_MS, onDrive } from '../services/drive/drive-files'
+import { comparablePath } from './path-facts'
 import { PathAuthorityStore } from './path-authority-store'
 
 const dialogAllowedDatabasePaths = new PathAuthorityStore()
@@ -64,7 +65,7 @@ export async function assertNotDatabaseFile(
     onDrive({ task: 'realPaths', limitMs: DRIVE_LIMIT_MS }, target),
     ...[...known].map(realDatabaseFiles)
   ])
-  if (databases.flat().map(comparable).includes(comparable(realTarget[0]))) {
+  if (databases.flat().map(comparablePath).includes(comparablePath(realTarget[0]))) {
     throw new InvalidParametersError(
       'Export target is a database file',
       DATABASE_CONFIG.MESSAGES.EXPORT_TARGET_IS_DATABASE
@@ -80,10 +81,6 @@ async function realDatabaseFiles(path: string): Promise<string[]> {
     return [path, ...files].map((file) => resolve(file))
   }
 }
-
-/** macOS and Windows file systems are case-insensitive by default. */
-const comparable = (path: string): string =>
-  process.platform === 'linux' ? path : path.toLowerCase()
 
 /** Test-only reset helper. Do not call from production code. */
 export function __resetDatabasePathAllowlistForTests(): void {

@@ -41,7 +41,7 @@ describe('SqliteStorageSession on a drive that may stop answering', () => {
   beforeEach(async () => {
     dir = mkdtempSync(join(tmpdir(), 'varlens-session-drive-'))
     file = join(dir, 'a.db')
-    expect(await migrateSqliteOffThread(file)).toMatchObject({ ran: true })
+    expect(await migrateSqliteOffThread(file, undefined, true)).toMatchObject({ ran: true })
     session = createSqliteStorageSession(file, undefined, paths, true)
     blocker = new Database(file)
   })
