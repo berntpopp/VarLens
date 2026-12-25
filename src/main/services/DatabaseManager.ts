@@ -316,9 +316,9 @@ export class DatabaseManager {
     return Promise.race([run, isLost])
   }
 
-  /** The database is just being encrypted, or gets another password. */
-  isChangingKey(): boolean {
-    return this.lock !== null
+  /** Not null, and another one each time, while the database is encrypted or its password changed. */
+  getKeyChange(): object | null {
+    return this.lock
   }
 
   private async closeUnlocked(): Promise<void> {
