@@ -18,7 +18,7 @@ import { selectCaseByName } from './perf-fixture'
 import { launchSeededApp, stubOpenDialog } from './seeded-app'
 import { importCase } from './two-databases'
 
-const MODES = { all: '1', reads: '2', writes: '3', slow: '4' }
+const MODES = { all: '1', reads: '2', writes: '3', slow: '4', renames: '5' }
 
 /** A folder whose files can be made to hang, for apps that are launched with it. */
 export interface SimulatedDrive {
@@ -28,7 +28,7 @@ export interface SimulatedDrive {
   launch: <T>(start: () => Promise<T>) => Promise<T>
   /**
    * `reads`: only those, as long as the computer remembers the names of the files. `writes`:
-   * only those. `slow`: it answers everything, but only after 200 ms.
+   * only those, and so `renames`. `slow`: it answers everything, but only after 200 ms.
    */
   hang: (what?: keyof typeof MODES) => void
   comeBack: () => void
@@ -180,3 +180,43 @@ export function measureMain(app: ElectronApplication): () => number {
   void ask().catch(() => undefined)
   return () => Math.max(longest, asked === 0 ? 0 : Date.now() - asked)
 }
+
+export type State = 'answers' | 'slow' | 'lost'
+
+export const stateOf = (page: Page): Promise<State> =>
+  page.evaluate(async () => {
+    const info = await window.api.database.info()
+    return info !== null && 'drive' in info && info.drive !== undefined ? info.drive : 'answers'
+  })
+export const becomes = (page: Page, state: State): Promise<void> =>
+  expect.poll(() => stateOf(page), { timeout: 60_000 }).toBe(state)
+
+/** Opens a database without the page, and then shows it. */
+export async function open(page: Page, path: string, password?: string): Promise<unknown> {
+  const answer = await page.evaluate(
+    ([file, key]) => window.api.database.open(file as string, key),
+    [path, password]
+  )
+  await showOpenDatabase(page)
+  return answer
+}
+
+/** The question at quit; the real one is a dialog of the operating system. */
+export async function watchQuestion(app: ElectronApplication, answer: number | null): Promise<void> {
+  await app.evaluate(({ dialog }, button) => {
+    dialog.showMessageBox = ((_window: unknown, options: Electron.MessageBoxOptions) => {
+      process.stdout.write(`QUESTION ${options.message}\n`)
+      return new Promise((done) => {
+        const response = button ?? options.cancelId ?? 0
+        if (button !== null) done({ response, checkboxChecked: false })
+        options.signal?.addEventListener('abort', () => done({ response, checkboxChecked: false }))
+      })
+    }) as unknown as typeof dialog.showMessageBox
+  }, answer)
+}
+export const isAsked = (app: ElectronApplication): Promise<string> =>
+  new Promise((done) => {
+    app.process().stdout?.on('data', (data) => {
+      if (String(data).includes('QUESTION')) done(String(data))
+    })
+  })

@@ -136,7 +136,7 @@ export function registerCohortHandlers({
  * the rebuild so the UI can show a progress indicator.
  */
 export function triggerStartupRebuildIfNeeded(db: DatabaseService): void {
-  const stop = watchCompoundHetIndex(async () => {
+  const stop = watchCompoundHetIndex(db.getPath(), async () => {
     if (db.isOpen()) await prepareCompoundHetIndex({}, db)
     else stop()
   })

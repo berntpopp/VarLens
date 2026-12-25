@@ -32,9 +32,9 @@ vi.mock('../../../src/main/storage/compound-het-fill', async (importOriginal) =>
     rowsLeft,
     fill
   ) =>
-    actual.fillCompoundHetIndexFor(search, database, rowsLeft, () => {
+    actual.fillCompoundHetIndexFor(search, database, rowsLeft, (stop) => {
       filled.push(database)
-      return fill()
+      return fill(stop)
     })
   return { ...actual, fillCompoundHetIndexFor }
 })

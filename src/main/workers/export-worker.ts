@@ -22,7 +22,7 @@ async function runCohort(msg: ExportMainMessage & { type: 'start-cohort' }): Pro
       },
       msg.tempFilePath,
       msg.tempFilePrecreated,
-      { filters: msg.filters }
+      { filters: msg.filters, gate: msg.gate }
     )
     postMsg({ type: 'complete', ...result })
   } catch (error) {
@@ -46,6 +46,7 @@ async function run(msg: ExportMainMessage & { type: 'start' }): Promise<void> {
       outputFilePath: msg.outputFilePath,
       tempFilePath: msg.tempFilePath,
       tempFilePrecreated: msg.tempFilePrecreated,
+      gate: msg.gate,
       format: msg.format,
       caseName: msg.caseName,
       filters: msg.filters,

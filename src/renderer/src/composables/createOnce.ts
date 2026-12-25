@@ -7,6 +7,7 @@
  * Only for panels, gene lists, families and case comments. A second preset, tag or
  * metric of the same name is refused by the database, and the first is complete.
  */
+import { trackSave } from '../stores/saves-under-way'
 import { isIpcError } from '../../../shared/types/errors'
 
 export function createOnce<T extends { id: number }>(
@@ -19,7 +20,7 @@ export function createOnce<T extends { id: number }>(
   /** The records before the first create that was not answered. */
   let before: ReadonlySet<number> | null = null
 
-  return async (isSame, send) => {
+  const create: ReturnType<typeof createOnce<T>> = async (isSame, send) => {
     const records = await list()
     for (const record of records) {
       if (before?.has(record.id) !== false || !(await isSame(record))) continue
@@ -36,4 +37,5 @@ export function createOnce<T extends { id: number }>(
       throw error
     }
   }
+  return (isSame, send) => trackSave(create(isSame, send))
 }

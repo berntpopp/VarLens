@@ -20,6 +20,7 @@ import {
   UNCONFIRMED,
   type SwitchStep
 } from '../../../src/renderer/src/stores/database-switch'
+import { trackSave } from '../../../src/renderer/src/stores/saves-under-way'
 import { useDatabaseStore } from '../../../src/renderer/src/stores/databaseStore'
 import { createMockApi } from '../../utils/mock-api'
 import { installCapabilities } from '../helpers/capabilities'
@@ -199,6 +200,19 @@ describe('opening another database while something is typed', () => {
       }) as never
       await saveBeforeQuit(window.api)
       expect(calls).toEqual(['save for alpha', 'finishWrites', 'finishWrites'])
+    })
+
+    it('is not done while a save still reads what is stored, which looks like a view', async () => {
+      let answer!: () => void
+      void trackSave(new Promise<void>((done) => (answer = done)))
+      const isDone = vi.fn()
+      const saving = saveBeforeQuit(window.api).then(isDone)
+      await vi.waitFor(() =>
+        expect(calls.filter((call) => call === 'finishWrites').length).toBeGreaterThan(2)
+      )
+      expect(isDone).not.toHaveBeenCalled()
+      answer()
+      await saving
     })
 
     it('is not done while something was refused, but as soon as that is saved', async () => {

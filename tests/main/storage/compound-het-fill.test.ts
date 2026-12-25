@@ -1,10 +1,11 @@
 /** When a cohort search fills the compound-het index, and which searches wait for it. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { mainLogger } from '../../../src/main/services/MainLogger'
 import { jobRunner } from '../../../src/main/services/jobs/runner'
+import { mainLogger } from '../../../src/main/services/MainLogger'
 import {
   fillCompoundHetIndexFor,
+  holdCompoundHetFill,
   watchCompoundHetIndex
 } from '../../../src/main/storage/compound-het-fill'
 
@@ -53,7 +54,7 @@ describe('filling the compound-het index before a cohort search', () => {
   it('a search stops waiting after a while', async () => {
     const { fill, end } = job()
     const search = fillCompoundHetIndexFor(COMPOUND_HET, 'slow', 1000, fill)
-    await vi.advanceTimersByTimeAsync(4_000)
+    await vi.advanceTimersByTimeAsync(2_000)
     expect(await isDone(search)).toBe(false)
     await vi.advanceTimersByTimeAsync(2_000)
     expect(await isDone(search)).toBe(true)
@@ -68,9 +69,9 @@ describe('filling the compound-het index before a cohort search', () => {
     end()
   })
 
-  it('looks by itself whether something is missing, but not during an import', async () => {
+  it('looks by itself whether something is missing, but not while others need the database', async () => {
     const check = vi.fn(() => Promise.reject(new Error('the drive does not answer')))
-    const stop = watchCompoundHetIndex(check)
+    const stop = watchCompoundHetIndex('watched', check)
     await vi.advanceTimersByTimeAsync(6_000)
     expect(check).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(5_000)
@@ -80,6 +81,10 @@ describe('filling the compound-het index before a cohort search', () => {
     await vi.advanceTimersByTimeAsync(20_000)
     expect(check).toHaveBeenCalledTimes(2)
     running.mockRestore()
+    const { release } = holdCompoundHetFill('watched')
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(check).toHaveBeenCalledTimes(2)
+    release()
     await vi.advanceTimersByTimeAsync(5_000)
     expect(check).toHaveBeenCalledTimes(3)
 
@@ -98,5 +103,44 @@ describe('filling the compound-het index before a cohort search', () => {
     await vi.advanceTimersByTimeAsync(6 * 60 * 1000)
     await fillCompoundHetIndexFor(COMPOUND_HET, 'broken', 1000, fill)
     expect(fill).toHaveBeenCalledTimes(2)
+  })
+
+  it('is stopped for a step that needs the database, and goes on after it', async () => {
+    const error = vi.spyOn(mainLogger, 'error').mockImplementation(() => undefined)
+    let endThread!: () => void
+    const fill = vi.fn(
+      (stop: AbortSignal) =>
+        new Promise<void>((_, reject) => {
+          endThread = () => stop.aborted && reject(new Error('exited with code 1'))
+        })
+    )
+    const search = fillCompoundHetIndexFor(COMPOUND_HET, 'held', 1000, fill)
+    expect(await isDone(search)).toBe(false)
+    const { stopped, release } = holdCompoundHetFill('held')
+    // The search gets its answer although the thread may hang; the step can wait for it.
+    expect(await isDone(search)).toBe(true)
+    expect(await isDone(stopped!)).toBe(false)
+    endThread()
+    expect(await isDone(stopped!)).toBe(true)
+
+    // Nothing starts meanwhile, in this database, and no search waits.
+    const second = holdCompoundHetFill('held')
+    expect(second.stopped).toBeUndefined()
+    release()
+    await fillCompoundHetIndexFor(COMPOUND_HET, 'held', 1000, fill)
+    expect(fill).toHaveBeenCalledTimes(1)
+    const other = job()
+    void fillCompoundHetIndexFor(COMPOUND_HET, 'another', 1000, other.fill)
+    expect(other.started()).toBe(1)
+    other.end()
+
+    // At once, not after the pause that follows a failure.
+    second.release()
+    const next = job()
+    const again = fillCompoundHetIndexFor(COMPOUND_HET, 'held', 1000, next.fill)
+    expect(next.started()).toBe(1)
+    next.end()
+    await again
+    expect(error).not.toHaveBeenCalled()
   })
 })

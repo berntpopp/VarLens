@@ -21,7 +21,8 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import workerThreads from 'node:worker_threads'
 import { setMigrationWorkerPathForTesting } from '../../../src/main/database/migrate-off-thread'
-import { DatabaseError, WrongPasswordError } from '../../../src/main/database/errors'
+import { WrongPasswordError } from '../../../src/main/database/errors'
+import { ConflictError } from '../../../src/main/ipc/errors'
 import { swapInRekeyedCopy } from '../../../src/main/database/rekeyed-copy'
 import { trackDatabaseWorker } from '../../../src/main/services/jobs/database-activity'
 import { jobRunner } from '../../../src/main/services/jobs/runner'
@@ -147,7 +148,7 @@ describe('SqliteStorageSession.rekey', () => {
     const job = jobRunner.enqueue('case_delete', {}, () => gate.promise)
 
     try {
-      await expect(current.rekey(NEW_KEY)).rejects.toThrow(DatabaseError)
+      await expect(current.rekey(NEW_KEY)).rejects.toThrow(ConflictError)
       await expect(current.rekey(NEW_KEY)).rejects.toThrow(/in progress/i)
       expect(current.getEncryptionKey()).toBe(OLD_KEY)
     } finally {

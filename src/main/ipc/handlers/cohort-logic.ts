@@ -18,6 +18,7 @@ import type {
   RebuildWorkerRequest,
   RebuildWorkerResponse
 } from '../../workers/rebuild-summary-worker'
+import { leaveBehind } from '../../services/drive/stuck-threads'
 import { fillCompoundHetIndexFor } from '../../storage/compound-het-fill'
 import type { StorageSession } from '../../storage/session'
 import { AssociationEngine } from '../../statistics/AssociationEngine'
@@ -124,7 +125,8 @@ function runRebuildWorker(
   dbPath: string,
   encryptionKey?: string,
   onProgress?: (data: CohortRebuildProgressData) => void,
-  task?: RebuildWorkerRequest['task']
+  /** Instead of the rebuild. After `stop` it rolls back, and rejects once its thread is gone. */
+  task?: { name: RebuildWorkerRequest['task']; stop: AbortSignal }
 ): Promise<void> {
   return new Promise<void>((promiseResolve: () => void, promiseReject: (err: Error) => void) => {
     const workerPath = resolve(__dirname, 'rebuild-summary-worker.js')
@@ -173,7 +175,9 @@ function runRebuildWorker(
       }
     })
 
-    worker.postMessage({ dbPath, encryptionKey, task } satisfies RebuildWorkerRequest)
+    task?.stop.addEventListener('abort', () => void leaveBehind(worker), { once: true })
+
+    worker.postMessage({ dbPath, encryptionKey, task: task?.name } satisfies RebuildWorkerRequest)
   })
 }
 
@@ -245,11 +249,9 @@ export async function prepareCompoundHetIndex(
   const path = db.getPath()
   const rowsLeft = path === ':memory:' ? null : await readDb(db, 'cohort:compoundHetRowsLeft')
   if (rowsLeft === null) return
-  await fillCompoundHetIndexFor(params, path, rowsLeft, () =>
-    trackDatabaseWorker(
-      'compound-het index',
-      runRebuildWorker(path, db.getEncryptionKey(), undefined, 'compound_het_index')
-    )
+  // Not `trackDatabaseWorker`: whoever needs the file does not wait for it but stops it.
+  await fillCompoundHetIndexFor(params, path, rowsLeft, (stop) =>
+    runRebuildWorker(path, db.getEncryptionKey(), undefined, { name: 'compound_het_index', stop })
   )
 }
 

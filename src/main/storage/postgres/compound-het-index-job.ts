@@ -326,10 +326,11 @@ export async function prepareCompoundHetIndex(
   if (rows[0]?.gap !== true) return
   const left = await scope.pool.query<{ left_rows: string }>(rowsLeftSql(tables))
   const rowsLeft = Number(left.rows[0]?.left_rows ?? 0)
-  await fillCompoundHetIndexFor(search, scope.schema, rowsLeft, async () => {
+  await fillCompoundHetIndexFor(search, scope.schema, rowsLeft, async (stop) => {
     const isFilled = await runCompoundHetSteps(
       (size) => fillCompoundHetIndexStep(scope, size),
-      LOCK_POLL_MAX_MS + 50
+      LOCK_POLL_MAX_MS + 50,
+      stop
     )
     if (isFilled) await scope.pool.query(`ANALYZE ${tables.table(COMPOUND_HET_CARRIERS)}`)
   })

@@ -237,16 +237,18 @@ const BUSY_PAUSE_MS = 1_000
  * Runs `step` until all is done. The pause after each is longer than the time between two
  * attempts of a writer that waits for the lock, so every one gets it. The next step reads
  * more or fewer variants, by the time that this one took: a slow disk holds nobody up
- * either. Returns whether there was anything to do.
+ * either. Returns whether something was done and nothing is left; false after `stop`.
  */
 export async function runCompoundHetSteps(
   step: (size: StepSize) => Promise<CompoundHetStep>,
-  pauseMs: number
+  pauseMs: number,
+  stop?: AbortSignal
 ): Promise<boolean> {
   const size: StepSize = { alone: FIRST_VARIANTS, child: FIRST_VARIANTS }
   for (let steps = 0; ; steps++) {
     const { done, stored, busy } = await step(size)
     if (done) return steps > 0
+    if (stop?.aborted === true) return false
     if (stored !== undefined) {
       const { batch, lockedMs } = stored
       const factor = Math.min(1.5, (LOCK_AIM_MS * batch.share) / Math.max(1, lockedMs))
@@ -255,6 +257,9 @@ export async function runCompoundHetSteps(
         size[kind] = Math.min(MAX_VARIANTS, Math.max(MIN_VARIANTS, next))
       }
     }
-    await new Promise((resolve) => setTimeout(resolve, busy === true ? BUSY_PAUSE_MS : pauseMs))
+    await new Promise((resolve) => {
+      setTimeout(resolve, busy === true ? BUSY_PAUSE_MS : pauseMs)
+      stop?.addEventListener('abort', resolve, { once: true })
+    })
   }
 }

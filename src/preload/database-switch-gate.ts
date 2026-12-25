@@ -8,8 +8,8 @@ import {
 
 /**
  * Calls that no field waits for when it saves: runs, lookups and table reads,
- * which may take minutes. Any other call counts as part of a save, also a read,
- * since most fields read what is stored before they write.
+ * which may take minutes. Any other one may be part of a save, also a read, since
+ * most fields read what is stored before they write.
  */
 const NOT_PART_OF_A_SAVE =
   /^(batch-import|cohort|database|export|gene-ref|gnomad|hpo|hpo-data|import|jobs|myvariant|protein|reference-services|shell|spliceai|variants|vep):|^cases:(delete|list|query|startDelete)|^panels:(search|import|generate|autocomplete|validate)/
@@ -44,6 +44,11 @@ const isForAnyDatabase = (channel: string): boolean =>
 
 /** How long a switch waits for saves on their way before the user is asked. */
 const LIMIT_MS = 5000
+/**
+ * So long for reads, which are rather those of a view: the page knows which saves have not
+ * come to their write yet (renderer/src/stores/saves-under-way.ts).
+ */
+const READS_LIMIT_MS = 2000
 const POLL_MS = 20
 
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
@@ -51,7 +56,7 @@ const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 export interface DatabaseSwitchGate {
   /** From now on every call goes through the gate. */
   install: (ipc: Pick<IpcRenderer, 'invoke'>) => void
-  /** Resolves true once all saves on their way are answered, false when that takes too long. */
+  /** Resolves true once all writes on their way are answered, false when that takes too long. */
   finishWrites: () => Promise<boolean>
   /**
    * The page shows this session only; what it writes from here on is meant for it, and
@@ -76,13 +81,16 @@ export function createDatabaseSwitchGate(): DatabaseSwitchGate {
   let shownSession: string | null = null
   /** Counts the databases shown, to tell which one a call was made for. */
   let shown = 0
-  let saves = 0
+  let writes = 0
+  let reads = 0
 
   async function finishWrites(): Promise<boolean> {
-    const end = Date.now() + LIMIT_MS
+    const start = Date.now()
+    const isQuiet = (): boolean =>
+      writes === 0 && (reads === 0 || Date.now() > start + READS_LIMIT_MS)
     // Twice in a row: between its read and its write a save is not on its way.
-    for (let quiet = 0; quiet < 2; quiet = saves === 0 ? quiet + 1 : 0) {
-      if (Date.now() > end) return false
+    for (let quiet = 0; quiet < 2; quiet = isQuiet() ? quiet + 1 : 0) {
+      if (Date.now() > start + LIMIT_MS) return false
       await delay(POLL_MS)
     }
     return true
@@ -96,11 +104,16 @@ export function createDatabaseSwitchGate(): DatabaseSwitchGate {
         shownSession === null ? [] : [{ varlensDatabaseSession: shownSession }]
       const sent = mayWriteToDatabase(channel) ? [...args, ...tag] : args
       const isSave = !isPreAuthChannel(channel) && !NOT_PART_OF_A_SAVE.test(channel)
+      const isWrite = isSave && mayWriteToDatabase(channel)
+      const count = (one: 1 | -1): void => {
+        if (isWrite) writes += one
+        else if (isSave) reads += one
+      }
       const shownAtCall = shown
-      if (isSave) saves++
+      count(1)
       const answer = (async () => sendNow(channel, ...sent))()
       await Promise.allSettled([answer])
-      if (isSave) saves--
+      count(-1)
       if (shown !== shownAtCall && !isForAnyDatabase(channel)) {
         throw new Error(DATABASE_CONFIG.MESSAGES.OTHER_SHOWN)
       }

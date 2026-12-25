@@ -8,6 +8,7 @@ import type { Database as DatabaseType } from 'better-sqlite3-multiple-ciphers'
 import { CohortService } from '../database/cohort'
 import { isCohortSummaryStale } from '../database/cohort-summary-case-removal'
 import { CohortSummaryRefreshingError } from '../../shared/errors/cohort-summary-refreshing'
+import type { ChangeGate } from '../services/drive/change-gate'
 import type { CohortSearchParams } from '../../shared/types/cohort'
 import { streamToExportFile, type ExportColumn } from './export-pipeline'
 import { formatCellValue } from './export-renderer'
@@ -51,6 +52,8 @@ export const COHORT_EXPORT_COLUMNS: readonly ExportColumn[] = [
 export interface CohortExportOptions {
   /** The filters as the user set them, for the info sheet (default: `params`). */
   filters?: CohortSearchParams
+  /** See `StreamToExportFileOptions`. */
+  gate?: ChangeGate
   /** Data rows of the sheet; Excel's row limit unless a test lowers it. */
   maxRows?: number
 }
@@ -123,7 +126,8 @@ export async function runCohortExport(
     await streamToExportFile(xlsxStream(sheet, result, info), {
       outputFilePath,
       customTempFilePath,
-      tempFilePrecreated
+      tempFilePrecreated,
+      gate: options.gate
     })
 
     onProgress(result.rowCount, totalCount)

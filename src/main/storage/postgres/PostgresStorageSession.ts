@@ -233,7 +233,7 @@ export class PostgresStorageSession implements StorageSession {
     }
 
     const scope = { pool: this.pool, schema: options.config.schema }
-    this.stopWatching = watchCompoundHetIndex(() => prepareCompoundHetIndex(scope))
+    this.stopWatching = watchCompoundHetIndex(scope.schema, () => prepareCompoundHetIndex(scope))
 
     this.pool.on('error', (error: Error) => {
       const message = error instanceof Error ? error.message : String(error)

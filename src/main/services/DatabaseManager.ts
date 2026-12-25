@@ -190,7 +190,7 @@ export class DatabaseManager {
   }
 
   private async switchDatabaseUnlocked(newPath: string, key?: string): Promise<void> {
-    await this.assertIdle('switch database')
+    await this.assertIdle('open another database')
     let newSession: StorageSession | null = null
     try {
       this.switches.assertNotCancelled()
@@ -265,7 +265,7 @@ export class DatabaseManager {
     }
 
     return this.serialize(async () => {
-      await this.assertIdle('switch database')
+      await this.assertIdle('open another database')
       await this.replaceSession(session, null)
     })
   }
@@ -314,6 +314,11 @@ export class DatabaseManager {
     })
     this.lockReleased = run.catch(() => undefined)
     return Promise.race([run, isLost])
+  }
+
+  /** The database is just being encrypted, or gets another password. */
+  isChangingKey(): boolean {
+    return this.lock !== null
   }
 
   private async closeUnlocked(): Promise<void> {
@@ -520,7 +525,11 @@ export class DatabaseManager {
    * Rejects with DatabaseError if no database is open, work is in progress, or the rekey fails
    */
   async rekey(newPassword: string): Promise<void> {
-    await this.withLifecycleLock(async () => this.getCurrentSession().rekey(newPassword))
+    await this.withLifecycleLock(async () => {
+      const path = this.getCurrentPath()
+      if (path !== null) await this.leftWork.on(path)
+      await this.getCurrentSession().rekey(newPassword)
+    })
   }
 
   /**
@@ -555,7 +564,14 @@ export class DatabaseManager {
       this.lifecycleTail = Promise.resolve()
       this.lockReleased = Promise.resolve()
     }
-    const run = this.lifecycleTail.then(step)
+    const run = this.lifecycleTail.then(async () => {
+      const release = this.leftWork.holdIndexFill(this.currentSession)
+      try {
+        return await step()
+      } finally {
+        release()
+      }
+    })
     this.lifecycleTail = run.catch(() => undefined)
     return run
   }
