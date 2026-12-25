@@ -9,6 +9,7 @@
       variant="text"
       color="secondary"
       :loading="saving"
+      :disabled="!isLoaded"
       data-testid="case-snapshot-save"
       @click="handleSaveSnapshot"
     >
@@ -130,6 +131,8 @@ const { api } = useApiService()
 const savedSnapshot = ref<CaseFilterSnapshotPayload | null>(null)
 /** As it is stored: the case's snapshot is shared, and only the one shown here is replaced. */
 let savedText: string | null = null
+/** Nothing is saved over a snapshot that is not read yet. */
+const isLoaded = ref(false)
 const reportSaveError = useSaveErrorSnack('filters')
 const saving = ref(false)
 const restoring = ref(false)
@@ -173,10 +176,14 @@ async function buildCurrentStamp(caseId: number): Promise<CaseFilterSnapshotStam
 }
 
 async function loadSavedSnapshot(caseId: number): Promise<void> {
+  // A refused save of a case that is no longer open asks for it too.
+  if (drawerState !== undefined && drawerState.caseId.value !== caseId) return
   driftWarnings.value = []
   savedText = null
+  isLoaded.value = false
   if (!api || caseId <= 0) {
     savedSnapshot.value = null
+    isLoaded.value = true
     return
   }
   try {
@@ -185,10 +192,12 @@ async function loadSavedSnapshot(caseId: number): Promise<void> {
     const row = list.find((item) => item.id_type === CASE_FILTER_SNAPSHOT_ID_TYPE)
     savedText = row?.id_value ?? null
     savedSnapshot.value = parseCaseFilterSnapshot(savedText)
+    isLoaded.value = true
   } catch (e) {
     if (drawerState !== undefined && drawerState.caseId.value !== caseId) return
     logService.warn(`Failed to load case filter snapshot: ${String(e)}`, 'filters')
     savedSnapshot.value = null
+    isLoaded.value = true
   }
 }
 

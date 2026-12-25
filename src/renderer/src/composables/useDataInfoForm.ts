@@ -161,6 +161,8 @@ export function useDataInfoForm(
       const { value, seen, markSeen } = drafts[field]
       const change = { field, text: value.value, seen: seen.value }
       markSeen(value.value)
+      // The list may still be open: the next change is made to what is saved now.
+      if (atOpening.has(field)) atOpening.set(field, value.value)
       return change
     })
     if (changes.length === 0) return Promise.resolve()
