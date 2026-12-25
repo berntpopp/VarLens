@@ -123,9 +123,13 @@ describe('association-logic (web in-process runner)', () => {
 
   it('lets other work run between genes, by elapsed time and not by gene count', async () => {
     const genes = largeRun()
-    const start = performance.now()
-    for (const gene of genes) computeGeneAssociation(expandGene(gene, LARGE_SAMPLES), 'beta_maf')
-    const work = performance.now() - start
+    // The fastest of a few: the first is slower than the run, and so is any on a busy machine.
+    let work = Infinity
+    for (let i = 0; i < 4; i++) {
+      const start = performance.now()
+      for (const gene of genes) computeGeneAssociation(expandGene(gene, LARGE_SAMPLES), 'beta_maf')
+      work = Math.min(work, performance.now() - start)
+    }
 
     let turns = 0
     let running = true
