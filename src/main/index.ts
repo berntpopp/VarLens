@@ -35,7 +35,7 @@ import { triggerStartupRebuildIfNeeded } from './ipc/handlers/cohort'
 import { safeEmit } from './ipc/utils/safeEmit'
 import { installQuitCleanup, QUIT_CLEANUP_TIMEOUT_MS, type StuckThreads } from './quit-cleanup'
 import { isAnyThreadStuck } from './services/drive/stuck-threads'
-import { askBeforeClosing, mayQuit } from './unsaved-question'
+import { askBeforeClosing, mayQuitNow } from './unsaved-question'
 import { sweepStaleZipTempDirs } from './import/TempDirectoryManager'
 import { cleanupAllZipExtractions } from './ipc/handlers/batch-import-logic'
 import { cancelActiveExport } from './ipc/handlers/export-logic'
@@ -387,7 +387,7 @@ if (gotTheLock !== true) {
       app.once('quit', () => process.kill(process.pid, 'SIGKILL'))
     }
   }
-  installQuitCleanup(app, cleanUp, QUIT_CLEANUP_TIMEOUT_MS, stuckThreads, mayQuit)
+  installQuitCleanup(app, cleanUp, QUIT_CLEANUP_TIMEOUT_MS, stuckThreads, mayQuitNow)
 
   // Quit when all windows are closed, except on macOS. There, it's common
   // for applications and their menu bar to stay active until the user quits
