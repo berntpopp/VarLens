@@ -193,6 +193,20 @@ describe('waiting for saves', () => {
     expect(await done).toBe(true)
   })
 
+  it('waits only briefly for the reads of a view, and finds nothing unsaved in them', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const { invoke, gate } = setup()
+    // A row was clicked, and the drive does not answer.
+    for (const channel of ['annotations:batchGet', 'transcripts:list', 'case-metadata:get'])
+      void invoke(channel, 1)
+    let isDone: boolean | undefined
+    void gate.finishWrites().then((answered) => (isDone = answered))
+    await vi.advanceTimersByTimeAsync(1900)
+    expect(isDone).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(isDone).toBe(true)
+  })
+
   it('does not wait for runs and table reads, and gives up on a save that takes too long', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     const { invoke, gate } = setup()

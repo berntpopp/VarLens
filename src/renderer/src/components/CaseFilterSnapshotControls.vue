@@ -108,6 +108,7 @@ import { useApiService } from '../composables/useApiService'
 import { unwrapDeleted, unwrapSaved } from '../composables/refused-saves'
 import { useSaveErrorSnack } from '../composables/useSaveErrorSnack'
 import { logService } from '../services/LogService'
+import { trackSave } from '../stores/saves-under-way'
 import { unwrapIpcResult } from '../../../shared/types/errors'
 import { isFromOtherDatabase } from '../utils/ipc-result'
 import { createFilterState } from '../../../shared/filters/filterDefaults'
@@ -201,7 +202,9 @@ if (drawerState) {
   )
 }
 
-async function handleSaveSnapshot(): Promise<void> {
+const handleSaveSnapshot = (): Promise<void> => trackSave(saveSnapshot())
+
+async function saveSnapshot(): Promise<void> {
   if (!drawerState || !api) return
   const caseId = drawerState.caseId.value
   const shown = savedText

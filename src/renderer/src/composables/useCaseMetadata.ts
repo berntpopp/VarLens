@@ -25,6 +25,7 @@ import type {
   CaseSex,
   FullCaseMetadata
 } from '../../../shared/types/api'
+import { trackSave } from '../stores/saves-under-way'
 import { formatError } from '../utils/ipc-result'
 import type { ExpectedValues } from '../../../shared/types/expected-values'
 import { unwrapIpcResult, type IpcResult } from '../../../shared/types/errors'
@@ -95,7 +96,14 @@ function isCurrentGeneration(generation: number): boolean {
   return generation === cacheGeneration
 }
 
-async function serializeCaseMutation<T>(
+const serializeCaseMutation = <T>(
+  caseId: number,
+  generation: number,
+  mutation: () => Promise<T>
+): Promise<T | typeof STALE_MUTATION> => trackSave(inCaseQueue(caseId, generation, mutation))
+
+/** After the mutations and reads of the case that came before. */
+async function inCaseQueue<T>(
   caseId: number,
   generation: number,
   mutation: () => Promise<T>
@@ -200,7 +208,7 @@ export function useCaseMetadata() {
         continue
       }
       outdatedCases.add(caseId)
-      void serializeCaseMutation(caseId, cacheGeneration, () => readMetadata(caseId))
+      void inCaseQueue(caseId, cacheGeneration, () => readMetadata(caseId))
     }
   }
 
