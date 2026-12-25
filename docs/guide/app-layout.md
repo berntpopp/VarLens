@@ -36,6 +36,10 @@ If you quit or close the window while something is not saved yet, VarLens waits 
 then asks. Choose **Back to VarLens** to look at it, or **Quit anyway** to give it up. As soon as
 everything is saved, the question disappears and VarLens quits by itself.
 
+A save that was refused is not tried again by itself, for example when another program kept a
+table of the PostgreSQL server locked for more than 5 seconds. The text is still in its field: go
+back, click into the field and leave it again.
+
 VarLens also asks when something is still running, and quits by itself when that is done. If you
 choose **Quit anyway**:
 

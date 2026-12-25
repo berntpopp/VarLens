@@ -50,8 +50,21 @@ export function describeRunningWork(workers: readonly string[] = []): RunningWor
   return [...new Set([...jobs, ...workers.map((name) => WORKERS[name] ?? { name })])]
 }
 
+export interface LostWork extends Required<RunningWork> {
+  /** Which jobs that are, to tell them from others of the same name. */
+  parts: unknown[]
+}
+
 /** What the end of the app would cut off now, and what does not go on by itself. */
-export function describeWorkLostAtQuit(isChangingKey: boolean): Array<Required<RunningWork>> {
-  const work = [...(isChangingKey ? [KEY_CHANGE] : []), ...describeRunningWork()]
-  return work.filter((one): one is Required<RunningWork> => one.atQuit !== undefined)
+export function describeWorkLostAtQuit(keyChange: object | null): LostWork[] {
+  const running: Array<[RunningWork, unknown]> = jobRunner
+    .list({ status: 'running' })
+    .map(({ kind, id }) => [JOBS[kind], id])
+  if (keyChange !== null) running.unshift([KEY_CHANGE, keyChange])
+  const lost = new Map<string, LostWork>()
+  for (const [{ name, atQuit }, part] of running) {
+    if (atQuit === undefined) continue
+    lost.set(name, { name, atQuit, parts: [...(lost.get(name)?.parts ?? []), part] })
+  }
+  return [...lost.values()]
 }

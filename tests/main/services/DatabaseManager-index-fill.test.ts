@@ -3,7 +3,7 @@
  * needs the file or closes it stops that, instead of being refused or waiting for it.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseManager } from '../../../src/main/services/DatabaseManager'
@@ -78,5 +78,41 @@ describe('while the compound-het index is filled', () => {
 
     void fillCompoundHetIndexFor(SEARCH, a, fill)
     expect(events.at(-1)).toBe('starts')
+  })
+
+  it('does not count as a lost drive when it is slow to stop after a switch that failed', async () => {
+    await manager.close()
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    let endStatement!: () => void
+    try {
+      await manager.open(a, 'first')
+      const states = vi.fn()
+      manager.onDriveState = states
+      const stopped = vi.fn()
+      void fillCompoundHetIndexFor(SEARCH, a, (stop) => {
+        stop.addEventListener('abort', stopped)
+        return new Promise((done) => (endStatement = done))
+      })
+      writeFileSync(b, 'not a database'.repeat(500))
+      await expect(manager.switchDatabase(b, 'wrong')).rejects.toThrow()
+      expect(stopped).toHaveBeenCalledOnce()
+
+      for (let second = 0; second < 25; second++) {
+        vi.advanceTimersByTime(1_000)
+        await new Promise((done) => setTimeout(done, 10))
+      }
+      expect(states).not.toHaveBeenCalled()
+      expect(manager.getDrive()).toEqual({ state: 'answers', refusal: null })
+      // Whoever needs the file still waits for that thread.
+      const isRekeyed = vi.fn()
+      const rekeying = manager.rekey('second').then(isRekeyed)
+      await new Promise((done) => setTimeout(done, 50))
+      expect(isRekeyed).not.toHaveBeenCalled()
+      endStatement()
+      await rekeying
+    } finally {
+      endStatement()
+      vi.useRealTimers()
+    }
   })
 })

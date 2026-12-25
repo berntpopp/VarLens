@@ -316,9 +316,9 @@ export class DatabaseManager {
     return Promise.race([run, isLost])
   }
 
-  /** The database is just being encrypted, or gets another password. */
-  isChangingKey(): boolean {
-    return this.lock !== null
+  /** Not null, and another one each time, while the database is encrypted or its password changed. */
+  getKeyChange(): object | null {
+    return this.lock
   }
 
   private async closeUnlocked(): Promise<void> {
@@ -395,8 +395,9 @@ export class DatabaseManager {
     this.leftWork.leave(dbPath, removal)
   }
 
-  private async whenLeftAlone(dbPath: string): Promise<void> {
-    const work = this.leftWork.on(dbPath)
+  /** Until nothing works on that file any more. */
+  async whenLeftAlone(dbPath: string): Promise<void> {
+    const work = this.leftWork.whenAlone(dbPath)
     if (work !== undefined) await this.switches.unlessGivenUp(dbPath, work)
   }
 
@@ -527,7 +528,7 @@ export class DatabaseManager {
   async rekey(newPassword: string): Promise<void> {
     await this.withLifecycleLock(async () => {
       const path = this.getCurrentPath()
-      if (path !== null) await this.leftWork.on(path)
+      if (path !== null) await this.leftWork.whenAlone(path)
       await this.getCurrentSession().rekey(newPassword)
     })
   }
