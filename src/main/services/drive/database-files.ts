@@ -28,6 +28,8 @@ interface Reservation {
 /** One creation of a database: what became of its file, once the worker has begun. */
 export interface Creation {
   opening?: ReturnType<typeof migrateSqliteOffThread>
+  /** As in its reservation. */
+  files?: string[]
 }
 
 const withCompanions = (path: string): string[] =>
@@ -56,7 +58,7 @@ export class DatabaseFiles {
       // One that is taken back under another path was not waited for.
       this.assertFree(own, ['delete', 'undo'])
       opening = migrateSqliteOffThread(path, key, creation !== undefined)
-      if (creation !== undefined) creation.opening = opening
+      if (creation !== undefined) Object.assign(creation, { opening, files: own.files })
       const migration = await this.switches.unlessGivenUp(path, opening)
       if (migration.error !== undefined) throw migration.error
       const session = createSqliteStorageSession(path, key, {}, migration.ran)
@@ -119,20 +121,17 @@ export class DatabaseFiles {
     }
   }
 
-  /** After a creation that was cancelled: its key goes too, so nobody could open the file. */
-  takeBack(path: string, { opening }: Creation): void {
-    if (opening === undefined) return
-    const own: Reservation = {
-      name: basename(path),
-      purpose: 'undo',
-      files: withCompanions(resolve(path))
-    }
+  /**
+   * After a creation that was cancelled: its key goes too, so nobody could open the file. The
+   * next one at this path waits for the removal, and one by another path is refused (`open`).
+   */
+  takeBack(path: string, { opening, files }: Creation): void {
+    if (opening === undefined || files === undefined) return
+    const own: Reservation = { name: basename(path), purpose: 'undo', files }
     this.reservations.add(own)
     const removal = opening
       .then(async ({ created }) => {
-        if (created !== true) return
-        await this.followLinks(own, path)
-        await onDrive({ task: 'removeNewDatabase' }, path)
+        if (created === true) await onDrive({ task: 'removeNewDatabase' }, path)
       })
       .catch((error: unknown) =>
         mainLogger.warn(`Could not remove a cancelled database: ${String(error)}`, 'DatabaseFiles')

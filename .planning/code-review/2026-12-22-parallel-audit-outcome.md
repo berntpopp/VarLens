@@ -88,6 +88,7 @@ All P1 findings are fixed, with regression tests. The P2 and P3 findings are fix
 | The last change still wins when two users set the visibility or order of a preset or switch panels on and off, and a whole case is deleted also when somebody has just changed it | Settings that are undone with one click; the deletion of a case asks first |
 | Leaving a case during a slow save of its data info, coming back at once and changing the same field again gives a false "changed meanwhile" | Nothing is lost, "Replace with my value" saves it. Needs a save that takes longer than leaving and returning |
 | The first page of CH? without other filters takes 3.0 s instead of 0.7 s on PostgreSQL with two genomes of 3 million variants | Its count takes 2.4 s instead of 27 s, and larger cohorts gain in both |
+| On PostgreSQL the first compound-het search in the seconds after an import can take up to about 2.5 s longer than without waiting for the index | The search gives up after 3 s, and the next one is fast; SQLite gains from the wait |
 | The search for a rare INFO value together with CH or CH? takes 3.5 to 6.6 s per page with 24 trios | The INFO text of each carrier that comes into question has to be read. It took 4 to 22 s before |
 | A panel, gene list, family or comment can be stored twice when the server stores the first save only after the second one | Rare; the records name no creator that could settle it |
 | An export cut off by opening another database shows only a general error | No file is written |

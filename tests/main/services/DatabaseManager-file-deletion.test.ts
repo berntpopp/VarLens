@@ -6,6 +6,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setMigrationWorkerPathForTesting } from '../../../src/main/database/migrate-off-thread'
 import { deleteDbFile } from '../../../src/main/ipc/handlers/database-logic'
 import { deletePlaintextBackup } from '../../../src/main/ipc/handlers/database-migration-logic'
 import { setFileWorkerPathForTesting } from '../../../src/main/services/drive/drive-files'
@@ -175,6 +176,45 @@ describe('deleting a database file', () => {
       )
     }
   )
+
+  describe('that a cancelled creation has made', () => {
+    beforeAll(async () => {
+      setMigrationWorkerPathForTesting(await bundleWorker('src/main/workers/migration-worker.ts'))
+      return () => setMigrationWorkerPathForTesting(undefined)
+    }, 60_000)
+
+    /** Creates `path` and is cancelled when the file is there, before it becomes the open one. */
+    async function cancelCreation(path: string): Promise<void> {
+      endFill()
+      const creation = manager.runSwitch(() =>
+        manager.whileFileIsUsed(path, () => manager.createDatabase(path, 'first'))
+      )
+      creation.catch(() => undefined)
+      await vi.waitFor(() => expect(existsSync(path)).toBe(true), { interval: 1 })
+      manager.cancelSwitch()
+      await expect(creation).rejects.toThrow()
+    }
+
+    it('makes room for the next creation at the same path', async () => {
+      const c = join(folder, 'real', 'c.db')
+      await cancelCreation(c)
+      await manager.whileFileIsUsed(c, () => manager.createDatabase(c, 'second'))
+      expect(manager.getCurrentPath()).toBe(c)
+      expect(existsSync(c)).toBe(true)
+    })
+
+    it('never takes the file from a creation by another path', async () => {
+      const [c, linked] = ['real', 'linked'].map((name) => join(folder, name, 'c.db'))
+      await cancelCreation(linked)
+      const isCreated = await manager.createDatabase(c, 'second').then(
+        () => true,
+        () => false
+      )
+      await vi.waitFor(() => manager.createDatabase(linked, 'second'), { timeout: 10_000 })
+      if (isCreated) expect(existsSync(c)).toBe(true)
+      expect(existsSync(linked)).toBe(true)
+    })
+  })
 
   it('leaves a backup alone that is open or being opened', async () => {
     endFill()
