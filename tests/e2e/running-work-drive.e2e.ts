@@ -62,12 +62,13 @@ async function startImport(
   }, vcf)
 }
 
+const jobs = (page: Page): Promise<string> =>
+  page.evaluate(() => window.api.jobs.list().then((all) => JSON.stringify(all)))
+
 /** One that takes some seconds, and is in the middle of it. */
 async function startLargeImport(app: ElectronApplication, page: Page, dir: string): Promise<void> {
   await startImport(app, page, dir, 90_000)
-  await expect
-    .poll(() => page.evaluate(() => window.api.jobs.list().then((jobs) => JSON.stringify(jobs))))
-    .toContain('"running"')
+  await expect.poll(() => jobs(page)).toContain('"running"')
 }
 
 test('another database opens at once while the index of the cohort is filled', async () => {
@@ -205,15 +206,15 @@ for (const [name, { hangs, start }] of Object.entries(RUNNING)) {
     await withHangingDrive(async ({ app, page, dir, caseId, driveFile, hang, comeBack }) => {
       await startImport(app, page, dir, hangs === null ? 90_000 : 2, (row) => `GENE${row}`)
       await expect.poll(() => count(driveFile, GAMMA_IS_READY), { timeout: 60_000 }).toBe(1)
+      // The import goes on for a moment, and the question would be about both.
+      await expect.poll(() => jobs(page), { timeout: 60_000 }).not.toContain('"running"')
       const target = join(dir, 'drive', 'out.xlsx')
       await stubSaveDialog(app, target)
       await watchQuestion(app, 1)
       const question = isAsked(app)
       if (hangs !== null) hang(hangs)
       await start(page, caseId)
-      await expect
-        .poll(() => page.evaluate(() => window.api.jobs.list().then((all) => JSON.stringify(all))))
-        .toContain('"running"')
+      await expect.poll(() => jobs(page)).toContain('"running"')
       const isOver = quit(app)
       expect(await question).toContain(`not finished with ${name}`)
       expect(await isOver).toBeLessThan(25_000)
