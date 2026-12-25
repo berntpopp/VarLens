@@ -31,7 +31,7 @@ async function collectMessages(page: Page): Promise<() => Promise<string[]>> {
 }
 
 for (const channel of ['cases:list', 'hpo-data:status']) {
-  test(`a case state that waits for ${channel} is not saved in the other database`, async () => {
+  test(`a case state that waits for ${channel} is saved in its own database, not in the other one`, async () => {
     test.setTimeout(150_000)
     await withTwoDatabases(async ({ app, page, caseId, open }) => {
       await page.locator('input[placeholder^="Gene"]').first().click()
@@ -48,8 +48,9 @@ for (const channel of ['cases:list', 'hpo-data:status']) {
 
       expect(await stored(page, caseId)).toEqual({ cases: ['beta'], ids: [] })
       expect(await messages()).toEqual([expect.stringContaining('Switched to b.db')])
+      // The switch waited for it, although nothing but reads was on its way.
       await open('a')
-      expect((await stored(page, caseId)).ids).toEqual([])
+      expect((await stored(page, caseId)).ids).toEqual(['_varlens_filter_snapshot'])
     })
   })
 }
