@@ -443,6 +443,14 @@ async function removeDatabaseFile(
       'database'
     )
     const code = (error as NodeJS.ErrnoException).code ?? ''
+    if (code === 'ENOENT') {
+      throw new AppError(
+        ErrorCode.DB_ERROR,
+        'The folder of the database file was not found',
+        'The folder of this database was not found, so nothing was deleted. If it is on a network ' +
+          'or external drive, connect that and try again. "Remove from list" removes only the entry.'
+      )
+    }
     if (!['EACCES', 'EBUSY', 'EPERM', 'EROFS'].includes(code)) throw error
     throw new AppError(
       ErrorCode.DB_ERROR,

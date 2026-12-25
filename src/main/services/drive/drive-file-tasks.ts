@@ -91,9 +91,15 @@ export const DRIVE_FILE_TASKS = {
     for (const suffix of ['', ...COMPANIONS]) rmSync(path + suffix, { force: true })
   },
 
-  /** False when there was no such file. */
+  /**
+   * `existed` is false when there was no such file in its folder. Without the folder it fails:
+   * the drive may only be disconnected, and the database needs its stored key again.
+   */
   deleteDatabase(path: string): { existed: boolean; leftovers: Leftover[] } {
-    if (!existsSync(path)) return { existed: false, leftovers: [] }
+    statSync(dirname(path))
+    if (statSync(path, { throwIfNoEntry: false }) === undefined) {
+      return { existed: false, leftovers: [] }
+    }
     beginChange()
     rmSync(path)
     const leftovers: Leftover[] = []

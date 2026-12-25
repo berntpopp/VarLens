@@ -3,7 +3,7 @@
  * way, the other is refused: a file must not be deleted under a database that is open.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deleteDbFile } from '../../../src/main/ipc/handlers/database-logic'
@@ -129,6 +129,27 @@ describe('deleting a database file', () => {
     await expect(manager.whileFileIsDeleted(a, async () => 1)).rejects.toThrow(IS_IN_USE)
     await manager.switchDatabase(b)
     await expect(remove(a)).resolves.toEqual({ success: true })
+  })
+
+  it('keeps the stored key while the folder is not there, as on a disconnected drive', async () => {
+    endFill()
+    await manager.switchDatabase(b)
+    const keys = { getKeyIdForPath: () => 'key-of-a', removeKey: vi.fn() }
+    const away = join(folder, 'away')
+    const removeA = (): Promise<unknown> => deleteDbFile(a, () => manager, keys)
+
+    await manager.close()
+    renameSync(join(folder, 'real'), away)
+    await expect(removeA()).rejects.toThrow(
+      expect.objectContaining({ userMessage: expect.stringContaining('nothing was deleted') })
+    )
+    expect(keys.removeKey).not.toHaveBeenCalled()
+    expect(manager.getRecentDatabases().map(({ path }) => path)).toContain(a)
+
+    renameSync(away, join(folder, 'real'))
+    await expect(removeA()).resolves.toEqual({ success: true })
+    expect(existsSync(a)).toBe(false)
+    expect(keys.removeKey).toHaveBeenCalledWith('key-of-a')
   })
 
   it('leaves a backup alone that is open or being opened', async () => {
