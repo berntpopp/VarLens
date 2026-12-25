@@ -38,6 +38,7 @@ describe('installQuitCleanup (#552)', () => {
 
     const first = emit()
     expect(first.preventDefault).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(0)
     expect(cleanup).toHaveBeenCalledOnce()
     await vi.advanceTimersByTimeAsync(10)
     expect(app.quit).not.toHaveBeenCalled()
@@ -68,6 +69,28 @@ describe('installQuitCleanup (#552)', () => {
 
     emit()
     await vi.advanceTimersByTimeAsync(0)
+    expect(app.quit).toHaveBeenCalledOnce()
+  })
+
+  it('closes nothing while the user is asked, nor when the user wants to go back', async () => {
+    const { app, emit } = fakeApp()
+    const cleanup = vi.fn(async () => undefined)
+    let answer!: (mayQuit: boolean) => void
+    const mayQuit = vi.fn(() => new Promise<boolean>((done) => (answer = done)))
+    installQuitCleanup(app, cleanup, 5_000, undefined, mayQuit)
+
+    expect(emit().preventDefault).toHaveBeenCalledOnce()
+    expect(emit().preventDefault).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(mayQuit).toHaveBeenCalledOnce()
+    answer(false)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(cleanup).not.toHaveBeenCalled()
+
+    emit()
+    answer(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(cleanup).toHaveBeenCalledOnce()
     expect(app.quit).toHaveBeenCalledOnce()
   })
 

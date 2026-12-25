@@ -14,6 +14,9 @@ import { useCapabilityStore } from './capabilityStore'
 export const NOT_OPENED = 'No other database was opened.'
 export const UNCONFIRMED = 'The last change: it was sent, but nothing confirms that it was saved.'
 
+/** How often to look at quit whether everything is saved. */
+const RETRY_MS = 200
+
 /** The menu with the databases (DatabasePicker.vue), which a notice elsewhere can open too. */
 export const isDatabaseMenuOpen = ref(false)
 
@@ -69,6 +72,19 @@ async function saveOrGiveUp(api: WindowAPI, database: string): Promise<boolean> 
     const [stay, goOn] = [() => resolve(false), () => resolve(true)]
     switchStep.value = { kind: 'losing', database, unsaved, stay, goOn }
   })
+}
+
+/**
+ * Before the app ends. Resolves once nothing that was typed is unsaved, so never when a
+ * save was refused and nobody tries again: main asks the user meanwhile.
+ */
+export async function saveBeforeQuit(api: WindowAPI): Promise<void> {
+  useCapabilityStore().requireCapability('localDatabaseFiles')
+  // Fields save when they are left.
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+  while (!unwrapIpcResult(await api.database.finishWrites()) || listUnsaved().length > 0) {
+    await new Promise((done) => setTimeout(done, RETRY_MS))
+  }
 }
 
 /** Null when the user does not want to wait for it any longer. */

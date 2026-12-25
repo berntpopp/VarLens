@@ -149,6 +149,11 @@ export interface DatabaseDomainContract {
   cancelSwitch: () => Promise<IpcResult<void>>
   /** Returns how to unsubscribe. */
   onDriveState: (callback: (state: DatabaseDriveState) => void) => () => void
+  /**
+   * The app or its window is about to end; `save` resolves once nothing that was typed is
+   * unsaved. Until then the user is asked, and may come back. Returns how to unsubscribe.
+   */
+  onQuit: (save: () => Promise<void>) => () => void
   rekey: (newPassword: string) => Promise<IpcResult<DatabaseActionResult>>
   /**
    * Migrate the currently-open, plaintext SQLite database to encrypted-at-rest.

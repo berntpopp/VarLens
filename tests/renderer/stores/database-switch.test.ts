@@ -14,6 +14,7 @@ import InlineEditableText from '../../../src/renderer/src/components/InlineEdita
 import { AppStateKey } from '../../../src/renderer/src/composables/useAppState'
 import {
   NOT_OPENED,
+  saveBeforeQuit,
   setDatabaseSwitchQuestion,
   switchStep,
   UNCONFIRMED,
@@ -186,6 +187,32 @@ describe('opening another database while something is typed', () => {
       expect(store.revision).toBe(before + 1)
       expect(calls.at(-1)).toBe('session-b is shown (locked)')
       expect(document.body.inert).toBe(false)
+    })
+  })
+
+  describe('before the app ends', () => {
+    it('saves it, and is not done before every save was answered', async () => {
+      const answers = [false, true]
+      window.api.database.finishWrites = vi.fn(async () => {
+        calls.push('finishWrites')
+        return answers.shift() ?? true
+      }) as never
+      await saveBeforeQuit(window.api)
+      expect(calls).toEqual(['save for alpha', 'finishWrites', 'finishWrites'])
+    })
+
+    it('is not done while something was refused, but as soon as that is saved', async () => {
+      save.mockImplementationOnce(async () => false)
+      const isDone = vi.fn()
+      const saving = saveBeforeQuit(window.api).then(isDone)
+      await vi.waitFor(() => expect(calls.length).toBeGreaterThan(1))
+      expect(isDone).not.toHaveBeenCalled()
+
+      const field = document.querySelector('textarea')
+      field?.focus()
+      field?.blur()
+      await saving
+      expect(calls).toContain('save for alpha')
     })
   })
 

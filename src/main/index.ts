@@ -33,8 +33,9 @@ import { beginDatabaseStartup, completeDatabaseStartup } from './database/startu
 import { openDefaultDatabaseAfterWindow, startSqliteHousekeeping } from './startup-sequence'
 import { triggerStartupRebuildIfNeeded } from './ipc/handlers/cohort'
 import { safeEmit } from './ipc/utils/safeEmit'
-import { installQuitCleanup, QUIT_CLEANUP_TIMEOUT_MS } from './quit-cleanup'
+import { installQuitCleanup, QUIT_CLEANUP_TIMEOUT_MS, type StuckThreads } from './quit-cleanup'
 import { isAnyThreadStuck } from './services/drive/stuck-threads'
+import { askBeforeClosing, mayQuit } from './unsaved-question'
 import { sweepStaleZipTempDirs } from './import/TempDirectoryManager'
 import { cleanupAllZipExtractions } from './ipc/handlers/batch-import-logic'
 import { cancelActiveExport } from './ipc/handlers/export-logic'
@@ -133,6 +134,8 @@ function createWindow(): BrowserWindow {
       mainWindow.webContents.openDevTools()
     }
   })
+
+  askBeforeClosing(mainWindow)
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     // Renderer-added domains (`shell:updateUserDomains`) must never reach
@@ -374,7 +377,7 @@ if (gotTheLock !== true) {
     await closeDatabaseManager()
     cleanupAllZipExtractions()
   }
-  installQuitCleanup(app, cleanUp, QUIT_CLEANUP_TIMEOUT_MS, {
+  const stuckThreads: StuckThreads = {
     isAny: isAnyThreadStuck,
     hideWindows: () => BrowserWindow.getAllWindows().forEach((window) => window.hide()),
     endWithoutThem: () => {
@@ -383,7 +386,8 @@ if (gotTheLock !== true) {
       // Electron waits for its threads after this event, for ever.
       app.once('quit', () => process.kill(process.pid, 'SIGKILL'))
     }
-  })
+  }
+  installQuitCleanup(app, cleanUp, QUIT_CLEANUP_TIMEOUT_MS, stuckThreads, mayQuit)
 
   // Quit when all windows are closed, except on macOS. There, it's common
   // for applications and their menu bar to stay active until the user quits

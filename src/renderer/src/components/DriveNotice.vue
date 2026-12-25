@@ -23,11 +23,14 @@
 </template>
 
 <script setup lang="ts">
-/** Says that the drive with the open database does not answer, for as long as that lasts. */
+/**
+ * Says that the drive with the open database does not answer, for as long as that lasts, and
+ * keeps the app from ending before everything is saved.
+ */
 import { computed, onUnmounted, watch } from 'vue'
 import { useApiService } from '../composables/useApiService'
 import { useCapabilityStore } from '../stores/capabilityStore'
-import { isDatabaseMenuOpen } from '../stores/database-switch'
+import { isDatabaseMenuOpen, saveBeforeQuit } from '../stores/database-switch'
 import { useDatabaseStore } from '../stores/databaseStore'
 
 const emit = defineEmits<{
@@ -49,16 +52,20 @@ const text = computed(() => {
   return null
 })
 
-let unsubscribe: (() => void) | undefined
+let unsubscribe: Array<() => void> | undefined
 watch(
   () => capabilities.canUse('localDatabaseFiles'),
   (isDesktop) => {
     if (!isDesktop || unsubscribe !== undefined) return
-    unsubscribe = api?.database.onDriveState((state) => void databaseStore.setDrive(state))
+    if (api === undefined) return
+    unsubscribe = [
+      api.database.onDriveState((state) => void databaseStore.setDrive(state)),
+      api.database.onQuit(() => saveBeforeQuit(api))
+    ]
   },
   { immediate: true }
 )
-onUnmounted(() => unsubscribe?.())
+onUnmounted(() => unsubscribe?.forEach((end) => end()))
 
 watch(
   () => [databaseStore.drive, databaseStore.databaseKey] as const,

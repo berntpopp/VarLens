@@ -3,7 +3,14 @@ import type { DatabaseDomainContract } from '../../shared/ipc/domains/database'
 import { databaseSwitchGate } from '../database-switch-gate'
 import { subscribeToIpcEvent } from '../window-api/events'
 
+const NOTHING_TO_SAVE = async (): Promise<void> => undefined
+
 export function createDatabaseApi(): DatabaseDomainContract {
+  let saveForQuit = NOTHING_TO_SAVE
+  subscribeToIpcEvent<number>('database:saveForQuit', (request) => {
+    void saveForQuit().then(() => ipcRenderer.send('database:savedForQuit', request))
+  })
+
   return {
     selectFile: () => ipcRenderer.invoke('database:selectFile'),
     selectSaveLocation: (defaultName) =>
@@ -16,6 +23,12 @@ export function createDatabaseApi(): DatabaseDomainContract {
       databaseSwitchGate.viewsReplaced(sessionId, isSameData),
     cancelSwitch: () => ipcRenderer.invoke('database:cancelSwitch'),
     onDriveState: (callback) => subscribeToIpcEvent('database:driveState', callback),
+    onQuit: (save) => {
+      saveForQuit = save
+      return () => {
+        if (saveForQuit === save) saveForQuit = NOTHING_TO_SAVE
+      }
+    },
     rekey: (newPassword) => ipcRenderer.invoke('database:rekey', newPassword),
     migrateToEncrypted: (options) => ipcRenderer.invoke('database:migrateToEncrypted', options),
     deletePlaintextBackup: (backupPath) =>

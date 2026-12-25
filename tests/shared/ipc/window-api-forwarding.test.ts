@@ -24,6 +24,7 @@ vi.mock('electron', () => ({
   webUtils: { getPathForFile: (file: { path: string }) => file.path }
 }))
 
+import { createDatabaseApi } from '../../../src/preload/domains/database'
 import { createWindowApi } from '../../../src/preload/window-api/create-window-api'
 
 const api = createWindowApi() as unknown as Record<string, Record<string, AnyMethod>>
@@ -56,6 +57,7 @@ const TRANSFORMED = new Set(['import.enrollDroppedFiles'])
 const NO_CALL = new Set([
   'cohort.resumeAssociation', // web only
   'database.finishWrites',
+  'database.onQuit',
   'database.viewsReplaced'
 ])
 
@@ -96,7 +98,29 @@ describe('window.api argument forwarding', () => {
     expect(invoke).not.toHaveBeenCalled()
   })
 
-  it.each(methods.filter(({ method }) => isEvent(method)))(
+  it('database.onQuit answers main once the page has saved, or at once when none registered', async () => {
+    const database = createDatabaseApi()
+    const [, ask] = on.mock.calls.find(([channel]) => channel === 'database:saveForQuit') as [
+      string,
+      (event: unknown, request: number) => void
+    ]
+    ask({}, 1)
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith('database:savedForQuit', 1))
+
+    let saved!: () => void
+    const unsubscribe = database.onQuit(() => new Promise((done) => (saved = done)))
+    ask({}, 2)
+    await Promise.resolve()
+    expect(send).toHaveBeenCalledTimes(1)
+    saved()
+    await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith('database:savedForQuit', 2))
+
+    unsubscribe()
+    ask({}, 3)
+    await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith('database:savedForQuit', 3))
+  })
+
+  it.each(methods.filter(({ name, method }) => isEvent(method) && !NO_CALL.has(name)))(
     '$name delivers the payload and unsubscribes',
     ({ domain, method }) => {
       const callback = vi.fn()

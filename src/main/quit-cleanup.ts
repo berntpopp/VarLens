@@ -25,8 +25,9 @@ export interface StuckThreads {
 }
 
 /**
- * The first `before-quit` is cancelled, `cleanup` runs, then `app.quit()` is
- * called again; that repeat event (and any other) passes straight through.
+ * The first `before-quit` is cancelled, and nothing happens if the user does not want to
+ * quit after all (`mayQuit`). Else `cleanup` runs, then `app.quit()` is called again; that
+ * repeat event (and any other) passes straight through.
  * Also covers electron-updater's quitAndInstall, which spawns the installer
  * first and then calls `app.quit()`.
  */
@@ -34,14 +35,27 @@ export function installQuitCleanup(
   app: QuitApp,
   cleanup: () => Promise<void>,
   timeoutMs = QUIT_CLEANUP_TIMEOUT_MS,
-  stuck?: StuckThreads
+  stuck?: StuckThreads,
+  mayQuit: () => Promise<boolean> = async () => true
 ): void {
-  let quitting = false
+  let step: 'none' | 'asking' | 'quitting' = 'none'
   app.on('before-quit', (event) => {
-    if (quitting) return
-    quitting = true
+    if (step === 'quitting') return
     event.preventDefault()
+    if (step === 'asking') return
+    step = 'asking'
+    void mayQuit()
+      .catch((e: unknown) => {
+        mainLogger.warn(`Could not ask before quitting: ${String(e)}`, 'app')
+        return true
+      })
+      .then((isAllowed) => {
+        step = isAllowed ? 'quitting' : 'none'
+        if (isAllowed) finish()
+      })
+  })
 
+  const finish = (): void => {
     const done = cleanup().catch((e: unknown) => {
       mainLogger.warn(`Quit cleanup failed: ${e instanceof Error ? e.message : String(e)}`, 'app')
     })
@@ -54,7 +68,7 @@ export function installQuitCleanup(
       if (stuck?.isAny() === true) stuck.endWithoutThem()
       app.quit()
     })()
-  })
+  }
 }
 
 async function isDoneWithin(done: Promise<void>, timeoutMs: number): Promise<boolean> {

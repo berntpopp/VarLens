@@ -96,6 +96,7 @@ export const databaseManifest = {
   viewsReplaced: desktopOnly('localDatabaseFiles', DB_FILES_UX),
   cancelSwitch: desktopOnly('localDatabaseFiles', DB_FILES_UX),
   onDriveState: desktopOnly('localDatabaseFiles', DB_FILES_UX),
+  onQuit: desktopOnly('localDatabaseFiles', DB_FILES_UX),
   rekey: desktopOnly('databaseEncryption', ENCRYPTION_UX),
   migrateToEncrypted: desktopOnly('databaseEncryption', ENCRYPTION_UX),
   deletePlaintextBackup: desktopOnly('databaseEncryption', ENCRYPTION_UX),
