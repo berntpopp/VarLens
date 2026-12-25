@@ -84,7 +84,7 @@ const NOT_SAVED: Reason = {
 function runningWork(): Reason[] {
   return describeWorkLostAtQuit(isDatabaseKeyChanging()).map(({ name, atQuit }) => ({
     what: `VarLens is not finished with ${name}`,
-    detail: `If you quit now: ${atQuit}`
+    detail: `If you quit now, ${atQuit}`
   }))
 }
 

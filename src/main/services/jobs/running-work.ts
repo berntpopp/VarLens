@@ -5,13 +5,13 @@ import { jobRunner } from './runner'
 export interface RunningWork {
   /** Within a sentence, with its article. */
   name: string
-  /** What becomes of it when the app ends now; missing: it goes on another time. */
+  /** What becomes of it when the app ends now, after a comma; missing: it goes on another time. */
   atQuit?: string
 }
 
 const IMPORT: RunningWork = {
   name: 'an import',
-  atQuit: 'It is cancelled: files that are done stay, the one it is at is not imported.'
+  atQuit: 'it is cancelled: files that are done stay, the one it is at is not imported.'
 }
 const COHORT_UPDATE: RunningWork = { name: 'an update of the cohort overview' }
 
@@ -21,12 +21,12 @@ const JOBS: Record<JobKind, RunningWork> = {
   cohort_rebuild: COHORT_UPDATE,
   association: {
     name: 'an association analysis',
-    atQuit: 'It ends without a result.'
+    atQuit: 'it ends without a result.'
   },
-  export: { name: 'an export', atQuit: 'Its file is not written.' },
+  export: { name: 'an export', atQuit: 'its file is not written.' },
   case_delete: {
     name: 'a deletion of cases',
-    atQuit: 'It stops: cases that are not deleted yet stay in the database.'
+    atQuit: 'it stops: cases that are not deleted yet stay in the database.'
   }
 }
 
@@ -41,7 +41,7 @@ const WORKERS: Partial<Record<string, RunningWork>> = {
 const KEY_CHANGE: RunningWork = {
   name: 'an encryption or password change of the database',
   atQuit:
-    'It is done completely or not at all. If the new password does not open the database ' +
+    'it is done completely or not at all. If the new password does not open the database ' +
     'next time, use the old one.'
 }
 
