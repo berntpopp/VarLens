@@ -1,7 +1,7 @@
 /**
  * The compound-het filters of the cohort through the whole application, on both backends:
  * a trio is imported, put together as a family, changed and deleted. The index the cohort
- * reads (shared/sql/compound-het-index-sql.ts) fills itself after a search, and what the
+ * reads (shared/sql/compound-het-index-sql.ts) fills by itself, and what the
  * cohort lists is what the child's own table shows, before and after.
  *
  * The PostgreSQL half runs with VARLENS_RUN_POSTGRES_E2E=1 and VARLENS_PG_URL.
@@ -16,18 +16,24 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { APP_BACKENDS, type AppBackend } from '../../utils/app-backends'
 import { getDatabaseService } from '../../../src/main/database'
 import { readableCompoundHetIndex } from '../../../src/main/database/compound-het-index'
+import { triggerStartupRebuildIfNeeded } from '../../../src/main/ipc/handlers/cohort'
 import { awaitCompoundHetFill } from '../../../src/main/storage/compound-het-fill'
 import { readableCompoundHetIndex as readablePostgresIndex } from '../../../src/main/storage/postgres/compound-het-index-job'
 import { COMPOUND_HET_MODES } from '../../../src/shared/sql/compound-het-index-sql'
 import { unwrapIpcResult } from '../../../src/shared/types/errors'
 
-/** The databases (path or schema) whose index a search began to fill. */
+/** The databases (path or schema) whose index began to be filled. */
 const filled = vi.hoisted(() => [] as string[])
 vi.mock('../../../src/main/storage/compound-het-fill', async (importOriginal) => {
   const actual =
     await importOriginal<typeof import('../../../src/main/storage/compound-het-fill')>()
-  const fillCompoundHetIndexFor: typeof actual.fillCompoundHetIndexFor = (search, database, fill) =>
-    actual.fillCompoundHetIndexFor(search, database, (stop) => {
+  const fillCompoundHetIndexFor: typeof actual.fillCompoundHetIndexFor = (
+    search,
+    database,
+    rowsLeft,
+    fill
+  ) =>
+    actual.fillCompoundHetIndexFor(search, database, rowsLeft, (stop) => {
       filled.push(database)
       return fill(stop)
     })
@@ -134,6 +140,8 @@ describe.each(APP_BACKENDS)('compound het from import to deletion: %s', (name, s
     filled.length = 0
     dir = mkdtempSync(join(tmpdir(), 'varlens-app-compound-het-'))
     app = await start()
+    // As the app does once a file is open.
+    if (name.toLowerCase().includes('sqlite')) triggerStartupRebuildIfNeeded(getDatabaseService())
     for (const [role, sites] of Object.entries({ father: FATHER, mother: MOTHER, child: CHILD })) {
       caseIds[role] = (await app.importFile(write(`${role}.vcf`, sites), role)).caseId
     }
@@ -144,6 +152,11 @@ describe.each(APP_BACKENDS)('compound het from import to deletion: %s', (name, s
   afterAll(async () => {
     await app?.close()
     rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('is indexed after the import, before anybody searches', { timeout: 40_000 }, async () => {
+    const isReadable = async (): Promise<void> => expect(await indexIsReadable()).toBe(true)
+    await vi.waitFor(isReadable, { timeout: 30_000, interval: 500 })
   })
 
   it('pairs without a family, then with one', async () => {

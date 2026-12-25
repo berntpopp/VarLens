@@ -31,7 +31,7 @@ type Queryable = Pick<PoolClient, 'query'>
 const LOCK_KEY_SQL = "hashtext($1), hashtext('varlens-summary-publish')"
 
 const LOCK_POLL_START_MS = 25
-const LOCK_POLL_MAX_MS = 250
+export const LOCK_POLL_MAX_MS = 250
 /** Far longer than any publication or rebuild should hold the lock. */
 const LOCK_WAIT_LIMIT_MS = 60 * 60 * 1000
 
@@ -75,18 +75,20 @@ export async function lockSummaryForWrite(
  * taken. For an interactive write that must not queue behind a long lock
  * holder (a running rebuild, a batch of publications): on `false` the caller
  * commits its own change and leaves the derived tables to a later reconcile.
+ * `stop` ends the waiting too.
  */
 export async function lockSummaryForWriteWithin(
   client: Queryable,
   schema: string,
-  waitMs: number
+  waitMs: number,
+  stop?: AbortSignal
 ): Promise<boolean> {
   const deadline = Date.now() + waitMs
   let delay = LOCK_POLL_START_MS
   for (;;) {
     if (await tryLockSummaryForWrite(client, schema)) return true
     const remaining = deadline - Date.now()
-    if (remaining <= 0) return false
+    if (remaining <= 0 || stop?.aborted === true) return false
     await new Promise((resolve) => setTimeout(resolve, Math.min(delay, remaining)))
     delay = Math.min(LOCK_POLL_MAX_MS, delay * 2)
   }

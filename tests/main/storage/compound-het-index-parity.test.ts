@@ -1,7 +1,8 @@
 /**
  * The compound-het filters find the same rows with the index and without it, on both
  * backends and in both views, whatever happens to the cohort in between: a case is
- * imported or deleted, a family or a variant changes, the summary is rebuilt. Compared
+ * imported or deleted, a family or a variant changes, the summary is rebuilt, also by an
+ * earlier version that knows no index. Compared
  * with a computation in JavaScript over random cohorts (helpers/cohort-carrier-model.ts).
  *
  * The PostgreSQL half is gated by VARLENS_RUN_POSTGRES_E2E=1.
@@ -15,11 +16,11 @@ import { DatabaseService } from '../../../src/main/database'
 import { openImportSummarySession } from '../../../src/main/database/cohort-summary-case-add'
 import {
   compoundHetIndexNeedsFill,
-  fillCompoundHetIndex,
+  fillCompoundHetIndexStep,
   readableCompoundHetIndex
 } from '../../../src/main/database/compound-het-index'
 import {
-  fillCompoundHetIndexBatch,
+  fillCompoundHetIndexStep as fillPostgresIndexStep,
   readableCompoundHetIndex as readablePostgresIndex
 } from '../../../src/main/storage/postgres/compound-het-index-job'
 import { lockSummaryForWrite } from '../../../src/main/storage/postgres/cohort-summary-lock'
@@ -33,6 +34,10 @@ import {
   deleteCasesIncrementally,
   openSummaryRemovalForDelete
 } from '../../../src/main/workers/delete-operations'
+import {
+  UPDATE_PER_CASE_ANNOTATION_FLAGS_SQL,
+  variantSummaryInsertSql
+} from '../../../src/shared/sql/cohort-summary-rebuild'
 import { COMPOUND_HET_MODES } from '../../../src/shared/sql/compound-het-index-sql'
 import type { CohortPaginatedResult, CohortSearchParams } from '../../../src/shared/types/cohort'
 import type { VariantFilter } from '../../../src/shared/types/database'
@@ -54,6 +59,8 @@ const PG_URL =
 const SQLITE_COHORTS = 100
 const POSTGRES_COHORTS = 25
 const FILTERS_PER_STATE = 4
+/** One step of the job reads so many variants: a case takes several. */
+const VARIANTS_PER_STEP = 3
 
 interface Backend {
   /** Statements name the base tables; `$1` style parameters are not needed. */
@@ -63,8 +70,10 @@ interface Backend {
   /** Makes an imported case visible, the way an import does. */
   publish: (caseId: number) => Promise<unknown>
   deleteCase: (caseId: number) => Promise<unknown>
-  /** One batch of the job; false when nothing is left. */
-  fill: () => Promise<boolean>
+  /** Writes rows of the summary again as versions without the index do: they get new ids. */
+  previousVersion: () => Promise<unknown>
+  /** One step of the job; false when nothing is left. */
+  fill: (variants?: number) => Promise<boolean>
   readable: () => Promise<{ twins: boolean } | null>
   cohortView: (params: CohortSearchParams) => CohortPaginatedResult | Promise<CohortPaginatedResult>
   caseView: (filter: VariantFilter) => Promise<object[]>
@@ -146,6 +155,8 @@ async function compare(
     for (let cursor: string | undefined; paged.length < expected.length;) {
       const paging = { limit: 2, offset: paged.length, cursor, _count_needed: false }
       const next = await backend.cohortView({ ...filter, ...paging })
+      // A page says the total only if it knows it.
+      if (next.counted === true) expect(next.total_count, label).toBe(expected.length)
       if (next.data.length === 0) break
       paged.push(...next.data.map(keyOf))
       cursor = index % 2 === 0 ? next.next_cursor : undefined
@@ -155,7 +166,7 @@ async function compare(
   return matched
 }
 
-/** Reads without the index, fills it a case at a time, and reads from it. */
+/** Reads without the index, when it is half filled, and from it. */
 async function compareAndFill(
   backend: Backend,
   cohort: ModelCohort,
@@ -163,10 +174,9 @@ async function compareAndFill(
   state: string
 ): Promise<number> {
   const without = await compare(backend, cohort, seed, `${state}, before the index`)
-  if (await backend.fill()) {
-    await compare(backend, cohort, seed, `${state}, index half filled`)
-    while (await backend.fill());
-  }
+  for (let steps = seed % 7; steps > 0 && (await backend.fill()); steps--);
+  await compare(backend, cohort, seed, `${state}, index half filled`)
+  while (await backend.fill());
   const carriers = cohort.variants.some(
     (v) =>
       cohort.cases.some((c) => c.id === v.caseId && c.ready) &&
@@ -234,6 +244,9 @@ async function oneCohort(backend: Backend, seed: number): Promise<number> {
   cohort = withoutCase(cohort, deleted.id)
   await step('case deleted')
 
+  await backend.previousVersion()
+  await step('previous version wrote')
+
   // The case views read no index: once per cohort is enough.
   for (const mode of COMPOUND_HET_MODES) {
     for (const filter of [
@@ -257,7 +270,7 @@ async function compareCohorts(backend: Backend, cohorts: number): Promise<void> 
   let matched = 0
   for (let seed = 1; seed <= cohorts; seed++) matched += await oneCohort(backend, seed)
   // Enough filters must match something, or the comparison would prove little.
-  expect(matched).toBeGreaterThan(cohorts * 6)
+  expect(matched).toBeGreaterThan(cohorts * 7)
 }
 
 /** What makes the filters fast in a large cohort: with the index, no carrier is read. */
@@ -282,6 +295,56 @@ async function readsNoCarrier(backend: Backend): Promise<void> {
     }
   }
   expect([...found].sort()).toEqual([...COMPOUND_HET_MODES].sort())
+}
+
+/** Pages of a filter on the carrier come from the beginning of the index, which is not all. */
+async function pagesReachAll(backend: Backend): Promise<void> {
+  for (const table of ROOT_TABLES) await backend.run(`DELETE FROM ${table}`)
+  await backend.run(
+    `INSERT INTO cases (id, name, file_path, file_size, created_at) VALUES
+       (1, 'child', '/1', 0, 0), (2, 'father', '/2', 0, 0), (3, 'mother', '/3', 0, 0)`
+  )
+  await backend.run(
+    "INSERT INTO analysis_groups (id, name, group_type, created_at, updated_at) VALUES (1, 'F', 'family', 0, 0)"
+  )
+  await backend.run(
+    `INSERT INTO analysis_group_members (group_id, case_id, role, affected_status) VALUES
+       (1, 1, 'proband', 'affected'), (1, 2, 'father', 'unaffected'), (1, 3, 'mother', 'unaffected')`
+  )
+  // 60 variants of one gene, in turn from each parent; every third has a low depth.
+  const calls: string[] = []
+  for (let n = 1; n <= 60; n++) {
+    const info = `'{"DP": ${n % 3 === 0 ? 5 : 40}}'`
+    for (const id of [1, 2 + (n % 2)]) {
+      calls.push(`(${id}, '1', ${n}, 'A', 'C', 'snv', 'GENE1', '0/1', ${info})`)
+    }
+  }
+  await backend.run(
+    `INSERT INTO variants (case_id, chr, pos, ref, alt, variant_type, gene_symbol, gt_num, info_json)
+       VALUES ${calls.join(', ')}`
+  )
+  await backend.rebuild()
+  while (await backend.fill());
+  expect(await backend.readable()).not.toBeNull()
+
+  const column_filters = { 'info.DP': { operator: '>=' as const, value: 30 } }
+  for (const mode of COMPOUND_HET_MODES) {
+    for (const sort_by of [undefined, 'pos']) {
+      const filter = { inheritance_modes: [mode], column_filters, sort_by }
+      const paged: string[] = []
+      let pages = 0
+      for (let isLast = false; !isLast; pages++) {
+        const paging = { limit: 3, offset: paged.length, _count_needed: false }
+        const page = await backend.cohortView({ ...filter, ...paging })
+        const label = `${mode}, ${sort_by}, from ${paged.length}`
+        if (page.counted === true) expect(page.total_count, label).toBe(40)
+        paged.push(...page.data.map(keyOf))
+        isLast = page.data.length < 3
+      }
+      expect(pages).toBe(14)
+      expect(new Set(paged).size).toBe(40)
+    }
+  }
 }
 
 const valuesSql = ({ rows }: TableRows): string =>
@@ -321,7 +384,24 @@ describe('compound het with and without the index — SQLite', () => {
           onProgress: () => undefined,
           summary: openSummaryRemovalForDelete(db, false)
         }),
-      fill: async () => db.transaction(() => fillCompoundHetIndex(db, 1))(),
+      previousVersion: async () => {
+        const at = 'pos IN (SELECT MIN(pos) FROM cohort_variant_summary)'
+        db.exec(`DELETE FROM cohort_variant_summary WHERE ${at}`)
+        db.exec(
+          variantSummaryInsertSql(` WHERE v.pos NOT IN (SELECT pos FROM cohort_variant_summary)`)
+        )
+        db.exec(UPDATE_PER_CASE_ANNOTATION_FLAGS_SQL)
+      },
+      fill: async (variants = VARIANTS_PER_STEP) => {
+        const locked = async (work: () => void): Promise<void> => db.transaction(work)()
+        return !(
+          await fillCompoundHetIndexStep(
+            db,
+            { alone: variants, child: variants, rows: variants },
+            locked
+          )
+        ).done
+      },
       readable: async () => readableCompoundHetIndex(db, COMPOUND_HET_MODES),
       cohortView: (params) => service.cohort.getCohortVariants(params),
       caseView: async (filter) => service.variants.getVariants(filter, 1000, 0).data
@@ -337,6 +417,8 @@ describe('compound het with and without the index — SQLite', () => {
   )
 
   it('a search with the index reads no carrier', () => readsNoCarrier(backend))
+
+  it('small pages with a filter on the carrier reach every match', () => pagesReachAll(backend))
 
   it('notices that the rows of the summary were numbered anew', async () => {
     const db = service.database
@@ -360,7 +442,8 @@ describe.skipIf(!RUN)('compound het with and without the index — PostgreSQL', 
   let backend: Backend
 
   beforeAll(async () => {
-    pool = new Pool({ connectionString: PG_URL, max: 4 })
+    // Without JIT, as createPostgresPool.
+    pool = new Pool({ connectionString: PG_URL, max: 4, options: '-c jit=off' })
     client = await pool.connect()
     await client.query(`CREATE SCHEMA "${schema}"`)
     await new PostgresMigrationRunner(pool, schema, POSTGRES_MIGRATIONS).migrate()
@@ -392,7 +475,14 @@ describe.skipIf(!RUN)('compound het with and without the index — PostgreSQL', 
           await summary.incrementalAdd({ schema, client: client as never, caseId })
         }),
       deleteCase: (caseId) => new PostgresCaseLifecycleRepository(pool, schema).deleteCase(caseId),
-      fill: () => fillCompoundHetIndexBatch({ pool, schema }, 1),
+      previousVersion: () => backend.rebuild(),
+      fill: async (variants = VARIANTS_PER_STEP) =>
+        !(
+          await fillPostgresIndexStep(
+            { pool, schema },
+            { alone: variants, child: variants, rows: variants }
+          )
+        ).done,
       readable: () => readablePostgresIndex(client, schema, COMPOUND_HET_MODES),
       cohortView: (params) => cohort.queryVariants(params),
       caseView: async (filter) => (await variants.queryVariants(filter, 1000, 0)).data
@@ -414,6 +504,8 @@ describe.skipIf(!RUN)('compound het with and without the index — PostgreSQL', 
 
   it('a search with the index reads no carrier', () => readsNoCarrier(backend), 60_000)
 
+  it('small pages with a filter on the carrier reach every match', () => pagesReachAll(backend))
+
   it('fills the index in seconds when the statistics say that it is empty', async () => {
     for (const table of ROOT_TABLES) await backend.run(`DELETE FROM ${table}`)
     await backend.run(
@@ -423,11 +515,13 @@ describe.skipIf(!RUN)('compound het with and without the index — PostgreSQL', 
       `INSERT INTO variants (case_id, chr, pos, ref, alt, variant_type, gene_symbol, gt_num)
          SELECT 1, '1', n, 'A', 'C', 'snv', 'GENE' || n / 10, '0/1' FROM generate_series(1, 60000) n`
     )
+    // The rebuild needs them; without, autovacuum decides how long it takes.
+    await client.query('ANALYZE variants_all, cases_all')
     await backend.rebuild()
     // As autovacuum leaves it after a rebuild of the summary.
     await client.query('VACUUM ANALYZE compound_het_carriers')
     await client.query('ANALYZE variants_all, cohort_variant_summary')
-    while (await backend.fill());
+    while (await backend.fill(20_000));
     expect(await backend.readable()).not.toBeNull()
   }, 20_000)
 })

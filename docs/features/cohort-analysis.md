@@ -102,8 +102,13 @@ On a large cohort some inheritance filters take seconds. Measured with 8 trios, 
 | DN | 2 s, 2 s | 1 s, counted with the page |
 | DN, AR, CH and XLR together | 3.5 s, 3 s | 0.4 s, 3 s |
 
-With 24 trios and 5 million stored variants, CH and CH? take 1 to 2 seconds. Together with a filter on an INFO field of the VCF, the page takes about 1 second with 8 trios and 1.5 to 3.5 seconds with 24. The count takes 1.5 to 4 seconds and 4 to 14 seconds, because it reads that text for every carrier.
+With 24 trios and 5 million stored variants, CH and CH? take 1 to 2 seconds. Together with a filter on an INFO field of the VCF, the page takes about 1 second with 8 trios and 2 to 7 seconds with 24; a value that few variants have takes longest. The count takes 1.5 to 4 seconds and 4 to 14 seconds. Both read that text for every carrier that they check.
 
-CH and CH? use an index that VarLens builds in the background. The first cohort search after an import or after a change to a family brings it up to date. That takes 10 to 20 seconds for 1.7 million stored variants and about a minute for 5 million; you can go on working meanwhile. A CH or CH? search waits for it up to 15 seconds. If the index is not ready by then, the search reads the variants themselves: the result is the same, but it takes longer.
+CH and CH? use an index that VarLens builds in the background, without waiting for a search. It starts within seconds after a database is opened, a case is imported or deleted, or a family is changed. You can go on working meanwhile.
+
+- **The first time**, and after the cohort summary was rebuilt, everything is indexed. For 1.7 million stored variants that takes about 20 seconds on the desktop and 50 seconds in VarLens Web; for 5 million, 1 minute and 3 minutes.
+- **After an import, a deletion or a change to a family**, only what changed is indexed. One more exome in a cohort of 8 or 24 trios takes 1 to 4 seconds. A deletion or a changed family takes 2 to 3 seconds with 8 trios and 5 to 11 seconds with 24.
+
+If you close the database meanwhile, the index goes on from there the next time. A CH or CH? search waits up to 3 seconds if little is left to index. Otherwise it reads the variants themselves at once: the result is the same, but it takes longer.
 
 With DN, CH, CH? or AD the next page is read only when you open it. The rows are shown as soon as they are there; the count follows. If counting fails, the table shows **Count not available** and keeps its rows. VarLens Web stops a query after 30 seconds unless `VARLENS_PG_STATEMENT_TIMEOUT_MS` sets another limit.

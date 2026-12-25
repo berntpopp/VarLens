@@ -14,21 +14,25 @@
  * a few hundred thousand rows for a million carriers, whatever the filters.
  *
  * `compound_het_slots` says whose bit it is. Triggers on both backends note every change
- * of a case or a family in `compound_het_changes`, and a background job fills their slots
- * anew. A search reads the index only when there is no such note and every slot it needs
- * is there ({@link compoundHetGapSql}), and the carriers themselves otherwise.
+ * of a case or a family in `compound_het_changes`, and that the summary was written anew,
+ * whichever program or version does it. A background job then fills the slots again. A
+ * search reads the index only when there is no such note and every slot it needs is in use
+ * ({@link compoundHetGapSql}), and the carriers themselves otherwise.
+ *
+ * The SQL of that job is in ./compound-het-fill-sql.ts.
  *
  * `twin`: the summary has the same variant under another type. A case may have both,
  * and they are one variant: such rows are first put together.
  */
 import { isTrioMode } from '../types/inheritance'
 import type { SqlDialect } from './chromosome-order'
-import { ALT_GT_SQL, HET_GT_SQL, notReferenceGtSql } from './genotype-dosage'
 import { membersReadySql } from './inheritance-sql'
 
 export const COMPOUND_HET_SLOTS = 'compound_het_slots'
 export const COMPOUND_HET_CARRIERS = 'compound_het_carriers'
 export const COMPOUND_HET_CHANGES = 'compound_het_changes'
+/** Stages of a slot: its variants are being read, all are read, and searches may use it. */
+export const [SLOT_FILLING, SLOT_FILLED, SLOT_IN_USE] = [0, 1, 2]
 /** 32, not 64: the bits stay exact in a JavaScript number, and PostgreSQL counts in the upper half. */
 const SLOTS_PER_WORD = 32
 
@@ -45,26 +49,22 @@ export interface CompoundHetTables {
   table: (name: string) => string
 }
 
-const wordOf = (slot: string): string => `${slot} / ${SLOTS_PER_WORD}`
-const bitOf = (slot: string, dialect: SqlDialect): string =>
+export const wordOf = (slot: string): string => `${slot} / ${SLOTS_PER_WORD}`
+export const bitOf = (slot: string, dialect: SqlDialect): string =>
   `(${dialect === 'postgres' ? '1::bigint' : '1'} << (${slot} % ${SLOTS_PER_WORD}))`
 /** The id of a summary row: PostgreSQL has a column for it, SQLite its rowid. */
 export const summaryIdSql = (alias: string, dialect: SqlDialect): string =>
   `${alias}.${dialect === 'postgres' ? 'id' : 'rowid'}`
-const bitOr = ({ dialect }: CompoundHetTables, bits: string): string =>
+export const bitOr = ({ dialect }: CompoundHetTables, bits: string): string =>
   `${dialect === 'postgres' ? 'bit_or' : 'bits_or'}(${bits})`
 /** The bits set in at least two rows. */
 const bitsTwice = ({ dialect, table }: CompoundHetTables, bits: string): string =>
   `${dialect === 'postgres' ? table('bits_twice') : 'bits_twice'}(${bits})`
 
-const SAME_LOCUS = (a: string, b: string): string =>
+export const SAME_LOCUS = (a: string, b: string): string =>
   `${a}.chr = ${b}.chr AND ${a}.pos = ${b}.pos AND ${a}.ref = ${b}.ref AND ${a}.alt = ${b}.alt`
-/** The summary row `s` of the carrier row `v`, whose case has the build `build`. */
-const SUMMARY_ROW_OF = (s: string, v: string, build: string): string =>
-  `${SAME_LOCUS(s, v)} AND ${s}.variant_type = ${v}.variant_type AND ${s}.genome_build = ${build}`
-
 /** The slots a complete index has: `case_id`, and `group_id` for a child with both parents. */
-function wantedSlotsSql({ table }: CompoundHetTables, mode: CompoundHetMode): string {
+export function wantedSlotsSql({ table }: CompoundHetTables, mode: CompoundHetMode): string {
   if (!isTrioMode(mode)) {
     return `SELECT c.id AS case_id, 0 AS group_id FROM ${table('cases')} c
         WHERE c.import_status = 'ready'`
@@ -80,18 +80,18 @@ function wantedSlotsSql({ table }: CompoundHetTables, mode: CompoundHetMode): st
           AND ${membersReadySql({ members, cases: table('cases'), groupParam: 'fam.group_id' })}`
 }
 
-/** The slots of `mode` that are missing, once those of changed cases and families are gone. */
-export function missingSlotsSql(tables: CompoundHetTables, mode: CompoundHetMode): string {
-  return `SELECT w.case_id, w.group_id FROM (${wantedSlotsSql(tables, mode)}) w
+/** The slots of `mode` that are not in use, once those of changed cases and families are gone. */
+function missingSlotsSql(tables: CompoundHetTables, mode: CompoundHetMode): string {
+  return `SELECT 1 FROM (${wantedSlotsSql(tables, mode)}) w
       WHERE NOT EXISTS (
         SELECT 1 FROM ${tables.table(COMPOUND_HET_SLOTS)} sl
-        WHERE sl.case_id = w.case_id AND sl.group_id = w.group_id
+        WHERE sl.case_id = w.case_id AND sl.group_id = w.group_id AND sl.stage = ${SLOT_IN_USE}
       )`
 }
 
 /**
- * One row: `gap`, whether a change is not in the index yet or a slot of `modes` is
- * missing, and `twins`, whether any row has one.
+ * One row: `gap`, whether a change is not in the index yet, a slot of `modes` is not in
+ * use or an old one still has bits, and `twins`, whether any row has one.
  */
 export function compoundHetGapSql(
   tables: CompoundHetTables,
@@ -99,7 +99,9 @@ export function compoundHetGapSql(
 ): string {
   const { table } = tables
   const missing = modes.map((mode) => `OR EXISTS (${missingSlotsSql(tables, mode)})`)
-  return `SELECT EXISTS (SELECT 1 FROM ${table(COMPOUND_HET_CHANGES)}) ${missing.join(' ')} AS gap,
+  return `SELECT EXISTS (SELECT 1 FROM ${table(COMPOUND_HET_CHANGES)})
+      OR EXISTS (SELECT 1 FROM ${table(COMPOUND_HET_SLOTS)} WHERE case_id IS NULL)
+      ${missing.join(' ')} AS gap,
       EXISTS (SELECT 1 FROM ${table(COMPOUND_HET_CARRIERS)} WHERE twin = 1) AS twins`
 }
 
@@ -253,105 +255,4 @@ export function compoundHetSummaryIdsSql(
       : candidateIdsOfRowsSql(search, carrierRows())
   }
   return carrierRows === undefined ? trioIdsSql(search) : trioIdsOfRowsSql(search, carrierRows)
-}
-
-/**
- * The index rows of the slots `targets` (slot, case_id, group_id): who is het where, and
- * from whom each child has it. `summary_id` is NULL for a carrier whose summary row is
- * missing: the column does not take it, so an outdated summary is never indexed.
- */
-export function compoundHetFillSql(
-  tables: CompoundHetTables,
-  targets: string,
-  join: 'JOIN' | 'CROSS JOIN'
-): string {
-  const { dialect, table } = tables
-  const variants = table(dialect === 'postgres' ? 'variants_all' : 'variants')
-  const any = (role: string, condition: string): string =>
-    `MAX(CASE WHEN agm.role = '${role}' AND ${condition} THEN 1 ELSE 0 END)`
-  const from = (role: string, other: string): string =>
-    `CASE WHEN ${any(role, `par.gt_num IN ${ALT_GT_SQL}`)} = 1
-                AND ${any(other, notReferenceGtSql('par.gt_num'))} = 0
-              THEN ${bitOf('t.slot', dialect)} ELSE 0 END`
-  const columns = 'v.gene_symbol, v.chr, v.pos, v.ref, v.alt, v.variant_type'
-  const isHet = `v.gt_num IN ${HET_GT_SQL} AND v.gene_symbol IS NOT NULL`
-  return `SELECT ${summaryIdSql('s', dialect)} AS summary_id, r.gene_symbol, ${wordOf('r.slot')} AS word,
-        ${bitOr(tables, 'r.het')} AS het, ${bitOr(tables, 'r.paternal')} AS paternal,
-        ${bitOr(tables, 'r.maternal')} AS maternal
-      FROM (
-        SELECT t.slot, t.case_id, ${columns}, ${bitOf('t.slot', dialect)} AS het, 0 AS paternal, 0 AS maternal
-        FROM ${targets} t ${join} ${variants} v ON v.case_id = t.case_id
-        WHERE t.group_id = 0 AND ${isHet}
-        UNION ALL
-        SELECT t.slot, t.case_id, ${columns}, 0, ${from('father', 'mother')}, ${from('mother', 'father')}
-        FROM ${targets} t
-        ${join} ${table('analysis_group_members')} agm
-          ON t.group_id <> 0 AND agm.group_id = t.group_id AND agm.role IN ('father', 'mother')
-        ${join} ${variants} v ON v.case_id = t.case_id AND ${isHet}
-        ${join} ${variants} par ON par.case_id = agm.case_id AND ${SAME_LOCUS('par', 'v')}
-        GROUP BY t.slot, t.case_id, v.id, ${columns}
-      ) r
-      JOIN ${table('cases')} c ON c.id = r.case_id
-      LEFT JOIN ${table('cohort_variant_summary')} s ON ${SUMMARY_ROW_OF('s', 'r', 'c.genome_build')}
-      WHERE r.het + r.paternal + r.maternal <> 0
-      GROUP BY ${summaryIdSql('s', dialect)}, r.gene_symbol, ${wordOf('r.slot')}`
-}
-
-/** Ids of the summary rows whose variant the summary has under another type as well. */
-export function twinSummaryIdsSql({ dialect, table }: CompoundHetTables): string {
-  const summary = table('cohort_variant_summary')
-  const locus = 'chr, pos, ref, alt, genome_build'
-  return `SELECT ${summaryIdSql('s', dialect)} FROM ${summary} s JOIN (
-        SELECT ${locus} FROM ${summary} GROUP BY ${locus} HAVING COUNT(*) > 1
-      ) d ON ${SAME_LOCUS('s', 'd')} AND s.genome_build = d.genome_build`
-}
-
-/** Slots of the cases and families in `changes` (an SQL relation of case_id and group_id). */
-export function outdatedSlotsSql({ table }: CompoundHetTables, changes: string): string {
-  return `SELECT sl.slot FROM ${table(COMPOUND_HET_SLOTS)} sl
-      WHERE sl.case_id IN (SELECT ch.case_id FROM ${changes} ch)
-         OR (sl.group_id <> 0 AND (
-           sl.group_id IN (SELECT ch.group_id FROM ${changes} ch)
-           OR sl.group_id IN (
-             SELECT m.group_id FROM ${table('analysis_group_members')} m
-             JOIN ${changes} ch ON ch.case_id = m.case_id
-           )
-         ))`
-}
-
-/** Takes the bits of `slots` (a query for their numbers) off the index; delete its empty rows after it. */
-export function clearSlotsSql(tables: CompoundHetTables, slots: string): string {
-  const { dialect, table } = tables
-  const kept = (side: string): string => `${side} = ${side} & ~f.bits`
-  return `UPDATE ${table(COMPOUND_HET_CARRIERS)} AS b
-      SET ${['het', 'paternal', 'maternal'].map(kept).join(', ')}
-      FROM (
-        SELECT ${wordOf('sl.slot')} AS word, ${bitOr(tables, bitOf('sl.slot', dialect))} AS bits
-        FROM (${slots}) sl GROUP BY ${wordOf('sl.slot')}
-      ) f
-      WHERE f.word = b.word AND (b.het | b.paternal | b.maternal) & f.bits <> 0`
-}
-
-/**
- * The first of the missing slots, as many as read `maxRows` variant rows, and at least
- * one: a batch holds the lock of the cohort summary.
- */
-export function firstSlots<T extends { group_id: number; variant_count: number }>(
-  missing: readonly T[],
-  maxRows: number
-): T[] {
-  let rows = 0
-  return missing.filter(({ group_id, variant_count }, index) => {
-    // A child's row is looked up in both parents.
-    rows += variant_count * (group_id === 0 ? 1 : 3)
-    return index === 0 || rows <= maxRows
-  })
-}
-
-/** The lowest `count` slot numbers that are not `taken`: few blocks, most of them full. */
-export function freeSlotNumbers(taken: readonly number[], count: number): number[] {
-  const used = new Set(taken)
-  const free: number[] = []
-  for (let slot = 0; free.length < count; slot++) if (!used.has(slot)) free.push(slot)
-  return free
 }

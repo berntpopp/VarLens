@@ -242,14 +242,15 @@ export async function getCohortSummaryStatusViaSession(
 }
 
 /** Starts filling the compound-het index when a case or a family is missing. */
-async function prepareCompoundHetIndex(
-  params: ValidatedCohortSearchParams,
+export async function prepareCompoundHetIndex(
+  params: { inheritance_modes?: readonly string[] },
   db: DatabaseService
 ): Promise<void> {
   const path = db.getPath()
-  if (path === ':memory:' || !(await readDb(db, 'cohort:compoundHetNeedsFill'))) return
+  const rowsLeft = path === ':memory:' ? null : await readDb(db, 'cohort:compoundHetRowsLeft')
+  if (rowsLeft === null) return
   // Not `trackDatabaseWorker`: whoever needs the file does not wait for it but stops it.
-  await fillCompoundHetIndexFor(params, path, (stop) =>
+  await fillCompoundHetIndexFor(params, path, rowsLeft, (stop) =>
     runRebuildWorker(path, db.getEncryptionKey(), undefined, { name: 'compound_het_index', stop })
   )
 }

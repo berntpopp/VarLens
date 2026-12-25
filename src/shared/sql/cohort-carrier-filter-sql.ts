@@ -424,10 +424,25 @@ export interface CohortCarrierWhere {
   matches: string | null
   /** `WITH` for the whole statement, or empty; PostgreSQL only. */
   with?: string
+  /** For `step: 'sample'`, instead of conditions (windowSampleSql). */
+  sample?: string
 }
 
 const windowOf = ({ compoundHet }: CohortCarrierSqlContext): CompoundHetWindow | undefined =>
   typeof compoundHet?.step === 'object' ? compoundHet.step : undefined
+
+/** The het carriers of the summary rows `cvs`, and whether each passes the filters on it. */
+function carrierSampleSql(params: CohortSearchParams, ctx: CohortCarrierSqlContext): string {
+  const { from, on } = carrierJoinSql(ctx)
+  const hets = `${on} AND cv.gt_num IN ${HET_GT_SQL}`
+  const hit = carrierConditions(params, ctx).join(' AND ')
+  // OFFSET 0: PostgreSQL would read every carrier rather than those of a hundred rows.
+  return ctx.dialect === 'postgres'
+    ? `JOIN LATERAL (
+        SELECT CASE WHEN ${hit} THEN 1 END AS hit FROM ${from} WHERE ${hets} OFFSET 0
+      ) h ON true`
+    : `JOIN (${from}) ON ${hets} LEFT JOIN (SELECT 1 AS hit) h ON ${hit}`
+}
 
 /** The ids of the summary rows that `paired` match, from the compound-het index. */
 function compoundHetIdsSql(
@@ -504,6 +519,10 @@ export function cohortCarrierWhere(
   filtered: boolean
 ): CohortCarrierWhere {
   const paired = ctx.compoundHet != null ? compoundHetModes(params.inheritance_modes) : []
+  if (ctx.compoundHet?.step === 'sample') {
+    const sample = carrierSampleSql(params, ctx)
+    return { conditions: [], fromCarriers: true, matches: null, sample }
+  }
   if (paired.length > 0) return indexedCompoundHetWhere(params, ctx, lookup, paired)
   const match = lookup === 'carriers' ? cohortMatch(params, ctx) : null
   if (match === null) {

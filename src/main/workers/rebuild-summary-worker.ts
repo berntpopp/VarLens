@@ -8,11 +8,12 @@ import { parentPort } from 'worker_threads'
 import Database from 'better-sqlite3-multiple-ciphers'
 import type { Database as DatabaseType } from 'better-sqlite3-multiple-ciphers'
 import { DATABASE_CONFIG } from '../../shared/config'
-import { fillCompoundHetIndex, registerBitAggregates } from '../database/compound-het-index'
+import { fillCompoundHetIndexStep, registerBitAggregates } from '../database/compound-het-index'
 import { applyMmapSize } from '../database/mmap-size'
 import { assertNotHexLiteralKey } from '../database/sqlcipher-key-guard'
 import { repairInterruptedImportSession } from './import-finalization'
 import { runWithWriteLock } from './write-lock'
+import { runCompoundHetSteps } from '../../shared/sql/compound-het-fill-sql'
 import {
   REBUILD_VARIANT_SUMMARY_SQL,
   UPDATE_PER_CASE_ANNOTATION_FLAGS_SQL,
@@ -85,15 +86,14 @@ function emitPhase(phase: RebuildPhase): void {
   port.postMessage(response)
 }
 
-/** In batches: other writers get the lock in between. */
+/** In short steps: other writers get the lock in between (SQLite asks for it every 100 ms). */
 async function fillIndex(db: DatabaseType): Promise<void> {
   registerBitAggregates(db)
-  let more = true
-  while (more) {
-    const batch = await runWithWriteLock(db, () => fillCompoundHetIndex(db))
-    more = batch.done && batch.value
-  }
-  db.exec('ANALYZE compound_het_carriers')
+  const isFilled = await runCompoundHetSteps(
+    (size) => fillCompoundHetIndexStep(db, size, (work) => runWithWriteLock(db, work)),
+    150
+  )
+  if (isFilled) db.exec('ANALYZE compound_het_carriers')
 }
 
 port.on('message', async (msg: RebuildWorkerRequest) => {

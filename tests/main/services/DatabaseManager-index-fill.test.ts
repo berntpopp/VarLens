@@ -41,7 +41,7 @@ describe('while the compound-het index is filled', () => {
     events = []
     manager = new DatabaseManager(recent)
     await manager.open(a, 'first')
-    void fillCompoundHetIndexFor(SEARCH, a, fill)
+    void fillCompoundHetIndexFor(SEARCH, a, 1000, fill)
   })
   afterEach(async () => {
     await manager.close()
@@ -69,14 +69,14 @@ describe('while the compound-het index is filled', () => {
     const isOver = step()
     await Promise.resolve()
     // A search of a view that is still there does not start it again.
-    await Promise.all([fillCompoundHetIndexFor(SEARCH, a, fill), isOver])
+    await Promise.all([fillCompoundHetIndexFor(SEARCH, a, 1000, fill), isOver])
 
     expect(manager.getCurrentPath()).toBe(openAfterwards())
     expect(events.slice(0, 2)).toEqual(['starts', 'thread is gone'])
     expect(events.filter((event) => event === 'starts')).toHaveLength(1)
     expect(existsSync(a)).toBe(true)
 
-    void fillCompoundHetIndexFor(SEARCH, a, fill)
+    void fillCompoundHetIndexFor(SEARCH, a, 1000, fill)
     expect(events.at(-1)).toBe('starts')
   })
 
@@ -89,7 +89,7 @@ describe('while the compound-het index is filled', () => {
       const states = vi.fn()
       manager.onDriveState = states
       const stopped = vi.fn()
-      void fillCompoundHetIndexFor(SEARCH, a, (stop) => {
+      void fillCompoundHetIndexFor(SEARCH, a, 0, (stop) => {
         stop.addEventListener('abort', stopped)
         return new Promise((done) => (endStatement = done))
       })

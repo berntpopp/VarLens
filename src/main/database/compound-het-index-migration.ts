@@ -4,6 +4,7 @@
  * fills it (compound-het-index.ts), and searches read the carriers until it has.
  */
 import type { Database as DatabaseType } from 'better-sqlite3-multiple-ciphers'
+import { SUMMARY_DELETED_TRIGGER_SQL } from '../../shared/sql/cohort-summary-rebuild'
 import { hasTable } from './contig-rename-sqlite'
 
 /** Notes a changed case or family (0: none), once: single writer, so the row stays until it is used. */
@@ -45,8 +46,11 @@ export function migrateCompoundHetIndex(db: DatabaseType): void {
   const create = `
     CREATE TABLE IF NOT EXISTS compound_het_slots (
       slot INTEGER PRIMARY KEY,
-      case_id INTEGER NOT NULL,
+      case_id INTEGER,
       group_id INTEGER NOT NULL,
+      stage INTEGER NOT NULL DEFAULT 0,
+      filled_chr TEXT,
+      filled_pos INTEGER,
       UNIQUE (case_id, group_id)
     );
     CREATE TABLE IF NOT EXISTS compound_het_changes (
@@ -69,6 +73,7 @@ export function migrateCompoundHetIndex(db: DatabaseType): void {
       ON compound_het_carriers (gene_symbol, word, summary_id) WHERE twin = 1;
     ${hasTable(db, 'analysis_group_members') ? MEMBER_TRIGGERS : ''}
     ${hasTable(db, 'cases') ? CASE_DELETED_TRIGGER : ''}
+    ${hasTable(db, 'cohort_variant_summary') ? SUMMARY_DELETED_TRIGGER_SQL : ''}
     ${noteChange(db, 'cases', 'id', CASE_COLUMNS)}
     ${noteChange(db, 'variants', 'case_id', VARIANT_COLUMNS)}
     PRAGMA user_version = 65;
