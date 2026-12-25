@@ -18,7 +18,13 @@ import {
   WrongPasswordError
 } from './errors'
 import type { StoredValueConflict } from '../../shared/types/expected-values'
-import { AppError, ConflictError, ForbiddenError, InvalidParametersError } from '../ipc/errors'
+import {
+  AppError,
+  ConflictError,
+  ForbiddenError,
+  ImportFileError,
+  InvalidParametersError
+} from '../ipc/errors'
 import { ColumnFilterValueError } from '../../shared/filters/column-filter-validation'
 import {
   PanelNotFoundError,
@@ -48,6 +54,7 @@ const KNOWN_CLASSES: Record<string, { prototype: Error }> = {
   AppError,
   ConflictError,
   ForbiddenError,
+  ImportFileError,
   ColumnFilterValueError,
   PanelNotFoundError,
   PanelRegionsUnavailableError,

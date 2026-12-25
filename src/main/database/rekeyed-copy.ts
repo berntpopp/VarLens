@@ -11,11 +11,11 @@
 import Database from 'better-sqlite3-multiple-ciphers'
 import { copyFileSync, existsSync, linkSync, realpathSync, renameSync, rmSync } from 'node:fs'
 import { fsyncContainingDirectory, fsyncFile } from './fs-durability'
-import { quoteSqlLiteral } from './journal-mode'
+import { quoteSqlLiteral, requestDeleteJournalMode } from './journal-mode'
 import { assertNotHexLiteralKey } from './sqlcipher-key-guard'
 
 export interface RekeyedCopyParams {
-  /** The database: open in one idle connection, not in WAL mode. */
+  /** The database, which nobody has open. */
   dbPath: string
   /** Absent for a plaintext database. */
   oldKey?: string
@@ -27,8 +27,12 @@ const copyPath = (dbPath: string): string => `${dbPath}.varlens-rekey.tmp`
 const previousPath = (dbPath: string): string => `${dbPath}.varlens-rekey-old`
 
 /** Remove what a password change that was cut off left behind. Best effort: the next open retries. */
-export function removeRekeyLeftovers(dbPath: string): void {
+export function removeRekeyLeftovers(
+  dbPath: string,
+  beforeRemoval: () => void = () => undefined
+): void {
   const file = existsSync(dbPath) ? realpathSync(dbPath) : dbPath
+  beforeRemoval()
   for (const base of [copyPath(file), previousPath(file)]) {
     for (const suffix of ['', '-journal', '-wal', '-shm']) {
       try {
@@ -46,8 +50,58 @@ function openWithKey(path: string, key: string | undefined): Database.Database {
   return db
 }
 
-/** Build and check the copy under `newKey`; the path for `swapInRekeyedCopy`. */
-export function buildRekeyedCopy({ dbPath, oldKey, newKey }: RekeyedCopyParams): string {
+export interface PreparedRekey {
+  /** Replaces the database with the copy; on failure it stays as it was. */
+  swap: () => void
+  discard: () => void
+}
+
+/**
+ * The long part of a password change. Until one of the returned functions is called, the
+ * database can be read by others but not written: a write would be missing in the copy.
+ */
+export function prepareRekey(params: RekeyedCopyParams): PreparedRekey {
+  const dbPath = realpathSync(params.dbPath)
+  const { oldKey, newKey } = params
+  const db = openWithKey(dbPath, oldKey)
+  const discard = (): void => {
+    removeRekeyLeftovers(dbPath)
+    if (db.open) db.close()
+  }
+  try {
+    if (requestDeleteJournalMode(db) !== 'delete') throw new Error('database is locked')
+    const version = db.pragma('data_version', { simple: true })
+    buildRekeyedCopy({ dbPath, oldKey, newKey })
+    return {
+      discard,
+      swap: () => {
+        try {
+          if (db.pragma('data_version', { simple: true }) !== version) {
+            throw new Error('The database was changed by another program')
+          }
+          db.close()
+          swapInRekeyedCopy(dbPath, () => {
+            const reopened = openWithKey(dbPath, newKey)
+            try {
+              reopened.prepare('SELECT count(*) FROM sqlite_master').get()
+            } finally {
+              reopened.close()
+            }
+          })
+        } catch (error) {
+          discard()
+          throw error
+        }
+      }
+    }
+  } catch (error) {
+    discard()
+    throw error
+  }
+}
+
+/** Build and check the copy under `newKey`; `swapInRekeyedCopy` takes it. */
+function buildRekeyedCopy({ dbPath, oldKey, newKey }: RekeyedCopyParams): void {
   assertNotHexLiteralKey(newKey)
   const target = copyPath(dbPath)
   removeRekeyLeftovers(dbPath)
@@ -77,7 +131,6 @@ export function buildRekeyedCopy({ dbPath, oldKey, newKey }: RekeyedCopyParams):
       check.close()
     }
     fsyncFile(target)
-    return target
   } catch (error) {
     removeRekeyLeftovers(dbPath)
     throw error

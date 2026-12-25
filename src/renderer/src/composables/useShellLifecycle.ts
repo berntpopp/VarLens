@@ -104,6 +104,12 @@ export function useShellLifecycle({
     if (warning === null) dialogHostRef.value?.showSnackbar(text, 'success')
     else dialogHostRef.value?.showSnackbar(`${text}. ${warning}`, 'error')
   }
+  /** Everything on screen that could not be loaded, without closing or resetting anything. */
+  const handleDriveBack = async (): Promise<void> => {
+    void invalidateServerData('data-changed')
+    incrementDataGeneration()
+    await caseListRef.value?.refreshCases()
+  }
   // The startup "reopen last database" option (#575) switches without the picker's event.
   watch(
     () => useDatabaseStore().reopenedAtStartup,
@@ -247,6 +253,7 @@ export function useShellLifecycle({
 
   return {
     handleDatabaseSwitched,
+    handleDriveBack,
     handleImportComplete,
     handleBatchImportComplete,
     setupBatchImportCompletionListener: registerBatchImportCompletionListener,

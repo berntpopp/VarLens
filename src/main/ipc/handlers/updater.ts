@@ -1,4 +1,5 @@
 import type { HandlerDependencies } from '../types'
+import { mayQuit } from '../../unsaved-question'
 import {
   checkForUpdates,
   downloadUpdate,
@@ -26,7 +27,8 @@ export function registerUpdaterHandlers({ ipcMain }: HandlerDependencies): void 
 
   ipcMain.handle('updater:install', async () => {
     return wrapHandler(async () => {
-      installUpdate()
+      // Not later: the installer starts before the app quits.
+      if (await mayQuit()) installUpdate()
     })
   })
 

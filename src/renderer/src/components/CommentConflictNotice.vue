@@ -1,5 +1,6 @@
 <template>
   <v-alert
+    v-take-lost-focus
     type="warning"
     variant="tonal"
     density="compact"
@@ -24,6 +25,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { vTakeLostFocus } from '../composables/lost-focus'
 import { useReadPause } from '../composables/useReadPause'
 
 /** Shown with the typed text when the stored comment, or `what`, changed while it was edited. */

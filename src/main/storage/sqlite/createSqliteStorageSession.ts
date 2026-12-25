@@ -16,41 +16,42 @@ export interface SqliteStorageSessionWorkerPaths {
   writeWorkerPath?: string | null
 }
 
-export function createSqliteStorageSession(
-  dbPath: string,
-  key?: string,
-  workerPaths: SqliteStorageSessionWorkerPaths = {}
-): SqliteStorageSession {
+/** Opens and migrates the file here, in the calling thread. */
+function openHere(dbPath: string, key?: string): DatabaseService {
   // A wrong/missing key against an actually-encrypted file fails INSIDE the
   // DatabaseService constructor (the `journal_mode` pragma is what triggers
-  // SQLite's read validation) -- so this must wrap the constructor call
-  // itself, not just a query issued after it succeeds.
+  // SQLite's read validation).
   let databaseService: DatabaseService
   try {
     databaseService = new DatabaseService(dbPath, key)
   } catch (error) {
-    if (hasKey(key) && isNotADatabaseError(error)) {
-      throw new WrongPasswordError()
-    }
+    if (hasKey(key) && isNotADatabaseError(error)) throw new WrongPasswordError()
     throw error
   }
-
-  if (hasKey(key)) {
-    try {
-      databaseService.database.prepare('SELECT count(*) FROM sqlite_master').get()
-    } catch (error) {
-      databaseService.close()
-
-      if (isNotADatabaseError(error)) {
-        throw new WrongPasswordError()
-      }
-
-      throw error
-    }
+  try {
+    databaseService.database.prepare('SELECT count(*) FROM sqlite_master').get()
+  } catch (error) {
+    databaseService.close()
+    throw hasKey(key) && isNotADatabaseError(error) ? new WrongPasswordError() : error
   }
-
   // The database opens, so what an interrupted password change left is garbage.
   removeRekeyLeftovers(dbPath)
+  return databaseService
+}
+
+/**
+ * `isPrepared`: a worker opened and migrated the file (`migrateSqliteOffThread`), so that
+ * the calling thread does not touch it.
+ */
+export function createSqliteStorageSession(
+  dbPath: string,
+  key?: string,
+  workerPaths: SqliteStorageSessionWorkerPaths = {},
+  isPrepared = false
+): SqliteStorageSession {
+  const databaseService = isPrepared
+    ? new DatabaseService(dbPath, key, true)
+    : openHere(dbPath, key)
 
   const geneRefDbPath = tryResolveGeneRefDbPath()
 

@@ -118,6 +118,8 @@ export const WINDOW_API_SAMPLE_ARGS: WindowApiSampleArgs = {
     finishWrites: [],
     viewsReplaced: ['session-1', false],
     cancelSwitch: [],
+    onDriveState: [noop],
+    onQuit: [async () => undefined],
     deletePlaintextBackup: ['/data/lab.db.bak'],
     setRecoveryPassphrase: ['recovery passphrase'],
     info: [],

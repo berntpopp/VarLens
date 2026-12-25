@@ -16,15 +16,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import type { Database as DatabaseType } from 'better-sqlite3-multiple-ciphers'
 import { resolve } from 'node:path'
-import { createReadStream } from 'node:fs'
 import { createInterface } from 'node:readline'
-import { createGunzip } from 'node:zlib'
 import { parser } from 'stream-json'
 import { pick } from 'stream-json/filters/pick.js'
 import { streamArray } from 'stream-json/streamers/stream-array.js'
 import { DatabaseService } from '../../../src/main/database/DatabaseService'
 import { createObjectFormatMapper } from '../../../src/main/import/transforms/ObjectFormatMapper'
-import { createDecompressedStream, isGzipped } from '../../../src/main/import/stream-utils'
+import { createDecompressedStream } from '../../../src/main/import/stream-utils'
 import { detectFormat } from '../../../src/main/import/format-detection'
 import { parseVcfHeaderFromLines } from '../../../src/main/import/vcf/vcf-header-parser'
 import { parseVcfLine } from '../../../src/main/import/vcf/vcf-line-parser'
@@ -174,14 +172,14 @@ async function streamInsertJson(
 
   let mapperStream
   if (formatInfo.format === 'simple') {
-    mapperStream = createDecompressedStream(filePath)
+    mapperStream = (await createDecompressedStream(filePath))
       .pipe(parser.asStream())
       .pipe(pick.asStream({ filter: 'variants' }))
       .pipe(streamArray.asStream())
       .pipe(createObjectFormatMapper())
   } else if (formatInfo.format === 'object') {
     const samplePath = `samples.${formatInfo.caseKey}.variants`
-    mapperStream = createDecompressedStream(filePath)
+    mapperStream = (await createDecompressedStream(filePath))
       .pipe(parser.asStream())
       .pipe(pick.asStream({ filter: samplePath }))
       .pipe(streamArray.asStream())
@@ -235,8 +233,9 @@ async function streamInsertVcf(
     )
   }
 
-  const raw = createReadStream(filePath)
-  const stream = isGzipped(filePath) ? raw.pipe(createGunzip()) : raw
+  const stream = await createDecompressedStream(filePath)
+  // Destroyed before its end, it emits an error.
+  stream.on('error', () => undefined)
   const rl = createInterface({ input: stream, crlfDelay: Infinity })
 
   const headerLines: string[] = []
@@ -284,7 +283,7 @@ async function streamInsertVcf(
       totalInserted += batch.length
       onProgress(totalInserted)
     }
-    raw.destroy()
+    stream.destroy()
   }
 
   return totalInserted

@@ -9,6 +9,12 @@ import type {
 } from '../../types/postgres-profile'
 import type { StorageCapabilities } from '../../types/storage-capabilities'
 
+/**
+ * Whether the drive with the open database file answers. `slow`: everything still waits
+ * for it. `lost`: calls that need the database are refused until it answers again.
+ */
+export type DatabaseDriveState = 'answers' | 'slow' | 'lost'
+
 export interface DatabaseInfo {
   /**
    * Names this opening of the database (desktop only). Never used twice in one
@@ -16,6 +22,8 @@ export interface DatabaseInfo {
    * the one the page shows, and main refuses it when that is not the open one.
    */
   sessionId?: string
+  /** Missing when it answers, and for databases that are no file. */
+  drive?: DatabaseDriveState
   path: string
   name: string
   encrypted: boolean
@@ -139,6 +147,13 @@ export interface DatabaseDomainContract {
   viewsReplaced: (sessionId: string, isSameData?: boolean) => Promise<IpcResult<void>>
   /** The user does not want to wait: an `open` or `create` on its way opens nothing any more. */
   cancelSwitch: () => Promise<IpcResult<void>>
+  /** Returns how to unsubscribe. */
+  onDriveState: (callback: (state: DatabaseDriveState) => void) => () => void
+  /**
+   * The app or its window is about to end; `save` resolves once nothing that was typed is
+   * unsaved. Until then the user is asked, and may come back. Returns how to unsubscribe.
+   */
+  onQuit: (save: () => Promise<void>) => () => void
   rekey: (newPassword: string) => Promise<IpcResult<DatabaseActionResult>>
   /**
    * Migrate the currently-open, plaintext SQLite database to encrypted-at-rest.

@@ -78,12 +78,13 @@
 
               <ColorSwatchPicker v-model="editForm.color" label="Color" class="mb-4" />
 
+              <DeletedNotice v-if="isDeleted" what="tag" />
               <div class="d-flex ga-2">
                 <v-btn
                   color="primary"
                   variant="flat"
                   :loading="isSaving"
-                  :disabled="!isFormValid"
+                  :disabled="!isFormValid || isDeleted"
                   @click="saveEdit"
                 >
                   Save
@@ -135,6 +136,8 @@
 import { ref, computed, watch } from 'vue'
 import { NotSentError } from '../composables/annotation-messages'
 import { entriesOnStored, useTags, TAG_COLORS } from '../composables/useTags'
+import { asRead, notEmpty, useReadValue, withRow } from '../composables/read-values'
+import DeletedNotice from './DeletedNotice.vue'
 import ColorSwatchPicker from './ColorSwatchPicker.vue'
 import type { Tag } from '../../../shared/types/database-entities'
 import { mdiAlert, mdiClose, mdiDelete, mdiPencil, mdiPlus, mdiTagMultiple } from '@mdi/js'
@@ -146,6 +149,7 @@ import { useSaveErrorSnack } from '../composables/useSaveErrorSnack'
 const { loadTags, getTags, createTag, updateTag, deleteTag, getTagUsageCount } = useTags()
 const reportSaveError = useSaveErrorSnack('tags')
 
+const shownTags = useReadValue(() => notEmpty(getTags()))
 const isOpen = ref(false)
 
 // Tag list computed from composable
@@ -154,6 +158,13 @@ const tags = computed(() => getTags())
 // Edit state
 const editingTag = ref<Tag | null>(null)
 const isAddMode = ref(false)
+/** By somebody else, while it is edited here. */
+const isDeleted = computed(
+  () =>
+    editingTag.value !== null &&
+    !isAddMode.value &&
+    !tags.value.some((tag) => tag.id === editingTag.value?.id)
+)
 const editForm = ref({
   name: '',
   color: TAG_COLORS[0]
@@ -224,7 +235,7 @@ const cancelEdit = (): void => {
 const startFromStored = (): void => {
   const shown = editingTag.value
   const stored = tags.value.find((tag) => tag.id === shown?.id)
-  if (shown === null || stored === undefined) return cancelEdit() // it was deleted
+  if (shown === null || stored === undefined) return // it was deleted, which the form says
   editForm.value = entriesOnStored(editForm.value, shown, stored)
   editingTag.value = stored
 }
@@ -237,10 +248,9 @@ const saveEdit = async (): Promise<void> => {
     if (isAddMode.value) {
       await createTag(editForm.value.name.trim(), editForm.value.color)
     } else {
-      await updateTag(editingTag.value, {
-        name: editForm.value.name.trim(),
-        color: editForm.value.color
-      })
+      const saved = { name: editForm.value.name.trim(), color: editForm.value.color }
+      await updateTag(editingTag.value, saved)
+      shownTags.own(withRow(editingTag.value.id, saved))
     }
     cancelEdit()
   } catch (error) {
@@ -252,7 +262,7 @@ const saveEdit = async (): Promise<void> => {
 }
 
 const confirmDeleteTag = async (tag: Tag): Promise<void> => {
-  tagToDelete.value = tag
+  tagToDelete.value = asRead(shownTags.read(), tag)
   // Fetch usage count for the confirmation message
   try {
     deleteUsageCount.value = await getTagUsageCount(tag.id)

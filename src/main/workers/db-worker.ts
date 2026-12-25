@@ -13,6 +13,7 @@ import { existsSync } from 'fs'
 import { DATABASE_CONFIG } from '../../shared/config'
 import { createRepositories } from '../database/createRepositories'
 import { GeneReferenceDb } from '../database/GeneReferenceDb'
+import { applyMmapSize } from '../database/mmap-size'
 import { assertNotHexLiteralKey } from '../database/sqlcipher-key-guard'
 import type { DbTask } from '../../shared/types/db-task'
 import { dispatchTask } from './db-worker-dispatch'
@@ -46,7 +47,7 @@ if (encryptionKey !== undefined && encryptionKey !== '') {
 db.pragma('journal_mode = WAL')
 db.pragma('synchronous = NORMAL')
 db.pragma(`cache_size = ${DATABASE_CONFIG.CACHE_SIZE_KB}`)
-db.pragma(`mmap_size = ${DATABASE_CONFIG.MMAP_SIZE_BYTES}`)
+applyMmapSize(db)
 db.pragma(`busy_timeout = ${DATABASE_CONFIG.BUSY_TIMEOUT_MS}`)
 db.pragma('foreign_keys = ON')
 // Allow dirty reads from WAL — workers are read-only and tolerate stale data

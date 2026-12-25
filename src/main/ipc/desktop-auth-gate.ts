@@ -25,14 +25,19 @@ import {
   type UserRole
 } from '../../shared/auth/auth-constants'
 import {
+  isCancelChannel,
   isPreAuthChannel,
+  needsNoDatabase,
   PRE_AUTH_CHANNELS,
   VIEWER_CHANNELS
 } from '../../shared/ipc/desktop-channel-access'
 import { ErrorCode, type SerializableError } from '../../shared/types/errors'
 import type { DatabaseManager } from '../services/DatabaseManager'
 import type { DatabaseService } from '../database/DatabaseService'
+import type { SessionReadResult } from '../database/session-reads'
+import { readDb } from '../database/read-db'
 import { runWithRequestContext } from '../security/request-context'
+import { toSerializableError } from './serializable-error'
 
 type InvokeHandler = (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown
 
@@ -152,6 +157,30 @@ function ipcAuthError(code: ErrorCode, message: string, userMessage: string): Se
   return { code, message, userMessage }
 }
 
+type AccountsState = SessionReadResult<'accounts:state'>
+/** For calls that need no database, when the drive with the accounts does not answer. */
+const lastState = new WeakMap<DatabaseService, { username?: string; state: AccountsState }>()
+/** So long such a call waits for the accounts if it was allowed before. */
+const ACCOUNTS_LIMIT_MS = 1_000
+
+async function accountsState(db: DatabaseService, channel: string): Promise<AccountsState> {
+  const username = db.user?.username
+  const last = lastState.get(db)
+  const known = last?.username === username && needsNoDatabase(channel) ? last?.state : undefined
+  if (known !== undefined && isCancelChannel(channel)) return known
+
+  const asked = readDb(db, 'accounts:state', username ?? null).then((state) => {
+    lastState.set(db, { username, state })
+    return state
+  })
+  if (known === undefined) return asked
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const tooLong = new Promise<AccountsState>((done) => {
+    timer = setTimeout(() => done(known), ACCOUNTS_LIMIT_MS)
+  })
+  return Promise.race([asked.catch(() => known), tooLong]).finally(() => clearTimeout(timer))
+}
+
 /**
  * Wrap `ipcMain` so every `handle(...)` enforces desktop SQLite accounts auth
  * and role checks when `accounts_enabled` is active on the current database.
@@ -173,12 +202,22 @@ export function gateIpcMainOnDesktopAuth(
         // No database open yet (or DatabaseManager uninitialized) — pass through.
       }
 
-      if (db === null || !db.isAccountsEnabled()) {
-        return listener(event, ...args)
-      }
-
-      const user = db.user
+      const user = db?.user ?? null
       const minRole = requiredDesktopRole(channel, args)
+      // Nothing to check, so that these work without the drive of the database.
+      if (db === null || (minRole === null && user === null)) return listener(event, ...args)
+
+      let accounts: AccountsState
+      try {
+        accounts = await accountsState(db, channel)
+        const manager = getDbManager()
+        // Closed meanwhile to be opened again with the same data, as for an encryption.
+        if (manager.getCurrentSessionOrNull() === null) await manager.whenReopened()
+      } catch (error) {
+        return toSerializableError(error)
+      }
+      if (!accounts.isEnabled) return listener(event, ...args)
+
       let effectiveRole: UserRole | null = null
 
       if (minRole !== null) {
@@ -190,7 +229,7 @@ export function gateIpcMainOnDesktopAuth(
           )
         }
 
-        const stored = db.auth.getUser(user.username)
+        const stored = accounts.user
         if (stored === undefined || stored.is_active !== 1) {
           return ipcAuthError(
             ErrorCode.UNAUTHENTICATED,

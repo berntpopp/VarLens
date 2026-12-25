@@ -27,6 +27,7 @@ let workerLeavesSummaryStale = false
 const appendFilesInWorker = vi.hoisted(() => vi.fn())
 vi.mock('../../../src/main/ipc/handlers/import-logic-append', () => ({
   detectGenomeBuildFromFile: vi.fn(async (path: string) => builds.get(path) ?? null),
+  resolveCaseSample: vi.fn(async () => undefined),
   appendFilesInWorker
 }))
 

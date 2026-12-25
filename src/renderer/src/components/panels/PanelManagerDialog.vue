@@ -310,7 +310,14 @@ const emit = defineEmits<{
   panelsChanged: []
 }>()
 
-const { panels, error: loadError, loadPanels, duplicatePanel, deletePanel } = usePanelManager()
+const {
+  panels,
+  error: loadError,
+  loadPanels,
+  duplicatePanel,
+  deletePanel,
+  panelAsRead
+} = usePanelManager()
 const { api } = useApiService()
 
 const searchQuery = ref('')
@@ -422,7 +429,7 @@ async function duplicate(panel: PanelListItem): Promise<void> {
 }
 
 function confirmDelete(panel: PanelListItem): void {
-  deletingPanel.value = panel
+  deletingPanel.value = panelAsRead(panel)
   deleteDialogOpen.value = true
 }
 

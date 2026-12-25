@@ -164,6 +164,18 @@ describe('AcmgClassificationPanel confirm step', () => {
       expect(JSON.parse(change.evidenceJson).pathogenic).toMatchObject([{ code: 'PVS1' }])
     })
 
+    // The button that is switched off would drop the focus to the page.
+    it('the text takes the focus over from Apply', async () => {
+      const wrapper = mountPanel()
+      document.body.append(wrapper.element)
+      wrapper.findAllComponents(AcmgEvidenceGrid)[0].vm.$emit('code-click', 'PVS1')
+      await wrapper.vm.$nextTick()
+      wrapper.find<HTMLElement>('[data-testid="acmg-apply"]').element.focus()
+      await wrapper.setProps({ storedClassification: 'Likely pathogenic' })
+      expect(document.activeElement).toBe(conflict(wrapper).element)
+      wrapper.unmount()
+    })
+
     it('or the stored evidence is taken over', async () => {
       const wrapper = await draftThenChange()
       await wrapper.find('[data-testid="acmg-discard"]').trigger('click')

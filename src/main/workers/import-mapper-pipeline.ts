@@ -116,6 +116,11 @@ export async function parseHeader(
   columnCount: number | undefined
   headerItems: ColumnarHeaderItem[]
 }> {
+  // Read to the end of the header only: the rows are parsed by the import itself.
+  const stream = await createJsonArrayStream(filePath, headerPath, {
+    budget: createJsonRecordBudget({ limits: JSON_HEADER_LIMITS }),
+    once: true
+  })
   return new Promise((resolve, reject) => {
     const dictionaries: DataDictionaries = {
       gene: {},
@@ -128,12 +133,6 @@ export async function parseHeader(
     const headerItems: ColumnarHeaderItem[] = []
     const fieldsToExtract = new Set(['Gene', 'Transcript', 'HpoSimScore', 'MoI'])
     let resolved = false
-
-    // Read to the end of the header only: the rows are parsed by the import itself.
-    const stream = createJsonArrayStream(filePath, headerPath, {
-      budget: createJsonRecordBudget({ limits: JSON_HEADER_LIMITS }),
-      once: true
-    })
 
     const cleanup = (): void => {
       stream.destroy()

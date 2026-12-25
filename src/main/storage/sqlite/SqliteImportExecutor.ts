@@ -263,7 +263,7 @@ export class SqliteImportExecutor implements StorageImportExecutor {
    */
   private invalidateCohortMetadata(): void {
     try {
-      this.getDatabaseService().cohort.invalidateColumnMetaCache()
+      this.getDatabaseService().invalidateColumnMetaCache()
     } catch {
       // The database was closed meanwhile; its cache went with it.
     }

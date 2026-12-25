@@ -914,30 +914,30 @@ describe('runExportPipeline — XLSX', () => {
   })
 
   describe('isDevicePath and device export handling', () => {
-    it('returns false for regular files and non-existent files', () => {
+    it('returns false for regular files and non-existent files', async () => {
       const regularFile = join(tmpDir, 'regular.csv')
       writeFileSync(regularFile, 'data')
-      expect(isDevicePath(regularFile)).toBe(false)
-      expect(isDevicePath(join(tmpDir, 'does-not-exist.csv'))).toBe(false)
+      expect(await isDevicePath(regularFile)).toBe(false)
+      expect(await isDevicePath(join(tmpDir, 'does-not-exist.csv'))).toBe(false)
     })
 
-    it('does not classify /dev/shm files as device paths', () => {
-      expect(isDevicePath('/dev/shm/results.csv')).toBe(false)
+    it('does not classify /dev/shm files as device paths', async () => {
+      expect(await isDevicePath('/dev/shm/results.csv')).toBe(false)
     })
 
     if (process.platform !== 'win32') {
-      it('returns true for POSIX device paths like /dev/null', () => {
-        expect(isDevicePath('/dev/null')).toBe(true)
+      it('returns true for POSIX device paths like /dev/null', async () => {
+        expect(await isDevicePath('/dev/null')).toBe(true)
       })
     } else {
-      it('returns true for Windows device paths like NUL and pipe paths', () => {
-        expect(isDevicePath('NUL')).toBe(true)
-        expect(isDevicePath('\\\\.\\pipe\\test')).toBe(true)
+      it('returns true for Windows device paths like NUL and pipe paths', async () => {
+        expect(await isDevicePath('NUL')).toBe(true)
+        expect(await isDevicePath('\\\\.\\pipe\\test')).toBe(true)
       })
     }
 
-    it('prepareExportFilePath does not treat /dev/shm paths as devices and uses a .part temp file', () => {
-      const prep = prepareExportFilePath('/dev/shm/results.csv')
+    it('prepareExportFilePath does not treat /dev/shm paths as devices and uses a .part temp file', async () => {
+      const prep = await prepareExportFilePath('/dev/shm/results.csv')
       expect(prep.isDevice).toBe(false)
       expect(prep.tempFilePath.startsWith('/dev/shm/.varlens-export-')).toBe(true)
       expect(prep.tempFilePath.endsWith('.part')).toBe(true)
@@ -951,7 +951,7 @@ describe('runExportPipeline — XLSX', () => {
           return // /dev/shm not writeable in this test environment
         }
         const shmOutput = `/dev/shm/varlens-test-shm-${Date.now()}.xlsx`
-        const prep = prepareExportFilePath(shmOutput)
+        const prep = await prepareExportFilePath(shmOutput)
         expect(prep.isDevice).toBe(false)
 
         const params = makeXlsxParams({

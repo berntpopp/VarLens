@@ -11,7 +11,7 @@ import { errorForLog } from '../error-for-log'
 import { AppError, ConflictError, ImportFileError } from '../errors'
 import { mainLogger } from '../../services/MainLogger'
 import { jobRunner } from '../../services/jobs/runner'
-import { checkDuplicates, expandSampleChoices } from '../../import/batch-utils'
+import { expandSampleChoices } from '../../import/batch-utils'
 import { TempDirectoryManager } from '../../import'
 import {
   extractZipOffThread,
@@ -25,6 +25,7 @@ import { API_CONFIG } from '../../../shared/config'
 import type { BatchImportStartOptions } from '../../../shared/types/batch-import'
 import type { FileImportRequest } from '../../../shared/types/import-worker'
 import type { DatabaseService } from '../../database/DatabaseService'
+import { readDb } from '../../database/read-db'
 import type { BatchFileComplete, BatchProgress, DuplicateChoice } from '../../../shared/types/api'
 import { formatErrorMessage } from '../../../shared/errors/format-error-message'
 import { BatchFileEventReporter } from './batch-import-file-events'
@@ -67,17 +68,17 @@ const MAX_ACTIVE_ZIP_EXTRACTIONS = 4
 /**
  * Check which files have duplicate case names in the database.
  */
-export function checkDuplicateFiles(
+export async function checkDuplicateFiles(
   getDb: () => DatabaseService,
   filePaths: string[],
   stripText?: string
-): {
+): Promise<{
   files: Array<{ filePath: string; fileName: string; caseName: string; isDuplicate: boolean }>
   duplicateCount: number
-} {
+}> {
   try {
     const db = getDb()
-    const result = checkDuplicates(db, filePaths, stripText)
+    const result = await readDb(db, 'cases:duplicates', filePaths, stripText)
 
     return {
       files: result.files.map((f) => ({
@@ -152,10 +153,11 @@ export async function startBatchImport(
 
     // Build FileImportRequest array with duplicate info
     const wholeFiles = entries.flatMap((e) => (e.sample === undefined ? [e.inputPath] : []))
-    const checked = new Map(
-      checkDuplicates(db, wholeFiles, stripText).files.map((file) => [file.filePath, file])
-    )
-    const existing = db.cases.getExistingCaseNames(
+    const duplicates = await readDb(db, 'cases:duplicates', wholeFiles, stripText)
+    const checked = new Map(duplicates.files.map((file) => [file.filePath, file]))
+    const existing = await readDb(
+      db,
+      'cases:existingNames',
       entries.flatMap(({ caseName }) => (caseName === undefined ? [] : [caseName]))
     )
     const files = entries.map(({ inputPath, fileName, sample, caseName }): FileImportRequest => {
@@ -371,7 +373,7 @@ export async function testZipPassword(
 export async function extractZip(
   zipPath: string,
   password?: string,
-  onExtractedFile?: (filePath: string) => void,
+  onExtractedFile?: (filePath: string) => Promise<void>,
   onRemoveExtractedFile?: (filePath: string) => void
 ): Promise<ZipExtraction> {
   const manager = new TempDirectoryManager()
@@ -404,7 +406,7 @@ export async function extractZip(
       extraction.revokeEnrollment = onRemoveExtractedFile
       for (const extractedFile of result.extractedFiles) {
         extraction.enrolledPaths.push(extractedFile)
-        onExtractedFile(extractedFile)
+        await onExtractedFile(extractedFile)
       }
     }
 

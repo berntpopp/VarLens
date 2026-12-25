@@ -23,14 +23,15 @@ import type { DbPool } from '../database/DbPool'
  * come back in batches.
  */
 export class AssociationEngine {
-  private db: Database.Database
+  private db: Database.Database | null
   private onProgress?: (completed: number, total: number) => void
   private pool: WorkerPool | null = null
   private dbPool: DbPool | null
   private aborted = false
 
   constructor(
-    db: Database.Database,
+    /** Only read without a pool. */
+    db: Database.Database | null,
     onProgress?: (completed: number, total: number) => void,
     dbPool?: DbPool | null
   ) {
@@ -84,6 +85,7 @@ export class AssociationEngine {
       )
       return
     }
+    if (this.db === null) throw new Error('No connection to read the variants from')
     // Read to the end in one go: this is the connection of the main thread, and its writes must
     // not meet the open transaction of the builder.
     yield* [

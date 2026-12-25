@@ -28,7 +28,12 @@
     </div>
     <!-- Below, with a button of its own: a click aimed at Apply must not replace anything. -->
     <div v-if="conflict !== null" class="d-flex align-center flex-wrap ga-2 mt-2">
-      <strong class="text-body-small flex-grow-1" role="alert" data-testid="acmg-conflict">
+      <strong
+        v-take-lost-focus
+        class="text-body-small flex-grow-1"
+        role="alert"
+        data-testid="acmg-conflict"
+      >
         {{ conflict }}
       </strong>
       <v-btn
@@ -47,6 +52,8 @@
 
 <script setup lang="ts">
 /** The confirm step of an ACMG draft, and of one whose variant was changed meanwhile. */
+import { vTakeLostFocus } from '../../composables/lost-focus'
+
 defineProps<{
   summary: string
   classChange: string | null

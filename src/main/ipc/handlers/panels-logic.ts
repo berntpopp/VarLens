@@ -5,10 +5,7 @@
  * and never touch IPC/Electron APIs directly. This makes them testable
  * without mocking Electron internals.
  */
-import { mainLogger } from '../../services/MainLogger'
-import { canonicalContig } from '../../../shared/utils/contig'
 import type { PanelAppSearchResponse } from '../../../shared/types/panels'
-import type { DatabaseService } from '../../database/DatabaseService'
 import type { GeneReferenceDb } from '../../database/GeneReferenceDb'
 import type { PanelAppClient } from '../../services/api/PanelAppClient'
 import type { StorageSession } from '../../storage/session'
@@ -81,66 +78,4 @@ export async function searchPanelApp(
   client: PanelAppClient
 ): Promise<PanelAppSearchResponse> {
   return client.searchPanels(keyword, region)
-}
-
-// ============================================================
-// BED File Export (logic only — dialog + file write stay in handler)
-// ============================================================
-
-/** Result of BED content generation. */
-export interface BedContent {
-  lines: string[]
-  panelName: string
-  geneCount: number
-}
-
-/**
- * Generate BED file content for a panel's genes.
- * Returns the BED lines; file dialog and write are handled by the caller.
- */
-export function generateBedContent(
-  panelId: number,
-  assembly: string,
-  paddingBp: number,
-  getDb: () => DatabaseService,
-  geneRef: GeneReferenceDb
-): BedContent {
-  const db = getDb()
-  const panel = db.panels.getPanel(panelId)
-  if (!panel) throw new Error(`Panel ${panelId} not found`)
-
-  const genes = db.panels.getGenes(panelId)
-  if (genes.length === 0) {
-    throw new Error('Panel has no genes to export')
-  }
-
-  // Get coordinates from gene reference DB
-  const hgncIds = genes.map((g) => g.hgnc_id)
-  const coordsMap = geneRef.getCoordinatesForGenes(hgncIds, assembly)
-
-  if (coordsMap.size === 0) {
-    throw new Error(`No coordinates found for assembly ${assembly}`)
-  }
-
-  // Build BED lines (0-based half-open format)
-  const bedLines: string[] = []
-  bedLines.push(`track name="${panel.name}" description="Gene panel: ${panel.name}"`)
-
-  for (const gene of genes) {
-    const coords = coordsMap.get(gene.hgnc_id)
-    if (!coords) continue
-
-    const chr = canonicalContig(coords.chromosome, assembly)
-    const bedStart = Math.max(0, coords.start_pos - 1 - paddingBp)
-    const bedEnd = coords.end_pos + paddingBp
-
-    bedLines.push(`${chr}\t${bedStart}\t${bedEnd}\t${gene.symbol}`)
-  }
-
-  mainLogger.info(
-    `Generated BED content for panel "${panel.name}" (${coordsMap.size} genes)`,
-    'panels'
-  )
-
-  return { lines: bedLines, panelName: panel.name, geneCount: coordsMap.size }
 }

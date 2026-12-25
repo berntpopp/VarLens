@@ -13,6 +13,7 @@ import { computed, inject, ref, type InjectionKey } from 'vue'
 import { useFilterPresetStore, isShortlistPreset } from './useFilterPresetStore'
 import { useSettingsStore } from '../stores/settingsStore'
 import { usePermissions } from './usePermissions'
+import { asRead, notEmpty, useReadValue, withRow } from './read-values'
 import { useRecordDraft } from './useRecordDraft'
 import { queryApi } from '../queries/gate'
 import { unwrapIpcResult } from '../../../shared/types/errors'
@@ -98,6 +99,7 @@ export function useShortlistRankingEditor() {
   const settings = useSettingsStore()
   const { canWrite } = usePermissions()
 
+  const shownPresets = useReadValue(() => notEmpty(store.presets.value))
   const rankings = computed(() => store.presets.value.filter(isShortlistPreset))
   const selectedId = ref<number | null>(null)
   const draft = ref<RankingDraft | null>(null)
@@ -149,11 +151,8 @@ export function useShortlistRankingEditor() {
     what: 'ranking',
     kind: 'presets',
     id: () => draft.value?.presetId ?? null,
-    read: async (id) => {
-      const preset = unwrapIpcResult(await queryApi().presets.list()).find((p) => p.id === id)
-      if (preset === undefined) throw new Error(COPY.errors.gone)
-      return preset
-    },
+    read: async (id) =>
+      unwrapIpcResult(await queryApi().presets.list()).find((p) => p.id === id) ?? null,
     textOf,
     valuesOf: ({ name, description, filterJson }) => ({ name, description, filterJson }),
     shown: (preset) =>
@@ -404,6 +403,7 @@ export function useShortlistRankingEditor() {
     if (d.name === sent.name) d.name = name
     baseline.value = JSON.stringify({ ...sent, presetId: saved.id, name })
     record.markSeen(saved)
+    shownPresets.own(withRow(saved.id, saved))
     return saved
   }
 
@@ -411,7 +411,7 @@ export function useShortlistRankingEditor() {
   async function remove(): Promise<void> {
     const preset = selected.value
     if (preset === null || preset.isBuiltIn) return
-    await store.deletePreset(preset)
+    await store.deletePreset(asRead(shownPresets.read(), preset))
     if (settings.defaultShortlistPresetId === preset.id) settings.defaultShortlistPresetId = null
     select(rankings.value[0]?.id ?? null)
   }

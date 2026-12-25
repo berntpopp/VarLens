@@ -1,5 +1,6 @@
 import { wrapHandler } from '../errorHandler'
 import { expectedArgument } from '../expected-argument'
+import { readDb } from '../../database/read-db'
 import type { HandlerDependencies } from '../types'
 import {
   CaseCommentCaseIdSchema,
@@ -38,7 +39,7 @@ export function registerCaseCommentHandlers({
           .getReadExecutor()
           .execute({ type: 'case-comments:list', params: [validated.data] })
       }
-      return getDb().metadata.listCaseComments(validated.data)
+      return await readDb(getDb(), 'case-comments:list', validated.data)
     })
   })
 

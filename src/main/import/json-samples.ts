@@ -147,7 +147,7 @@ export async function listJsonSamples(
   if (!canHoldSeveralSamples(formatInfo)) return []
   if (Date.now() >= deadline) return null
   const scanner = new SampleNameScanner(formatInfo.format === 'object' ? 'object' : 'columnar')
-  const stream = createDecompressedStream(filePath)
+  const stream = await createDecompressedStream(filePath)
   try {
     for await (const chunk of stream) {
       if (Date.now() >= deadline) return null

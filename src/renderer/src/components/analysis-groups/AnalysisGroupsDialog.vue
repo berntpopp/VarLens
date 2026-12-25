@@ -55,7 +55,7 @@
                   variant="text"
                   color="error"
                   :aria-label="`Delete ${group.name}`"
-                  @click="toDelete = group"
+                  @click="toDelete = familyAsRead(group)"
                 >
                   <v-icon size="small" :icon="mdiDelete" />
                 </v-btn>
@@ -115,7 +115,11 @@ import { mdiAccountGroup, mdiClose, mdiDelete, mdiPencil, mdiPlus } from '@mdi/j
 import { useApiService } from '../../composables/useApiService'
 import { useDialogClose } from '../../composables/useDialogClose'
 import { unwrapDeleted } from '../../composables/refused-saves'
-import { bumpFamilyRevision, useAnalysisGroups } from '../../composables/useAnalysisGroups'
+import {
+  bumpFamilyRevision,
+  familyAsRead,
+  useAnalysisGroups
+} from '../../composables/useAnalysisGroups'
 import { unwrapIpcResult } from '../../../../shared/types/errors'
 import type { AnalysisGroup } from '../../../../shared/types/api'
 import { formatError } from '../../utils/ipc-result'

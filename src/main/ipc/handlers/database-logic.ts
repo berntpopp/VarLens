@@ -5,8 +5,6 @@
  * IPC/Electron APIs directly. Dialog operations and shell.showItemInFolder
  * remain in the handler layer.
  */
-import { existsSync } from 'fs'
-import { unlink } from 'fs/promises'
 import { extname, resolve } from 'path'
 import type { Pool } from 'pg'
 import { z } from 'zod'
@@ -28,7 +26,7 @@ import type { DatabaseService } from '../../database/DatabaseService'
 import type { DatabaseManager } from '../../services/DatabaseManager'
 import type { DbPool } from '../../database/DbPool'
 import type { DbKeyStore } from '../../database/db-key-store'
-import { removeRecoverySidecar } from '../../database/recovery-sidecar'
+import { DRIVE_LIMIT_MS, dropRecoverySidecar, onDrive } from '../../services/drive/drive-files'
 import type { StorageSession } from '../../storage/session'
 import type { DatabaseOpenResult } from '../../../shared/ipc/domains/database'
 import type {
@@ -419,15 +417,17 @@ export async function deleteDbFile(
     )
   }
 
-  if (!existsSync(canonicalPath)) {
-    removeManagedDatabaseArtifacts(canonicalPath, keyId, keyStore)
-    manager.removeRecentDatabase(canonicalPath)
-    return { success: true }
-  }
-
-  // Delete the main database file -- failure here is fatal (return error)
+  // Failure here is fatal; the WAL/SHM companions are cleaned up best-effort.
+  let existed: boolean
   try {
-    await unlink(canonicalPath)
+    const removed = await onDrive(
+      { task: 'deleteDatabase', limitMs: DRIVE_LIMIT_MS },
+      canonicalPath
+    )
+    existed = removed.existed
+    for (const { suffix, reason } of removed.leftovers) {
+      mainLogger.warn(`Failed to delete the ${suffix} file of a database: ${reason}`, 'database')
+    }
   } catch (e) {
     mainLogger.error(
       `Failed to delete database file: ${e instanceof Error ? e.message : String(e)}`,
@@ -436,33 +436,9 @@ export async function deleteDbFile(
     throw e
   }
 
-  // Best-effort cleanup of WAL/SHM companion files
-  for (const suffix of ['-wal', '-shm']) {
-    const filePath = canonicalPath + suffix
-    if (existsSync(filePath)) {
-      try {
-        await unlink(filePath)
-      } catch (e) {
-        mainLogger.warn(
-          `Failed to delete the ${suffix} file of a database: ${e instanceof Error ? e.message : String(e)}`,
-          'database'
-        )
-      }
-    }
-  }
-
-  removeManagedDatabaseArtifacts(canonicalPath, keyId, keyStore)
-
-  manager.removeRecentDatabase(canonicalPath)
-  mainLogger.info('Deleted database file', 'database')
-  return { success: true }
-}
-
-function removeManagedDatabaseArtifacts(
-  dbPath: string,
-  keyId: string | null,
-  keyStore: Pick<DbKeyStore, 'removeKey'>
-): void {
   if (keyId !== null) keyStore.removeKey(keyId)
-  removeRecoverySidecar(dbPath)
+  await dropRecoverySidecar(canonicalPath)
+  manager.removeRecentDatabase(canonicalPath)
+  if (existed) mainLogger.info('Deleted database file', 'database')
+  return { success: true }
 }

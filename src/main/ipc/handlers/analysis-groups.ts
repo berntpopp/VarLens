@@ -1,5 +1,6 @@
 import { wrapHandler } from '../errorHandler'
 import { expectedArgument } from '../expected-argument'
+import { readDb } from '../../database/read-db'
 import type { HandlerDependencies } from '../types'
 import {
   AnalysisGroupCreateSchema,
@@ -33,7 +34,7 @@ export function registerAnalysisGroupHandlers({
       if (session.capabilities.backend === 'postgres') {
         return await session.getReadExecutor().execute({ type: 'analysis-groups:list', params: [] })
       }
-      return getDb().analysisGroups.listGroups()
+      return await readDb(getDb(), 'analysis-groups:list')
     })
   })
 
@@ -56,7 +57,7 @@ export function registerAnalysisGroupHandlers({
           .getReadExecutor()
           .execute({ type: 'analysis-groups:get', params: [validated.data] })
       }
-      return getDb().analysisGroups.getGroupWithMembers(validated.data)
+      return await readDb(getDb(), 'analysis-groups:get', validated.data)
     })
   })
 
@@ -206,7 +207,7 @@ export function registerAnalysisGroupHandlers({
           .getReadExecutor()
           .execute({ type: 'analysis-groups:getForCase', params: [validated.data] })
       }
-      return getDb().analysisGroups.getGroupForCase(validated.data)
+      return await readDb(getDb(), 'analysis-groups:getForCase', validated.data)
     })
   })
 }

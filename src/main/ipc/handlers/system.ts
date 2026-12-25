@@ -8,6 +8,7 @@ import type { HandlerDependencies } from '../types'
 import { setWorkerThreads } from '../dbPoolManager'
 import { wrapHandler } from '../errorHandler'
 import { InvalidParametersError } from '../errors'
+import { readDb } from '../../database/read-db'
 import { mainLogger } from '../../services/MainLogger'
 import { getMainPerfSnapshot } from '../../services/MainPerfTrace'
 import { computeCapabilityDocument } from '../../../shared/ipc/capability-document'
@@ -77,7 +78,7 @@ export function registerSystemHandlers({
       if (storage?.backend === 'sqlite') {
         try {
           const db = getDb()
-          if (db.isAccountsEnabled()) {
+          if (db.user !== null || (await readDb(db, 'accounts:state', null)).isEnabled) {
             role = normalizeUserRole(db.user?.role) ?? ROLE_VIEWER
           }
         } catch {

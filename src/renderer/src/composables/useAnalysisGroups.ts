@@ -1,4 +1,5 @@
 import { ref, computed, readonly } from 'vue'
+import { asRead, createReadValue, withRow } from './read-values'
 import { useApiService } from './useApiService'
 import { logService } from '../services/LogService'
 import { isIpcError, unwrapIpcResult } from '../../../shared/types/errors'
@@ -14,6 +15,13 @@ interface AnalysisGroupOption {
 }
 
 const groups = ref<AnalysisGroupOption[]>([])
+const readGroups = createReadValue<AnalysisGroupOption[]>()
+/** The user stored this family. */
+export const ownFamily = (saved: AnalysisGroupOption): void =>
+  readGroups.own(withRow(saved.id, saved))
+/** A family of the list as the user can have read it: without what others changed just now. */
+export const familyAsRead = (group: AnalysisGroupOption): AnalysisGroupOption =>
+  asRead(readGroups.read(), group)
 /** The list was read from the open database (`[]` means "none"). */
 const loaded = ref(false)
 const loading = ref(false)
@@ -24,6 +32,7 @@ export function resetAnalysisGroupsState(): void {
   loadSeq++
   loaded.value = false
   groups.value = []
+  readGroups.forget()
   loading.value = false
 }
 
@@ -75,6 +84,7 @@ export function useAnalysisGroups() {
       const before = new Map(groups.value.map((group) => [group.id, group]))
       loaded.value = true
       groups.value = result
+      readGroups.show(result)
       const changed = result.filter(
         (group) =>
           before.has(group.id) && unfinishedOf(before.get(group.id)) !== unfinishedOf(group)

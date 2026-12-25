@@ -1,5 +1,6 @@
 import { wrapHandler } from '../errorHandler'
 import { expectedArgument } from '../expected-argument'
+import { readDb } from '../../database/read-db'
 import type { HandlerDependencies } from '../types'
 import {
   FilterPresetIdSchema,
@@ -25,7 +26,7 @@ export function registerFilterPresetHandlers({
       if (session.capabilities.backend === 'postgres') {
         return await session.getReadExecutor().execute({ type: 'presets:list', params: [] })
       }
-      return getDb().filterPresets.listPresets()
+      return await readDb(getDb(), 'presets:list')
     })
   })
 

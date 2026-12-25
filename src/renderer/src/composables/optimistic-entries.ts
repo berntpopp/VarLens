@@ -4,6 +4,8 @@
  * its write waits behind the first, and what the server tells meanwhile goes
  * below them. A change that ends, stored or failed, is taken off.
  */
+import { createReadValue, type ReadValue } from './read-values'
+
 type Patch<T> = (entry: T) => Partial<T>
 
 interface Changed<T> {
@@ -17,13 +19,15 @@ export function createOptimisticEntries<T extends object>(cache: {
   set: (id: number, entry: T) => void
 }) {
   const changed = new Map<number, Changed<T>>()
+  /** As the user can have read them. */
+  const readEntries = new Map<number, ReadValue<T>>()
+
+  const patched = (stored: T, patches: Array<Patch<T>>): T =>
+    patches.reduce((entry, patch) => ({ ...entry, ...patch(entry) }), stored)
 
   function show(id: number, { stored, patches }: Changed<T>): void {
     if (!stored) return
-    cache.set(
-      id,
-      patches.reduce((entry, patch) => ({ ...entry, ...patch(entry) }), stored)
-    )
+    cache.set(id, patched(stored, patches))
   }
 
   /** Shows a change of the user; call the result when its write has ended. */
@@ -42,6 +46,10 @@ export function createOptimisticEntries<T extends object>(cache: {
   }
 
   function setStored(id: number, stored: T): void {
+    // Not cached any more: shown for the first time again.
+    const read = (cache.get(id) && readEntries.get(id)) || createReadValue<T>()
+    readEntries.set(id, read)
+    read.show(stored)
     const entry = changed.get(id)
     if (entry === undefined) return cache.set(id, stored)
     entry.stored = stored
@@ -51,13 +59,29 @@ export function createOptimisticEntries<T extends object>(cache: {
   return {
     lay,
     setStored,
-    /** No-op for an entry that is not cached. */
-    patchStored: (id: number, patch: Patch<T>): void => {
+    /**
+     * The user's change is stored. No-op for an entry that is not cached.
+     * `own`: the change alone, where `patch` may bring those of others too.
+     */
+    patchStored: (id: number, patch: Patch<T>, own: Patch<T> = patch): void => {
       const entry = changed.get(id)
       const stored = entry === undefined ? cache.get(id) : entry.stored
-      if (stored) setStored(id, { ...stored, ...patch(stored) })
+      if (!stored) return
+      readEntries.get(id)?.own((shown) => ({ ...shown, ...own(shown) }))
+      setStored(id, { ...stored, ...patch(stored) })
     },
-    forget: (id: number): boolean => changed.delete(id),
-    clear: (): void => changed.clear()
+    /** What the user can have read of an entry, with the own changes. */
+    read: (id: number): T | undefined => {
+      const shown = cache.get(id) && readEntries.get(id)?.read()
+      return shown === undefined ? cache.get(id) : patched(shown, changed.get(id)?.patches ?? [])
+    },
+    forget: (id: number): void => {
+      changed.delete(id)
+      readEntries.delete(id)
+    },
+    clear: (): void => {
+      changed.clear()
+      readEntries.clear()
+    }
   }
 }

@@ -1,12 +1,16 @@
+import { execFileSync } from 'node:child_process'
+import { closeSync, openSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import {
+  cancelActiveExport,
   exportPostgresCohort,
   exportPostgresVariants
 } from '../../../src/main/ipc/handlers/export-logic'
+import { isAnyThreadStuck } from '../../../src/main/services/drive/stuck-threads'
 
 describe('postgres export logic', () => {
   it('returns an export error when the CSV stream cannot be opened', async () => {
@@ -66,4 +70,28 @@ describe('postgres export logic', () => {
       await rm(tempDir, { recursive: true, force: true })
     }
   })
+
+  it.skipIf(process.platform === 'win32')(
+    'can be cancelled while its file does not answer',
+    async () => {
+      const tempDir = await mkdtemp(join(tmpdir(), 'varlens-pg-cancel-export-'))
+      // Nobody reads from it, so that opening it hangs.
+      const outputFilePath = join(tempDir, 'fifo')
+      execFileSync('mkfifo', [outputFilePath])
+      try {
+        const rows = (async function* () {
+          yield { id: 1, chr: '1' }
+        })()
+        const outcome = exportPostgresVariants(rows, outputFilePath, {})
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        expect(await cancelActiveExport()).toBe(true)
+        expect(await outcome).toMatchObject({ success: false, cancelled: true })
+        expect(isAnyThreadStuck()).toBe(true)
+      } finally {
+        closeSync(openSync(outputFilePath, 'r+'))
+        await vi.waitFor(() => expect(isAnyThreadStuck()).toBe(false))
+        await rm(tempDir, { recursive: true, force: true })
+      }
+    }
+  )
 })

@@ -15,16 +15,16 @@ describe('import-path-allowlist', () => {
   const untrustedPath = join(parse(process.cwd()).root, 'varlens-untrusted', 'file.vcf')
   const unenrolledTempPath = join(tmpdir(), 'inside-tmp.bed')
 
-  it('rejects a path that was never enrolled', () => {
-    expect(isStrictlyEnrolledPath(untrustedPath)).toBe(false)
+  it('rejects a path that was never enrolled', async () => {
+    expect(await isStrictlyEnrolledPath(untrustedPath)).toBe(false)
   })
 
-  it('rejects relative paths even when they resolve under temp', () => {
-    expect(isStrictlyEnrolledPath('relative.bed')).toBe(false)
+  it('rejects relative paths even when they resolve under temp', async () => {
+    expect(await isStrictlyEnrolledPath('relative.bed')).toBe(false)
   })
 
-  it('rejects non-normalized absolute paths containing traversal', () => {
-    expect(isStrictlyEnrolledPath(`${tmpdir()}${sep}..${sep}varlens-shadow`)).toBe(false)
+  it('rejects non-normalized absolute paths containing traversal', async () => {
+    expect(await isStrictlyEnrolledPath(`${tmpdir()}${sep}..${sep}varlens-shadow`)).toBe(false)
   })
 
   it.each([
@@ -34,26 +34,26 @@ describe('import-path-allowlist', () => {
       `${tmpdir()}${sep}..${sep}varlens-shadow`,
       resolve(`${tmpdir()}${sep}..${sep}varlens-shadow`)
     ]
-  ])('does not enroll a %s path through its normalized alias', (_kind, candidate, alias) => {
-    addAllowedImportPath(candidate)
+  ])('does not enroll a %s path through its normalized alias', async (_kind, candidate, alias) => {
+    await addAllowedImportPath(candidate)
 
-    expect(isStrictlyEnrolledPath(alias)).toBe(false)
+    expect(await isStrictlyEnrolledPath(alias)).toBe(false)
   })
 
-  it('accepts a previously-registered dialog path', () => {
+  it('accepts a previously-registered dialog path', async () => {
     const filePath = resolve(tmpdir(), 'varlens-external', 'file.vcf')
-    addAllowedImportPath(filePath)
-    expect(isStrictlyEnrolledPath(filePath)).toBe(true)
+    await addAllowedImportPath(filePath)
+    expect(await isStrictlyEnrolledPath(filePath)).toBe(true)
   })
 
   it.each([
     ['temp', unenrolledTempPath],
     ['home', join(homedir(), 'varlens-unenrolled', 'inside-home.vcf')]
-  ])('rejects an unenrolled path under %s', (_root, filePath) => {
-    expect(isStrictlyEnrolledPath(filePath)).toBe(false)
+  ])('rejects an unenrolled path under %s', async (_root, filePath) => {
+    expect(await isStrictlyEnrolledPath(filePath)).toBe(false)
   })
 
-  symlinkIt('rejects a dialog-registered symlink after its target is changed', () => {
+  symlinkIt('rejects a dialog-registered symlink after its target is changed', async () => {
     const root = mkdtempSync(join(tmpdir(), 'varlens-allowlist-'))
     try {
       const targetA = join(root, 'a.vcf')
@@ -63,12 +63,12 @@ describe('import-path-allowlist', () => {
       writeFileSync(targetB, 'B')
       symlinkSync(targetA, linkPath)
 
-      addAllowedImportPath(linkPath)
-      expect(isStrictlyEnrolledPath(linkPath)).toBe(true)
+      await addAllowedImportPath(linkPath)
+      expect(await isStrictlyEnrolledPath(linkPath)).toBe(true)
 
       rmSync(linkPath)
       symlinkSync(targetB, linkPath)
-      expect(isStrictlyEnrolledPath(linkPath)).toBe(false)
+      expect(await isStrictlyEnrolledPath(linkPath)).toBe(false)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

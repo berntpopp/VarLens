@@ -98,9 +98,7 @@
                 @replace="replaceStored(descriptionDraft, storedGroup?.description)"
                 @keep="descriptionDraft.open()"
               />
-              <div v-if="listedGroup === undefined" class="text-warning mb-3" role="alert">
-                This group was deleted meanwhile and can no longer be saved.
-              </div>
+              <DeletedNotice v-if="listedGroup === undefined" what="group" />
               <div class="d-flex ga-2">
                 <v-btn
                   color="primary"
@@ -173,6 +171,8 @@ import type { OverviewCohortGroup } from '../../../../shared/types/database-over
 import { useApiService } from '../../composables/useApiService'
 import { expectedOf, useCommentDraft } from '../../composables/useCommentDraft'
 import { useOpenForm } from '../../composables/useDialogClose'
+import { asRead, useReadValue, withRow } from '../../composables/read-values'
+import DeletedNotice from '../DeletedNotice.vue'
 import CommentConflictNotice from '../CommentConflictNotice.vue'
 import {
   mdiAccountMultiple,
@@ -200,6 +200,7 @@ const emit = defineEmits<{
 
 const { api } = useApiService()
 
+const shownGroups = useReadValue(() => props.cohortGroups)
 const expanded = ref(true)
 
 // Cohort edit state
@@ -311,6 +312,7 @@ async function saveCohortEdit(): Promise<void> {
             : notSaved(changed.includes('name') ? 'group name' : 'description'),
         () => emit('refresh')
       )
+      shownGroups.own(withRow(id, updates))
     }
     cancelCohortEdit()
     emit('refresh')
@@ -326,7 +328,7 @@ async function saveCohortEdit(): Promise<void> {
 
 /** Open delete confirmation for a cohort group */
 function confirmDeleteCohort(group: OverviewCohortGroup): void {
-  cohortToDelete.value = group
+  cohortToDelete.value = asRead(shownGroups.read(), group)
   cohortDeleteDialog.value = true
 }
 

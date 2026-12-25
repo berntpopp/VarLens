@@ -7,7 +7,7 @@
  * Reference: https://clinicaltables.nlm.nih.gov/apidoc/hpo/v3/doc.html
  */
 
-import type { ApiCache } from './ApiCache'
+import type { ResponseCache } from './ApiCache'
 import { mainLogger } from '../MainLogger'
 import { API_CONFIG } from '../../../shared/config'
 import type { HpoTerm } from './schemas/hpo-response'
@@ -18,11 +18,11 @@ import { apiFetch } from './http-fetch'
 
 export class HpoApiClient {
   private readonly baseUrl = 'https://clinicaltables.nlm.nih.gov/api/hpo/v3/search'
-  private readonly cache: ApiCache | null
+  private readonly cache: ResponseCache | null
   private lastRequestTime = 0
   private readonly minDelay = 200 // 5 req/sec courtesy rate limit
 
-  constructor(cache: ApiCache | null) {
+  constructor(cache: ResponseCache | null) {
     this.cache = cache
   }
 
@@ -59,7 +59,7 @@ export class HpoApiClient {
       }
 
       // Check cache first - HPO terms don't change often, cache for 30 days
-      const cached = this.cache?.get(cacheKey)
+      const cached = await this.cache?.get(cacheKey)
       if (cached) {
         const parsed = JSON.parse(cached.data) as HpoTerm[]
         return {
@@ -128,13 +128,13 @@ export class HpoApiClient {
    * @param maxResults - Maximum results requested
    * @returns Cached terms or null
    */
-  getCached(query: string, maxResults: number): HpoTerm[] | null {
+  async getCached(query: string, maxResults: number): Promise<HpoTerm[] | null> {
     if (query.length < 2) {
       return []
     }
 
     const cacheKey = `hpo:search:${query.toLowerCase().trim()}:${maxResults}`
-    const cached = this.cache?.get(cacheKey)
+    const cached = await this.cache?.get(cacheKey)
 
     if (!cached) return null
 
@@ -152,7 +152,7 @@ export class HpoApiClient {
   /**
    * Clear all cached HPO responses
    */
-  clearCache(): void {
-    this.cache?.clearByPrefix('hpo:')
+  async clearCache(): Promise<void> {
+    await this.cache?.clearByPrefix('hpo:')
   }
 }

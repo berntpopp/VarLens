@@ -67,6 +67,10 @@ export const DATABASE_CONFIG = {
     NO_DATABASE_OPEN:
       'No database is open. Create or open one from the database menu in the toolbar.',
     SWITCHED: 'Another database was opened before this could be done. Nothing was changed.',
+    /** The drive with the database stopped answering while something was being saved. */
+    NOT_CONFIRMED:
+      'The drive with the database stopped answering while your last change was being saved. ' +
+      'Check whether it is there when the drive answers again.',
     /** The answer to a call of views that another database has replaced meanwhile. */
     OTHER_SHOWN: 'Another database was opened meanwhile.',
     /** After a successful open, when the key registry of this computer cannot be written. */

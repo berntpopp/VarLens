@@ -273,4 +273,27 @@ describe('HpoTermSelector', () => {
       })
     })
   })
+
+  // By mouse, the next menu opens before the one that was open has closed.
+  it('keeps what the next menu showed when the one before it closes', async () => {
+    window.api = createMockApi()
+    const term = (id: number, hpo_id: string): CaseHpoTerm =>
+      ({ id, case_id: 1, hpo_id, hpo_label: hpo_id, excluded: false, key: false }) as CaseHpoTerm
+    const terms = [term(1, 'HP:0001250'), term(2, 'HP:0000252')]
+    const wrapper = mount(HpoTermSelector, {
+      props: { modelValue: terms },
+      global: { plugins: [createVuetify({ components, directives })] },
+      attachTo: document.body
+    })
+    const [first, second] = wrapper.findAllComponents(components.VMenu)
+    first.vm.$emit('update:modelValue', true)
+    second.vm.$emit('update:modelValue', true)
+    first.vm.$emit('update:modelValue', false)
+    await wrapper.setProps({ modelValue: [terms[0], { ...terms[1], key: true }] })
+    await wrapper.find('[data-testid="hpo-chip-HP:0000252"]').trigger('keydown', { key: 'Delete' })
+    expect(wrapper.emitted('remove:term')).toEqual([
+      ['HP:0000252', expect.objectContaining({ key: false })]
+    ])
+    wrapper.unmount()
+  })
 })

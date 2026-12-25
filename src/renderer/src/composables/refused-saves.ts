@@ -13,7 +13,10 @@ import { NotSentError } from './annotation-messages'
 export const notSaved = (what: string): string =>
   `The stored ${what} changed meanwhile, so yours was not saved.`
 
-const notDeleted = (what: string): string =>
+export const deletedMeanwhile = (what: string): string =>
+  `This ${what} was deleted meanwhile and can no longer be saved.`
+
+export const notDeleted = (what: string): string =>
   `The ${what} was changed meanwhile, so it was not deleted. Check it and delete it again.`
 
 /** The answer of a save; a refused one shows what is stored and rejects with `message`. */

@@ -1,4 +1,3 @@
-import { statSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { setRecordBytes } from '../import/bounded-batcher'
 import { createCappedLineStream } from '../import/stream-utils'
@@ -40,11 +39,7 @@ export async function* streamMappedVcfRows(
   fields: FieldProfileResolver = new FieldProfileResolver(),
   fillGene: GeneFiller = () => undefined
 ): AsyncGenerator<VcfMappedVariant, void, void> {
-  // createReadStream reports open failures asynchronously; fail before the
-  // worker's per-file error boundary can lose ownership of that event.
-  statSync(filePath)
-
-  const { stream } = createCappedLineStream(filePath)
+  const { stream } = await createCappedLineStream(filePath)
   const lines = createInterface({ input: stream, crlfDelay: Infinity })
   let streamError: Error | null = null
   const captureStreamError = (error: Error): void => {

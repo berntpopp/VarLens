@@ -66,6 +66,8 @@ All P1 findings are fixed, with regression tests. The P2 and P3 findings are fix
 **Desktop app**
 
 - **Another database is opened:** nothing chosen, typed or saved for one database reaches another. Before, comments, metadata, exports and burden analyses could end up with, or use, the case that has the same number in the other database. Every call that may write names the database that the page shows, and the main process refuses it when another one is open. What still waits for an answer from the database before is stopped, and an import that stops this way names the cases to check. Typed text is saved first; if that fails, the field and the case are named and the user decides. An opening that takes long can be cancelled.
+- **Files on a network drive that stops answering:** the app stays usable and can be quit. This holds for the open database and for every file that the user picks: files that are dropped or chosen, folders, ZIP archives, BED files, previews, export targets, "Show in folder" and the last folder of a file dialog. What only looks at a file ends after 2 to 20 seconds and names the file. Imports and exports wait for the drive and can be cancelled at once.
+- **Changes on a drive that stops answering:** a change is either stored, or the user learns that it is not. When the app is quit or its window closed while something is not saved, it waits 5 seconds and then asks (go back, or quit anyway). A deletion, renaming or save that was reported as failed is not carried out later, unless it had already begun, and then the message says so. An older save that hangs never replaces a newer one.
 - The packaged app loads its pages from `app://varlens` instead of `file://`. Display settings are moved on the first start. Settings changed after going back to an older version are not moved again.
 - A password change writes a new copy of the database and swaps it in, so it needs free space of the size of the database.
 - The 3D protein viewer works in packaged and production builds again.
@@ -82,9 +84,9 @@ All P1 findings are fixed, with regression tests. The P2 and P3 findings are fix
 | A region filter does not use an `end` given in a JSON file | As before; the end is computed from the reference bases |
 | A change by another user that arrives between the check and the save (milliseconds) is still overwritten | The check would have to move into the save in about ten files across all layers |
 | A panel, gene list, family or comment can be stored twice when the server stores the first save only after the second one | Rare; the records name no creator that could settle it |
-| Opening a database file on a drive that no longer responds may block the app, so that Cancel does not react | SQLite reads files synchronously in the main process. Not tested |
 | An export cut off by opening another database shows only a general error | No file is written |
 | "Save case state" that is cut off by opening another database within moments says nothing | The state is not saved, in either database |
+| An open database on a network drive that fails with an error, instead of only being silent, can end the whole app on Linux and macOS | SQLite keeps a small helper file, `-shm`, next to the open database and has it in memory. When the drive reports an error for it, the operating system ends the program, and no program code can prevent that. What was saved before is safe. The only way out is not to use this mode of SQLite (WAL) on network drives, which makes the app wait for every save |
 | Platform identity check `active \|\| allowed` | Open decisions about the login provider, #330 |
 | `LoginView.vue` | Owned by #708 and #709 |
 
@@ -92,5 +94,6 @@ Issues #743 to #750 are done.
 
 ## Not checked
 
+- A real network drive that goes away. The tests let the system calls for the database and for imported and exported files hang, on Linux.
 - The app on Windows and macOS (CI builds the packages, nobody has used them), a real update, a real GitHub release and a live OIDC login.
 - Real CNVkit, ExomeDepth, gCNV, Straglr and Manta files. The headers in the tests are synthetic.

@@ -15,7 +15,8 @@ import type { HandlerDependencies } from '../types'
 import { mainLogger } from '../../services/MainLogger'
 import {
   addAllowedDatabasePath,
-  isAllowedDatabasePath
+  isAllowedDatabasePath,
+  isKnownDatabasePath
 } from '../../security/database-path-allowlist'
 import {
   DatabaseOpenSchema,
@@ -26,6 +27,7 @@ import {
   DatabaseSetRecoveryPassphraseSchema,
   FilePathSchema
 } from '../../../shared/types/ipc-schemas'
+import { assertDriveAnswers, DRIVE_LIMIT_MS } from '../../services/drive/drive-files'
 import { getDbKeyStore as getDefaultDbKeyStore } from '../../database/db-key-store-instance'
 import { triggerStartupRebuildIfNeeded } from './cohort'
 import {
@@ -253,7 +255,7 @@ export function registerDatabaseHandlers({
       }
 
       const filePath = result.filePaths[0]
-      addAllowedDatabasePath(filePath)
+      await addAllowedDatabasePath(filePath)
       return filePath
     })
   })
@@ -285,7 +287,7 @@ export function registerDatabaseHandlers({
         return null
       }
 
-      addAllowedDatabasePath(result.filePath)
+      await addAllowedDatabasePath(result.filePath)
       return result.filePath
     })
   })
@@ -300,7 +302,7 @@ export function registerDatabaseHandlers({
         mainLogger.error(`Invalid database:open params: ${validated.error.message}`, 'database')
         throw new Error('Invalid database open parameters')
       }
-      if (!isAllowedDatabasePath(validated.data.path, getDbManager)) {
+      if (!(await isAllowedDatabasePath(validated.data.path, getDbManager))) {
         throwUnallowedDatabasePath('database:open', validated.data.path)
       }
       return openDatabase(validated.data, getDb, getDbManager, lifecycleCallbacks, getDbKeyStore())
@@ -319,7 +321,7 @@ export function registerDatabaseHandlers({
           mainLogger.error(`Invalid database:create params: ${validated.error.message}`, 'database')
           throw new Error('Invalid database create parameters')
         }
-        if (!isAllowedDatabasePath(validated.data.path, getDbManager)) {
+        if (!(await isAllowedDatabasePath(validated.data.path, getDbManager))) {
           throwUnallowedDatabasePath('database:create', validated.data.path)
         }
         return createDatabase(validated.data, getDbManager, getDbKeyStore())
@@ -361,6 +363,9 @@ export function registerDatabaseHandlers({
         )
         throw new Error('Invalid recovery passphrase')
       }
+      // Before the passphrase is changed: it also writes a file next to the database.
+      const path = getDbManager().getCurrentPath()
+      if (path !== null) await assertDriveAnswers(path)
       return setRecoveryPassphrase(validated.data.passphrase, getDbManager, getDbKeyStore())
     })
   })
@@ -546,7 +551,7 @@ export function registerDatabaseHandlers({
         )
         throw new Error('Invalid file path')
       }
-      if (!isAllowedDatabasePath(validated.data, getDbManager)) {
+      if (!isKnownDatabasePath(validated.data, getDbManager)) {
         throwUnallowedDatabasePath('database:removeRecent', validated.data)
       }
       return removeRecentDatabase(validated.data, getDbManager)
@@ -563,7 +568,7 @@ export function registerDatabaseHandlers({
         mainLogger.error(`Invalid database:deleteFile path: ${validated.error.message}`, 'database')
         throw new Error('Invalid file path')
       }
-      if (!isAllowedDatabasePath(validated.data, getDbManager)) {
+      if (!(await isAllowedDatabasePath(validated.data, getDbManager, DRIVE_LIMIT_MS))) {
         throwUnallowedDatabasePath('database:deleteFile', validated.data)
       }
       return deleteDbFile(validated.data, getDbManager, getDbKeyStore())
@@ -579,7 +584,7 @@ export function registerDatabaseHandlers({
       if (!validated.success) {
         throw new Error('Invalid file path')
       }
-      if (!isAllowedDatabasePath(validated.data, getDbManager)) {
+      if (!(await isAllowedDatabasePath(validated.data, getDbManager, DRIVE_LIMIT_MS))) {
         throwUnallowedDatabasePath('database:showInFolder', validated.data)
       }
       shell.showItemInFolder(validated.data)

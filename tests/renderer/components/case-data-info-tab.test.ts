@@ -135,7 +135,7 @@ function installMockApi(
   listExternalIds: ReturnType<typeof vi.fn>
   distinctExternalIdTypes: ReturnType<typeof vi.fn>
 } {
-  const upsertDataInfo = vi.fn().mockResolvedValue(overrides.upsertDataInfo ?? undefined)
+  const upsertDataInfo = vi.fn().mockResolvedValue(overrides.upsertDataInfo ?? fakeDataInfo)
   const deleteExternalId = vi.fn().mockResolvedValue(overrides.deleteExternalId ?? undefined)
   const upsertExternalId = vi.fn().mockResolvedValue(overrides.upsertExternalId ?? undefined)
   const listExternalIds = vi.fn().mockResolvedValue(fakeExternalIds)

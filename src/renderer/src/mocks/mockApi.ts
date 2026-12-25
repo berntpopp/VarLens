@@ -228,11 +228,7 @@ export const mockApi: WindowAPI = {
       fileSize: 1000
     }),
     jsonPreview: async () => ({ format: 'columnar' as const, variantsScanned: 0, fields: [] }),
-    vcfMultiPreview: async () => ({
-      files: [],
-      siblingBedFiles: [],
-      suggestedCaseName: 'MockCase'
-    }),
+    vcfMultiPreview: async () => ({ files: [], siblingBedFiles: [], suggestedCaseName: 'Mock' }),
     onProgress: () => () => {},
     cancel: async () => {}
   },
@@ -261,7 +257,6 @@ export const mockApi: WindowAPI = {
     },
     updateDomains: async () => {}
   },
-
   database: {
     selectFile: async () => '/mock/database.db',
     selectSaveLocation: async () => '/mock/new-database.db',
@@ -273,6 +268,8 @@ export const mockApi: WindowAPI = {
     finishWrites: async () => true,
     viewsReplaced: async () => undefined,
     cancelSwitch: async () => undefined,
+    onDriveState: () => () => {},
+    onQuit: () => () => {},
     rekey: async () => ({ success: true }),
     migrateToEncrypted: async () => ({ success: true }),
     deletePlaintextBackup: async () => ({ success: true }),

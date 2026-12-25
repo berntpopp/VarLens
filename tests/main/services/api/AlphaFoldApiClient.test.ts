@@ -203,7 +203,7 @@ describe('AlphaFoldApiClient', () => {
       // Unrelated entry that should survive
       cache.set('uniprot:BRCA1', JSON.stringify({ results: [] }), 30)
 
-      client.clearCache()
+      await client.clearCache()
 
       expect(cache.get('alphafold:P04637')).toBe(null)
       expect(cache.get('alphafold:TP53')).toBe(null)

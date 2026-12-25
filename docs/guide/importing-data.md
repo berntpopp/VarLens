@@ -104,5 +104,6 @@ Every case is stored with the genome build (GRCh38 or GRCh37) its coordinates us
 
 - Large files (>100,000 variants) may take a few minutes to import
 - Import progress shows the current phase (reading, parsing, inserting) and variant count
+- If the files are on a network drive that stops answering, the import waits for it. You can go on working, or cancel the import
 - You can cancel an import in progress without losing previously imported data. The summary then names the cases that were imported and the samples or files that were not
 - In the web version, an import runs on the server: it goes on when you reload or close the page. The background tasks list shows whether it is still running and how it ended

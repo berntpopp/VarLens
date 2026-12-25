@@ -113,6 +113,7 @@ describe('a tag', () => {
     expect(wrapper.emitted('refresh')).toHaveLength(1)
     await wrapper.setProps({ tags: listed() } as never)
 
+    await untilRead()
     await click('Delete tag')
     expect(text()).toContain('Theirs')
     await click('Delete')
@@ -122,18 +123,26 @@ describe('a tag', () => {
   it.each([
     ['the database overview', OverviewTagsSection],
     ['the tag dialog', TagManagementDialog]
-  ])('that was deleted meanwhile is no longer edited in %s', async (_, component) => {
-    const isOverview = component === OverviewTagsSection
-    await open(component, isOverview ? { tags: listed() } : {})
-    if (!isOverview) (wrapper.vm as unknown as { show: () => void }).show()
-    await flushPromises()
-    await click(isOverview ? 'Edit tag' : 'Edit tag Follow up')
-    await type('Tag Name', 'Ours')
-    stored = null
-    await click('Save')
-    expect(showSnack.mock.lastCall?.[0]).toContain('This tag was deleted meanwhile.')
-    expect(isOpen('Edit "')).toBe(false)
-  })
+  ])(
+    'that was deleted meanwhile can no longer be saved in %s, which says so',
+    async (_, component) => {
+      const isOverview = component === OverviewTagsSection
+      await open(component, isOverview ? { tags: listed() } : {})
+      if (!isOverview) (wrapper.vm as unknown as { show: () => void }).show()
+      await flushPromises()
+      await click(isOverview ? 'Edit tag' : 'Edit tag Follow up')
+      await type('Tag Name', 'Ours')
+      stored = null
+      await click('Save')
+      expect(showSnack.mock.lastCall?.[0]).toContain('This tag was deleted meanwhile')
+      if (isOverview) await wrapper.setProps({ tags: [] } as never)
+      expect(text()).toContain('This tag was deleted meanwhile and can no longer be saved.')
+      // What was typed can still be copied.
+      const typed = [...document.querySelectorAll('input')].map((input) => input.value)
+      expect(typed).toContain('Ours')
+      expect(button('Save').disabled).toBe(true)
+    }
+  )
 })
 
 describe('a cohort group in the database overview', () => {

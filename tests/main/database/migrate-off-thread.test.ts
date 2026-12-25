@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Database from 'better-sqlite3-multiple-ciphers'
 import { DatabaseService } from '../../../src/main/database/DatabaseService'
+import { WrongPasswordError } from '../../../src/main/database/errors'
 import { LATEST_SQLITE_SCHEMA_VERSION } from '../../../src/main/database/migrations'
 import {
   migratePlaintextToEncryptedOffThread,
@@ -96,14 +97,14 @@ describe('migrateSqliteOffThread', () => {
     expect(indexExists(path, KEY)).toBe(true)
   })
 
-  it('reports a wrong key without touching the file (caller falls back to main)', async () => {
+  it('reports a wrong key without touching the file', async () => {
     const path = join(dir, 'encrypted.db')
     makeV36Database(path, KEY)
 
     const result = await migrateSqliteOffThread(path, 'wrong key')
 
     expect(result.ran).toBe(false)
-    expect(result.error).toMatch(/not a database/i)
+    expect(result.error).toBeInstanceOf(WrongPasswordError)
     expect(indexExists(path, KEY)).toBe(false)
   })
 

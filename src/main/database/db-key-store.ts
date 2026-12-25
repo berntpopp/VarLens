@@ -37,8 +37,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname } from 'path'
 import { randomBytes, randomUUID } from 'crypto'
 import { assertNotHexLiteralKey } from './sqlcipher-key-guard'
+import { tryWriteRecoverySidecar } from '../services/drive/drive-files'
 import { mainLogger } from '../services/MainLogger'
-import { writeRecoverySidecar } from './recovery-sidecar'
 import { fsyncContainingDirectory, fsyncFile } from './fs-durability'
 import { unwrapPassphrase, wrapPassphrase, type PassphraseWrap } from './db-key-passphrase'
 import type {
@@ -156,7 +156,10 @@ export class DbKeyStore {
    * `pathIndex[dbPath]` at the new key and orphan the DEK the database was
    * actually encrypted with, making the database unopenable.
    */
-  wrapNewDekWithPassphrase(dbPath: string, passphrase: string): WrapNewDekWithPassphraseResult {
+  wrapNewDekWithPassphrase(
+    dbPath: string,
+    passphrase: string
+  ): Promise<WrapNewDekWithPassphraseResult> {
     return this.wrapNewDekWithPassphraseAndState(dbPath, passphrase, 'active')
   }
 
@@ -164,15 +167,15 @@ export class DbKeyStore {
   wrapNewPendingDekWithPassphrase(
     dbPath: string,
     passphrase: string
-  ): WrapNewDekWithPassphraseResult {
+  ): Promise<WrapNewDekWithPassphraseResult> {
     return this.wrapNewDekWithPassphraseAndState(dbPath, passphrase, 'pending')
   }
 
-  private wrapNewDekWithPassphraseAndState(
+  private async wrapNewDekWithPassphraseAndState(
     dbPath: string,
     passphrase: string,
     state: 'pending' | 'active'
-  ): WrapNewDekWithPassphraseResult {
+  ): Promise<WrapNewDekWithPassphraseResult> {
     const registry = this.load()
     if (registry.pathIndex[dbPath] !== undefined) {
       return { ok: false, reason: 'path-already-keyed' }
@@ -186,7 +189,7 @@ export class DbKeyStore {
     registry.pathIndex[dbPath] = keyId
     this.save(registry)
 
-    const sidecarWritten = this.tryWriteRecoverySidecar(dbPath, passWrap)
+    const sidecarWritten = await tryWriteRecoverySidecar(dbPath, passWrap)
 
     return { ok: true, keyId, dek, sidecarWritten }
   }
@@ -256,7 +259,7 @@ export class DbKeyStore {
    * safeStorage wrap — this store never wraps a DEK it cannot itself
    * resolve, so an unknown/unresolvable key never gets a passphrase wrap.
    */
-  setPassphrase(keyId: string, passphrase: string): SetPassphraseResult {
+  async setPassphrase(keyId: string, passphrase: string): Promise<SetPassphraseResult> {
     const registry = this.load()
     const entry = registry.keys[keyId]
     if (!entry) {
@@ -270,16 +273,16 @@ export class DbKeyStore {
 
     entry.passWrap = wrapPassphrase(dek, passphrase)
     this.save(registry)
-    const sidecarWritten = this.tryWriteRecoverySidecar(entry.path, entry.passWrap)
+    const sidecarWritten = await tryWriteRecoverySidecar(entry.path, entry.passWrap)
     return { ok: true, sidecarWritten }
   }
 
   /** Replace a passphrase wrap using the caller's already-verified session DEK. */
-  setPassphraseForVerifiedDek(
+  async setPassphraseForVerifiedDek(
     keyId: string,
     verifiedDek: string,
     passphrase: string
-  ): SetPassphraseResult {
+  ): Promise<SetPassphraseResult> {
     const registry = this.load()
     const entry = registry.keys[keyId]
     if (!entry) {
@@ -291,7 +294,7 @@ export class DbKeyStore {
 
     entry.passWrap = wrapPassphrase(verifiedDek, passphrase)
     this.save(registry)
-    const sidecarWritten = this.tryWriteRecoverySidecar(entry.path, entry.passWrap)
+    const sidecarWritten = await tryWriteRecoverySidecar(entry.path, entry.passWrap)
     return { ok: true, sidecarWritten }
   }
 
@@ -418,26 +421,6 @@ export class DbKeyStore {
       if (id === keyId) delete registry.pathIndex[path]
     }
     this.save(registry)
-  }
-
-  /**
-   * Best-effort write of a recovery sidecar alongside `dbPath`. Never
-   * throws: a failure here (disk full, read-only filesystem, …) must not
-   * fail the registry write it accompanies, so it is logged and reported
-   * back to the caller as `sidecarWritten: false` instead.
-   */
-  private tryWriteRecoverySidecar(dbPath: string, passWrap: PassphraseWrap): boolean {
-    try {
-      writeRecoverySidecar(dbPath, passWrap)
-      return true
-    } catch (e) {
-      mainLogger.warn(
-        `Failed to write recovery sidecar for the database at this path (portability recovery ` +
-          `will be unavailable if the registry is later lost): ${errorMessage(e)}`,
-        'DbKeyStore'
-      )
-      return false
-    }
   }
 
   /** Attempt to unwrap `entry.safeWrap` via the injected safeStorage; null on any failure. */

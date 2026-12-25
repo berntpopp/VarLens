@@ -30,13 +30,7 @@
         >
           {{ errorMessage }}
         </v-alert>
-        <CommentConflictNotice
-          v-if="record.conflict.value !== null"
-          what="gene list"
-          :stored="record.conflict.value"
-          @replace="replaceStored"
-          @keep="record.keepStored()"
-        />
+        <RecordNotice what="gene list" :record="record" @replace="replaceStored" />
         <v-text-field
           v-model="geneListName"
           label="List name"
@@ -80,7 +74,7 @@
           v-if="editingGeneList"
           color="error"
           variant="text"
-          :disabled="savingGeneList || !isConflictRead"
+          :disabled="savingGeneList || !isConflictRead || record.isDeleted.value"
           @click="deleteCurrentGeneList"
         >
           Delete list
@@ -96,7 +90,7 @@
             !geneListName.trim() ||
             unknownSymbols.length > 0 ||
             genesMissing ||
-            record.conflict.value !== null
+            record.isBlocked.value
           "
           :loading="savingGeneList"
           @click="saveGeneList"
@@ -110,7 +104,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
-import CommentConflictNotice from '../CommentConflictNotice.vue'
+import RecordNotice from '../RecordNotice.vue'
 import { useApiService } from '../../composables/useApiService'
 import { useReadPause } from '../../composables/useReadPause'
 import { useRecordDraft } from '../../composables/useRecordDraft'
@@ -261,7 +255,13 @@ const record = useRecordDraft<string[]>({
   what: 'gene list',
   kind: 'gene-lists',
   id: () => (props.modelValue ? editingGeneList.value : null),
-  read: async (listId) => unwrapIpcResult(await api!.geneLists.getGenes(listId)),
+  read: async (listId) => {
+    const { getGenes, list } = api!.geneLists
+    const genes = unwrapIpcResult(await getGenes(listId))
+    // None: also the answer for a list that is not there.
+    const isListed = async () => unwrapIpcResult(await list()).some(({ id }) => id === listId)
+    return genes.length > 0 || (await isListed()) ? genes : null
+  },
   textOf: textOfGenes,
   valuesOf: (genes) => ({ genes }),
   fill: (genes) => {

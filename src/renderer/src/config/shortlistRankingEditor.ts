@@ -96,7 +96,7 @@ export const SHORTLIST_RANKING_EDITOR = {
     count: (n: number): string => `${n} problem${n === 1 ? '' : 's'}`,
     nameRequired: 'A name is required',
     nameTaken: 'Another preset already has this name',
-    gone: 'This ranking no longer exists. Copy it to keep your changes.',
+    copyIt: 'Copy it to keep your changes.',
     importFormat: 'Not a VarLens shortlist ranking file',
     importNotEvidence: 'The file holds no evidence ruleset',
     importInvalid: (detail: string): string => `The ranking in the file is invalid: ${detail}`

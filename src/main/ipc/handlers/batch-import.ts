@@ -1,12 +1,11 @@
 import { dialog } from 'electron'
-import { basename, dirname, join } from 'path'
-import { readdir } from 'fs/promises'
+import { basename, dirname } from 'path'
 import type { HandlerDependencies } from '../types'
 import { mainLogger } from '../../services/MainLogger'
 import { wrapHandler } from '../errorHandler'
 import { errorForLog } from '../error-for-log'
 import { InvalidParametersError } from '../errors'
-import { loadSettings, saveSettings } from '../utils/settings-io'
+import { importDialogFolder, loadSettings, saveSettings } from '../utils/settings-io'
 import { safeEmit } from '../utils/safeEmit'
 import {
   addAllowedImportPath,
@@ -35,11 +34,9 @@ import {
   startSessionBatchImport
 } from './batch-import-session'
 import type { BatchImportCallbacks } from './batch-import-logic'
-import { expandSampleChoices, inspectBatchFiles } from '../../import/batch-utils'
-import {
-  IMPORTABLE_VARIANT_EXTENSIONS,
-  isImportableVariantFileName
-} from '../../../shared/utils/importable-file'
+import { expandSampleChoices } from '../../import/batch-utils'
+import { onDriveWhileItAnswers } from '../../services/drive/drive-watch'
+import { IMPORTABLE_VARIANT_EXTENSIONS } from '../../../shared/utils/importable-file'
 
 function throwUnallowedBatchPath(channel: string, filePath: string, label = 'filePath'): never {
   throw new InvalidParametersError(
@@ -68,7 +65,7 @@ export function registerBatchImportHandlers({
 
       const result = await dialog.showOpenDialog({
         title: 'Select Files to Import',
-        defaultPath: settings.lastImportDirectory,
+        defaultPath: await importDialogFolder(settings),
         properties: ['openFile', 'multiSelections'],
         filters: [
           { name: 'Variant Files', extensions: [...IMPORTABLE_VARIANT_EXTENSIONS] },
@@ -85,7 +82,7 @@ export function registerBatchImportHandlers({
       await saveSettings({ ...settings, lastImportDirectory: dirname(firstFile) })
 
       for (const p of result.filePaths) {
-        addAllowedImportPath(p)
+        await addAllowedImportPath(p)
       }
 
       return result.filePaths
@@ -98,7 +95,7 @@ export function registerBatchImportHandlers({
 
       const result = await dialog.showOpenDialog({
         title: 'Select Folder to Import',
-        defaultPath: settings.lastImportDirectory,
+        defaultPath: await importDialogFolder(settings),
         properties: ['openDirectory']
       })
 
@@ -113,19 +110,15 @@ export function registerBatchImportHandlers({
       // below. A readdir failure (permission denied, folder removed after
       // selection, etc.) is an infrastructure fault and must not masquerade
       // as an empty folder — let it propagate so wrapHandler structures it.
-      const entries = await readdir(folderPath, { withFileTypes: true }).catch((error) => {
-        mainLogger.error(`Failed to read directory: ${error}`, 'import')
+      const files = await onDriveWhileItAnswers('importableFiles', folderPath).catch((error) => {
+        mainLogger.error(`Failed to read directory: ${errorForLog(error)}`, 'import')
         throw error
       })
-
-      const files = entries
-        .filter((entry) => entry.isFile() === true && isImportableVariantFileName(entry.name))
-        .map((entry) => join(folderPath, entry.name))
 
       // The folder dialog grants authority to the discovered files, not to
       // arbitrary later renderer-supplied children of that directory.
       for (const file of files) {
-        addAllowedImportPath(file)
+        await addAllowedImportPath(file)
       }
 
       return files
@@ -150,11 +143,11 @@ export function registerBatchImportHandlers({
           )
         }
         const [validatedFilePaths, validatedStripText, validatedDetectBuilds] = parsed.data
-        validatedFilePaths.forEach((filePath, index) => {
-          if (!isStrictlyEnrolledPath(filePath)) {
+        for (const [index, filePath] of validatedFilePaths.entries()) {
+          if (!(await isStrictlyEnrolledPath(filePath))) {
             throwUnallowedBatchPath('batch-import:checkDuplicates', filePath, `filePaths[${index}]`)
           }
-        })
+        }
         const session = getDbManager().getCurrentSession()
         const report =
           session.capabilities.backend === 'postgres'
@@ -163,9 +156,14 @@ export function registerBatchImportHandlers({
                 validatedFilePaths.map((filePath) => ({ filePath, fileName: basename(filePath) })),
                 validatedStripText
               )
-            : checkDuplicateFiles(getDb, validatedFilePaths, validatedStripText)
+            : await checkDuplicateFiles(getDb, validatedFilePaths, validatedStripText)
         if (validatedDetectBuilds !== true) return report
-        return { ...report, files: await inspectBatchFiles(report.files, validatedFilePaths) }
+        const files = await onDriveWhileItAnswers(
+          'inspectBatchFiles',
+          validatedFilePaths,
+          report.files
+        )
+        return { ...report, files }
       })
     }
   )
@@ -206,11 +204,11 @@ export function registerBatchImportHandlers({
           validatedFallbackBuild,
           validatedOptions
         ] = parsed.data
-        validatedFilePaths.forEach((filePath, index) => {
-          if (!isStrictlyEnrolledPath(filePath)) {
+        for (const [index, filePath] of validatedFilePaths.entries()) {
+          if (!(await isStrictlyEnrolledPath(filePath))) {
             throwUnallowedBatchPath('batch-import:start', filePath, `filePaths[${index}]`)
           }
-        })
+        }
         const session = getDbManager().getCurrentSession()
         if (session.capabilities.backend === 'postgres') {
           // The SQLite import worker cannot write to Postgres: use the shared
@@ -265,7 +263,7 @@ export function registerBatchImportHandlers({
 
         const result = await dialog.showOpenDialog({
           title: 'Select ZIP Archive to Import',
-          defaultPath: settings.lastImportDirectory,
+          defaultPath: await importDialogFolder(settings),
           properties: ['openFile'],
           filters: [
             { name: 'ZIP Archives', extensions: ['zip'] },
@@ -279,7 +277,7 @@ export function registerBatchImportHandlers({
 
         const filePath = result.filePaths[0]
         await saveSettings({ ...settings, lastImportDirectory: dirname(filePath) })
-        addAllowedImportPath(filePath)
+        await addAllowedImportPath(filePath)
 
         const { isEncrypted } = await inspectZip(filePath)
         return { filePath, isEncrypted }
@@ -301,7 +299,7 @@ export function registerBatchImportHandlers({
           )
         }
         const [validatedZipPath, validatedPassword] = parsed.data
-        if (!isStrictlyEnrolledPath(validatedZipPath)) {
+        if (!(await isStrictlyEnrolledPath(validatedZipPath))) {
           throwUnallowedBatchPath('batch-import:testZipPassword', validatedZipPath, 'zipPath')
         }
         return testZipPassword(validatedZipPath, validatedPassword)
@@ -320,7 +318,7 @@ export function registerBatchImportHandlers({
           )
         }
         const [validatedZipPath, validatedPassword] = parsed.data
-        if (!isStrictlyEnrolledPath(validatedZipPath)) {
+        if (!(await isStrictlyEnrolledPath(validatedZipPath))) {
           throwUnallowedBatchPath('batch-import:extractZip', validatedZipPath, 'zipPath')
         }
         return extractZip(

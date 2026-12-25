@@ -95,7 +95,7 @@ afterEach(() => {
  */
 function makeDb(overrides?: { existingNames?: Set<string>; summaryStale?: () => boolean }) {
   return {
-    cohort: { invalidateColumnMetaCache: vi.fn() },
+    invalidateColumnMetaCache: vi.fn(),
     cohortSummary: {
       getStatus: vi.fn(() => ({
         is_stale: overrides?.summaryStale?.() ?? false,
@@ -103,6 +103,7 @@ function makeDb(overrides?: { existingNames?: Set<string>; summaryStale?: () => 
       }))
     },
     needsStartupRebuild: vi.fn(() => false),
+    hasInterruptedImports: () => false,
     getPath: () => '/tmp/test.db',
     getEncryptionKey: () => undefined,
     cases: {
@@ -166,7 +167,7 @@ describe('startBatchImport — Sprint A D3 (iii) / Gate 12', () => {
       undefined,
       {}
     )
-    await new Promise((r) => queueMicrotask(r as () => void))
+    await new Promise((r) => setImmediate(r))
     FakeImportWorkerClient.instances[0].emit(COMPLETE_MSG)
 
     const result = await promise
@@ -209,7 +210,7 @@ describe('startBatchImport — Sprint A D3 (iii) / Gate 12', () => {
       'GRCh38',
       { samples }
     )
-    await new Promise((r) => queueMicrotask(r as () => void))
+    await new Promise((r) => setImmediate(r))
     const [client] = FakeImportWorkerClient.instances
     client.emit(COMPLETE_MSG)
     await promise
@@ -239,7 +240,7 @@ describe('startBatchImport — Sprint A D3 (iii) / Gate 12', () => {
   it('(b) conflict: a second concurrent batch surfaces "A batch import is already in progress"', async () => {
     const db = makeDb()
     const first = startBatchImport(() => db, ['/data/a.json'], 'skip', undefined, {})
-    await new Promise((r) => queueMicrotask(r as () => void))
+    await new Promise((r) => setImmediate(r))
 
     // Second call while the first import_batch job is still running.
     const conflict = await startBatchImport(() => db, ['/data/c.json'], 'skip', undefined, {})
@@ -263,7 +264,7 @@ describe('startBatchImport — Sprint A D3 (iii) / Gate 12', () => {
   it('(b) single-flight uses the import_batch kind on the shared jobRunner', async () => {
     const db = makeDb()
     const first = startBatchImport(() => db, ['/data/a.json'], 'skip', undefined, {})
-    await new Promise((r) => queueMicrotask(r as () => void))
+    await new Promise((r) => setImmediate(r))
 
     const running = jobRunner.list({ kind: 'import_batch', status: 'running' })
     expect(running.length).toBe(1)
@@ -275,7 +276,7 @@ describe('startBatchImport — Sprint A D3 (iii) / Gate 12', () => {
   it('(c) cancellation: jobRunner.cancel triggers workerClient.cancel()', async () => {
     const db = makeDb()
     const promise = startBatchImport(() => db, ['/data/a.json'], 'skip', undefined, {})
-    await new Promise((r) => queueMicrotask(r as () => void))
+    await new Promise((r) => setImmediate(r))
 
     const running = jobRunner.list({ kind: 'import_batch', status: 'running' })
     expect(running.length).toBe(1)
@@ -294,7 +295,7 @@ describe('startBatchImport — Sprint A D3 (iii) / Gate 12', () => {
     const promise = startBatchImport(() => db, ['/data/a.json'], 'skip', undefined, {
       onCohortStale: (d) => stale.push(d.is_stale)
     })
-    await new Promise((r) => queueMicrotask(r as () => void))
+    await new Promise((r) => setImmediate(r))
     FakeImportWorkerClient.instances[0].emit(COMPLETE_MSG)
     await promise
 
@@ -304,8 +305,9 @@ describe('startBatchImport — Sprint A D3 (iii) / Gate 12', () => {
 
   it('(d) cohort: drops cached cohort metadata per imported file and at the end', async () => {
     const db = makeDb()
-    const invalidate = (db as { cohort: { invalidateColumnMetaCache: ReturnType<typeof vi.fn> } })
-      .cohort.invalidateColumnMetaCache
+    const { invalidateColumnMetaCache: invalidate } = db as {
+      invalidateColumnMetaCache: ReturnType<typeof vi.fn>
+    }
     const order: string[] = []
     invalidate.mockImplementation(() => order.push('invalidate'))
     const promise = startBatchImport(
@@ -318,7 +320,7 @@ describe('startBatchImport — Sprint A D3 (iii) / Gate 12', () => {
         onComplete: () => order.push('complete')
       }
     )
-    await new Promise((r) => queueMicrotask(r as () => void))
+    await new Promise((r) => setImmediate(r))
     const w = FakeImportWorkerClient.instances[0]
     w.emit(fileComplete(0, 'a'))
     w.emit({ type: 'error', fileIndex: 1, error: 'bad file', phase: 'import' })
@@ -343,7 +345,7 @@ describe('startBatchImport — Sprint A D3 (iii) / Gate 12', () => {
       onCohortStale: (d) => events.push(d.phase ? `stale:${d.phase}` : `stale:${d.is_stale}`),
       onComplete: () => events.push('complete')
     })
-    await new Promise((r) => queueMicrotask(r as () => void))
+    await new Promise((r) => setImmediate(r))
     FakeImportWorkerClient.instances[0].emit(COMPLETE_MSG)
     const result = await promise
 
@@ -359,7 +361,7 @@ describe('startBatchImport — Sprint A D3 (iii) / Gate 12', () => {
     const promise = startBatchImport(() => db, ['/data/a.json'], 'skip', undefined, {
       onCohortStale: (d) => stale.push(d.is_stale)
     })
-    await new Promise((r) => queueMicrotask(r as () => void))
+    await new Promise((r) => setImmediate(r))
     FakeImportWorkerClient.instances[0].emit(COMPLETE_MSG)
     const result = await promise
 
@@ -377,7 +379,7 @@ describe('startBatchImport — Sprint A D3 (iii) / Gate 12', () => {
     const promise = startBatchImport(() => db, ['/data/a.json'], 'skip', undefined, {
       onCohortStale: (d) => stale.push(d.is_stale)
     })
-    await new Promise((r) => queueMicrotask(r as () => void))
+    await new Promise((r) => setImmediate(r))
     FakeImportWorkerClient.instances[0].emit({
       type: 'error',
       fileIndex: -1,
@@ -405,7 +407,7 @@ describe('startBatchImport — Sprint A D3 (iii) / Gate 12', () => {
         }
       }
     })
-    await new Promise((r) => queueMicrotask(r as () => void))
+    await new Promise((r) => setImmediate(r))
 
     const w = FakeImportWorkerClient.instances[0]
     w.emit({
@@ -447,7 +449,7 @@ describe('startBatchImport — Sprint A D3 (iii) / Gate 12', () => {
       undefined,
       { onFileComplete: (data) => files.push(data) }
     )
-    await new Promise((r) => queueMicrotask(r as () => void))
+    await new Promise((r) => setImmediate(r))
 
     const w = FakeImportWorkerClient.instances[0]
     w.emit({
@@ -489,7 +491,7 @@ describe('startBatchImport — Sprint A D3 (iii) / Gate 12', () => {
       onFileComplete: (d) =>
         files.push({ index: d.index, status: d.status, ...(d.error ? { error: d.error } : {}) })
     })
-    await new Promise((r) => queueMicrotask(r as () => void))
+    await new Promise((r) => setImmediate(r))
     const w = FakeImportWorkerClient.instances[0]
 
     // a: duplicate, skipped silently before b; b: failed; c: imported;
@@ -544,7 +546,7 @@ describe('startBatchImport — Sprint A D3 (iii) / Gate 12', () => {
       undefined,
       { onFileComplete: (d) => files.push({ index: d.index, status: d.status }) }
     )
-    await new Promise((r) => queueMicrotask(r as () => void))
+    await new Promise((r) => setImmediate(r))
     const w = FakeImportWorkerClient.instances[0]
     w.emit(fileComplete(0, 'a'))
     // The worker's "finalizing" progress carries an index past the last file.
@@ -609,7 +611,7 @@ describe('startBatchImport — Sprint A D3 (iii) / Gate 12', () => {
         }
       }
     )
-    await new Promise((r) => queueMicrotask(r as () => void))
+    await new Promise((r) => setImmediate(r))
     FakeImportWorkerClient.instances[0].emit(COMPLETE_MSG)
     await promise
 
@@ -619,7 +621,7 @@ describe('startBatchImport — Sprint A D3 (iii) / Gate 12', () => {
   it('(d) fatal worker error: rejection is converted to a failure BatchImportResult', async () => {
     const db = makeDb()
     const promise = startBatchImport(() => db, ['/data/a.json'], 'skip', undefined, {})
-    await new Promise((r) => queueMicrotask(r as () => void))
+    await new Promise((r) => setImmediate(r))
 
     FakeImportWorkerClient.instances[0].emit({
       type: 'error',
@@ -637,7 +639,7 @@ describe('startBatchImport — Sprint A D3 (iii) / Gate 12', () => {
     const db = makeDb()
     const files = ['/data/a.json', '/data/b.json', '/data/c.json']
     const promise = startBatchImport(() => db, files, 'skip', undefined, {})
-    await new Promise((r) => queueMicrotask(r as () => void))
+    await new Promise((r) => setImmediate(r))
 
     const w = FakeImportWorkerClient.instances[0]
     w.emit({
@@ -659,7 +661,7 @@ describe('startBatchImport — Sprint A D3 (iii) / Gate 12', () => {
   it('(a) duplicate strategy: isDuplicate flag is forwarded to the worker files', async () => {
     const db = makeDb({ existingNames: new Set(['a']) })
     const promise = startBatchImport(() => db, ['/data/a.json'], 'overwrite', undefined, {})
-    await new Promise((r) => queueMicrotask(r as () => void))
+    await new Promise((r) => setImmediate(r))
 
     const w = FakeImportWorkerClient.instances[0]
     expect(w.captured?.files).toEqual([
@@ -673,7 +675,7 @@ describe('startBatchImport — Sprint A D3 (iii) / Gate 12', () => {
   it('(a) start message: forwards dbPath and throttleMs to the worker', async () => {
     const db = makeDb()
     const promise = startBatchImport(() => db, ['/data/a.json'], 'skip', undefined, {})
-    await new Promise((r) => queueMicrotask(r as () => void))
+    await new Promise((r) => setImmediate(r))
 
     const w = FakeImportWorkerClient.instances[0]
     expect(w.captured?.dbPath).toBe('/tmp/test.db')
@@ -686,12 +688,12 @@ describe('startBatchImport — Sprint A D3 (iii) / Gate 12', () => {
   it('(b) slot frees after completion: a subsequent batch can start', async () => {
     const db = makeDb()
     const first = startBatchImport(() => db, ['/data/a.json'], 'skip', undefined, {})
-    await new Promise((r) => queueMicrotask(r as () => void))
+    await new Promise((r) => setImmediate(r))
     FakeImportWorkerClient.instances[0].emit(COMPLETE_MSG)
     await first
 
     const second = startBatchImport(() => db, ['/data/b.json'], 'skip', undefined, {})
-    await new Promise((r) => queueMicrotask(r as () => void))
+    await new Promise((r) => setImmediate(r))
     expect(FakeImportWorkerClient.instances.length).toBe(2)
 
     FakeImportWorkerClient.instances[1].emit(COMPLETE_MSG)

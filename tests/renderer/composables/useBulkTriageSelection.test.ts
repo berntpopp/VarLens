@@ -15,6 +15,7 @@ import {
 import { evidenceKeepingClass } from '../../../src/renderer/src/utils/acmg/kept-class'
 import { OVERRIDE_REASON_REQUIRED } from '../../../src/shared/acmg/acmg-evidence'
 import { AnnotationDatabase } from '../helpers/annotation-database'
+import { letPass } from '../helpers/read-pause'
 import { AppStateKey } from '../../../src/renderer/src/composables/useAppState'
 import { invalidateTags } from '../../../src/renderer/src/queries/tags'
 
@@ -333,7 +334,8 @@ describe('useBulkTriageSelection', () => {
       expect([stored(101), stored(102)]).toEqual(['Benign', 'Pathogenic'])
       expect(showSnack.mock.calls[0][0]).toContain('The class of 1 selected variant(s)')
 
-      // Now it is on screen, so the next click means it.
+      // Once it could be read, the next click means it.
+      letPass(2000)
       expect(await bulkInstance.applyBulkTriage({ acmg_classification: 'VUS' })).toBe(2)
     })
 

@@ -1,0 +1,75 @@
+import type { StorageSession } from '../../storage/session'
+import { mainLogger } from '../MainLogger'
+import { DriveNotAnsweringError } from './drive-files'
+import type { DriveWatch } from './drive-watch'
+import { keepAsStuck } from './stuck-threads'
+
+/** How long the closing of the database before is waited for; it goes on after that. */
+const CLOSE_LIMIT_MS = 5_000
+
+/**
+ * Work on database files that goes on although nobody waits for it: sessions that are
+ * closed, and what hung when its drive was lost. Whoever opens such a file waits for it, so
+ * that nothing old is written after something new.
+ */
+export class LeftWork {
+  private readonly byPath = new Map<string, Promise<unknown>>()
+
+  leave(path: string, work: Promise<unknown>): void {
+    const left = Promise.all([this.byPath.get(path), work.catch(() => undefined)]).finally(() => {
+      if (this.byPath.get(path) === left) this.byPath.delete(path)
+    })
+    this.byPath.set(path, left)
+  }
+
+  on(path: string): Promise<unknown> | undefined {
+    return this.byPath.get(path)
+  }
+
+  /** Gives up instead when the drive of the session is lost, now or meanwhile. */
+  close(
+    session: StorageSession,
+    drive: DriveWatch | null,
+    options = { waitForReads: false }
+  ): Promise<void> {
+    if (drive?.state === 'lost') {
+      this.giveUp(session, drive.path)
+      return Promise.resolve()
+    }
+    const isClosed = keepAsStuck()
+    const closed = session.close(options).finally(isClosed)
+    if (drive === null) return closed
+    const isLost = new Promise<void>((done) => {
+      drive.onceLost(() => {
+        this.giveUp(session, drive.path)
+        done()
+      })
+    })
+    return Promise.race([closed, isLost])
+  }
+
+  /** Of a session that another one has replaced. Never fails, and does not wait for long. */
+  async closePrevious(session: StorageSession, drive: DriveWatch | null): Promise<void> {
+    const closed = this.close(session, drive)
+      .catch((error: unknown) => {
+        const reason = error instanceof Error ? error.message : String(error)
+        mainLogger.warn(`Failed to close the previous session: ${reason}`, 'DatabaseManager')
+      })
+      .finally(() => drive?.stop())
+
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const tooLong = new Promise<'tooLong'>((done) => {
+      timer = setTimeout(() => done('tooLong'), CLOSE_LIMIT_MS)
+    })
+    if ((await Promise.race([closed, tooLong])) === 'tooLong') {
+      if (session.workspace.kind === 'sqlite') this.leave(session.workspace.path, closed)
+      mainLogger.warn('Closing the previous database takes long and goes on', 'DatabaseManager')
+    }
+    clearTimeout(timer)
+  }
+
+  private giveUp(session: StorageSession, path: string): void {
+    const unfinished = session.giveUp?.(new DriveNotAnsweringError(path)) ?? null
+    if (unfinished !== null) this.leave(path, unfinished)
+  }
+}

@@ -28,21 +28,39 @@ export type AuthWriter = (op: AuthWriteOp) => Promise<AuthWriteResult>
 export class AuthService {
   private readonly passwordProvider: PasswordProvider
   private writer: AuthWriter
+  private readUser = async (username: string): Promise<User | undefined> => this.getUser(username)
+  private readonly getDb: () => DatabaseType
 
+  /** With a function the connection is not opened before a read needs it. */
   constructor(
-    private db: DatabaseType,
+    db: DatabaseType | (() => DatabaseType),
     passwordProvider: PasswordProvider = defaultPasswordProvider
   ) {
+    this.getDb = typeof db === 'function' ? db : () => db
     this.passwordProvider = passwordProvider
     this.writer = async (op) => applyAuthWrite(this.db, op)
   }
 
   /**
    * Route every auth write through `writer` (the SQLite session points it at
-   * the single writer thread). Reads keep using this connection.
+   * the single writer thread).
    */
   setWriter(writer: AuthWriter): void {
     this.writer = writer
+  }
+
+  /** Likewise for the reads that signing in and changing a password begin with. */
+  setUserReader(readUser: (username: string) => Promise<User | undefined>): void {
+    this.readUser = readUser
+  }
+
+  private get db(): DatabaseType {
+    return this.getDb()
+  }
+
+  private async getActiveUser(username: string): Promise<User | undefined> {
+    const user = await this.readUser(username)
+    return user?.is_active === 1 ? user : undefined
   }
 
   async createFirstUser(
@@ -88,9 +106,7 @@ export class AuthService {
   }
 
   async authenticate(username: string, password: string): Promise<AuthResult> {
-    const user = this.db
-      .prepare('SELECT * FROM users WHERE username = ? AND is_active = 1')
-      .get(username) as User | undefined
+    const user = await this.getActiveUser(username)
 
     if (!user) return { success: false, user: null }
 
@@ -188,9 +204,7 @@ export class AuthService {
     oldPassword: string,
     newPassword: string
   ): Promise<boolean> {
-    const user = this.db
-      .prepare('SELECT * FROM users WHERE username = ? AND is_active = 1')
-      .get(username) as User | undefined
+    const user = await this.getActiveUser(username)
 
     if (!user) return false
 

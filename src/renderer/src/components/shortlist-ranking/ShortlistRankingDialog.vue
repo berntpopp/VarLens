@@ -16,7 +16,7 @@ import {
   mdiSortVariant
 } from '@mdi/js'
 import RankingList from './RankingList.vue'
-import CommentConflictNotice from '../CommentConflictNotice.vue'
+import RecordNotice from '../RecordNotice.vue'
 import RankingCandidatesSection from './RankingCandidatesSection.vue'
 import RankingModesSection from './RankingModesSection.vue'
 import RankingGroupCard from './RankingGroupCard.vue'
@@ -80,6 +80,12 @@ function guarded(action: () => void): void {
   editorPane.value?.scrollTo({ top: 0 })
 }
 
+/** The copy keeps what was entered, and of a deleted ranking there is nothing else to keep. */
+function duplicate(): void {
+  if (editor.record.isDeleted.value) editor.duplicate()
+  else guarded(editor.duplicate)
+}
+
 function close(): void {
   guarded(() => (open.value = false))
 }
@@ -112,10 +118,7 @@ async function save(): Promise<void> {
 /** While another version is stored, only the notice's buttons work. */
 const canSave = computed(
   () =>
-    !readOnly.value &&
-    dirty.value &&
-    problems.value.length === 0 &&
-    editor.record.conflict.value === null
+    !readOnly.value && dirty.value && problems.value.length === 0 && !editor.record.isBlocked.value
 )
 
 function replaceStored(): Promise<void> {
@@ -199,12 +202,11 @@ async function jumpTo(problem: EvidenceProblem): Promise<void> {
         <v-divider vertical />
         <div ref="editorPane" class="ranking-dialog__editor" data-testid="ranking-editor">
           <template v-if="draft">
-            <CommentConflictNotice
-              v-if="editor.record.conflict.value !== null"
+            <RecordNotice
               what="ranking"
-              :stored="editor.record.conflict.value"
+              :record="editor.record"
+              :way-out="COPY.errors.copyIt"
               @replace="replaceStored"
-              @keep="editor.record.keepStored()"
             />
             <div class="editor-head">
               <template v-if="readOnly">
@@ -249,7 +251,7 @@ async function jumpTo(problem: EvidenceProblem): Promise<void> {
                 :color="selected?.isBuiltIn ? 'primary' : undefined"
                 :prepend-icon="mdiContentCopy"
                 data-testid="ranking-duplicate"
-                @click="guarded(editor.duplicate)"
+                @click="duplicate"
               >
                 {{ readOnly ? COPY.actions.duplicate : COPY.actions.copy }}
               </v-btn>
@@ -313,7 +315,7 @@ async function jumpTo(problem: EvidenceProblem): Promise<void> {
                 color="primary"
                 :prepend-icon="mdiContentCopy"
                 data-testid="ranking-duplicate"
-                @click="guarded(editor.duplicate)"
+                @click="duplicate"
               >
                 {{ COPY.actions.duplicate }}
               </v-btn>
