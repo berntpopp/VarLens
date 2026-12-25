@@ -24,6 +24,7 @@ import {
   twinSummaryIdsSql,
   type CompoundHetTables
 } from '../../shared/sql/compound-het-index-sql'
+import { windowGenesSql, type CompoundHetWindow } from '../../shared/sql/compound-het-window-sql'
 import { isImportSessionOpen } from './cohort-summary-case-add'
 import { isCohortSummaryStale } from './cohort-summary-case-removal'
 
@@ -71,6 +72,13 @@ export function readableCompoundHetIndex(
   if (modes.length === 0) return null
   const state = db.prepare(compoundHetGapSql(TABLES, modes)).get() as { gap: number; twins: number }
   return state.gap === 1 || !anchorHolds(db) ? null : { twins: state.twins === 1 }
+}
+
+/** The window made of `rows`, read with `step: 'window'` (compound-het-window-sql.ts). */
+export function readCompoundHetWindow(db: DatabaseType, rows: object[]): CompoundHetWindow {
+  const ids = (rows as Array<{ summary_id: number }>).map((row) => row.summary_id)
+  const genes = db.prepare(windowGenesSql(TABLES, '?')).pluck().all(JSON.stringify(ids))
+  return { ids, genes: genes as string[] }
 }
 
 /** The summary can be indexed, and something is missing. */

@@ -5,6 +5,7 @@
  */
 import type { CohortSearchParams } from '../types/cohort'
 import type { SqlDialect } from './chromosome-order'
+import type { CompoundHetIndexRead } from './compound-het-window-sql'
 import { carrierRowSql } from './genotype-dosage'
 
 /** Alias of the carrier row (`variants`) that row conditions refer to. */
@@ -24,7 +25,7 @@ export interface CohortCarrierSqlContext {
    * The compound-het index has every case and family the modes need (compound-het-index-sql.ts);
    * null and the carriers are read.
    */
-  compoundHet?: { twins: boolean } | null
+  compoundHet?: CompoundHetIndexRead | null
 }
 
 /** One predicate on `starred`, the comment or the class, for each annotation table. */

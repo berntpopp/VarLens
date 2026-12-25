@@ -38,7 +38,7 @@ interface ScopedPool {
 }
 
 /** Variant rows read under one hold of the lock, and at least one case: a few seconds. */
-const ROWS_PER_BATCH = 2_000_000
+const ROWS_PER_BATCH = 1_000_000
 /** One very large case may legitimately take this long. */
 const STATEMENT_TIMEOUT_MS = 30 * 60 * 1000
 
@@ -181,6 +181,9 @@ export async function fillCompoundHetIndexBatch(
       (await tryLockSummaryForWrite(client, schema)) &&
       !(await summaryAwaitsRebuild({ schema, client }))
     ) {
+      // After a rebuild the statistics may say that the index is empty. PostgreSQL would then
+      // compare each new row with every other, for minutes.
+      await client.query('SET LOCAL enable_nestloop = off')
       await dropOutdated(client, tables)
       const missing = await missingSlots(client, tables)
       const batch = firstSlots(missing, maxRows)

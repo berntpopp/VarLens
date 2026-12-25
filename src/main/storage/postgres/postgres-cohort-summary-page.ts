@@ -11,6 +11,13 @@
 import type { Pool } from 'pg'
 
 import { cohortPageLookup } from '../../../shared/sql/cohort-carrier-filter-sql'
+import {
+  compoundHetWindowSize,
+  windowGenesSql,
+  withoutCarrierFields,
+  type CompoundHetIndexRead,
+  type CompoundHetWindow
+} from '../../../shared/sql/compound-het-window-sql'
 import { COHORT_KEYSET_FIELDS, cohortKeysetPredicate } from '../../../shared/sql/cohort-keyset'
 import type {
   CohortPaginatedResult,
@@ -22,7 +29,8 @@ import { runNamedDynamic } from './named-query'
 import {
   buildSummaryCountSql,
   buildSummaryPageSql,
-  buildSummaryQueryParts
+  buildSummaryQueryParts,
+  type SummaryQueryParts
 } from './postgres-cohort-summary-query'
 import { summaryBuildTotalsJoin } from './postgres-carrier-frequency-sql'
 
@@ -43,7 +51,7 @@ export interface SummaryPageContext {
   /** Cached denominators (postgres-carrier-totals.ts); computed in the query when absent. */
   carrierTotals?: string
   /** Read in the same snapshot as the page (compound-het-index-job.ts). */
-  compoundHet: { twins: boolean } | null
+  compoundHet: CompoundHetIndexRead | null
   toVariant: (row: Record<string, unknown>) => CohortVariant
 }
 
@@ -66,7 +74,7 @@ export async function querySummaryPage(
     ctx.compoundHet
   )
   if (summary.unavailable) return null
-  const { whereParts, orderBy, values, keyset } = summary.parts
+  const { orderBy, keyset } = summary.parts
   const buildTotalsJoin = summaryBuildTotalsJoin(ctx.tbl, ctx.carrierTotals)
 
   const scope = keyset ? cohortKeysetScope(params) : ''
@@ -75,9 +83,8 @@ export async function querySummaryPage(
   const offset = seek !== null ? 0 : (params.offset ?? 0)
   // A page that starts at the carriers has all matches at hand: it counts them as well.
   // Not from the compound-het index: there, counting takes longer than finding.
-  const statementWith = summary.parts.carriers.with ?? ''
-  const countsItself =
-    summary.parts.carriers.fromCarriers && statementWith === '' && seek === null && limit > 0
+  const { fromCarriers, with: statementWith = '' } = summary.parts.carriers
+  const countsItself = fromCarriers && statementWith === '' && seek === null && limit > 0
 
   let totalCount = 0
   const countedFirst = params._count_needed !== false && !countsItself
@@ -106,48 +113,90 @@ export async function querySummaryPage(
     totalCount = toCount(countResult.rows[0]?.total_count)
   }
 
-  const dataValues = [...values]
-  let seekSql = ''
-  if (seek !== null) {
+  /** The conditions of `parts` and of the cursor, with their values. */
+  const listing = (
+    parts: SummaryQueryParts
+  ): { conditions: string[]; bound: unknown[]; after: string } => {
+    const bound = [...parts.values]
+    if (seek === null) return { conditions: parts.whereParts, bound, after: '' }
     const placeholders = COHORT_KEYSET_FIELDS.map((field, index) => {
-      dataValues.push(seek[index])
+      bound.push(seek[index])
       const cast = field === 'carrier_count' || field === 'pos' ? 'bigint' : 'text'
-      return `$${dataValues.length}::${cast}`
+      return `$${bound.length}::${cast}`
     })
-    seekSql = cohortKeysetPredicate('cvs', 'postgres', placeholders)
+    const after = cohortKeysetPredicate('cvs', 'postgres', placeholders)
+    return { conditions: [...parts.whereParts, after], bound, after }
   }
-  dataValues.push(limit, offset)
 
-  const readPage = async (source: string): Promise<Array<Record<string, unknown>>> => {
+  const readPage = async (
+    source: string,
+    parts = summary.parts
+  ): Promise<Array<Record<string, unknown>>> => {
+    const { conditions, bound } = listing(parts)
     const result = await runNamedDynamic<Record<string, unknown>>(ctx.pool, {
       baseName: seek !== null ? 'cohort:summary_page_keyset' : 'cohort:summary_page',
-      text: `${statementWith} ${buildSummaryPageSql(
+      text: `${parts.carriers.with ?? ''} ${buildSummaryPageSql(
         source,
-        seekSql === '' ? whereParts : [...whereParts, seekSql],
+        conditions,
         orderBy,
         totalCases,
-        dataValues.length - 1,
-        dataValues.length,
+        bound.length + 1,
+        bound.length + 2,
         buildTotalsJoin,
         countsItself
       )}`,
-      values: dataValues,
+      values: [...bound, limit, offset],
       schema: ctx.schema
     })
     return result.rows
   }
 
+  /** What the page reads when the compound-het index is read as `step` says. */
+  const partsOfStep = (step: CompoundHetIndexRead['step']): SummaryQueryParts =>
+    buildSummaryQueryParts(
+      step === 'window' ? withoutCarrierFields(params) : params,
+      totalCases,
+      ctx.schema,
+      'carriers',
+      { twins: ctx.compoundHet?.twins === true, step }
+    ).parts
+
+  const readWindow = async (size: number): Promise<CompoundHetWindow> => {
+    const parts = partsOfStep('window')
+    const { conditions, bound } = listing(parts)
+    const found = await runNamedDynamic<{ id: string }>(ctx.pool, {
+      baseName: 'cohort:compound_het_window',
+      text: `${parts.carriers.with ?? ''} SELECT cvs.id FROM ${ctx.table} cvs ${buildTotalsJoin}
+        WHERE ${conditions.join(' AND ')} ${orderBy} LIMIT ${size}`,
+      values: bound,
+      schema: ctx.schema
+    })
+    const ids = found.rows.map((row) => row.id)
+    const genes = await ctx.pool.query<{ gene_symbol: string }>(
+      windowGenesSql({ dialect: 'postgres', table: ctx.tbl }, '$1'),
+      [JSON.stringify(ids)]
+    )
+    return { ids, genes: genes.rows.map((row) => row.gene_symbol) }
+  }
+
   let rows: Array<Record<string, unknown>> = []
+  let complete = countedFirst && totalCount === 0
   const isSearch = (params.search_term ?? '').trim() !== ''
   // Not with an inheritance filter: it may read every carrier whatever the page is.
   const hasWindow = isSearch && (params.inheritance_modes ?? []).length === 0
   if (hasWindow && keyset && offset + limit <= SEARCH_WINDOW) {
+    const { after } = listing(summary.parts)
     rows = await readPage(
-      `(SELECT cvs.* FROM ${ctx.table} cvs ${seekSql === '' ? '' : `WHERE ${seekSql}`} ${orderBy} LIMIT ${SEARCH_WINDOW})`
+      `(SELECT cvs.* FROM ${ctx.table} cvs ${after === '' ? '' : `WHERE ${after}`} ${orderBy} LIMIT ${SEARCH_WINDOW})`
     )
   }
-  const isEmpty = countedFirst && totalCount === 0
-  if (rows.length < limit && !isEmpty) rows = await readPage(ctx.table)
+  const windowSize = ctx.compoundHet !== null && !complete ? compoundHetWindowSize(params) : null
+  if (windowSize !== null) {
+    const window = await readWindow(windowSize)
+    rows = await readPage(ctx.table, partsOfStep(window))
+    complete = window.ids.length < windowSize
+  }
+  if (rows.length < limit && !complete) rows = await readPage(ctx.table)
 
   // No row at an offset: the matches, if any, are on the pages before.
   const counted = countsItself && (rows.length > 0 || offset === 0)

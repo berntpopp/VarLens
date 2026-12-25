@@ -19,10 +19,6 @@
  *
  * The carrier counts and frequencies of a row stay those of all carriers.
  */
-import {
-  canonicalCohortFilterKey,
-  COHORT_SUMMARY_FILTER_COLUMNS
-} from '../filters/cohort-column-filter-keys'
 import type { CohortSearchParams } from '../types/cohort'
 import { isTrioMode } from '../types/inheritance'
 import type { SqlDialect } from './chromosome-order'
@@ -42,6 +38,13 @@ import {
   type CompoundHetMode,
   type CompoundHetSearch
 } from './compound-het-index-sql'
+import {
+  asksCarrierAnnotation,
+  asksCarrierField,
+  inJsonListSql,
+  inWindowGenesSql,
+  type CompoundHetWindow
+} from './compound-het-window-sql'
 import { carrierRowSql, HET_GT_SQL, HOM_GT_SQL } from './genotype-dosage'
 import {
   autosomalDominantSql,
@@ -140,12 +143,16 @@ function qualifyingRowsSql(
           ON ${on}`
     }
   }
+  const genes = wanted === 'index' ? windowOf(ctx)?.genes : undefined
   const rows = `SELECT ${columns.join(', ')}
         FROM ${from}${family}${summaryJoin}`
   const conditions = [
     `cv.gt_num IN ${HET_GT_SQL}`,
     'cv.gene_symbol IS NOT NULL',
     ...(condition !== undefined ? [condition] : []),
+    ...(genes !== undefined
+      ? [inWindowGenesSql(ctx.bind(JSON.stringify(genes)), ctx.dialect)]
+      : []),
     ...(buildAndType ?? []),
     ...carrierConditions(params, ctx)
   ]
@@ -419,6 +426,9 @@ export interface CohortCarrierWhere {
   with?: string
 }
 
+const windowOf = ({ compoundHet }: CohortCarrierSqlContext): CompoundHetWindow | undefined =>
+  typeof compoundHet?.step === 'object' ? compoundHet.step : undefined
+
 /** The ids of the summary rows that `paired` match, from the compound-het index. */
 function compoundHetIdsSql(
   params: CohortSearchParams,
@@ -427,13 +437,8 @@ function compoundHetIdsSql(
   ctes: string[]
 ): string {
   const asksCarrier =
-    Object.keys(params.column_filters ?? {}).some(
-      (key) => !(canonicalCohortFilterKey(key) in COHORT_SUMMARY_FILTER_COLUMNS)
-    ) ||
-    hasTags(params) ||
-    params.starred_only === true ||
-    params.has_comment === true ||
-    (params.acmg_classifications?.length ?? 0) > 0
+    ctx.compoundHet?.step !== 'window' &&
+    (asksCarrierField(params) || asksCarrierAnnotation(params))
   const search: CompoundHetSearch = {
     ...ctx,
     twins: ctx.compoundHet?.twins === true,
@@ -460,9 +465,14 @@ function indexedCompoundHetWhere(
       ? null
       : cohortCarrierWhere({ ...params, inheritance_modes: others }, ctx, lookup, true)
   const ctes: string[] = []
+  const window = windowOf(ctx)
+  const inWindow =
+    window === undefined
+      ? []
+      : [inJsonListSql(id, ctx.bind(JSON.stringify(window.ids)), ctx.dialect, 'bigint')]
   let ids = compoundHetIdsSql(params, ctx, paired, ctes)
   const found = (condition: string, fromCarriers: boolean): CohortCarrierWhere => ({
-    conditions: [condition],
+    conditions: [...inWindow, condition],
     fromCarriers,
     matches: null,
     with: ctes.length > 0 ? `WITH ${ctes.join(', ')}` : ''

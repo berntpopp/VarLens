@@ -47,6 +47,10 @@ const EXEMPT_TABLES = new Set([
   // Derived per-case cache (v59): recomputed from case_hpo_terms + HPO data, never user-written
   'case_phenotype_scores',
   'case_phenotype_state',
+  // Derived index (v65): recomputed from the variants and families, never user-written
+  'compound_het_carriers',
+  'compound_het_slots',
+  'compound_het_changes',
   // Variant detail extensions (owned by parent variant row)
   'variant_transcripts',
   'variant_sv',

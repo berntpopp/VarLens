@@ -46,7 +46,15 @@ import {
 } from '../../shared/sql/cohort-info-filter-sql'
 import { cohortOrderByClause } from '../../shared/sql/chromosome-order'
 import { cohortCarriersSql } from '../../shared/sql/cohort-call-sql'
-import { readableCompoundHetIndex, registerBitAggregates } from './compound-het-index'
+import {
+  readableCompoundHetIndex,
+  readCompoundHetWindow,
+  registerBitAggregates
+} from './compound-het-index'
+import {
+  compoundHetWindowSize,
+  type CompoundHetIndexRead
+} from '../../shared/sql/compound-het-window-sql'
 import { readUniqueVariantCount } from './cohort-unique-variant-count'
 import { SUMMARY_CONTENT_STAMP_KEY } from '../../shared/sql/cohort-summary-rebuild'
 import { cohortVariantKey } from '../../shared/utils/cohort-variant-key'
@@ -66,7 +74,7 @@ import {
 import { COHORT_PANEL_INTERVAL_CONDITION } from './cohort-panel-interval-sql'
 import {
   COHORT_BUILD_TOTALS_JOIN,
-  COHORT_FREQUENCY_SQL,
+  COHORT_LISTING_COLUMNS,
   COHORT_SUMMARY_WITH_FREQUENCY_FROM,
   cohortSortExpression
 } from './cohort-frequency-sql'
@@ -115,7 +123,8 @@ export class CohortService {
   /** Build the WHERE clause and bound parameters for a cohort search. */
   private buildWhereClause(
     params: CohortSearchParams,
-    lookup: CarrierLookup
+    lookup: CarrierLookup,
+    step?: CompoundHetIndexRead['step']
   ): {
     whereClause: string
     paramsArray: (string | number)[]
@@ -190,6 +199,7 @@ export class CohortService {
       whereConditions.push(`cvs.variant_type = '${variantTypeValue}'`)
     }
 
+    const index = readableCompoundHetIndex(this.db, params.inheritance_modes)
     // Last: it repeats the conditions above, with their values, for the compound-het modes.
     const bind = (value: string | number): string => (paramsArray.push(value), '?')
     const summaryConditions = [...whereConditions]
@@ -212,7 +222,7 @@ export class CohortService {
           const join = base.needsBuildTotals ? COHORT_BUILD_TOTALS_JOIN : ''
           return { from: `cohort_variant_summary cvs ${join}`, conditions: summaryConditions }
         },
-        compoundHet: readableCompoundHetIndex(this.db, params.inheritance_modes)
+        compoundHet: index && { ...index, step }
       },
       lookup,
       summaryConditions.length > 0
@@ -224,7 +234,11 @@ export class CohortService {
   }
 
   /** The listing of a cohort search, in its sort order; binds LIMIT and OFFSET last. */
-  private buildListing(params: CohortSearchParams, lookup: CarrierLookup) {
+  private buildListing(
+    params: CohortSearchParams,
+    lookup: CarrierLookup,
+    step?: CompoundHetIndexRead['step']
+  ) {
     const validatedSortKey =
       params.sort_by !== undefined && SORTABLE_COLUMNS[params.sort_by] !== undefined
         ? params.sort_by
@@ -236,7 +250,7 @@ export class CohortService {
       params.variant_type
     )
     const sortOrder = params.sort_order ?? 'desc'
-    const { whereClause, paramsArray } = this.buildWhereClause(params, lookup)
+    const { whereClause, paramsArray } = this.buildWhereClause(params, lookup, step)
 
     // Build ORDER BY — use PK columns as tiebreaker instead of variant_key
     // Normalize at the sink rather than trusting sortOrder's upstream
@@ -257,30 +271,7 @@ export class CohortService {
     // Data query — no window function, LIMIT benefits from early termination
     const sql = `
       SELECT
-        cvs.chr,
-        cvs.pos,
-        cvs.ref,
-        cvs.alt,
-        cvs.gene_symbol,
-        cvs.cdna,
-        cvs.aa_change,
-        cvs.carrier_count,
-        COALESCE(bt.total, 0) AS total_cases,
-        ${COHORT_FREQUENCY_SQL} AS cohort_frequency,
-        cvs.het_count,
-        cvs.hom_count,
-        cvs.variant_type,
-        cvs.genome_build,
-        cvs.consequence,
-        cvs.func,
-        cvs.clinvar,
-        cvs.gnomad_af,
-        cvs.cadd AS cadd_phred,
-        cvs.transcript,
-        cvs.omim_mim_number AS omim_id,
-        cvs.end_pos,
-        cvs.sv_type,
-        cvs.sv_length${
+        ${step === 'window' ? 'cvs.rowid AS summary_id,' : ''}${COHORT_LISTING_COLUMNS}${
           keyset !== null
             ? `,
         ${SQLITE_KEYSET_EXTRA_COLUMNS}`
@@ -335,12 +326,21 @@ export class CohortService {
     const totalCount = params._count_needed !== false ? this.countCohortVariants(params) : 0
     const indexed = readableCompoundHetIndex(this.db, params.inheritance_modes) !== null
     const lookup = cohortPageLookup(params, 'sqlite', indexed)
-    const { sql, paramsArray, keyset } = this.buildListing(params, lookup)
-    const stmt = this.getStatement(sql)
-    const seeking = keyset?.seeking === true
-    const bound: unknown[] = [...paramsArray, limit, seeking ? 0 : offset]
-    if (seeking && keyset !== null) bound.push(keyset.seekBindings)
-    const results = stmt.all(...bound) as CohortVariant[]
+    const read = (count: number, from: number, step?: CompoundHetIndexRead['step']) => {
+      const { sql, paramsArray, keyset } = this.buildListing(params, lookup, step)
+      const seeking = keyset?.seeking === true
+      const bound: unknown[] = [...paramsArray, count, seeking ? 0 : from]
+      if (seeking && keyset !== null) bound.push(keyset.seekBindings)
+      return { rows: this.getStatement(sql).all(...bound) as CohortVariant[], keyset }
+    }
+    const windowSize = indexed ? compoundHetWindowSize(params) : null
+    let page: ReturnType<typeof read> | undefined
+    if (windowSize !== null) {
+      const window = readCompoundHetWindow(this.db, read(windowSize, 0, 'window').rows)
+      page = read(limit, offset, window)
+      if (page.rows.length < limit && window.ids.length === windowSize) page = undefined
+    }
+    const { rows: results, keyset } = page ?? read(limit, offset)
     // Built here, not read: the stored variant_key is the four-field form (#503).
     for (const row of results) row.variant_key = cohortVariantKey(row)
     if (results.length > 0) {

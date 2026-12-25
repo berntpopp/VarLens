@@ -141,6 +141,16 @@ async function compare(
     const { total_count } = await backend.cohortView({ ...filter, limit: 0, _count_needed: true })
     expect(total_count, label).toBe(expected.length)
     if (expected.length > 0) matched++
+    // Small pages are looked for in a window first (compound-het-window-sql.ts).
+    const paged: string[] = []
+    for (let cursor: string | undefined; paged.length < expected.length;) {
+      const paging = { limit: 2, offset: paged.length, cursor, _count_needed: false }
+      const next = await backend.cohortView({ ...filter, ...paging })
+      if (next.data.length === 0) break
+      paged.push(...next.data.map(keyOf))
+      cursor = index % 2 === 0 ? next.next_cursor : undefined
+    }
+    expect(paged, `${label}, in pages`).toEqual(page.data.map(keyOf))
   }
   return matched
 }
@@ -403,4 +413,21 @@ describe.skipIf(!RUN)('compound het with and without the index — PostgreSQL', 
   )
 
   it('a search with the index reads no carrier', () => readsNoCarrier(backend), 60_000)
+
+  it('fills the index in seconds when the statistics say that it is empty', async () => {
+    for (const table of ROOT_TABLES) await backend.run(`DELETE FROM ${table}`)
+    await backend.run(
+      `INSERT INTO cases (id, name, file_path, file_size, created_at) VALUES (1, 'large', '/l', 0, 0)`
+    )
+    await backend.run(
+      `INSERT INTO variants (case_id, chr, pos, ref, alt, variant_type, gene_symbol, gt_num)
+         SELECT 1, '1', n, 'A', 'C', 'snv', 'GENE' || n / 10, '0/1' FROM generate_series(1, 60000) n`
+    )
+    await backend.rebuild()
+    // As autovacuum leaves it after a rebuild of the summary.
+    await client.query('VACUUM ANALYZE compound_het_carriers')
+    await client.query('ANALYZE variants_all, cohort_variant_summary')
+    while (await backend.fill());
+    expect(await backend.readable()).not.toBeNull()
+  }, 20_000)
 })
