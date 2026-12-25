@@ -38,7 +38,8 @@ All P1 findings are fixed, with regression tests. The P2 and P3 findings are fix
 - Changes of other users appear without reopening the case: classes, stars, comments, tags, transcripts, case data, HPO terms, groups, families, panels, gene lists, presets, and new or deleted cases. A filtered list keeps its rows and says that it may be out of date.
 - Imports, burden analyses and deletions run on the server. The page can be closed and shows the result later.
 - A notice says when live updates are interrupted.
-- A status, sex, group, HPO term or class that somebody else has changed since it was shown is not overwritten unseen.
+- What somebody else has changed since it was shown is not overwritten or deleted unseen: classes, stars, comments, evidence, tags, case data, HPO terms, external IDs, metrics, groups, families, panels, gene lists, selected transcripts, presets and saved filter states. The database compares and writes in one step, so this also holds for changes milliseconds apart. A change that appeared less than 0.6 s before the click counts as not seen. The stored value stays, a message says so, and the next attempt works.
+- "Save case state", "Restore saved state" and deleting that state work on PostgreSQL. Each of them failed since the audit trail moved to its own schema (migration 0013).
 - Signing out ends the other tabs of the browser as well. A page serves only the user it was loaded for, and the server refuses its requests when another one is signed in.
 - A form unlocks and keeps its text when the server does not answer its save within 10 s.
 
@@ -82,10 +83,11 @@ All P1 findings are fixed, with regression tests. The P2 and P3 findings are fix
 | Counts of a text search are 20 to 220 ms slower on 1 million rows (PostgreSQL) | Price of finding gene lists of any length |
 | A Gene Burden tab that is already open does not notice a run started in another tab | Shown after a reload |
 | A region filter does not use an `end` given in a JSON file | As before; the end is computed from the reference bases |
-| A change by another user that arrives between the check and the save (milliseconds) is still overwritten | The check would have to move into the save in about ten files across all layers |
+| The last change still wins when two users set the visibility or order of a preset or switch panels on and off, and a whole case is deleted also when somebody has just changed it | Settings that are undone with one click; the deletion of a case asks first |
+| Leaving a case during a slow save of its data info, coming back at once and changing the same field again gives a false "changed meanwhile" | Nothing is lost, "Replace with my value" saves it. Needs a save that takes longer than leaving and returning |
+| The search for a rare INFO value together with CH or CH? takes 3.5 to 6.6 s per page with 24 trios | The INFO text of each carrier that comes into question has to be read. It took 4 to 22 s before |
 | A panel, gene list, family or comment can be stored twice when the server stores the first save only after the second one | Rare; the records name no creator that could settle it |
 | An export cut off by opening another database shows only a general error | No file is written |
-| "Save case state" that is cut off by opening another database within moments says nothing | The state is not saved, in either database |
 | An open database on a network drive that fails with an error, instead of only being silent, can end the whole app on Linux and macOS | SQLite keeps a small helper file, `-shm`, next to the open database and has it in memory. When the drive reports an error for it, the operating system ends the program, and no program code can prevent that. What was saved before is safe. The only way out is not to use this mode of SQLite (WAL) on network drives, which makes the app wait for every save |
 | Platform identity check `active \|\| allowed` | Open decisions about the login provider, #330 |
 | `LoginView.vue` | Owned by #708 and #709 |
