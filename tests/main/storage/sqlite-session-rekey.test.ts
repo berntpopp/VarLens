@@ -207,6 +207,13 @@ describe('SqliteStorageSession.rekey', () => {
 
   const leftover = (suffix: string): string => join(dir, `rekey.db.varlens-rekey${suffix}`)
 
+  /** On a busy machine the worker alone may take seconds to start. */
+  const copyBegun = (): Promise<void> =>
+    vi.waitFor(() => expect(existsSync(leftover('.tmp'))).toBe(true), {
+      interval: 1,
+      timeout: 20_000
+    })
+
   /** ~40 MB, so the worker takes long enough to be observed. */
   function fill(current: SqliteStorageSession): void {
     const db = current.getDatabaseService().database
@@ -254,7 +261,7 @@ describe('SqliteStorageSession.rekey', () => {
 
       const rekeyed = current.rekey(NEW_KEY)
       const failed = expect(rekeyed).rejects.toThrow(/old one still works/)
-      await vi.waitFor(() => expect(existsSync(leftover('.tmp'))).toBe(true), { interval: 1 })
+      await copyBegun()
       await new Promise((done) => setTimeout(done, ms))
       await workers[0].terminate()
 
@@ -269,7 +276,7 @@ describe('SqliteStorageSession.rekey', () => {
     const gate = pending()
     const rekeyed = current.rekey(NEW_KEY)
     const failed = expect(rekeyed).rejects.toThrow(/in progress \(case delete\)/)
-    await vi.waitFor(() => expect(existsSync(leftover('.tmp'))).toBe(true), { interval: 1 })
+    await copyBegun()
     const job = jobRunner.enqueue('case_delete', {}, () => gate.promise)
 
     await failed
