@@ -61,6 +61,8 @@ export function useDataInfoForm(
   const shown = useReadValue(stored, caseId)
   /** What an open menu showed when it opened. */
   const atOpening = new Map<DataInfoField, string | null>()
+  /** The last save of a field that is not answered yet. */
+  const underWay = new Map<DataInfoField, Change>()
 
   /** The case the fields are filled for. */
   const formCaseId = ref<number | null>(null)
@@ -70,12 +72,17 @@ export function useDataInfoForm(
       if (id !== previousId) {
         formCaseId.value = null
         atOpening.clear()
+        underWay.clear()
       }
       const isNew = formCaseId.value !== id
-      for (const draft of Object.values(drafts)) {
+      for (const field of FIELDS) {
+        const draft = drafts[field]
         if (!isNew && !draft.isUntouched.value) continue
         const typed = draft.text.value
         draft.open()
+        // Back at the stored value, with a save on its way that the user knows of.
+        const sent = underWay.get(field)
+        if (sent !== undefined) draft.markSeen(sent.text)
         // The user's own save: what is typed stays, also a space at its end.
         if (!isNew && normalizedComment(typed) === draft.value.value) draft.text.value = typed
       }
@@ -86,6 +93,13 @@ export function useDataInfoForm(
 
   /** The form holds this case's data; nothing may be written before. */
   const isReady = (id: number = caseId()): boolean => formCaseId.value === id && caseId() === id
+
+  /** Has to be saved: differs from what is stored, or will be once the save under way is over. */
+  const isChanged = (field: DataInfoField): boolean => {
+    const { isUntouched, value } = drafts[field]
+    const sent = underWay.get(field)
+    return sent === undefined ? !isUntouched.value : value.value !== sent.text
+  }
 
   /** Shows what was just read or saved, without reading the tab's lists again. */
   function setStored(id: number, dataInfo: CaseDataInfo | null): void {
@@ -123,7 +137,12 @@ export function useDataInfoForm(
       if (conflict === null) {
         const saved = unwrapIpcResult(answer)
         if (isSameDatabase()) {
-          if (caseId() === id) shown.own((info) => withSaved(info, saved, allowed))
+          if (caseId() === id) {
+            shown.own((info) => withSaved(info, saved, allowed))
+            // The list may still be open: the next change is made to what is saved now.
+            for (const { field, text } of allowed)
+              if (atOpening.has(field)) atOpening.set(field, text)
+          }
           setStored(id, saved)
         }
         break
@@ -141,7 +160,9 @@ export function useDataInfoForm(
 
   useUnsavedEdit(
     () => {
-      const changed = FIELDS.filter((field) => isReady() && !drafts[field].isUntouched.value)
+      const changed = FIELDS.filter(
+        (field) => isReady() && (isChanged(field) || !drafts[field].isUntouched.value)
+      )
       return changed.length === 0
         ? null
         : `Data info: ${changed.map((field) => DATA_INFO_LABELS[field]).join(', ')}`
@@ -156,18 +177,22 @@ export function useDataInfoForm(
     const id = caseId()
     if (!isReady(id)) return Promise.resolve()
     const changes = FIELDS.filter(
-      (field) => !drafts[field].isUntouched.value && !drafts[field].isConflict.value
+      (field) => isChanged(field) && !drafts[field].isConflict.value
     ).map((field): Change => {
       const { value, seen, markSeen } = drafts[field]
       const change = { field, text: value.value, seen: seen.value }
       markSeen(value.value)
-      // The list may still be open: the next change is made to what is saved now.
-      if (atOpening.has(field)) atOpening.set(field, value.value)
+      underWay.set(field, change)
       return change
     })
     if (changes.length === 0) return Promise.resolve()
     const isSameDatabase = openDatabaseCheck()
-    const next = lastWrite.then(() => write(id, changes, isSameDatabase))
+    const next = lastWrite
+      .then(() => write(id, changes, isSameDatabase))
+      .finally(() => {
+        for (const change of changes)
+          if (underWay.get(change.field) === change) underWay.delete(change.field)
+      })
     lastWrite = next.catch(() => undefined)
     return next
   }
@@ -175,7 +200,7 @@ export function useDataInfoForm(
   /** The first change of a field replaces what the user can have read there, nothing newer. */
   function enter(field: DataInfoField, text: string): void {
     const draft = drafts[field]
-    if (draft.isUntouched.value)
+    if (draft.isUntouched.value && !underWay.has(field))
       draft.open(atOpening.has(field) ? atOpening.get(field) : textOf(shown.read(), field))
     draft.text.value = text
     // Back to what was there before somebody else's change: nothing to save.
@@ -217,6 +242,7 @@ export function useDataInfoForm(
     keepStored: (field: DataInfoField): void => drafts[field].open(),
     replaceStored: (field: DataInfoField): Promise<void> => {
       drafts[field].markSeen(textOf(stored(), field))
+      underWay.delete(field) // it had not seen the stored value
       return save()
     }
   }

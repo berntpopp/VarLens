@@ -1,6 +1,9 @@
 import { Pool } from 'pg'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { DatabaseService } from '../../../src/main/database/DatabaseService'
+import { POSTGRES_MIGRATIONS } from '../../../src/main/storage/postgres/migrations/definitions'
+import { PostgresMigrationRunner } from '../../../src/main/storage/postgres/migrations/PostgresMigrationRunner'
+import { PostgresAuditLogRepository } from '../../../src/main/storage/postgres/PostgresAuditLogRepository'
 import { PostgresCaseMetadataRepository } from '../../../src/main/storage/postgres/PostgresCaseMetadataRepository'
 import {
   CASE_FILTER_RESTORE_ID_TYPE,
@@ -112,28 +115,13 @@ describe.skipIf(!runPostgresE2E)('case-filter-snapshot parity (PostgreSQL)', () 
     pool = new Pool({ connectionString })
     schema = `test_snapshot_${Date.now()}_${Math.floor(Math.random() * 10000)}`
     await pool.query(`CREATE SCHEMA "${schema}"`)
-    await pool.query(`
-      CREATE TABLE "${schema}"."case_external_ids" (
-        id BIGSERIAL PRIMARY KEY,
-        case_id BIGINT NOT NULL,
-        id_type TEXT NOT NULL,
-        id_value TEXT NOT NULL,
-        created_at BIGINT NOT NULL,
-        UNIQUE (case_id, id_type)
-      );
-      CREATE TABLE "${schema}"."audit_log" (
-        id BIGSERIAL PRIMARY KEY,
-        timestamp BIGINT NOT NULL,
-        action_type TEXT NOT NULL,
-        entity_type TEXT NOT NULL,
-        entity_key TEXT NOT NULL,
-        old_value TEXT,
-        new_value TEXT,
-        user_name TEXT
-      );
-    `)
+    await new PostgresMigrationRunner(pool, schema, POSTGRES_MIGRATIONS).migrate()
     repo = new PostgresCaseMetadataRepository(pool, schema)
-    caseId = 101
+    const inserted = await pool.query<{ id: string }>(
+      `INSERT INTO "${schema}".cases (name, file_path, file_size, created_at, genome_build)
+       VALUES ('snapshot-case', '/x', 1, 0, 'GRCh38') RETURNING id`
+    )
+    caseId = Number(inserted.rows[0].id)
   })
 
   afterEach(async () => {
@@ -169,12 +157,10 @@ describe.skipIf(!runPostgresE2E)('case-filter-snapshot parity (PostgreSQL)', () 
     const afterClear = (await repo.listCaseExternalIds(caseId)) as Array<{ id_type: string }>
     expect(afterClear.some((row) => row.id_type === CASE_FILTER_SNAPSHOT_ID_TYPE)).toBe(false)
 
-    const auditResult = await pool.query<{ id: string; new_value: string }>(
-      `SELECT id, new_value FROM "${schema}"."audit_log" WHERE entity_key = $1 ORDER BY id ASC`,
-      [`case:${caseId}:filter_snapshot`]
+    const auditEntries = await new PostgresAuditLogRepository(pool, schema).getByEntityKey(
+      `case:${caseId}:filter_snapshot`
     )
-    expect(auditResult.rows.length).toBe(4)
-    const methods = auditResult.rows.map((row) => JSON.parse(row.new_value).method)
+    const methods = auditEntries.map((entry) => JSON.parse(entry.new_value ?? '{}').method)
     expect(methods).toEqual([
       'filter_snapshot_save',
       'filter_snapshot_save',

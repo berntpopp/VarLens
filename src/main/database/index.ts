@@ -82,9 +82,9 @@ export function getDatabaseService() {
   return getDatabaseManager().getCurrent()
 }
 
-/** Whether the open database is just being encrypted or gets another password. */
-export function isDatabaseKeyChanging(): boolean {
-  return databaseManager?.isChangingKey() === true
+/** See `DatabaseManager.getKeyChange`. */
+export function getDatabaseKeyChange(): object | null {
+  return databaseManager?.getKeyChange() ?? null
 }
 
 /**
