@@ -61,6 +61,7 @@ All P1 findings are fixed, with regression tests. The P2 and P3 findings are fix
 - SQLite migrations v62 (order of the cohort), v63 (end of deletions) and v64 (search index of consequence terms and transcripts) run on first open: 1.3 s for 420,000 variants.
 - Postgres migrations 0044 (end of deletions) and 0045 (gene lists of any length) run at the first start of the server: 1.2 s for 434,000 variants.
 - SQLite migration v65 and Postgres migration 0046 add the index of the compound-het filters: 11 ms and 3 s for 1.7 million variants. It fills in the background as soon as it has to: 18 s and 47 s for 1.7 million variants, 56 s and 158 s for 5 million, 1 to 4 s after the import of one exome. It does so in small steps, so that a save waits less than half a second. Opening another database, a password change, an encryption and quitting stop that; it goes on later. If an earlier version of the app or the server writes to the database, the index notices and is filled anew.
+- Older versions cannot import, switch a transcript or confirm a genome build in a Postgres schema that was upgraded: migration 0043 replaced the keys that they name. They fail with an error and store nothing. Stop the old servers first, and update every desktop app that uses the schema.
 - Postgres sorts text bytewise.
 - PgBouncer needs three entries in `ignore_startup_parameters`, see `docs/postgresql-hosted-workspaces.md`.
 
@@ -70,6 +71,7 @@ All P1 findings are fixed, with regression tests. The P2 and P3 findings are fix
 - **Files on a network drive that stops answering:** the app stays usable and can be quit. This holds for the open database and for every file that the user picks: files that are dropped or chosen, folders, ZIP archives, BED files, previews, export targets, "Show in folder" and the last folder of a file dialog. What only looks at a file ends after 2 to 20 seconds and names the file. Imports and exports wait for the drive and can be cancelled at once.
 - **Changes on a drive that stops answering:** a change is either stored, or the user learns that it is not. When the app is quit or its window closed while something is not saved, it waits 5 seconds and then asks (go back, or quit anyway). It also asks while an import, export, analysis, deletion or password change is running, and says what becomes of it. A deletion, renaming or save that was reported as failed is not carried out later, unless it had already begun, and then the message says so. An older save that hangs never replaces a newer one.
 - The packaged app loads its pages from `app://varlens` instead of `file://`. Display settings are moved on the first start. Settings changed after going back to an older version are not moved again.
+- **Deleting a database file:** nothing can open or create that file until the deletion has ended. If its folder is not there, as on a disconnected drive, nothing is deleted and the stored key stays. Before, VarLens reported success and removed the key. Opening a database whose file is gone shows an error; it no longer creates an empty one.
 - A password change writes a new copy of the database and swaps it in, so it needs free space of the size of the database.
 - The 3D protein viewer works in packaged and production builds again.
 
@@ -85,6 +87,7 @@ All P1 findings are fixed, with regression tests. The P2 and P3 findings are fix
 | A region filter does not use an `end` given in a JSON file | As before; the end is computed from the reference bases |
 | The last change still wins when two users set the visibility or order of a preset or switch panels on and off, and a whole case is deleted also when somebody has just changed it | Settings that are undone with one click; the deletion of a case asks first |
 | Leaving a case during a slow save of its data info, coming back at once and changing the same field again gives a false "changed meanwhile" | Nothing is lost, "Replace with my value" saves it. Needs a save that takes longer than leaving and returning |
+| The first page of CH? without other filters takes 3.0 s instead of 0.7 s on PostgreSQL with two genomes of 3 million variants | Its count takes 2.4 s instead of 27 s, and larger cohorts gain in both |
 | The search for a rare INFO value together with CH or CH? takes 3.5 to 6.6 s per page with 24 trios | The INFO text of each carrier that comes into question has to be read. It took 4 to 22 s before |
 | A panel, gene list, family or comment can be stored twice when the server stores the first save only after the second one | Rare; the records name no creator that could settle it |
 | An export cut off by opening another database shows only a general error | No file is written |

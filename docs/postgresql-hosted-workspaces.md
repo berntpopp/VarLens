@@ -57,6 +57,12 @@ The defaults (10 years for clinical change events, 2 years for access/login even
 
 Include the `varlens_audit` schema in backups; it is not covered by per-workspace schema dumps.
 
+## Upgrading
+
+The first connection of a new VarLens version upgrades the schema. Update every web server and every desktop app that uses the workspace at the same time, and stop the old servers before the new one starts. After an upgrade, an older version can still show cases, but it may refuse to import, to switch a transcript or to confirm a genome build, with a database error. Nothing is stored in that case.
+
+Make a backup before you upgrade; a schema cannot be taken back to an older version.
+
 ## SSL and Certificates
 
 Hosted deployments should use SSL with certificate verification. In VarLens profile terms, prefer `require-verify` for any networked PostgreSQL service. Use `disable` only for trusted local development environments or isolated test containers.
