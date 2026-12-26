@@ -457,7 +457,8 @@ const windowOf = ({ compoundHet }: CohortCarrierSqlContext): CompoundHetWindow |
 function carrierSampleSql(params: CohortSearchParams, ctx: CohortCarrierSqlContext): string {
   const { from, on } = carrierJoinSql(ctx)
   const hets = `${on} AND cv.gt_num IN ${HET_GT_SQL}`
-  const hit = carrierConditions(params, ctx).join(' AND ')
+  // None for a filter without a value.
+  const hit = carrierConditions(params, ctx).join(' AND ') || '1 = 1'
   // OFFSET 0: PostgreSQL would read every carrier rather than those of a hundred rows.
   return ctx.dialect === 'postgres'
     ? `JOIN LATERAL (
@@ -483,6 +484,7 @@ function compoundHetIdsSql(
     carrierRows: asksCarrier
       ? (condition) => qualifyingRowsSql(params, ctx, 'index', condition)
       : undefined,
+    carrierAlone: asksInfoOfAll(params),
     ctes: ctx.dialect === 'postgres' ? ctes : undefined
   }
   return compoundHetSummaryIdsSql(search, paired)

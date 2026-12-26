@@ -22,9 +22,10 @@
  * parameter like every value. Lists (Number != 1) cannot be compared
  * element-wise yet, so a list-shaped filter value is rejected.
  *
- * A cohort search reads the value of millions of rows, and most do not match. So a quick
- * check with one look at the JSON comes first, and the exact one decides about what is left
- * (`quickly`). It must never drop a row that the exact one keeps.
+ * A cohort search reads the value of millions of rows, and each mention of it reads the
+ * INFO of the row again. So PostgreSQL gets by with one, and mostly without parsing it
+ * (`pgTextSql`). SQLite needs more, and first makes a quick check that drops most rows, but
+ * never one that the exact check keeps.
  *
  * Row-side twin (the shortlist rule evaluator): `info-value.ts`.
  */
@@ -52,8 +53,12 @@ function numericValue(value: unknown): number | null {
   return Number.isFinite(num) ? num : null
 }
 
-/** A plain decimal that every database reads as the same double. */
-const isShortNumber = (value: string): boolean => /^-?[0-9]{1,9}(\.[0-9]{1,5})?$/.test(value)
+/** A plain decimal that every database reads as the same number, and as a JSON number. */
+const isShortNumber = (value: string): boolean =>
+  /^-?(0|[1-9][0-9]{0,8})(\.[0-9]{1,5})?$/.test(value)
+
+/** A longer list skips the quick check, which binds it once more: SQLite counts them. */
+const MAX_QUICK_VALUES = 100
 
 const RANGE_OPERATORS = new Set(['<', '>', '<=', '>='])
 
@@ -92,37 +97,25 @@ export interface InfoFieldSqlTarget {
   bind: (value: string | number) => string
 }
 
-// JSON-number shape for PostgreSQL, matching SQLite's json_valid + json_type check.
-const PG_NUMERIC_RE = `'^[ \\t\\n\\r]*-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][-+]?[0-9]{1,3})?[ \\t\\n\\r]*$'`
+// JSON-number shape for PostgreSQL, matching SQLite's json_valid + json_type check, and an x.
+const PG_NUMERIC_X_RE = `'^[ \\t\\n\\r]*-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][-+]?[0-9][0-9]?[0-9]?)?[ \\t\\n\\r]*x$'`
 
 /**
- * `value` a little up or down, as jsonpath rounds a double to 15 digits. Null near the ends
- * of what a double holds, where that is not enough.
+ * PostgreSQL: the text of `key`, as `info::jsonb ->> key`, which takes twice as long. INFO is
+ * nearly always one flat object of texts without a backslash, and then every quote in it
+ * begins or ends a text: `"KEY":"` stands before the value, and only there (the import
+ * writes no key twice). A key that is there in another way, or perhaps escaped, is for the
+ * parser.
  */
-function pgBound(value: number, direction: -1 | 1): string | null {
-  if (value !== 0 && Math.abs(value) < 1e-290) return null
-  const bound = value + direction * Math.abs(value) * 1e-12
-  return Number.isFinite(bound) ? `(${bound})` : null
-}
-
-/**
- * PostgreSQL: a jsonpath that is false when the value is a number outside of `ranges`. Each
- * `->>` parses the whole INFO of the row; this does so once. It is unknown, and the exact
- * check decides, for a text and for an exponent that no double has.
- */
-function pgQuickPath(
-  key: string,
-  ranges: ReadonlyArray<[number | null, number | null]>
-): string | null {
-  const tests = ranges.map(([low, high]) => {
-    const from = low === null ? '' : pgBound(low, -1)
-    const to = high === null ? '' : pgBound(high, 1)
-    if (from === null || to === null) return null
-    return [from && `@ >= ${from}`, to && `@ <= ${to}`].filter(Boolean).join(' && ')
-  })
-  if (tests.includes(null)) return null
-  const test = tests.map((range) => `(${range})`).join(' || ')
-  return `exists($.${JSON.stringify(key)}.double() ? (${test}))`
+function pgTextSql(info: string, key: string): string {
+  const name = `('"' || ${key}::text || '"')`
+  const start = `('"' || ${key}::text || '":"')`
+  return `CASE
+      WHEN strpos(${info}, ${start}) > 0 AND strpos(${info}, '\\') = 0 AND ${info} NOT LIKE '_%{%'
+        THEN split_part(split_part(${info}, ${start}, 2), '"', 1)
+      WHEN strpos(${info}, ${name}) > 0 OR strpos(${info}, '\\') > 0
+        THEN ${info}::jsonb ->> ${key}::text
+    END`
 }
 
 /**
@@ -140,26 +133,20 @@ export function infoFieldFilterSql(
   const x = (): string =>
     sqlite
       ? `json_extract(${infoJson}, ${bind(`$."${key}"`)})`
-      : `(${infoJson}::jsonb ->> ${bind(key)}::text)`
-  // CASE, not AND: neither engine promises to evaluate the guard before the cast.
+      : `(${pgTextSql(infoJson, bind(key))})`
+  // CASE, not AND: SQLite does not promise to evaluate the guard before the cast.
   const num = (): string => {
     if (!sqlite) {
-      const v = x()
-      return `(CASE WHEN char_length(${v}) <= 64 AND ${v} ~ ${PG_NUMERIC_RE} THEN ${v}::numeric END)`
+      // The x comes after the text, but at most 64 characters in: a longer one does not end
+      // with it, and is no number.
+      const marked = `overlay(${x()} PLACING 'x' FROM 65 FOR 0)`
+      return `rtrim(substring(${marked} FROM ${PG_NUMERIC_X_RE}), 'x')::numeric`
     }
     return `(CASE WHEN json_valid(${x()}) THEN CASE WHEN json_type(${x()}) IN ('integer', 'real') AND length(${x()}) <= 64 AND ${x()} NOT GLOB '*[eE]*[0-9][0-9][0-9][0-9]*' THEN CAST(${x()} AS REAL) END END)`
   }
   const bindNum = (n: number): string => (sqlite ? bind(n) : `${bind(n)}::numeric`)
   /** The number itself wherever `num` is not null, and something else in any other row. */
   const asReal = (): string => `CAST(${x()} AS REAL)`
-  const quickly = (
-    ranges: ReadonlyArray<[number | null, number | null]>,
-    exact: () => string
-  ): string => {
-    const path = pgQuickPath(key, ranges)
-    if (path === null) return exact()
-    return `((${infoJson}::jsonb @@ ${bind(path)}::jsonpath) IS NOT FALSE AND ${exact()})`
-  }
   const present = (): string => `COALESCE(${x()}, '.') <> '.'`
 
   const { operator, value } = filter
@@ -170,20 +157,15 @@ export function infoFieldFilterSql(
     const sameText = (): string => `${x()} IN (${values.map((v) => bind(v)).join(', ')})`
     const listed = (): string => nums.map(bindNum).join(', ')
     if (nums.length === 0) return sameText()
-    if (sqlite) {
-      const sameNumber = (): string => `${asReal()} IN (${listed()})`
-      // Then the same text is the same number, and most rows need a single look.
-      return values.every(isShortNumber)
-        ? `(${sameNumber()} AND (${sameText()} OR ${num()} IN (${listed()})))`
-        : `(${sameText()} OR (${sameNumber()} AND ${num()} IN (${listed()})))`
-    }
-    const exact = (): string => `(${sameText()} OR ${num()} IN (${listed()}))`
-    // A text that is no number is for the exact check alone.
-    if (nums.length < values.length) return exact()
-    return quickly(
-      nums.map((n) => [n, n]),
-      exact
-    )
+    const isListed = (): string => `${num()} IN (${listed()})`
+    // Then the same text is the same number, and most rows need a single look.
+    const short = values.every(isShortNumber)
+    if (!sqlite && short) return isListed()
+    if (!sqlite || values.length > MAX_QUICK_VALUES) return `(${sameText()} OR ${isListed()})`
+    const sameNumber = (): string => `${asReal()} IN (${listed()})`
+    return short
+      ? `(${sameNumber()} AND (${sameText()} OR ${isListed()}))`
+      : `(${sameText()} OR (${sameNumber()} AND ${isListed()}))`
   }
 
   switch (operator) {
@@ -213,16 +195,13 @@ export function infoFieldFilterSql(
       if (sqlite) {
         return `(${asReal()} BETWEEN ${bind(low)} AND ${bind(high)} AND ${num()} BETWEEN ${bind(low)} AND ${bind(high)})`
       }
-      return quickly([[low, high]], () => {
-        return `(${num()} >= ${bindNum(low)} AND ${num()} <= ${bindNum(high)})`
-      })
+      return `(${num()} >= ${bindNum(low)} AND ${num()} <= ${bindNum(high)})`
     }
     default: {
       // Range: validated to carry a number.
-      const exact = (): string => `${num()} ${operator} ${bindNum(nums[0])}`
-      if (sqlite) return `(${asReal()} ${operator} ${bind(nums[0])} AND ${exact()})`
       const [n] = nums
-      return quickly([operator.startsWith('<') ? [null, n] : [n, null]], exact)
+      const exact = (): string => `${num()} ${operator} ${bindNum(n)}`
+      return sqlite ? `(${asReal()} ${operator} ${bind(n)} AND ${exact()})` : exact()
     }
   }
 }

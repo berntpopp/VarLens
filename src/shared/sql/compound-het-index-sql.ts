@@ -117,6 +117,8 @@ export interface CompoundHetSearch extends CompoundHetTables {
    * (QUALIFYING_ROW_COLUMNS and `summary_id`); binds on every call.
    */
   carrierRows?: (condition?: string) => string
+  /** That filter alone decides: no other keeps few of the summary rows. */
+  carrierAlone?: boolean
   /** PostgreSQL: gets the CTEs that the ids need in the WITH of the whole statement. */
   ctes?: string[]
 }
@@ -220,9 +222,11 @@ function trioIdsOfRowsSql(
     `cv.case_id ${dialect === 'postgres' ? `= ANY(ARRAY(${children}))` : `IN (${children})`}`
   )
   // PostgreSQL expects a single row of a filter on INFO, and would look for the carriers of
-  // each summary row in turn. On its own, the filter is quick.
-  const [before, q] =
-    dialect === 'postgres' ? [`WITH q AS MATERIALIZED ${rows}`, 'q'] : ['', `${rows} q`]
+  // each summary row in turn. On its own, the filter is quick. Any other filter, or one
+  // family, may leave little to read: there the join decides.
+  const onItsOwn =
+    dialect === 'postgres' && search.carrierAlone === true && search.group === undefined
+  const [before, q] = onItsOwn ? [`WITH q AS MATERIALIZED ${rows}`, 'q'] : ['', `${rows} q`]
   const has = (side: string): string =>
     `CASE WHEN b.${side} & ${bitOf('sl.slot', dialect)} <> 0 THEN 1 ELSE 0 END AS ${side}`
   return `SELECT o.summary_id FROM (

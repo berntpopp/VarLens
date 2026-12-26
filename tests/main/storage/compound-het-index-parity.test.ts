@@ -347,6 +347,14 @@ async function pagesReachAll(backend: Backend): Promise<void> {
       expect(pages).toBe(14)
       expect(new Set(paged).size).toBe(40)
     }
+    // A text filter that has no text yet filters nothing.
+    const page = await backend.cohortView({
+      inheritance_modes: [mode],
+      column_filters: { 'info.DP': { operator: 'like', value: '' } },
+      limit: 3,
+      _count_needed: true
+    })
+    expect([page.data.length, page.total_count], mode).toEqual([3, 60])
   }
 }
 
