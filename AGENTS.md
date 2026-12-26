@@ -331,7 +331,7 @@ Current baseline (read the script for the authoritative list):
 - `EnableEmbeddedAsarIntegrityValidation: true` — validates the shipped asar against its hash; pairs with `OnlyLoadAppFromAsar` per Electron guidance (see https://www.electronjs.org/docs/latest/tutorial/asar-integrity).
 - `OnlyLoadAppFromAsar: true` — refuses to launch the main app from any location other than `app.asar`.
 - `LoadBrowserProcessSpecificV8Snapshot: false` — current default preserved.
-- `GrantFileProtocolExtraPrivileges: true` — current default preserved; tightening this fuse is a separate, deliberate decision.
+- `GrantFileProtocolExtraPrivileges: false` — the renderer is served from `app://varlens` (`src/main/security/app-protocol.ts`), so no page needs `file://` to read other local files.
 - `WasmTrapHandlers: true` — current default preserved. Selects hardware trap handlers for WebAssembly bounds checks; a performance choice, not a security boundary.
 - `resetAdHocDarwinSignature: true` — re-ad-hoc-signs the macOS binary after fuse flipping so local ad-hoc builds remain launchable.
 
