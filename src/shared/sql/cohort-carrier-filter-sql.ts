@@ -20,6 +20,7 @@
  * The carrier counts and frequencies of a row stay those of all carriers.
  */
 import type { CohortSearchParams } from '../types/cohort'
+import { infoFieldKey } from '../filters/info-field-filter'
 import { isTrioMode } from '../types/inheritance'
 import type { SqlDialect } from './chromosome-order'
 import {
@@ -109,6 +110,22 @@ function buildAndTypeConditions(
 }
 
 /**
+ * An INFO filter on the small variants, and nothing else that keeps few of them. SQLite then
+ * starts at the summary all the same, and looks up the carriers of each row: a million times
+ * for nothing, when the INFO of few of them matches.
+ */
+export function asksInfoOfAll(params: CohortSearchParams): boolean {
+  const filters = Object.keys(params.column_filters ?? {})
+  return (
+    ['snv', '', undefined].includes(params.variant_type) &&
+    filters.length > 0 &&
+    filters.every((key) => infoFieldKey(key) !== null) &&
+    !asksCarrierAnnotation(params) &&
+    buildAndTypeConditions({ ...params, column_filters: undefined }, () => '') !== null
+  )
+}
+
+/**
  * The carrier rows that pass every other filter: where the variants of a
  * compound het must come from. `families` repeats a row
  * for each of its families; `index` adds the id of its summary row.
@@ -119,7 +136,6 @@ function qualifyingRowsSql(
   wanted: 'cases' | 'families' | 'index',
   condition?: string
 ): string {
-  const { from, on } = carrierJoinSql(ctx)
   const family =
     wanted === 'families'
       ? `
@@ -127,6 +143,12 @@ function qualifyingRowsSql(
           ON fam.case_id = cv.case_id AND ${childSql(params)}
          AND ${membersReadySql(trioContext(ctx))}`
       : ''
+  const startsAtCarriers =
+    ctx.dialect === 'sqlite' && wanted === 'index' && asksInfoOfAll(params) && !windowOf(ctx)
+  const then = startsAtCarriers ? 'CROSS JOIN' : 'JOIN'
+  // Without a `condition` on the case, nearly every row is read: in the order of the table.
+  const inTableOrder = startsAtCarriers && condition === undefined
+  const { from, on } = carrierJoinSql(ctx, inTableOrder ? ' NOT INDEXED' : '')
   const columns = QUALIFYING_ROW_COLUMNS.map((column) => `cv.${column}`)
   if (wanted === 'families') columns.push('fam.group_id', 'cv.variant_type', 'cc.genome_build')
   if (wanted === 'index') columns.push('cvs.summary_id')
@@ -138,7 +160,7 @@ function qualifyingRowsSql(
     if (wanted === 'index') summaryConditions.push('1 = 1')
     if (summaryConditions.length > 0) {
       summaryJoin = `
-        JOIN (SELECT cvs.*, ${summaryIdSql('cvs', ctx.dialect)} AS summary_id
+        ${then} (SELECT cvs.*, ${summaryIdSql('cvs', ctx.dialect)} AS summary_id
               FROM ${summary.from} WHERE ${summaryConditions.join(' AND ')}) cvs
           ON ${on}`
     }

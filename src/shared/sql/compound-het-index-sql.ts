@@ -219,6 +219,10 @@ function trioIdsOfRowsSql(
   const rows = carrierRows(
     `cv.case_id ${dialect === 'postgres' ? `= ANY(ARRAY(${children}))` : `IN (${children})`}`
   )
+  // PostgreSQL expects a single row of a filter on INFO, and would look for the carriers of
+  // each summary row in turn. On its own, the filter is quick.
+  const [before, q] =
+    dialect === 'postgres' ? [`WITH q AS MATERIALIZED ${rows}`, 'q'] : ['', `${rows} q`]
   const has = (side: string): string =>
     `CASE WHEN b.${side} & ${bitOf('sl.slot', dialect)} <> 0 THEN 1 ELSE 0 END AS ${side}`
   return `SELECT o.summary_id FROM (
@@ -226,8 +230,9 @@ function trioIdsOfRowsSql(
             MAX(t.paternal) OVER (PARTITION BY t.slot, t.gene_symbol) AS any_paternal,
             MAX(t.maternal) OVER (PARTITION BY t.slot, t.gene_symbol) AS any_maternal
           FROM (
+            ${before}
             SELECT b.summary_id, b.gene_symbol, sl.slot, ${has('paternal')}, ${has('maternal')}
-            FROM ${rows} q
+            FROM ${q}
             JOIN ${table(COMPOUND_HET_SLOTS)} sl
               ON sl.case_id = q.case_id AND ${group}
             JOIN ${table(COMPOUND_HET_CARRIERS)} b

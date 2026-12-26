@@ -41,8 +41,12 @@ import {
   windowSampleSql,
   type CompoundHetIndexRead
 } from '../../shared/sql/compound-het-window-sql'
-import type { CohortCarrierWhere } from '../../shared/sql/cohort-carrier-filter-sql'
-import { cohortKeysetOrderByClause, isCohortKeysetSort } from '../../shared/sql/cohort-keyset'
+import { asksInfoOfAll, type CohortCarrierWhere } from '../../shared/sql/cohort-carrier-filter-sql'
+import {
+  COHORT_KEYSET_INDEX,
+  cohortKeysetOrderByClause,
+  isCohortKeysetSort
+} from '../../shared/sql/cohort-keyset'
 import type { CohortSearchParams } from '../../shared/types/cohort'
 import { COHORT_SUMMARY_WITH_FREQUENCY_FROM } from './cohort-frequency-sql'
 import { anchorHolds, setAnchor } from './compound-het-anchor'
@@ -96,10 +100,14 @@ export function readCompoundHetPage<Page extends { rows: object[] }>(
   if (size === null) return undefined
   const { whereClause, paramsArray, carriers } = sample()
   const { sort_by: sortBy = 'carrier_count', sort_order: order = 'desc' } = params
-  const orderBy = isCohortKeysetSort(sortBy, order)
-    ? cohortKeysetOrderByClause('cvs', 'sqlite')
-    : ''
-  const from = `${COHORT_SUMMARY_WITH_FREQUENCY_FROM} ${whereClause} ${orderBy}`
+  const inOrder = isCohortKeysetSort(sortBy, order)
+  const orderBy = inOrder ? cohortKeysetOrderByClause('cvs', 'sqlite') : ''
+  // The index of this order has the build and the type as well. SQLite would sort the summary.
+  const summary =
+    inOrder && asksInfoOfAll(params)
+      ? `cohort_variant_summary cvs INDEXED BY ${COHORT_KEYSET_INDEX}`
+      : COHORT_SUMMARY_WITH_FREQUENCY_FROM
+  const from = `${summary} ${whereClause} ${orderBy}`
   const sampleSql = windowSampleSql('cvs.rowid', from, carriers.sample ?? '')
   const found = db.prepare(sampleSql).get(...paramsArray) as Record<string, unknown>
   if (!windowFillsPage(found)) return undefined

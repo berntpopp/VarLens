@@ -98,7 +98,8 @@ describe('carrierInfoConditions (#639)', () => {
     )
     expect(postgres).toHaveLength(1)
     expect(postgres[0]).toContain('cv.info_json IS NOT NULL AND')
-    expect(pgParams).toEqual(['DP', 50])
+    // The quick check with the path of the value, then the exact one.
+    expect(pgParams).toEqual([expect.stringContaining('$."DP"'), 'DP', 50])
   })
 
   it('wires info.<KEY> into PostgreSQL buildSummaryQueryParts', () => {

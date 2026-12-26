@@ -81,7 +81,7 @@ All P1 findings are fixed, with regression tests. The P2 and P3 findings are fix
 
 | Item | Reason |
 |---|---|
-| Counting CH or CH? together with a filter on an INFO field takes 1.5 to 4 s in a cohort of 1.7 million variants | The INFO text of every carrier has to be read. The INFO filter alone takes 9 s to count on PostgreSQL, 1.5 s on SQLite. The page takes about 1 s, and without an INFO filter page and count of CH and CH? take under 1 s (index in SQLite v65 / Postgres 0046) |
+| Counting CH or CH? together with a filter on an INFO field that many variants meet takes 5 to 24 s with 24 trios (5 million variants) | Each pair must be found to be counted. A rare value takes 1 to 4 s to count. The page is shown first, after 2 to 4 s, and without an INFO filter page and count of CH and CH? take under 1 s (index in SQLite v65 / Postgres 0046) |
 | Counts of a text search are 20 to 220 ms slower on 1 million rows (PostgreSQL) | Price of finding gene lists of any length |
 | A Gene Burden tab that is already open does not notice a run started in another tab | Shown after a reload |
 | A region filter does not use an `end` given in a JSON file | As before; the end is computed from the reference bases |
@@ -89,7 +89,7 @@ All P1 findings are fixed, with regression tests. The P2 and P3 findings are fix
 | Leaving a case during a slow save of its data info, coming back at once and changing the same field again gives a false "changed meanwhile" | Nothing is lost, "Replace with my value" saves it. Needs a save that takes longer than leaving and returning |
 | The first page of CH? without other filters takes 3.0 s instead of 0.7 s on PostgreSQL with two genomes of 3 million variants | Its count takes 2.4 s instead of 27 s, and larger cohorts gain in both |
 | On PostgreSQL the first compound-het search in the seconds after an import can take up to about 2.5 s longer than without waiting for the index | The search gives up after 3 s, and the next one is fast; SQLite gains from the wait |
-| The search for a rare INFO value together with CH or CH? takes 3.5 to 6.6 s per page with 24 trios | The INFO text of each carrier that comes into question has to be read. It took 4 to 22 s before |
+| The search for a rare INFO value together with CH takes 1 to 2.2 s per page with 24 trios, with CH? 2.5 to 4.3 s (before: 4 to 7 s and 7 to 12 s) | The INFO text of each carrier that comes into question has to be read once. An index for each INFO field would be larger than the data |
 | A panel, gene list, family or comment can be stored twice when the server stores the first save only after the second one | Rare; the records name no creator that could settle it |
 | An export cut off by opening another database shows only a general error | No file is written |
 | An open database on a network drive that fails with an error, instead of only being silent, can end the whole app on Linux and macOS | SQLite keeps a small helper file, `-shm`, next to the open database and has it in memory. When the drive reports an error for it, the operating system ends the program, and no program code can prevent that. What was saved before is safe. The only way out is not to use this mode of SQLite (WAL) on network drives, which makes the app wait for every save |

@@ -95,11 +95,17 @@ export function carrierConditions(
   return conditions
 }
 
-/** The carrier rows of the summary row `cvs`, joined to their (ready) cases. */
-export function carrierJoinSql(ctx: CohortCarrierSqlContext): { from: string; on: string } {
+/**
+ * The carrier rows of the summary row `cvs`, joined to their (ready) cases. `hint` tells
+ * SQLite which index of the carriers to use.
+ */
+export function carrierJoinSql(
+  ctx: CohortCarrierSqlContext,
+  hint = ''
+): { from: string; on: string } {
   const ready = ctx.dialect === 'sqlite' ? " AND cc.import_status = 'ready'" : ''
   return {
-    from: `${ctx.table('variants')} cv
+    from: `${ctx.table('variants')} cv${hint}
         JOIN ${ctx.table('cases')} cc ON cc.id = cv.case_id${ready}`,
     on: `cv.chr = cvs.chr AND cv.pos = cvs.pos AND cv.ref = cvs.ref AND cv.alt = cvs.alt
           AND cv.variant_type = cvs.variant_type AND cc.genome_build = cvs.genome_build
