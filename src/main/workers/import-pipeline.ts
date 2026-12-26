@@ -10,6 +10,12 @@ import { createInterface } from 'node:readline'
 import { DATABASE_CONFIG } from '../../shared/config'
 import { deleteCaseSqls } from '../database/case-dependents'
 import { clinvarRankForImport, impactRank } from '../../shared/config/severity.config'
+import {
+  noteImportedVariant,
+  noteOtherVcfSamples,
+  noteRowFiltered,
+  noteRowRead
+} from '../import/import-outcome'
 import { noteGnomadAf } from '../import/af-out-of-range'
 import { canonicalContig } from '../../shared/utils/contig'
 import { createBoundedBatcher, getRecordBytes } from '../import/bounded-batcher'
@@ -42,6 +48,7 @@ export { DROP_FTS_TRIGGERS }
 export { DROP_INDEXES, RECREATE_INDEXES, keepsIndexesForSession } from './import-index-sql'
 
 import { createMapperPipeline } from './import-mapper-pipeline'
+import { runWithWriteLock } from './write-lock'
 export { createMapperPipeline, parseHeader } from './import-mapper-pipeline'
 
 /**
@@ -287,7 +294,14 @@ export function prepareStatements(db: DatabaseType, inInsertTransaction?: () => 
         }
       }
     },
-    insertBatch,
+    insertBatch: insertBatch.immediate, // the first batch reads the case's build before it writes
+    /** The same, waiting for another job's write lock; false (nothing inserted) once cancelled. */
+    insertBatchWhenFree: async (
+      caseId: number,
+      variants: MappedRow[],
+      isCancelled: () => boolean
+    ): Promise<boolean> =>
+      (await runWithWriteLock(db, () => insertBatch(caseId, variants), { isCancelled })).done,
     finishBulkInsert,
     caseBuild
   }
@@ -310,14 +324,15 @@ function createInsertBatcher(
   caseId: number,
   batchSize: number,
   onProgress: (count: number) => void,
+  isCancelled: () => boolean,
   limits: ImportBatchLimits = {}
 ) {
   let inserted = 0
-  const batcher = createBoundedBatcher<MappedRow, void>({
+  const batcher = createBoundedBatcher<MappedRow, Promise<void>>({
     maxRows: batchSize,
     maxBytes: limits.maxBatchBytes ?? DATABASE_CONFIG.BATCH_INSERT_MAX_BYTES,
-    flush: (rows) => {
-      stmts.insertBatch(caseId, rows)
+    flush: async (rows) => {
+      if (!(await stmts.insertBatchWhenFree(caseId, rows, isCancelled))) return
       inserted += rows.length
       onProgress(inserted)
     }
@@ -345,7 +360,7 @@ export async function streamInsertJson(
 ): Promise<number> {
   const isCancelledFn = typeof isCancelled === 'function' ? isCancelled : () => false
   const mapperStream = await createMapperPipeline(filePath, formatInfo, onSkip, fields)
-  const batch = createInsertBatcher(stmts, caseId, batchSize, onProgress, limits)
+  const batch = createInsertBatcher(stmts, caseId, batchSize, onProgress, isCancelledFn, limits)
 
   try {
     for await (const chunk of mapperStream) {
@@ -355,11 +370,11 @@ export async function streamInsertJson(
       }
 
       if (chunk !== null && batch.add(chunk as MappedRow, getRecordBytes(chunk as object))) {
-        batch.flush()
+        await batch.flush()
       }
     }
     // Flush remaining items only on normal completion (not when unwinding an error)
-    if (!isCancelledFn()) batch.flush()
+    if (!isCancelledFn()) await batch.flush()
   } finally {
     mapperStream.destroy()
   }
@@ -401,7 +416,7 @@ export async function streamInsertVcf(
 
   // Shared capped reader guards against a giant single line and a
   // decompression bomb -- see stream-utils.ts for the cap rationale.
-  const { stream } = createCappedLineStream(filePath)
+  const { stream } = await createCappedLineStream(filePath)
   // Keep error ownership through destroy(); compose emits ABORT_ERR when a
   // header-budget failure settles before the file naturally ends.
   stream.on('error', () => undefined)
@@ -418,7 +433,7 @@ export async function streamInsertVcf(
   const fastaReader = openConfiguredFastaReader()
   const referenceLookup =
     fastaReader !== null ? (chr: string) => fastaReader.windowForContig(chr) : null
-  const batch = createInsertBatcher(stmts, caseId, batchSize, onProgress, limits)
+  const batch = createInsertBatcher(stmts, caseId, batchSize, onProgress, isCancelledFn, limits)
 
   try {
     for await (const line of rl) {
@@ -439,6 +454,7 @@ export async function streamInsertVcf(
         header = parseVcfHeaderFromLines(headerLines)
         activeSampleColumn = resolveVcfSelectedSampleColumn(header.samples, vcfSelectedSamples?.[0])
         activeSample = activeSampleColumn.name
+        noteOtherVcfSamples(activeSample, vcfSelectedSamples?.[0], header.samples)
         seedVcfFields(fields, header, DEFAULT_INFO_FIELD_MAPPINGS)
 
         // Detect caller from header lines for variant type routing
@@ -449,10 +465,15 @@ export async function streamInsertVcf(
       // Parse the data line. `full` is acted on after the try: a failed
       // insert must fail the import, not be logged as an unparseable line.
       let full = false
+      if (line === '') continue // A blank line (usually a trailing one) is no row
+      noteRowRead()
       try {
         const record = parseVcfLine(line, header.samples, onSkip, activeSampleColumn ?? undefined)
         if (record === null) continue // Skip truncated/corrupt lines
-        if (!passesPreMappingFilters(record, filters)) continue
+        if (!passesPreMappingFilters(record, filters)) {
+          noteRowFiltered()
+          continue
+        }
         const mapped = mapVcfRecord(
           record,
           header,
@@ -465,9 +486,11 @@ export async function streamInsertVcf(
 
         // Every variant split from one line is charged the whole line: each
         // may retain that line's INFO payload.
-        for (const variant of mapped) {
-          if (!passesPostMappingFilters(variant, filters)) continue
+        const passing = mapped.filter((variant) => passesPostMappingFilters(variant, filters))
+        if (passing.length === 0 && mapped.length > 0) noteRowFiltered()
+        for (const variant of passing) {
           fillGene(variant)
+          noteImportedVariant(variant)
           full = batch.add(variant as unknown as MappedRow, line.length) || full
         }
       } catch (e) {
@@ -477,7 +500,7 @@ export async function streamInsertVcf(
         if (onSkip !== undefined) onSkip(reason)
         else console.warn('[import-pipeline] Skipping unparseable VCF line:', reason)
       }
-      if (full) batch.flush()
+      if (full) await batch.flush()
     }
     // A file without rows never reached the header check above.
     if (header === null && !isCancelledFn())
@@ -486,7 +509,7 @@ export async function streamInsertVcf(
         vcfSelectedSamples?.[0]
       )
     // Flush remaining items only on normal completion (not when unwinding an error)
-    if (!isCancelledFn()) batch.flush()
+    if (!isCancelledFn()) await batch.flush()
   } finally {
     fastaReader?.close()
     // Ensure stream resources are released

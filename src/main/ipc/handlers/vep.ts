@@ -1,10 +1,12 @@
 import { wrapHandler } from '../errorHandler'
 import type { HandlerDependencies } from '../types'
-import { VepApiClient, vepCacheKey } from '../../services/api/VepApiClient'
-import { ApiCache } from '../../services/api/ApiCache'
+import { VepApiClient } from '../../services/api/VepApiClient'
+import { OFFLINE_WITHOUT_CACHE } from '../../services/api/offline-result'
+import { SessionApiCache } from '../../services/api/SessionApiCache'
 import { apiFixturesEnabled } from '../../services/api/ApiFixtureLoader'
 import { networkStatus } from '../../services/network/NetworkStatus'
 import { VariantCoordsSchema } from '../../../shared/types/ipc-schemas'
+import type { VepFetchResult } from '../../../shared/types/api-enrichment'
 import { mainLogger } from '../../services/MainLogger'
 
 /**
@@ -14,13 +16,13 @@ import { mainLogger } from '../../services/MainLogger'
 
 // Singleton instances - lazy initialization
 let vepClient: VepApiClient | null = null
-let apiCache: ApiCache | null = null
+let apiCache: SessionApiCache | null = null
 
 export function registerVepHandlers({ ipcMain, getDb }: HandlerDependencies): void {
   function getVepClient(): VepApiClient {
     if (!vepClient) {
       if (!apiFixturesEnabled()) {
-        apiCache = new ApiCache(() => getDb().database)
+        apiCache = new SessionApiCache(getDb)
       }
       vepClient = new VepApiClient(apiCache)
     }
@@ -41,7 +43,7 @@ export function registerVepHandlers({ ipcMain, getDb }: HandlerDependencies): vo
       alt: unknown,
       genomeBuild?: unknown
     ) => {
-      return wrapHandler(async () => {
+      return wrapHandler(async (): Promise<VepFetchResult> => {
         // ANTI-07: Runtime validation at IPC boundary
         const validated = VariantCoordsSchema.safeParse({ chr, pos, ref, alt, genomeBuild })
         if (!validated.success) {
@@ -52,29 +54,10 @@ export function registerVepHandlers({ ipcMain, getDb }: HandlerDependencies): vo
         const client = getVepClient()
         const isOnline = networkStatus.getStatus()
 
-        // If offline, try to get cached data
+        // If offline, answer from the cache
         if (!isOnline) {
           const { chr, pos, ref, alt, genomeBuild: build } = validated.data
-          const cacheKey = vepCacheKey(chr, pos, ref, alt, build)
-          const cached = client.getCached(cacheKey)
-
-          if (cached) {
-            return {
-              success: true,
-              data: cached.data,
-              cacheInfo: {
-                cached: true,
-                cachedAt: cached.createdAt
-              }
-            }
-          }
-
-          // No cache available while offline
-          return {
-            success: false,
-            error: 'No network connection and no cached data available',
-            offline: true
-          }
+          return (await client.cachedAnnotation(chr, pos, ref, alt, build)) ?? OFFLINE_WITHOUT_CACHE
         }
 
         // Online - fetch normally (will use cache if available)
@@ -109,7 +92,7 @@ export function registerVepHandlers({ ipcMain, getDb }: HandlerDependencies): vo
   ipcMain.handle('vep:clearCache', async () => {
     return wrapHandler(async () => {
       if (vepClient) {
-        vepClient.clearCache()
+        await vepClient.clearCache()
       }
       return { success: true }
     })
@@ -126,7 +109,7 @@ export function registerVepHandlers({ ipcMain, getDb }: HandlerDependencies): vo
           return { vepCount: 0, hpoCount: 0, totalBytes: 0 }
         }
         // Initialize cache to get stats
-        apiCache = new ApiCache(() => getDb().database)
+        apiCache = new SessionApiCache(getDb)
       }
       return apiCache.getCacheStats()
     })

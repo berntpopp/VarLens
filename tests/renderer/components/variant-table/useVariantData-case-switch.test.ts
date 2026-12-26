@@ -26,7 +26,7 @@ vi.mock('../../../../src/renderer/src/composables/useApiService', () => ({
 vi.mock('../../../../src/renderer/src/composables/useAnnotations', () => ({
   useAnnotations: () => ({
     loadAnnotationsBatch: vi.fn(),
-    invalidateAnnotationGeneration: vi.fn(),
+    build: () => null,
     clearCache: vi.fn()
   })
 }))
@@ -47,6 +47,8 @@ describe('useVariantData case switch while hidden (P0-3)', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     useSettingsStore().prefetchEnabled = false
+    // Every page is full with its one row, so that only a count tells the total.
+    useSettingsStore().itemsPerPage = 1
     queryMock.mockReset()
     queryMock.mockImplementation(async (caseId: number) =>
       ok({ data: rowsFor(caseId), total_count: caseId * 10, unfiltered_count: caseId * 10 })
@@ -70,11 +72,13 @@ describe('useVariantData case switch while hidden (P0-3)', () => {
     return { caseId, filters, active, data, onCountsUpdate }
   }
 
-  const queriedCases = () => queryMock.mock.calls.map((c) => c[0] as number)
+  /** Requests for rows; the total is asked for with a request of no rows. */
+  const pageQueries = () => queryMock.mock.calls.filter((c) => c[3] !== 0)
+  const queriedCases = () => pageQueries().map((c) => c[0] as number)
 
   it('queries the new case when the table becomes visible again', async () => {
     const { caseId, active, data } = setup()
-    await data.loadVariants() // initial Vuetify update:options
+    await data.loadCachedPage() // initial Vuetify update:options
     expect(data.variants.value.map((v) => v.case_id)).toEqual([1])
 
     active.value = false // navigate to Cohort (KeepAlive deactivates)
@@ -92,7 +96,7 @@ describe('useVariantData case switch while hidden (P0-3)', () => {
 
   it('reloads on a visible case switch without relying on update:options', async () => {
     const { caseId, data } = setup()
-    await data.loadVariants()
+    await data.loadCachedPage()
 
     caseId.value = 2
     await flushPromises()
@@ -104,41 +108,41 @@ describe('useVariantData case switch while hidden (P0-3)', () => {
 
   it('applies filter changes made while hidden once visible again', async () => {
     const { filters, active, data } = setup()
-    await data.loadVariants()
+    await data.loadCachedPage()
 
     active.value = false
     filters.value = { variant_type: 'snv', search_query: 'BRCA2' }
     await nextTick()
-    expect(queryMock).toHaveBeenCalledTimes(1)
+    expect(pageQueries()).toHaveLength(1)
 
     active.value = true
     await flushPromises()
 
-    expect(queryMock).toHaveBeenCalledTimes(2)
-    expect(queryMock.mock.calls[1][1]).toMatchObject({ search_query: 'BRCA2' })
+    expect(pageQueries()).toHaveLength(2)
+    expect(pageQueries()[1][1]).toMatchObject({ search_query: 'BRCA2' })
   })
 
   it('reloads the current page in place without resetting to page 1 when hidden', async () => {
     const { active, data } = setup()
-    await data.loadVariants()
+    await data.loadCachedPage()
     data.page.value = 4
-    await data.loadVariants()
+    await data.loadCachedPage()
     queryMock.mockClear()
 
     active.value = false
-    await data.reloadCurrentPage()
+    await data.refetchCurrentPage()
     expect(data.page.value).toBe(4)
-    expect(queryMock).toHaveBeenCalledTimes(1)
+    expect(pageQueries()).toHaveLength(1)
 
     active.value = true
     await flushPromises()
     expect(data.page.value).toBe(4)
-    expect(queryMock).toHaveBeenCalledTimes(1)
+    expect(pageQueries()).toHaveLength(1)
   })
 
   it('reports the new case unfiltered total, not the previous case total', async () => {
     const { caseId, data, onCountsUpdate } = setup()
-    await data.loadVariants()
+    await data.loadCachedPage()
     queryMock.mockImplementation(async (id: number) =>
       // Same filtered total as case 1 so the totalCount watcher alone would not fire.
       ok({ data: rowsFor(id), total_count: 10, unfiltered_count: 99 })
@@ -146,14 +150,35 @@ describe('useVariantData case switch while hidden (P0-3)', () => {
     caseId.value = 2
     await flushPromises()
 
-    expect(onCountsUpdate).toHaveBeenLastCalledWith({ filtered: 10, total: 99 })
+    expect(onCountsUpdate).toHaveBeenLastCalledWith({ filtered: 10, total: 99, state: 'known' })
+  })
+
+  it('shows the rows while the count runs and after it failed', async () => {
+    let failCount!: (error: Error) => void
+    queryMock.mockImplementation((id: number, _filters, _offset, limit: number) =>
+      limit === 0
+        ? new Promise((_, reject) => (failCount = reject))
+        : Promise.resolve({ data: rowsFor(id), total_count: 0, unfiltered_count: 99 })
+    )
+    const { data, onCountsUpdate } = setup()
+    await data.loadCachedPage()
+    expect(data.variants.value).toHaveLength(1)
+    expect(data.loading.value).toBe(false)
+    expect(data.countState.value).toBe('counting')
+
+    failCount(new Error('canceling statement due to statement timeout'))
+    await flushPromises()
+    expect(data.variants.value).toHaveLength(1)
+    expect(data.loadError.value).toBeNull()
+    expect(onCountsUpdate.mock.lastCall?.[0]).toMatchObject({ total: 99, state: 'unavailable' })
   })
 
   it('guards unfilteredCount against out-of-order query responses on case switch (#665)', async () => {
     let resolveCase1!: (val: unknown) => void
     let resolveCase2!: (val: unknown) => void
 
-    queryMock.mockImplementation((id: number) => {
+    queryMock.mockImplementation((id: number, _filters, _offset, limit: number) => {
+      if (limit === 0) return Promise.resolve(ok({ data: [], total_count: id * 10 }))
       if (id === 1) {
         return new Promise((resolve) => {
           resolveCase1 = () =>
@@ -170,7 +195,7 @@ describe('useVariantData case switch while hidden (P0-3)', () => {
     })
 
     const { caseId, data, onCountsUpdate } = setup()
-    void data.loadVariants()
+    void data.loadCachedPage()
     await nextTick()
 
     // Switch to case 2 while case 1 query is still pending
@@ -180,14 +205,14 @@ describe('useVariantData case switch while hidden (P0-3)', () => {
     // Case 2 resolves first
     resolveCase2(null)
     await flushPromises()
-    expect(onCountsUpdate).toHaveBeenLastCalledWith({ filtered: 20, total: 200 })
+    expect(onCountsUpdate).toHaveBeenLastCalledWith({ filtered: 20, total: 200, state: 'known' })
 
     // Now Case 1 slow response arrives out-of-order
     resolveCase1(null)
     await flushPromises()
 
     // Case 1 response MUST NOT overwrite Case 2 counts!
-    expect(onCountsUpdate).toHaveBeenLastCalledWith({ filtered: 20, total: 200 })
+    expect(onCountsUpdate).toHaveBeenLastCalledWith({ filtered: 20, total: 200, state: 'known' })
   })
 
   it('guards unfilteredCount against out-of-order query responses on A -> B -> A switch (#665)', async () => {
@@ -196,7 +221,8 @@ describe('useVariantData case switch while hidden (P0-3)', () => {
     let resolveVisit2CaseA!: (val: unknown) => void
     let queryCall = 0
 
-    queryMock.mockImplementation((id: number) => {
+    queryMock.mockImplementation((id: number, _filters, _offset, limit: number) => {
+      if (limit === 0) return Promise.resolve(ok({ data: [], total_count: id === 2 ? 20 : 15 }))
       queryCall++
       if (id === 1 && queryCall === 1) {
         return new Promise((resolve) => {
@@ -220,7 +246,7 @@ describe('useVariantData case switch while hidden (P0-3)', () => {
     })
 
     const { caseId, data, onCountsUpdate } = setup()
-    void data.loadVariants()
+    void data.loadCachedPage()
     await nextTick()
 
     // Switch A -> B
@@ -230,7 +256,7 @@ describe('useVariantData case switch while hidden (P0-3)', () => {
     // Case B resolves
     resolveCaseB(null)
     await flushPromises()
-    expect(onCountsUpdate).toHaveBeenLastCalledWith({ filtered: 20, total: 200 })
+    expect(onCountsUpdate).toHaveBeenLastCalledWith({ filtered: 20, total: 200, state: 'known' })
 
     // Switch B -> A
     caseId.value = 1
@@ -239,13 +265,13 @@ describe('useVariantData case switch while hidden (P0-3)', () => {
     // Visit 2 to Case A resolves with unfiltered_count: 250
     resolveVisit2CaseA(null)
     await flushPromises()
-    expect(onCountsUpdate).toHaveBeenLastCalledWith({ filtered: 15, total: 250 })
+    expect(onCountsUpdate).toHaveBeenLastCalledWith({ filtered: 15, total: 250, state: 'known' })
 
     // Visit 1 to Case A resolves late with stale unfiltered_count: 999
     resolveVisit1CaseA(null)
     await flushPromises()
 
     // unfilteredCount MUST remain 250 (not overwritten by stale 999)
-    expect(onCountsUpdate).toHaveBeenLastCalledWith({ filtered: 15, total: 250 })
+    expect(onCountsUpdate).toHaveBeenLastCalledWith({ filtered: 15, total: 250, state: 'known' })
   })
 })

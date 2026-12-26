@@ -26,6 +26,7 @@ vi.mock('../../../src/renderer/src/utils/backend-capabilities', () => ({
   getCurrentUnsupportedReason: async () => null
 }))
 
+import { exportNotice } from '../../../src/renderer/src/utils/export-notice'
 import { useFilterExport } from '../../../src/renderer/src/composables/useFilterExport'
 import {
   formatSignOutTable,
@@ -86,6 +87,30 @@ describe('useFilterExport', () => {
 
     const res = await exportToExcel(1, 'Case A')
     expect(res).toEqual({ success: false, error: 'Export limited to 100,000 variants.' })
+  })
+
+  it('hands a truncated export on to the notice', async () => {
+    const cut = {
+      filePath: 'case.xlsx',
+      truncated: true,
+      rowCount: 1_048_575,
+      totalCount: 1_200_000
+    }
+    exportVariants.mockResolvedValue({ success: true, ...cut })
+    const { exportToExcel } = useFilterExport(
+      ref({ ...FILTER_DEFAULTS } as FilterState),
+      ref([]),
+      ref(false)
+    )
+    expect(await exportToExcel(1, 'Case A')).toEqual({ success: true, ...cut })
+    expect(exportNotice(cut)).toMatchObject({
+      color: 'warning',
+      message: expect.stringContaining('first 1,048,575 of 1,200,000 variants')
+    })
+    expect(exportNotice({ filePath: 'case.xlsx' })).toMatchObject({
+      color: 'success',
+      message: 'Exported to case.xlsx'
+    })
   })
 
   describe('formatSignOutTable and variantToSignOutRow', () => {

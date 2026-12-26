@@ -58,16 +58,18 @@
           />
 
           <TranscriptSection
-            :variant-id="mode === 'case' && 'id' in variant ? (variant as Variant).id : null"
+            :variant-id="caseVariantId"
             :vep-transcripts="allTranscripts"
             :vep-loading="vepLoading"
+            :vep-error="vepError"
             :mode="mode"
             :variant-chr="variant.chr"
             :variant-pos="variant.pos"
+            :variant-transcript="variant.transcript"
             :variant-ref="variant.ref"
             :variant-alt="variant.alt"
-            :fetch-vep="vepFetchAvailable ? fetchVepForBuild : undefined"
-            :fetch-vep-unavailable-reason="capabilities.capabilityReason('vepEnrichment')"
+            :fetch-vep="vepUnavailableReason === null ? fetchVepForBuild : undefined"
+            :fetch-vep-unavailable-reason="vepUnavailableReason"
             class="mb-4"
             @transcript-switched="emit('variant-updated')"
           />
@@ -189,10 +191,18 @@
                     </div>
                   </v-expansion-panel-title>
                   <v-expansion-panel-text>
+                    <StoredAnnotationNotice
+                      v-if="scopedAnnotation.state.value !== 'ready'"
+                      :state="scopedAnnotation.state.value"
+                      @retry="scopedAnnotation.retry"
+                    />
                     <AcmgClassificationPanel
+                      v-else
                       ref="acmgPanelRef"
                       :variant-key="variantKey"
+                      :variant-label="`${variant.chr}:${variant.pos} ${variant.ref}>${variant.alt} (${heading})`"
                       :evidence-json="currentAcmgEvidence"
+                      :stored-classification="currentQuickClassification"
                       :variant-data="currentVariantData"
                       :save="handleAcmgEvidenceChange"
                     />
@@ -267,14 +277,16 @@ import { usePanelResize } from '../composables/usePanelResize'
 import { useResponsiveLayout } from '../composables/useResponsiveLayout'
 import { clampDetailPanelWidth } from '../utils/responsive-layout'
 import { formatConsequence, variantHeading } from '../utils/formatters'
-import { AnnotationBuildKey, useAnnotations } from '../composables/useAnnotations'
 import { globalAnnotationEntityKey } from '../../../shared/audit/annotation-entity-key'
+import { followTranscripts } from '../queries/transcript-use'
 import { useAcmgUndo } from '../composables/useAcmgUndo'
+import { useStoredAnnotation } from '../composables/useStoredAnnotation'
 import { hasDecidingAcmgEvidence, hasMeaningfulAcmgEvidence } from '../utils/acmg/acmg-undo'
 import { useVepEnrichment } from '../composables/useVepEnrichment'
 import VariantIdentitySection from './VariantIdentitySection.vue'
 import { consequenceChipColor } from '../config/displayConfig'
 import ClinGenSpecChips from './ClinGenSpecChips.vue'
+import StoredAnnotationNotice from './StoredAnnotationNotice.vue'
 import ProteinPreviewStrip from './protein/ProteinPreviewStrip.vue'
 import type { ProteinViewTab } from '../config/proteinViewConfig'
 import IconButton from './common/IconButton.vue'
@@ -301,8 +313,19 @@ import {
   ACMG_EVIDENCE_LOCK_HINT,
   type AcmgClassification
 } from '../../../shared/config/domain.config'
-import { ACMG_COLORS, ACMG_ABBREV, ACMG_CLASSIFICATIONS } from '../composables/useAnnotations'
-import { getPerCaseByVariantId, variantKey as toCoordKey } from '../composables/annotation-cache'
+import {
+  ACMG_COLORS,
+  ACMG_ABBREV,
+  ACMG_CLASSIFICATIONS,
+  AnnotationBuildKey
+} from '../composables/useAnnotations'
+import {
+  caseRow,
+  globalRow,
+  shownAnnotation,
+  type CaseRowRef,
+  type GlobalRowRef
+} from '../composables/annotation-cache'
 import { mdiClipboardCheckOutline, mdiClose, mdiHistory } from '@mdi/js'
 import { isWebRuntime } from '../utils/runtime-mode'
 import { useCapabilityStore } from '../stores/capabilityStore'
@@ -331,12 +354,15 @@ usePanelFocus(() => props.open, headingRef)
 const heading = computed(() => variantHeading(props.variant))
 const scrollRef = ref<HTMLElement | null>(null)
 // Keyed on the locus (case and cohort rows alike), so a refresh does not jump
-watch(
-  () =>
-    props.variant
-      ? [props.variant.chr, props.variant.pos, props.variant.ref, props.variant.alt].join(':')
-      : null,
-  () => scrollRef.value?.scrollTo({ top: 0 })
+const locus = computed(() =>
+  props.variant
+    ? [props.variant.chr, props.variant.pos, props.variant.ref, props.variant.alt].join(':')
+    : null
+)
+watch(locus, () => scrollRef.value?.scrollTo({ top: 0 }))
+/** `variants.id` in the open case. */
+const caseVariantId = computed(() =>
+  props.mode === 'case' && props.variant !== null && 'id' in props.variant ? props.variant.id : null
 )
 const genomeBuild = useVariantGenomeBuild(props)
 
@@ -345,7 +371,12 @@ const appState = inject(AppStateKey, null)
 // External lookups: always on in desktop; an admin-controlled, default-off
 // server setting in web; read from the capability document (fail-closed).
 const capabilities = useCapabilityStore()
-const vepFetchAvailable = computed(() => capabilities.canUse('vepEnrichment'))
+// Never guess the build: the same position is another base in GRCh37 and GRCh38.
+const vepUnavailableReason = computed<string | null>(
+  () =>
+    capabilities.capabilityReason('vepEnrichment') ??
+    (genomeBuild.value === null ? 'The genome build of this variant is not known.' : null)
+)
 
 // The protein view is the shell's (ProteinViewHost), shared with the row menu and `p`.
 function openProteinView(tab: ProteinViewTab): void {
@@ -367,14 +398,6 @@ const effectiveWidth = computed(() =>
     : clampDetailPanelWidth(panelWidth.value, displayWidth.value)
 )
 
-const {
-  loadAnnotations,
-  loadGlobalAnnotations,
-  getAcmgClassification,
-  getGlobalAcmgClassification,
-  getAcmgEvidence,
-  getGlobalAcmgEvidence
-} = useAnnotations({ genomeBuild })
 // The panel sits outside the views: its comments section reads this variant's build.
 provide(AnnotationBuildKey, genomeBuild)
 // ACMG writes go through the undo-snackbar wrappers (same signatures)
@@ -388,6 +411,7 @@ const {
 // Use VEP enrichment composable (fetches VEP, myvariant.info, and SpliceAI in parallel)
 const {
   vepLoading,
+  vepError,
   isOffline,
   isCached,
   cachedAt,
@@ -401,21 +425,29 @@ const {
   isLoading,
   fetchVep,
   clearData: clearVepData
-} = useVepEnrichment()
+} = useVepEnrichment({ geneSymbol: () => props.variant?.gene_symbol ?? null })
 
 const fetchVepForBuild = (chr: string, pos: number, ref: string, alt: string): Promise<void> =>
   fetchVep(chr, pos, ref, alt, genomeBuild.value ?? undefined)
 
-// Global ACMG classification (for showing in case mode)
-const globalAcmgClassification = computed<AcmgClassification | null>(() => {
-  if (props.variant === null) return null
-  return getGlobalAcmgClassification(
-    props.variant.chr,
-    props.variant.pos,
-    props.variant.ref,
-    props.variant.alt
-  )
-})
+// The stored annotations: loaded when the variant changes, and the editor waits for its row.
+const globalTarget = (): GlobalRowRef | null =>
+  props.variant === null ? null : globalRow(genomeBuild.value, props.variant)
+const caseTarget = (): CaseRowRef | null => {
+  const { variant, caseId, mode } = props
+  return variant === null || mode !== 'case' || caseId === null || !('id' in variant)
+    ? null
+    : caseRow(caseId, variant.id, variant)
+}
+const globalAnnotation = useStoredAnnotation(globalTarget)
+const caseAnnotation = useStoredAnnotation(caseTarget)
+/** The row this panel classifies. */
+const scopedAnnotation = computed(() => (props.mode === 'case' ? caseAnnotation : globalAnnotation))
+
+/** Shown in case mode, next to the case's own class. */
+const globalAcmgClassification = computed(
+  () => globalAnnotation.stored.value?.acmg_classification ?? null
+)
 
 // A global history is keyed by build (#577); entries from before applied to every build.
 const auditEntityKeys = computed<string[]>(() => {
@@ -431,20 +463,9 @@ const auditEntityKeys = computed<string[]>(() => {
 
 const hasGlobalAcmg = computed(() => globalAcmgClassification.value !== null)
 
-const currentAcmgEvidence = computed(() => {
-  if (!props.variant) return null
-  const { chr, pos, ref: r, alt: a } = props.variant
-  const vid = 'id' in props.variant ? props.variant.id : undefined
-  if (props.mode === 'case') {
-    if (props.caseId !== null && typeof vid === 'number') {
-      return (
-        getPerCaseByVariantId(props.caseId, vid, toCoordKey(props.variant))?.acmg_evidence ?? null
-      )
-    }
-    return getAcmgEvidence(chr, pos, r, a)
-  }
-  return getGlobalAcmgEvidence(chr, pos, r, a)
-})
+const currentAcmgEvidence = computed(
+  () => scopedAnnotation.value.stored.value?.acmg_evidence ?? null
+)
 const hasAcmgEvidence = computed(() => hasMeaningfulAcmgEvidence(currentAcmgEvidence.value))
 const acmgLocked = computed(() => hasDecidingAcmgEvidence(currentAcmgEvidence.value))
 
@@ -462,24 +483,22 @@ const {
   spliceAiFallback: spliceaiMaxDelta
 })
 
-const currentQuickClassification = computed<AcmgClassification | null>(() => {
-  if (!props.variant) return null
-  const { chr, pos, ref: r, alt: a } = props.variant
-  const vid = 'id' in props.variant ? props.variant.id : undefined
-  if (props.mode === 'case' && props.caseId !== null && typeof vid === 'number') {
-    return (
-      getPerCaseByVariantId(props.caseId, vid, toCoordKey(props.variant))?.acmg_classification ??
-      null
-    )
-  }
-  return props.mode === 'case'
-    ? getAcmgClassification(chr, pos, r, a)
-    : getGlobalAcmgClassification(chr, pos, r, a)
-})
+const currentQuickClassification = computed(
+  () => scopedAnnotation.value.stored.value?.acmg_classification ?? null
+)
+
+/** A second click on the class takes it off, if the user can have read that it is set. */
+const classAsRead = (): AcmgClassification | null => {
+  const row = props.mode === 'case' ? caseTarget() : globalTarget()
+  const shown = row === null ? undefined : shownAnnotation(row)[0]
+  return shown === undefined
+    ? currentQuickClassification.value
+    : (shown?.acmg_classification ?? null)
+}
 
 const handleQuickClassify = async (classification: AcmgClassification | null): Promise<void> => {
   if (props.variant === null || acmgLocked.value) return
-  const val = classification === currentQuickClassification.value ? null : classification
+  const val = classification === classAsRead() ? null : classification
   const { chr, pos, ref: r, alt: a } = props.variant
   if (props.mode === 'case' && props.caseId !== null) {
     await setAcmgClassification(props.caseId, (props.variant as Variant).id, chr, pos, r, a, val)
@@ -515,30 +534,16 @@ const handleAcmgEvidenceChange = async (payload: {
       )
 }
 
-// Load annotations when variant changes
-watch(
-  () => props.variant,
-  async (newVariant) => {
-    if (newVariant !== null) {
-      clearVepData()
-      const vid =
-        'id' in newVariant && typeof newVariant.id === 'number' ? newVariant.id : undefined
-      if (props.mode === 'case' && props.caseId !== null) {
-        await loadAnnotations(
-          props.caseId,
-          newVariant.chr,
-          newVariant.pos,
-          newVariant.ref,
-          newVariant.alt,
-          vid
-        )
-      } else {
-        await loadGlobalAnnotations(newVariant.chr, newVariant.pos, newVariant.ref, newVariant.alt)
-      }
-    }
-  },
-  { immediate: true }
-)
+watch([caseVariantId, locus], () => props.variant !== null && clearVepData(), {
+  immediate: true
+})
+followTranscripts({
+  isShown: (variantId) => variantId === caseVariantId.value,
+  show: (_variantId, fields) => {
+    const { transcript } = props.variant as Variant
+    if (transcript !== fields.transcript) appState?.updatePanelVariant(fields)
+  }
+})
 
 appState?.setPanelLeaveGuard(() => acmgPanelRef.value?.confirmLeave() ?? null)
 

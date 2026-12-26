@@ -12,28 +12,23 @@ describe('myvariant preload domain behavior', () => {
   })
 
   it('forwards all myvariant domain channels without unwrapping in createMyvariantApi', async () => {
-    const invoke = vi
-      .fn()
-      .mockResolvedValueOnce({
-        success: true,
-        scores: {
-          revel_score: 0.5,
-          cadd_phred: 25.3,
-          sift_score: null,
-          sift_pred: null,
-          polyphen_score: null,
-          polyphen_pred: null,
-          alphamissense_score: null,
-          alphamissense_pred: null
-        },
-        cacheInfo: {
-          cached: false,
-          cachedAt: null
-        }
-      })
-      .mockResolvedValueOnce({
-        success: true
-      })
+    const invoke = vi.fn().mockResolvedValueOnce({
+      success: true,
+      scores: {
+        revel_score: 0.5,
+        cadd_phred: 25.3,
+        sift_score: null,
+        sift_pred: null,
+        polyphen_score: null,
+        polyphen_pred: null,
+        alphamissense_score: null,
+        alphamissense_pred: null
+      },
+      cacheInfo: {
+        cached: false,
+        cachedAt: null
+      }
+    })
 
     vi.doMock('electron', () => ({
       ipcRenderer: { invoke }
@@ -50,12 +45,7 @@ describe('myvariant preload domain behavior', () => {
       }
     })
 
-    await expect(api.clearCache()).resolves.toMatchObject({
-      success: true
-    })
-
     expect(invoke).toHaveBeenNthCalledWith(1, 'myvariant:fetch', 'chr1', 1000, 'A', 'T')
-    expect(invoke).toHaveBeenNthCalledWith(2, 'myvariant:clearCache')
   })
 
   it('preload index preserves myvariant transport results when exposing window.api', async () => {
@@ -79,11 +69,6 @@ describe('myvariant preload domain behavior', () => {
           }
         }
       }
-      if (channel === 'myvariant:clearCache') {
-        return {
-          success: true
-        }
-      }
     })
     const exposeInMainWorld = vi.fn()
 
@@ -103,7 +88,6 @@ describe('myvariant preload domain behavior', () => {
     const api = exposeInMainWorld.mock.calls[0]?.[1] as {
       myvariant: {
         fetch: (chr: string, pos: number, ref: string, alt: string) => Promise<unknown>
-        clearCache: () => Promise<unknown>
       }
     }
 
@@ -114,11 +98,7 @@ describe('myvariant preload domain behavior', () => {
         cadd_phred: 25.3
       }
     })
-    await expect(api.myvariant.clearCache()).resolves.toMatchObject({
-      success: true
-    })
 
     expect(invoke).toHaveBeenCalledWith('myvariant:fetch', 'chr1', 1000, 'A', 'T')
-    expect(invoke).toHaveBeenCalledWith('myvariant:clearCache')
   })
 })

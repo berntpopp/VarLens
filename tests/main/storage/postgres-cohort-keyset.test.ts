@@ -189,7 +189,8 @@ describe.skipIf(!RUN)('cohort keyset paging — PostgreSQL', () => {
       const plan = res.rows.map((r) => r['QUERY PLAN']).join('\n')
       expect(plan).toContain(COHORT_KEYSET_INDEX)
       expect(plan).toContain('Index Cond')
-      expect(plan).not.toMatch(/\bSort\b/)
+      // Only the few rows of one position are sorted: the index ends at pos (0043).
+      expect(plan).not.toMatch(/(?<!Incremental )\bSort {2}\(/)
     } finally {
       client.release()
     }

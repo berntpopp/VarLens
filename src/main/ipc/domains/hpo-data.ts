@@ -1,7 +1,8 @@
 import type { IpcMain } from 'electron'
+import { HPO_DATA_CONFIG } from '../../../shared/config/hpo-data.config'
 import { HPO_DATA_CHANNELS } from '../../../shared/ipc/domains/hpo-data'
 import type { HpoDataUpdateResult } from '../../../shared/types/hpo-data'
-import { apiFetch } from '../../services/api/http-fetch'
+import { apiFetchUpTo } from '../../services/api/http-fetch'
 import { networkStatus } from '../../services/network/NetworkStatus'
 import { runHpoBuild } from '../../services/phenotype/hpo-build-worker-client'
 import { updateHpoData } from '../../services/phenotype/hpo-data-update'
@@ -36,7 +37,7 @@ export function registerHpoDataDomain(ipcMain: IpcMain): void {
       if (dbPath === null) throw new Error('HPO data location is not configured')
       // One update at a time: both would write the same `<db>.tmp`.
       updating ??= updateHpoData({
-        fetch: apiFetch,
+        fetch: apiFetchUpTo(HPO_DATA_CONFIG.maxDownloadBytes),
         isOnline: () => networkStatus.getStatus(),
         dbPath,
         build: runHpoBuild,

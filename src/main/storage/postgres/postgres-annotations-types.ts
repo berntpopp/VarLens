@@ -3,7 +3,8 @@ import type {
   CaseVariantAnnotation,
   VariantAnnotation
 } from '../../../shared/types/database'
-import { toNumber } from './identifiers'
+import { alleleKeySql } from './allele-key-sql'
+import { toNumber } from './row-values'
 
 export type GlobalAnnotationUpdates = Partial<
   Omit<
@@ -96,7 +97,7 @@ export function buildGlobalUpsertSql(schemaName: string): string {
       chr, pos, ref, alt, genome_build, global_comment, starred, acmg_classification, acmg_evidence, created_at, updated_at
     )
     VALUES ($1, $2, $3, $4, $13, $5, $6, $7, $8, ${nowExpression}, ${nowExpression})
-    ON CONFLICT (chr, pos, ref, alt, genome_build) DO UPDATE SET
+    ON CONFLICT (chr, pos, ${alleleKeySql((name) => `${schemaName}."${name}"`)}, genome_build) DO UPDATE SET
       global_comment = CASE WHEN $9 THEN EXCLUDED.global_comment ELSE variant_annotations.global_comment END,
       starred = CASE WHEN $10 THEN EXCLUDED.starred ELSE variant_annotations.starred END,
       acmg_classification = CASE WHEN $11 THEN EXCLUDED.acmg_classification ELSE variant_annotations.acmg_classification END,

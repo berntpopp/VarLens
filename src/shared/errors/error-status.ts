@@ -20,6 +20,7 @@ export const ERROR_HTTP_STATUS: Readonly<Record<ErrorCode, number>> = {
   [ErrorCode.NOT_FOUND]: 404,
   [ErrorCode.FILE_NOT_FOUND]: 404,
   [ErrorCode.CONFLICT]: 409,
+  [ErrorCode.STORED_VALUE_CHANGED]: 409,
   [ErrorCode.UNIQUE_CONSTRAINT]: 409,
   [ErrorCode.CANCELLED]: 409,
   [ErrorCode.RESOURCE_LIMIT]: 413,

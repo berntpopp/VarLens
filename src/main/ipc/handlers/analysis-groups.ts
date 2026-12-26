@@ -1,11 +1,13 @@
 import { wrapHandler } from '../errorHandler'
+import { expectedArgument } from '../expected-argument'
+import { readDb } from '../../database/read-db'
 import type { HandlerDependencies } from '../types'
 import {
   AnalysisGroupCreateSchema,
-  AnalysisGroupUpdateSchema,
   AnalysisGroupMemberAddSchema,
   CaseIdSchema
 } from '../../../shared/types/ipc-schemas'
+import { AnalysisGroupUpdateSchema } from '../../../shared/api/schemas/analysis-groups'
 import { mainLogger } from '../../services/MainLogger'
 import { z } from 'zod'
 
@@ -32,7 +34,7 @@ export function registerAnalysisGroupHandlers({
       if (session.capabilities.backend === 'postgres') {
         return await session.getReadExecutor().execute({ type: 'analysis-groups:list', params: [] })
       }
-      return getDb().analysisGroups.listGroups()
+      return await readDb(getDb(), 'analysis-groups:list')
     })
   })
 
@@ -55,7 +57,7 @@ export function registerAnalysisGroupHandlers({
           .getReadExecutor()
           .execute({ type: 'analysis-groups:get', params: [validated.data] })
       }
-      return getDb().analysisGroups.getGroupWithMembers(validated.data)
+      return await readDb(getDb(), 'analysis-groups:get', validated.data)
     })
   })
 
@@ -83,36 +85,40 @@ export function registerAnalysisGroupHandlers({
   /**
    * Update an existing analysis group
    */
-  ipcMain.handle('analysisGroups:update', async (_event, id: unknown, params: unknown) => {
-    return wrapHandler(async () => {
-      const validatedId = GroupIdSchema.safeParse(id)
-      if (!validatedId.success) {
-        mainLogger.error(
-          `Invalid analysisGroups:update id: ${validatedId.error.message}`,
-          'analysisGroups'
-        )
-        throw new Error('Invalid group ID')
-      }
-      const validatedParams = AnalysisGroupUpdateSchema.safeParse(params)
-      if (!validatedParams.success) {
-        mainLogger.error(
-          `Invalid analysisGroups:update params: ${validatedParams.error.message}`,
-          'analysisGroups'
-        )
-        throw new Error('Invalid update parameters')
-      }
-      const session = getDbManager().getCurrentSession()
-      return await session.getWriteExecutor().execute({
-        type: 'analysis-groups:update',
-        params: [validatedId.data, validatedParams.data]
+  ipcMain.handle(
+    'analysisGroups:update',
+    async (_event, id: unknown, params: unknown, expected: unknown) => {
+      return wrapHandler(async () => {
+        const validatedId = GroupIdSchema.safeParse(id)
+        if (!validatedId.success) {
+          mainLogger.error(
+            `Invalid analysisGroups:update id: ${validatedId.error.message}`,
+            'analysisGroups'
+          )
+          throw new Error('Invalid group ID')
+        }
+        const validatedParams = AnalysisGroupUpdateSchema.safeParse(params)
+        if (!validatedParams.success) {
+          mainLogger.error(
+            `Invalid analysisGroups:update params: ${validatedParams.error.message}`,
+            'analysisGroups'
+          )
+          throw new Error('Invalid update parameters')
+        }
+        const session = getDbManager().getCurrentSession()
+        return await session.getWriteExecutor().execute({
+          type: 'analysis-groups:update',
+          params: [validatedId.data, validatedParams.data],
+          expected: expectedArgument('analysis-groups:update', expected)
+        })
       })
-    })
-  })
+    }
+  )
 
   /**
    * Delete an analysis group
    */
-  ipcMain.handle('analysisGroups:delete', async (_event, id: unknown) => {
+  ipcMain.handle('analysisGroups:delete', async (_event, id: unknown, expected: unknown) => {
     return wrapHandler(async () => {
       const validated = GroupIdSchema.safeParse(id)
       if (!validated.success) {
@@ -123,9 +129,11 @@ export function registerAnalysisGroupHandlers({
         throw new Error('Invalid group ID')
       }
       const session = getDbManager().getCurrentSession()
-      await session
-        .getWriteExecutor()
-        .execute({ type: 'analysis-groups:delete', params: [validated.data] })
+      await session.getWriteExecutor().execute({
+        type: 'analysis-groups:delete',
+        params: [validated.data],
+        expected: expectedArgument('analysis-groups:delete', expected)
+      })
       return undefined
     })
   })
@@ -199,7 +207,7 @@ export function registerAnalysisGroupHandlers({
           .getReadExecutor()
           .execute({ type: 'analysis-groups:getForCase', params: [validated.data] })
       }
-      return getDb().analysisGroups.getGroupForCase(validated.data)
+      return await readDb(getDb(), 'analysis-groups:getForCase', validated.data)
     })
   })
 }

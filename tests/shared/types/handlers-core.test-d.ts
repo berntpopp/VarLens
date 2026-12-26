@@ -3,7 +3,10 @@
  */
 import { describe, it, expectTypeOf } from 'vitest'
 import type { IpcResult } from '../../../src/shared/types/errors'
-import type { TranscriptsDomainContract } from '../../../src/shared/ipc/domains/transcripts'
+import type {
+  TranscriptsDomainContract,
+  TranscriptSwitchResult
+} from '../../../src/shared/ipc/domains/transcripts'
 import type { TranscriptAnnotation } from '../../../src/shared/types/transcript'
 import type { DomainHandlers, UnwrappedResult } from '../../../src/shared/types/handler-core'
 
@@ -30,9 +33,9 @@ describe('DomainHandlers and UnwrappedResult compile-time type verification', ()
   it('transforms domain contracts into unwrapped handler signatures', () => {
     type Handlers = DomainHandlers<TranscriptsDomainContract>
     expectTypeOf<ReturnType<Handlers['list']>>().toEqualTypeOf<Promise<TranscriptAnnotation[]>>()
-    expectTypeOf<ReturnType<Handlers['switch']>>().toEqualTypeOf<Promise<{ success: boolean }>>()
+    expectTypeOf<ReturnType<Handlers['switch']>>().toEqualTypeOf<Promise<TranscriptSwitchResult>>()
     expectTypeOf<ReturnType<Handlers['insertAndSwitch']>>().toEqualTypeOf<
-      Promise<{ success: boolean }>
+      Promise<TranscriptSwitchResult>
     >()
   })
 })

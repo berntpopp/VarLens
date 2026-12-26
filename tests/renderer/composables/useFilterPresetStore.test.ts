@@ -10,7 +10,6 @@ import { invalidateServerData } from '../../../src/renderer/src/queries/invalida
 import { useDatabaseStore } from '../../../src/renderer/src/stores/databaseStore'
 import { createQueryPinia, withQueries } from '../helpers/with-queries'
 import type { FilterPreset } from '../../../src/shared/types/filter-presets'
-import { createFilterState } from '../../../src/shared/filters/filterDefaults'
 
 const mockPresets: FilterPreset[] = [
   {
@@ -199,90 +198,6 @@ describe('useFilterPresetStore', () => {
     // Offered as a filter chip it applied nothing, so the table showed every row.
     expect(store.visiblePresets.value.map((p) => p.name)).toEqual(['Rare (1%)', 'HIGH Impact'])
     expect(store.visibleShortlistPresets.value.map((p) => p.name)).toEqual(['Tier 1 candidates'])
-
-    // A stale active id (e.g. restored from a URL) must not count as a filter either.
-    store.togglePreset(9)
-    expect(store.getActiveFilterState()).toEqual({})
-  })
-
-  it('togglePreset adds/removes preset id from active set', async () => {
-    const { activePresetIds, togglePreset, loadPresets } = useFilterPresetStore()
-    await loadPresets()
-    togglePreset(1)
-    expect(activePresetIds.value.has(1)).toBe(true)
-    togglePreset(1)
-    expect(activePresetIds.value.has(1)).toBe(false)
-  })
-
-  it('getActiveFilterState merges active presets', async () => {
-    const { togglePreset, getActiveFilterState, loadPresets } = useFilterPresetStore()
-    await loadPresets()
-    togglePreset(1) // Rare (1%)
-    togglePreset(2) // HIGH Impact
-    const merged = getActiveFilterState()
-    expect(merged.maxGnomadAf).toBe(0.01)
-    expect(merged.consequences).toEqual(['HIGH'])
-  })
-
-  it.each(['case', 'cohort'] as const)(
-    'getActiveFilterState carries maxInternalAf for the %s view (last preset wins)',
-    async (scope) => {
-      mockApi.list.mockResolvedValueOnce([
-        { ...mockPresets[0], filterJson: { maxGnomadAf: 0.01, maxInternalAf: 0.01 } },
-        { ...mockPresets[1], filterJson: { consequences: ['HIGH'], maxInternalAf: 0.05 } }
-      ])
-      const { togglePreset, getActiveFilterState, loadPresets } = useFilterPresetStore(scope)
-      await loadPresets()
-
-      togglePreset(1)
-      expect(getActiveFilterState()).toMatchObject({ maxGnomadAf: 0.01, maxInternalAf: 0.01 })
-
-      togglePreset(2)
-      expect(getActiveFilterState().maxInternalAf).toBe(0.05)
-
-      togglePreset(1)
-      togglePreset(2)
-      expect(getActiveFilterState().maxInternalAf).toBeUndefined()
-    }
-  )
-
-  it.each(['case', 'cohort'] as const)(
-    'getActiveFilterState carries maxCarriers for the %s view (last preset wins)',
-    async (scope) => {
-      mockApi.list.mockResolvedValueOnce([
-        { ...mockPresets[0], filterJson: { maxGnomadAf: 0.01, maxCarriers: 3 } },
-        { ...mockPresets[1], filterJson: { consequences: ['HIGH'], maxCarriers: 1 } }
-      ])
-      const { togglePreset, getActiveFilterState, loadPresets } = useFilterPresetStore(scope)
-      await loadPresets()
-
-      togglePreset(1)
-      expect(getActiveFilterState()).toMatchObject({ maxGnomadAf: 0.01, maxCarriers: 3 })
-
-      togglePreset(2)
-      expect(getActiveFilterState().maxCarriers).toBe(1)
-
-      togglePreset(1)
-      togglePreset(2)
-      expect(getActiveFilterState().maxCarriers).toBeUndefined()
-    }
-  )
-
-  it('merges two user presets that were saved with explicit defaults (#504)', async () => {
-    const saved = (id: number, filterJson: FilterPreset['filterJson']): FilterPreset => ({
-      ...mockPresets[0],
-      id,
-      isBuiltIn: false,
-      filterJson: { ...createFilterState(), ...filterJson }
-    })
-    mockApi.list.mockResolvedValue([saved(10, { maxGnomadAf: 0.01 }), saved(11, { minCadd: 20 })])
-    const store = useFilterPresetStore()
-    await store.loadPresets()
-
-    store.togglePreset(10)
-    store.togglePreset(11)
-
-    expect(store.getActiveFilterState()).toEqual({ maxGnomadAf: 0.01, minCadd: 20 })
   })
 
   it('keeps active presets separate for the case and cohort views (P0-3 isolation)', async () => {
@@ -290,7 +205,7 @@ describe('useFilterPresetStore', () => {
     const cohortStore = useFilterPresetStore('cohort')
     await flushPromises()
 
-    caseStore.togglePreset(7)
+    caseStore.activePresetIds.value = new Set([7])
 
     expect(caseStore.isPresetActive(7)).toBe(true)
     expect(cohortStore.isPresetActive(7)).toBe(false)

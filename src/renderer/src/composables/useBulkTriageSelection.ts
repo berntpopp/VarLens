@@ -12,28 +12,25 @@ import {
 } from 'vue'
 import { getActivePinia } from 'pinia'
 import { useApiService } from './useApiService'
-import { useAnnotations } from './useAnnotations'
-import { isIpcError, unwrapIpcResult } from '../../../shared/types/errors'
+import { storedChange } from './useAnnotations'
+import {
+  storedValueConflict,
+  type ExpectedValuesByVariant
+} from '../../../shared/types/expected-values'
+import { unwrapIpcResult } from '../../../shared/types/errors'
 import type { BatchPerCaseAnnotationUpdates } from '../../../shared/types/api'
 import {
-  annotationCache,
-  beginAnnotationRequest,
-  bumpWriteVersion,
-  ensurePerCaseSlotOwner,
-  evictAnnotationCacheKeys,
-  evictAnnotationCacheKeysForBulkTriage,
-  getAnnotationCacheEpoch,
-  getCachedBuild,
-  getCachedCaseId,
-  getCurrentDbPath,
-  hasDbSwitchedSince,
-  isKeyLoading,
-  isPerCaseSlotOwner,
-  markAwaited,
-  perCaseVersionSlot,
-  variantKey,
+  caseRow,
+  databaseSession,
+  isAnnotationKnown,
+  readCaseAnnotation,
+  shownAnnotation,
+  type CaseRowRef,
   type VariantCoords
 } from './annotation-cache'
+import { errorText } from './annotation-loads'
+import { lateMessage } from './annotation-messages'
+import { writeAnnotations } from './annotation-writes'
 import { invalidateTags } from '../queries/tags'
 import { logService } from '../services/LogService'
 import { AppStateKey } from './useAppState'
@@ -41,43 +38,43 @@ import { APP_CONFIG } from '../../../shared/config/app.config'
 
 export const MAX_BULK_TRIAGE_SELECTION = APP_CONFIG.BULK_TRIAGE_MAX
 
-type CommittedWriteListener = (
-  cid: number,
-  dbPath: string | null,
-  targetSet: ReadonlySet<number>,
-  updates: BatchPerCaseAnnotationUpdates
-) => Promise<void>
+/** Tables that show rows of a case; each reloads its page after a bulk write to that case. */
+const openTables = new Set<(caseId: number) => Promise<void>>()
 
-const committedWriteListeners = new Set<CommittedWriteListener>()
+export function _resetOpenTablesForTesting(): void {
+  openTables.clear()
+}
 
-export function _resetCommittedWriteListenersForTesting(): void {
-  committedWriteListeners.clear()
+/**
+ * The classes the rows show now. The bulk change is refused when
+ * one of them has another class by then. Rows that were not loaded showed none,
+ * which the confirmation says.
+ */
+function seenClasses(rows: CaseRowRef[]): ExpectedValuesByVariant {
+  const shown = rows.filter(isAnnotationKnown).map((row) => {
+    const classes = shownAnnotation(row).map((seen) => seen?.acmg_classification ?? null)
+    return [row.variantId, { acmg_classification: [...new Set(classes)] }]
+  })
+  return Object.fromEntries(shown) as ExpectedValuesByVariant
+}
+
+export interface ShownClasses {
+  count: number
+  isComplete: boolean
+  /** For `applyBulkTriage`. */
+  seen: ExpectedValuesByVariant
 }
 
 export interface UseBulkTriageSelectionOptions<T> {
   items: Ref<readonly T[]> | (() => readonly T[])
   getItemId: (item: T) => number
   caseId: MaybeRefOrGetter<number | null | undefined>
-  genomeBuild?: MaybeRefOrGetter<string | null>
   onTriageApplied?: () => void | Promise<void>
-}
-
-function getTouchedFields(
-  updates: BatchPerCaseAnnotationUpdates
-): Array<'star' | 'acmg' | 'comment'> {
-  const touchedFields: Array<'star' | 'acmg' | 'comment'> = []
-  if (updates.starred !== undefined || 'is_starred' in updates) touchedFields.push('star')
-  if ('acmg_classification' in updates || 'acmg_evidence' in updates) touchedFields.push('acmg')
-  if ('per_case_comment' in updates) touchedFields.push('comment')
-  return touchedFields
 }
 
 export function useBulkTriageSelection<T>(options: UseBulkTriageSelectionOptions<T>) {
   const { items, getItemId, caseId, onTriageApplied } = options
   const { api } = useApiService()
-  const { loadAnnotationsBatch } = useAnnotations({
-    genomeBuild: () => toValue(options.genomeBuild) ?? getCachedBuild()
-  })
   const appState = hasInjectionContext() ? inject(AppStateKey, null) : null
 
   const selectedIds = ref<number[]>([])
@@ -85,8 +82,6 @@ export function useBulkTriageSelection<T>(options: UseBulkTriageSelectionOptions
   const isExecuting = ref(false)
   const coordsById = new Map<number, VariantCoords>()
 
-  let isDisposed = false
-  let scopeGen = 0
   let selectionRev = 0
   let activeApplyId = 0
 
@@ -108,59 +103,15 @@ export function useBulkTriageSelection<T>(options: UseBulkTriageSelectionOptions
   // Clear selection whenever caseId changes
   watch(
     () => toValue(caseId),
-    (newCid) => {
-      scopeGen += 1
+    () => {
       selectionRev += 1
       activeApplyId += 1
       isExecuting.value = false
       selectedIds.value = []
       lastClickedId.value = null
       coordsById.clear()
-      if (newCid != null && getCachedCaseId() !== null && getCachedCaseId() !== newCid) {
-        beginAnnotationRequest(newCid, toValue(options.genomeBuild) ?? getCachedBuild())
-      }
     }
   )
-
-  function isCacheStillOnCase(cid: number, myDbPath: string | null): boolean {
-    if (hasDbSwitchedSince(myDbPath)) return false
-    if (!isDisposed && toValue(caseId) !== cid) return false
-    const appCaseId = appState?.selectedCaseId?.value
-    if (appCaseId !== undefined && appCaseId !== null && appCaseId !== cid) return false
-    const cachedCid = getCachedCaseId()
-    if (cachedCid !== null && cachedCid !== cid) return false
-    return true
-  }
-
-  function isStillActiveCase(cid: number, myDbPath: string | null): boolean {
-    return !isDisposed && isCacheStillOnCase(cid, myDbPath)
-  }
-
-  function getPanelVariantCoords(targetCid: number): (VariantCoords & { id: number }) | null {
-    const p = appState?.selectedPanelVariant?.value
-    if (
-      p !== null &&
-      typeof p === 'object' &&
-      'id' in p &&
-      typeof p.id === 'number' &&
-      'chr' in p &&
-      'pos' in p &&
-      'ref' in p &&
-      'alt' in p
-    ) {
-      const panelCaseId = 'case_id' in p ? (p as { case_id?: unknown }).case_id : undefined
-      if (panelCaseId === undefined || panelCaseId === targetCid) {
-        return {
-          id: p.id,
-          chr: String(p.chr),
-          pos: Number(p.pos),
-          ref: String(p.ref),
-          alt: String(p.alt)
-        }
-      }
-    }
-    return null
-  }
 
   const selectedIdSet = computed(() => new Set(selectedIds.value))
   const selectedCount = computed(() => selectedIds.value.length)
@@ -168,88 +119,11 @@ export function useBulkTriageSelection<T>(options: UseBulkTriageSelectionOptions
 
   const currentItems = computed(() => toValue(items))
 
-  async function reloadBatchAwaited(
-    targetCid: number,
-    items: Array<VariantCoords & { id: number }>
-  ): Promise<void> {
-    beginAnnotationRequest(targetCid, toValue(options.genomeBuild) ?? getCachedBuild())
-    for (const item of items) {
-      const k = variantKey(item)
-      if (!annotationCache.value.has(k) && isKeyLoading(k)) {
-        evictAnnotationCacheKeys([k])
-      }
-      markAwaited('case', k)
-    }
-    await loadAnnotationsBatch(targetCid, items)
+  async function reloadTable(writtenCaseId: number): Promise<void> {
+    if (toValue(caseId) === writtenCaseId) await onTriageApplied?.()
   }
-
-  async function reloadAffectedAndPanel(
-    targetCid: number,
-    targetDbPath: string | null,
-    targetSet: ReadonlySet<number>,
-    extraReloadItems?: ReadonlyArray<{
-      id: number
-      chr: string
-      pos: number
-      ref: string
-      alt: string
-    }>
-  ): Promise<boolean> {
-    const toReloadMap = new Map<number, VariantCoords & { id: number }>()
-    if (extraReloadItems) {
-      for (const item of extraReloadItems) toReloadMap.set(item.id, item)
-    }
-    for (const item of currentItems.value) {
-      const id = getItemId(item)
-      if (targetSet.has(id)) {
-        const coords = extractCoords(item)
-        if (coords !== null) toReloadMap.set(id, { id, ...coords })
-      }
-    }
-
-    const currentPanel = getPanelVariantCoords(targetCid)
-    if (
-      currentPanel !== null &&
-      (targetSet.has(currentPanel.id) || !annotationCache.value.has(variantKey(currentPanel)))
-    ) {
-      toReloadMap.delete(currentPanel.id)
-      toReloadMap.set(currentPanel.id, currentPanel)
-    }
-
-    if (toReloadMap.size > 0) {
-      await reloadBatchAwaited(targetCid, Array.from(toReloadMap.values()))
-      if (!isStillActiveCase(targetCid, targetDbPath)) return false
-    }
-    return true
-  }
-
-  const listener: CommittedWriteListener = async (
-    targetCid,
-    targetDbPath,
-    notifiedTargetSet,
-    notifiedUpdates
-  ) => {
-    if (!isStillActiveCase(targetCid, targetDbPath)) return
-    if (getTouchedFields(notifiedUpdates).length > 0) {
-      const ok = await reloadAffectedAndPanel(targetCid, targetDbPath, notifiedTargetSet)
-      if (!ok) return
-    }
-    if (isStillActiveCase(targetCid, targetDbPath)) {
-      await onTriageApplied?.()
-    }
-  }
-
-  committedWriteListeners.add(listener)
-
-  if (getCurrentScope()) {
-    onScopeDispose(() => {
-      isDisposed = true
-      scopeGen += 1
-      selectionRev += 1
-      activeApplyId += 1
-      committedWriteListeners.delete(listener)
-    })
-  }
+  openTables.add(reloadTable)
+  if (getCurrentScope()) onScopeDispose(() => openTables.delete(reloadTable))
 
   const isAllSelected = computed(() => {
     const list = currentItems.value
@@ -357,208 +231,84 @@ export function useBulkTriageSelection<T>(options: UseBulkTriageSelectionOptions
     coordsById.clear()
   }
 
-  async function applyBulkTriage(updates: BatchPerCaseAnnotationUpdates): Promise<number> {
+  function rowsOf(cid: number, ids: number[]): CaseRowRef[] {
+    return ids.flatMap((id) => {
+      const coords = coordsById.get(id)
+      return coords === undefined ? [] : [caseRow(cid, id, coords)]
+    })
+  }
+
+  /**
+   * How many selected rows show a class, which a bulk pick replaces, and which
+   * one. A row of a page that was not loaded with its annotations is not counted.
+   */
+  function shownClasses(): ShownClasses {
+    const cid = toValue(caseId)
+    const rows = selectedIds.value.map((id) =>
+      cid === undefined || cid === null ? undefined : readCaseAnnotation(cid, id)
+    )
+    return {
+      count: rows.filter((row) => row?.acmg_classification).length,
+      isComplete: !rows.includes(undefined),
+      seen: cid === undefined || cid === null ? {} : seenClasses(rowsOf(cid, selectedIds.value))
+    }
+  }
+
+  /**
+   * Applies the updates to every selected row; returns how many the database changed.
+   * `seen`: the classes the rows showed when the user began to choose.
+   */
+  async function applyBulkTriage(
+    updates: BatchPerCaseAnnotationUpdates,
+    seen: ExpectedValuesByVariant = {}
+  ): Promise<number> {
     const cid = toValue(caseId)
     if (cid === undefined || cid === null || selectedIds.value.length === 0 || !api) {
       return 0
     }
-    const myDbPath = getCurrentDbPath()
+    const session = databaseSession()
     const targetIds = [...selectedIds.value]
-    const targetSet = new Set(targetIds)
-    const myScopeGen = scopeGen
     const mySelectionRev = selectionRev
-    const myCacheEpoch = getAnnotationCacheEpoch()
     const myApplyId = ++activeApplyId
+    const { tag_id: tagId, ...annotationUpdates } = updates
+    const change = storedChange(annotationUpdates)
+    const rows = rowsOf(cid, targetIds)
+    const expected =
+      change.acmg_classification === undefined ? undefined : { ...seenClasses(rows), ...seen }
+    const send = async (): Promise<{ updatedCount: number }> =>
+      unwrapIpcResult(await api.annotations.batchUpsertPerCase(cid, targetIds, updates, expected))
 
     isExecuting.value = true
     try {
-      const affectedKeys = new Set<string>()
-      const targetCoords = new Map<number, VariantCoords>()
-
-      // 1. From coordsById for all selected IDs (preserves coords seen on other pages)
-      for (const id of targetSet) {
-        const coords = coordsById.get(id)
-        if (coords !== undefined) {
-          targetCoords.set(id, coords)
-          affectedKeys.add(variantKey(coords))
-        }
-      }
-
-      // 2. From current items
-      const itemList = toValue(items)
-      for (const item of itemList) {
-        if (item !== null && typeof item === 'object') {
-          const itemId = getItemId(item)
-          if (targetSet.has(itemId)) {
-            const coords = extractCoords(item)
-            if (coords !== null) {
-              targetCoords.set(itemId, coords)
-              coordsById.set(itemId, coords)
-              affectedKeys.add(variantKey(coords))
+      const isTagOnly = Object.keys(change).length === 0
+      const { updatedCount } = await (isTagOnly
+        ? send()
+        : writeAnnotations(api, {
+            rows,
+            change,
+            send,
+            onLate: (outcome) => {
+              appState?.showSnack(...lateMessage(outcome))
+              for (const reload of openTables) void reload(cid)
             }
-          }
-        }
-      }
-
-      // 3. From annotationCache entries matching selected variant IDs
-      for (const [key, entry] of annotationCache.value.entries()) {
-        const vId = entry.perCase?.variant_id
-        if (vId !== undefined && targetSet.has(vId)) affectedKeys.add(key)
-      }
-
-      // 4. From panelVariant (if selected)
-      const initialPanel = getPanelVariantCoords(cid)
-      if (initialPanel !== null && targetSet.has(initialPanel.id)) {
-        targetCoords.set(initialPanel.id, initialPanel)
-        affectedKeys.add(variantKey(initialPanel))
-      }
-
-      const touchedFields = getTouchedFields(updates)
-      const hasAnnotationUpdates = touchedFields.length > 0
-
-      const bulkOwners = new Map<string, Array<{ caseId: number; variantId: number }>>()
-      const bulkWriteVersions = new Map<string, Map<string, number>>()
-      if (hasAnnotationUpdates) {
-        for (const [id, coords] of targetCoords.entries()) {
-          const k = variantKey(coords)
-          const list = bulkOwners.get(k) ?? []
-          if (!list.some((o) => o.variantId === id)) {
-            const entry = { caseId: cid, variantId: id }
-            if (isPerCaseSlotOwner(k, cid, id)) list.push(entry)
-            else list.unshift(entry)
-            bulkOwners.set(k, list)
-          }
-        }
-        for (const [k, list] of bulkOwners) {
-          const last = list[list.length - 1]
-          if (last !== undefined) ensurePerCaseSlotOwner(k, last.caseId, last.variantId)
-        }
-
-        for (const k of affectedKeys) {
-          const m = new Map<string, number>()
-          const list = bulkOwners.get(k)
-          for (const fg of touchedFields) {
-            if (list !== undefined && list.length > 0) {
-              for (const o of list) {
-                const vSlot = perCaseVersionSlot(o.caseId, o.variantId, fg)
-                m.set(vSlot, bumpWriteVersion(k, vSlot))
-              }
-            } else {
-              m.set(fg, bumpWriteVersion(k, `perCase:${fg}`))
-            }
-          }
-          bulkWriteVersions.set(k, m)
-        }
-      }
-
-      const res = unwrapIpcResult(await api.annotations.batchUpsertPerCase(cid, targetIds, updates))
-
-      // If active case or database changed away from cid, write has committed in storage
-      // but we do not touch the active different case's selection or cache.
-      if (!isCacheStillOnCase(cid, myDbPath)) return res.updatedCount
-
-      const preCachedToReload: Array<VariantCoords & { id: number }> = []
-      if (hasAnnotationUpdates) {
-        const postWritePanel = getPanelVariantCoords(cid)
-        if (postWritePanel !== null && targetSet.has(postWritePanel.id)) {
-          targetCoords.set(postWritePanel.id, postWritePanel)
-          const pKey = variantKey(postWritePanel)
-          affectedKeys.add(pKey)
-          const list = (bulkOwners.get(pKey) ?? []).filter((o) => o.variantId !== postWritePanel.id)
-          list.push({ caseId: cid, variantId: postWritePanel.id })
-          bulkOwners.set(pKey, list)
-        }
-
-        for (const [id, coords] of targetCoords.entries()) {
-          const k = variantKey(coords)
-          if (annotationCache.value.has(k) || isKeyLoading(k))
-            preCachedToReload.push({ id, ...coords })
-        }
-
-        evictAnnotationCacheKeysForBulkTriage(
-          affectedKeys,
-          touchedFields,
-          bulkWriteVersions,
-          updates,
-          bulkOwners,
-          myCacheEpoch === getAnnotationCacheEpoch()
-        )
-      }
-
-      if (updates.tag_id !== undefined && getActivePinia()) {
-        await invalidateTags(true)
-        if (!isCacheStillOnCase(cid, myDbPath)) return res.updatedCount
-      }
-
-      async function runDisposedRecovery(targetCid: number): Promise<void> {
-        await Promise.allSettled(
-          Array.from(committedWriteListeners).map((fn) =>
-            fn(targetCid, myDbPath, targetSet, updates)
-          )
-        )
-        if (!hasAnnotationUpdates || !isCacheStillOnCase(targetCid, myDbPath)) return
-        const missingMap = new Map<number, VariantCoords & { id: number }>()
-        for (const v of preCachedToReload) {
-          if (!annotationCache.value.has(variantKey(v))) missingMap.set(v.id, v)
-        }
-        const currentPanel = getPanelVariantCoords(targetCid)
-        if (currentPanel !== null && !annotationCache.value.has(variantKey(currentPanel))) {
-          missingMap.delete(currentPanel.id)
-          missingMap.set(currentPanel.id, currentPanel)
-        }
-        if (missingMap.size > 0) {
-          await reloadBatchAwaited(targetCid, Array.from(missingMap.values()))
-        }
-      }
-
-      if (isDisposed) {
-        await runDisposedRecovery(cid)
-        return res.updatedCount
-      }
-
-      if (hasAnnotationUpdates) {
-        const ok = await reloadAffectedAndPanel(cid, myDbPath, targetSet, preCachedToReload)
-        if (!ok) {
-          if (isDisposed && isCacheStillOnCase(cid, myDbPath)) {
-            await runDisposedRecovery(cid)
-          }
-          return res.updatedCount
-        }
-      }
-
-      // Only perform selection cleanup if selection was not modified and session is unchanged
-      if (
-        scopeGen === myScopeGen &&
-        selectionRev === mySelectionRev &&
-        getAnnotationCacheEpoch() === myCacheEpoch
-      ) {
-        clearSelection()
-      }
-
-      if (isStillActiveCase(cid, myDbPath)) {
-        await onTriageApplied?.()
-      }
-
-      await Promise.allSettled(
-        Array.from(committedWriteListeners)
-          .filter((fn) => fn !== listener)
-          .map((fn) => fn(cid, myDbPath, targetSet, updates))
-      )
-
-      return res.updatedCount
+          }))
+      if (databaseSession() !== session) return updatedCount
+      if (tagId !== undefined && getActivePinia()) await invalidateTags(true)
+      // Unless the user went on selecting meanwhile.
+      if (selectionRev === mySelectionRev) clearSelection()
+      await Promise.allSettled([...openTables].map((reload) => reload(cid)))
+      return updatedCount
     } catch (error) {
-      const msg = isIpcError(error)
-        ? (error.userMessage ?? error.message)
-        : error instanceof Error
-          ? error.message
-          : String(error)
-      logService.error(`Bulk triage failed: ${msg}`, 'useBulkTriageSelection')
-      appState?.showSnack(msg, 'error')
+      const conflict = storedValueConflict(error)
+      const message =
+        conflict === null
+          ? errorText(error)
+          : `The class of ${conflict.changed.length} selected variant(s) was changed meanwhile, so nothing was saved. Check them and apply again.`
+      logService.error(`Bulk triage failed: ${message}`, 'useBulkTriageSelection')
+      appState?.showSnack(message, 'error')
       return 0
     } finally {
-      if (activeApplyId === myApplyId) {
-        isExecuting.value = false
-      }
+      if (activeApplyId === myApplyId) isExecuting.value = false
     }
   }
 
@@ -573,6 +323,7 @@ export function useBulkTriageSelection<T>(options: UseBulkTriageSelectionOptions
     toggleSelectAll,
     handleRowCheckboxClick,
     clearSelection,
+    shownClasses,
     applyBulkTriage
   }
 }

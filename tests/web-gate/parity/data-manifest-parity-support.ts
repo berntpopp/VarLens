@@ -4,14 +4,10 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, resolve } from 'node:path'
 
-import {
-  dismissDisclaimerIfPresent,
-  launchElectronApp,
-  waitForAppShell,
-  type LaunchElectronAppResult
-} from '../../e2e/helpers/electron-app'
+import type { LaunchElectronAppResult } from '../../e2e/helpers/electron-app'
 import { startWebDriver, type WebDriver } from '../helpers/web-driver'
-import { callElectronApi, unwrapIpcResultForParity } from './electron-harness'
+import { callElectronApi, launchElectronWithDatabase } from './electron-harness'
+import { callWebApi } from './web-harness'
 
 export const SHOULD_RUN =
   process.env.VARLENS_RUN_WEB_GATE_PARITY === '1' && process.env.VARLENS_RUN_WEB_PARITY_E2E === '1'
@@ -153,18 +149,6 @@ function repoPath(path: string): string {
   return resolve(process.cwd(), path)
 }
 
-async function webCall<T>(
-  driver: WebDriver,
-  domain: string,
-  method: string,
-  args: unknown[]
-): Promise<T> {
-  const response = await driver.api(domain, method, ...args)
-  expect(response.statusCode, response.body).toBe(200)
-  if (response.body.trim() === '') return undefined as T
-  return unwrapIpcResultForParity<T>(response.json())
-}
-
 function importResultToEnvelope(raw: unknown): ImportEnvelope {
   const result = raw as { caseId: number; variantCount?: number; totalVariants?: number }
   return {
@@ -241,7 +225,11 @@ async function runSingleImport(
   const target = fixture.varlensTarget!
   const artifact = repoPath(target.artifact!)
   const caseName = `${fixture.id}-case`
-  const raw = await call<unknown>('import', 'start', [artifact, caseName, target.options])
+  const raw = await call<unknown>('import', 'start', [
+    artifact,
+    caseName,
+    { genomeBuild: 'GRCh38', ...target.options }
+  ])
   return await queryScenario(
     call,
     fixture.id,
@@ -295,7 +283,11 @@ async function runZipImport(
   try {
     for (const file of extracted.files.sort()) {
       const caseName = `${fixture.id}-${basename(file).replace(/[^a-zA-Z0-9]+/gu, '-')}`
-      const raw = await call<unknown>('import', 'start', [file, caseName, undefined])
+      const raw = await call<unknown>('import', 'start', [
+        file,
+        caseName,
+        { genomeBuild: 'GRCh38' }
+      ])
       const envelope = importResultToEnvelope(raw)
       const typeCounts = await call<Record<string, number>>('variants', 'typeCounts', [
         envelope.caseId
@@ -525,9 +517,7 @@ function renderReportMarkdown(report: ParityRunReport): string {
 export async function runTaskOnElectron(task: ScenarioTask): Promise<ScenarioSnapshot> {
   let session: LaunchElectronAppResult | undefined
   try {
-    session = await launchElectronApp({ hideWindow: true })
-    await waitForAppShell(session.window)
-    await dismissDisclaimerIfPresent(session.window)
+    session = await launchElectronWithDatabase()
     return await task.run((domain, method, args) => callElectronApi(session!, domain, method, args))
   } finally {
     await session?.cleanup()
@@ -538,7 +528,7 @@ export async function runTaskOnWeb(task: ScenarioTask): Promise<ScenarioSnapshot
   let driver: WebDriver | undefined
   try {
     driver = await startWebDriver()
-    return await task.run((domain, method, args) => webCall(driver!, domain, method, args))
+    return await task.run((domain, method, args) => callWebApi(driver!, domain, method, args))
   } finally {
     await driver?.close()
   }

@@ -54,7 +54,9 @@ describe('web dispatcher adapters: read seams', () => {
     expect(result).toEqual({
       path: 'web:postgres',
       name: 'VarLens Web',
-      encrypted: false
+      encrypted: false,
+      unencryptedMigratable: false,
+      keyManaged: false
     })
   })
 
@@ -102,10 +104,10 @@ describe('web dispatcher adapters: read seams', () => {
 
     expect(reply.code).not.toHaveBeenCalled()
     expect(writeExecute).toHaveBeenCalledWith({ type: 'cases:delete', params: [7] })
-    expect(deps.events.publish).toHaveBeenCalledWith(12, 'cohort:summaryRebuilt', {
+    expect(deps.events.publish).toHaveBeenCalledWith(undefined, 'cohort:summaryRebuilt', {
       is_stale: true
     })
-    expect(deps.events.publish).toHaveBeenCalledWith(12, 'cohort:summaryRebuilt', {
+    expect(deps.events.publish).toHaveBeenCalledWith(undefined, 'cohort:summaryRebuilt', {
       is_stale: false
     })
   })
@@ -186,7 +188,7 @@ describe('web dispatcher adapters: read seams', () => {
     const { overrides } = buildDispatcher(deps)
 
     expect(overrides['database:recentList']).toBeUndefined()
-    expect(overrides['cohort:rebuildSummary']).toBeUndefined()
+    expect(overrides['geneRef:update']).toBeUndefined()
   })
 
   test('database.capabilities reports export as supported (served as browser downloads)', async () => {

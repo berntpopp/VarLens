@@ -19,6 +19,7 @@
 import { unwrapIpcResult } from '../../../shared/types/errors'
 import { useApiService } from './useApiService'
 import { useCaseMetadata } from './useCaseMetadata'
+import { caseDeletionsRunning } from './useStoredCasesChanged'
 import { invalidateServerData } from '../queries/invalidation'
 
 export function useCaseDeletion() {
@@ -31,9 +32,11 @@ export function useCaseDeletion() {
   }
 
   async function deleteCase(caseId: number): Promise<void> {
+    caseDeletionsRunning.value++
     try {
       unwrapIpcResult(await requireApi().cases.delete(caseId))
     } finally {
+      caseDeletionsRunning.value--
       invalidateCase(caseId)
       void invalidateServerData('data-changed')
     }
@@ -41,9 +44,11 @@ export function useCaseDeletion() {
 
   /** @returns the number of cases actually deleted */
   async function deleteCases(caseIds: readonly number[]): Promise<number> {
+    caseDeletionsRunning.value++
     try {
       return unwrapIpcResult(await requireApi().cases.deleteBatch([...caseIds]))
     } finally {
+      caseDeletionsRunning.value--
       caseIds.forEach(invalidateCase)
       void invalidateServerData('data-changed')
     }
@@ -51,9 +56,11 @@ export function useCaseDeletion() {
 
   /** @returns the number of cases actually deleted */
   async function deleteAllCases(): Promise<number> {
+    caseDeletionsRunning.value++
     try {
       return unwrapIpcResult(await requireApi().cases.deleteAll())
     } finally {
+      caseDeletionsRunning.value--
       invalidateAllCases()
       void invalidateServerData('data-changed')
     }

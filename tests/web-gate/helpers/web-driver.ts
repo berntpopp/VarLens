@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -5,6 +6,7 @@ import { join } from 'path'
 import { Pool } from 'pg'
 import type { FastifyInstance } from 'fastify'
 
+import { startRun } from '../../../src/web/client/web-run'
 import type { buildApp as buildAppType, BuildAppOptions } from '../../../src/web/server'
 
 const BOOTSTRAP_PASSWORD = 'web-gate-bootstrap-password-2026'
@@ -58,8 +60,8 @@ async function dropSchema(url: string, schema: string): Promise<void> {
 }
 
 export async function startIsolatedWebSchema(prefix?: string): Promise<IsolatedWebSchema> {
-  const pgUrl = process.env.VARLENS_PG_URL
-  if (pgUrl === undefined || pgUrl.trim() === '') {
+  const pgUrl = process.env.VARLENS_PG_URL ?? ''
+  if (pgUrl.trim() === '') {
     throw new Error('startIsolatedWebSchema requires VARLENS_PG_URL')
   }
 
@@ -175,4 +177,41 @@ export async function startWebDriver(
     await close()
     throw error
   }
+}
+
+/**
+ * A call that is accepted with a run id, as the web client does it: the start
+ * call is answered at once, the result (or the error envelope) is polled for.
+ */
+export function runOnWeb(
+  driver: Pick<WebDriver, 'api'>,
+  kind: Parameters<typeof startRun>[0]['kind'],
+  method: string,
+  args: unknown[]
+): Promise<unknown> {
+  const runId = randomUUID()
+  return startRun(
+    { kind, method, args: [...args, runId], runId },
+    {
+      invoke: async (...[domain, action, callArgs]) =>
+        (await driver.api(domain, action, ...callArgs)).json(),
+      subscribe: () => () => undefined,
+      pollMs: 50
+    }
+  )
+}
+
+/** `import.start` / `import.startMultiFile`, whose optional arguments precede the run id. */
+export function importOnWeb(
+  driver: Pick<WebDriver, 'api'>,
+  method: 'start' | 'startMultiFile',
+  args: unknown[]
+): Promise<unknown> {
+  const optional = method === 'start' ? 3 : 4
+  return runOnWeb(
+    driver,
+    'import',
+    method,
+    Array.from({ length: optional }, (_, i) => args[i])
+  )
 }

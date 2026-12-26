@@ -1,8 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
-import {
-  PostgresAssociationDataBuilder,
-  toPostgresFragment
-} from '../../src/main/storage/postgres/PostgresAssociationDataBuilder'
+import { toPostgresFragment } from '../../src/main/storage/postgres/PostgresAssociationDataBuilder'
+import { PostgresAssociationDataBuilder } from './statistics/support/association-build'
 import { buildSummaryQueryParts } from '../../src/main/storage/postgres/postgres-cohort-summary-query'
 import {
   buildPostgresVariantQueryParts,
@@ -52,7 +50,7 @@ describe('Domain 4 storage & SQL regression suite', () => {
     const filterSort = buildPostgresVariantQueryParts({ case_id: 1 }, '"public"', [
       { key: 'filter', order: 'asc' }
     ])
-    expect(filterSort.orderBySql).toContain('v.filter ASC')
+    expect(filterSort.orderBySql).toContain('v.filter COLLATE "C" ASC')
     expect(resolveSortColumn('filter')).toEqual({ sql: 'variants.filter', isExtension: false })
   })
 
@@ -186,7 +184,8 @@ describe('Domain 4 storage & SQL regression suite', () => {
         gt_num: '0/1',
         dosage: 1,
         gnomad_af: 0.001,
-        cadd: 25
+        cadd: 25,
+        total_genes: '2'
       },
       {
         gene_symbol: 'TP53',
@@ -195,35 +194,25 @@ describe('Domain 4 storage & SQL regression suite', () => {
         gt_num: '1/1',
         dosage: 2,
         gnomad_af: 0.002,
-        cadd: 30
+        cadd: 30,
+        total_genes: '2'
       }
     ]
     const release = vi.fn()
-    const clientQuery = vi.fn((arg: unknown) => {
-      if (typeof arg === 'string') return Promise.resolve({ rows: [] })
-      // QueryStream instance — return an async iterable over streamedRows
-      return {
-        async *[Symbol.asyncIterator]() {
-          for (const row of streamedRows) yield row
-        }
-      }
+    const clientQuery = vi.fn(async (sql: string) => {
+      if (sql.startsWith('FETCH')) return { rows: streamedRows }
+      if (sql.includes('SELECT DISTINCT genome_build'))
+        return { rows: [{ genome_build: 'GRCh38' }] }
+      if (sql.startsWith('SELECT COUNT(*)')) return { rows: [{ count: '1' }] }
+      return { rows: [] }
     })
     const connect = vi.fn(async () => ({
       query: clientQuery,
       release,
       connectionParameters: { query_timeout: 30_000 }
     }))
-    const poolQuery = vi.fn(async (sql: string) => {
-      if (sql.includes('SELECT DISTINCT genome_build'))
-        return { rows: [{ genome_build: 'GRCh38' }] }
-      if (sql.includes('SELECT COUNT(*)')) return { rows: [{ count: '1' }] }
-      throw new Error(`Unexpected unstreamed query: ${sql}`)
-    })
 
-    const builder = new PostgresAssociationDataBuilder(
-      { query: poolQuery, connect } as never,
-      'public'
-    )
+    const builder = new PostgresAssociationDataBuilder({ connect } as never, 'public')
     const result = await builder.build([1], [2], {}, [])
     expect(connect).toHaveBeenCalledTimes(1)
     expect(release).toHaveBeenCalledTimes(1)

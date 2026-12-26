@@ -38,11 +38,6 @@ export async function acquireWorkspaceImportLock(client: Queryable, schema: stri
   }
 }
 
-/** Release the lock taken by {@link acquireWorkspaceImportLock} on this connection. */
-export async function releaseWorkspaceImportLock(client: Queryable, schema: string): Promise<void> {
-  await client.query(`SELECT pg_advisory_unlock(${IMPORT_LOCK_KEYS_SQL})`, [schema])
-}
-
 /**
  * Verify that backend `holderPid` holds this workspace's import lock. A leased
  * worker must fail closed: without the lock nothing stops a second import, or

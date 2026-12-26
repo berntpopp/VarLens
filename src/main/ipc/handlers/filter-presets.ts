@@ -1,4 +1,6 @@
 import { wrapHandler } from '../errorHandler'
+import { expectedArgument } from '../expected-argument'
+import { readDb } from '../../database/read-db'
 import type { HandlerDependencies } from '../types'
 import {
   FilterPresetIdSchema,
@@ -24,7 +26,7 @@ export function registerFilterPresetHandlers({
       if (session.capabilities.backend === 'postgres') {
         return await session.getReadExecutor().execute({ type: 'presets:list', params: [] })
       }
-      return getDb().filterPresets.listPresets()
+      return await readDb(getDb(), 'presets:list')
     })
   })
 
@@ -42,30 +44,34 @@ export function registerFilterPresetHandlers({
     })
   })
 
-  ipcMain.handle('presets:update', async (_event, id: unknown, updates: unknown) => {
-    return wrapHandler(async () => {
-      const validatedId = FilterPresetIdSchema.safeParse(id)
-      if (!validatedId.success) {
-        mainLogger.error(`Invalid presets:update id: ${validatedId.error.message}`, 'presets')
-        throw new Error('Invalid preset ID')
-      }
-      const validatedUpdates = FilterPresetUpdateSchema.safeParse(updates)
-      if (!validatedUpdates.success) {
-        mainLogger.error(
-          `Invalid presets:update params: ${validatedUpdates.error.message}`,
-          'presets'
-        )
-        throw new Error('Invalid preset update parameters')
-      }
-      const session = getDbManager().getCurrentSession()
-      return await session.getWriteExecutor().execute({
-        type: 'presets:update',
-        params: [validatedId.data, validatedUpdates.data]
+  ipcMain.handle(
+    'presets:update',
+    async (_event, id: unknown, updates: unknown, expected: unknown) => {
+      return wrapHandler(async () => {
+        const validatedId = FilterPresetIdSchema.safeParse(id)
+        if (!validatedId.success) {
+          mainLogger.error(`Invalid presets:update id: ${validatedId.error.message}`, 'presets')
+          throw new Error('Invalid preset ID')
+        }
+        const validatedUpdates = FilterPresetUpdateSchema.safeParse(updates)
+        if (!validatedUpdates.success) {
+          mainLogger.error(
+            `Invalid presets:update params: ${validatedUpdates.error.message}`,
+            'presets'
+          )
+          throw new Error('Invalid preset update parameters')
+        }
+        const session = getDbManager().getCurrentSession()
+        return await session.getWriteExecutor().execute({
+          type: 'presets:update',
+          params: [validatedId.data, validatedUpdates.data],
+          expected: expectedArgument('presets:update', expected)
+        })
       })
-    })
-  })
+    }
+  )
 
-  ipcMain.handle('presets:delete', async (_event, id: unknown) => {
+  ipcMain.handle('presets:delete', async (_event, id: unknown, expected: unknown) => {
     return wrapHandler(async () => {
       const validatedId = FilterPresetIdSchema.safeParse(id)
       if (!validatedId.success) {
@@ -73,9 +79,11 @@ export function registerFilterPresetHandlers({
         throw new Error('Invalid preset ID')
       }
       const session = getDbManager().getCurrentSession()
-      await session
-        .getWriteExecutor()
-        .execute({ type: 'presets:delete', params: [validatedId.data] })
+      await session.getWriteExecutor().execute({
+        type: 'presets:delete',
+        params: [validatedId.data],
+        expected: expectedArgument('presets:delete', expected)
+      })
       return undefined
     })
   })

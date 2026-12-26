@@ -1,5 +1,5 @@
 import { jStat } from 'jstat'
-import type { WeightScheme } from './types'
+import type { SampleBurdenData, WeightScheme } from './types'
 
 /**
  * Variant weight from the ALT allele frequency `maf` among the analysed
@@ -19,18 +19,21 @@ export function computeWeight(scheme: WeightScheme, maf: number, cadd: number | 
 }
 
 /**
- * Compute burden score for a sample: sum of weighted dosages.
+ * Burden score per sample: sum of weighted dosages. The samples of a gene share one frequency
+ * and one CADD array, so the weights are computed once per variant, not once per sample.
  */
-export function computeBurdenScore(
-  dosages: number[],
-  mafs: number[],
-  cadds: (number | null)[],
-  scheme: WeightScheme
-): number {
-  let burden = 0
-  for (let i = 0; i < dosages.length; i++) {
-    const w = computeWeight(scheme, mafs[i], cadds[i])
-    burden += w * dosages[i]
-  }
-  return burden
+export function computeBurdenScores(samples: SampleBurdenData[], scheme: WeightScheme): number[] {
+  let mafs: number[] | null = null
+  let cadds: (number | null)[] | null = null
+  let weights: number[] = []
+  return samples.map((sample) => {
+    if (sample.variant_mafs !== mafs || sample.variant_cadds !== cadds) {
+      mafs = sample.variant_mafs
+      cadds = sample.variant_cadds
+      weights = mafs.map((maf, i) => computeWeight(scheme, maf, sample.variant_cadds[i]))
+    }
+    let burden = 0
+    for (let i = 0; i < sample.dosages.length; i++) burden += weights[i] * sample.dosages[i]
+    return burden
+  })
 }

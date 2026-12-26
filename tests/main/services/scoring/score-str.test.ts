@@ -27,6 +27,8 @@ function fixtureStatuses(): Map<string, string | null> {
 
 const WEIGHTS = { impact: 1, pathogenicity: 1, rarity: 1, clinvar: 1, phenotype: 0 }
 
+const CASE = { build: 'GRCh38', sex: null }
+
 describe('scoreStr()', () => {
   it('full_mutation status with known disease -> impact + pathogenicity, no ClinVar without annotation', () => {
     const row = buildShortlistCandidate({
@@ -110,9 +112,9 @@ describe('scoreStr()', () => {
         clinvar: null
       })
       expect(scoreStr(row).clinvar).toBe(0)
-      expect(scoreRow(row, { weights: WEIGHTS, clinvarPinTop: true }).rank_clinvar_pinned).toBe(
-        false
-      )
+      expect(
+        scoreRow(row, { weights: WEIGHTS, clinvarPinTop: true }, CASE).rank_clinvar_pinned
+      ).toBe(false)
     }
   )
 
@@ -129,9 +131,9 @@ describe('scoreStr()', () => {
         clinvar
       })
       expect(scoreStr(row).clinvar).toBe(boost)
-      expect(scoreRow(row, { weights: WEIGHTS, clinvarPinTop: true }).rank_clinvar_pinned).toBe(
-        true
-      )
+      expect(
+        scoreRow(row, { weights: WEIGHTS, clinvarPinTop: true }, CASE).rank_clinvar_pinned
+      ).toBe(true)
     }
   )
 

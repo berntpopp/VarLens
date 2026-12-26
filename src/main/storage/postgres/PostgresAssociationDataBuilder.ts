@@ -4,33 +4,37 @@
  * Same filter semantics: the WHERE clause comes from the shared
  * `buildBaseWhere` (scope `cohort-burden`) and `buildExtensionJoinClauses`
  * helpers, rewritten from SQLite placeholders/collation to Postgres. Rows are
- * grouped into per-gene contingency data by the shared `contingency.ts`, so
- * desktop and web feed identical inputs to the statistical tests.
+ * grouped into genes by the shared `GeneBatcher`, so desktop and web feed
+ * identical inputs to the statistical tests.
  */
-import type { Pool } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 
 import { buildBaseWhere, type BaseFilterInput } from '../../database/variant-where-builder'
+import { escapeLikePattern } from '../../database/search/search-clause-emitter'
 import { buildExtensionJoinClauses } from '../../database/variant-extension-registry'
 import {
   assertSingleGenomeBuild,
   buildCovariateMap,
-  buildGeneContingencyData,
   type AssociationVariantRow,
   type CaseMetaRow,
   type CaseMetricRow
 } from '../../statistics/contingency'
-import type {
-  AssociationBuildResult,
-  GeneContingencyData,
-  VariantFilters
-} from '../../statistics/types'
+import { emptyBatch, GeneBatcher } from '../../statistics/gene-batches'
+import { geneListKeys, resolveGeneList, type ResolvedGeneList } from '../../statistics/gene-list'
+import type { AssociationBatch, AssociationRunNotes, VariantFilters } from '../../statistics/types'
 import { gtDosageSql } from '../../../shared/sql/genotype-dosage'
 import { autosomeSql, chrRankSql } from '../../../shared/sql/chromosome-order'
 import { quoteIdentifier } from './identifiers'
 import { carrierRanks } from './cohort-summary-representative-sql'
-import { streamLongQuery } from './long-running-client'
+import { liftClientQueryTimeout, runOrDestroy } from './long-running-client'
 
-type Queryable = Pick<Pool, 'query'> & Partial<Pick<Pool, 'connect'>>
+type Queryable = Pick<PoolClient, 'query'>
+
+/** Reading and sorting the variants of a large cohort outlasts the 30 s of pooled queries. */
+const STATEMENT_TIMEOUT_MS = 30 * 60 * 1000
+/** Between two fetches the run may test a batch of genes, but not stop. */
+const IDLE_TIMEOUT_MS = 5 * 60 * 1000
+const FETCH_ROWS = 2000
 
 const EXTENSION_TABLES = ['variant_sv', 'variant_cnv', 'variant_str']
 
@@ -84,18 +88,46 @@ export class PostgresAssociationDataBuilder {
   private readonly schemaName: string
 
   constructor(
-    private readonly pool: Queryable,
+    private readonly pool: Pick<Pool, 'connect'>,
     schema: string
   ) {
     this.schemaName = quoteIdentifier(schema)
   }
 
-  async build(
+  /**
+   * The genes of a run, in order of their symbol, all from one snapshot on one connection. It goes
+   * back to the pool after the last batch, or when the caller stops.
+   */
+  async *batches(
     groupA_ids: number[],
     groupB_ids: number[],
     filters: VariantFilters,
     covariateNames: string[]
-  ): Promise<AssociationBuildResult> {
+  ): AsyncGenerator<AssociationBatch> {
+    const client = await this.pool.connect()
+    const restoreQueryTimeout = liftClientQueryTimeout(client)
+    let failure: Error | undefined
+    try {
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
+      await client.query(`SET LOCAL statement_timeout = ${STATEMENT_TIMEOUT_MS}`)
+      await client.query(`SET LOCAL idle_in_transaction_session_timeout = ${IDLE_TIMEOUT_MS}`)
+      // Every row is read: plan for all of them, not for a quick first page.
+      await client.query('SET LOCAL cursor_tuple_fraction = 1')
+      yield* this.readBatches(client, groupA_ids, groupB_ids, filters, covariateNames)
+    } finally {
+      failure = await runOrDestroy(client, 'ROLLBACK')
+      restoreQueryTimeout()
+      client.release(failure)
+    }
+  }
+
+  private async *readBatches(
+    client: Queryable,
+    groupA_ids: number[],
+    groupB_ids: number[],
+    requested: VariantFilters,
+    covariateNames: string[]
+  ): AsyncGenerator<AssociationBatch> {
     if (
       new Set(groupA_ids).size !== groupA_ids.length ||
       new Set(groupB_ids).size !== groupB_ids.length
@@ -104,43 +136,65 @@ export class PostgresAssociationDataBuilder {
     }
 
     const allIds = [...groupA_ids, ...groupB_ids]
-    if (allIds.length === 0) return { genes: [], non_autosomal_variants: 0 }
+    if (allIds.length === 0) {
+      yield emptyBatch({ non_autosomal_variants: 0 })
+      return
+    }
 
-    const builds = await this.pool.query<{ genome_build: string | null }>(
+    const builds = await client.query<{ genome_build: string | null }>(
       `SELECT DISTINCT genome_build FROM ${this.schemaName}.cases WHERE id = ANY($1::bigint[])`,
       [allIds]
     )
     assertSingleGenomeBuild(builds.rows.map((r) => r.genome_build))
 
-    const non_autosomal_variants = await this.countNonAutosomalVariants(allIds, filters)
-    // Load covariates before opening the cursor stream so single-connection pools never deadlock.
+    const geneList = await this.resolveGenes(client, allIds, requested.gene_list)
+    if (geneList?.symbols.length === 0) {
+      yield emptyBatch({ non_autosomal_variants: 0, unmatched_genes: geneList.unmatched })
+      return
+    }
+    const filters: VariantFilters = { ...requested, gene_list: geneList?.symbols }
+    const notes: AssociationRunNotes = {
+      non_autosomal_variants: await this.countNonAutosomalVariants(client, allIds, filters),
+      ...(geneList !== null && { unmatched_genes: geneList.unmatched })
+    }
     const covariateMap =
       covariateNames.length > 0
-        ? await this.loadCovariates(allIds, covariateNames)
+        ? await this.loadCovariates(client, allIds, covariateNames)
         : new Map<number, number[]>()
 
-    // Stream rows ordered by gene_symbol COLLATE "C" and flush per gene so WGS
-    // cohort burden runs never buffer every variant row in memory or hit the 30s timeout.
-    const genes: GeneContingencyData[] = []
-    let currentGene: string | null = null
-    let currentGeneRows: AssociationVariantRow[] = []
-
-    for await (const row of this.streamVariantRows(allIds, filters)) {
-      if (currentGene !== null && row.gene_symbol !== currentGene) {
-        genes.push(
-          ...buildGeneContingencyData(currentGeneRows, groupA_ids, groupB_ids, covariateMap)
-        )
-        currentGeneRows = []
+    const batcher = new GeneBatcher(groupA_ids, groupB_ids, covariateMap, notes)
+    await this.openVariantRows(client, allIds, filters)
+    for (;;) {
+      const { rows } = await client.query<Record<string, unknown>>(
+        `FETCH FORWARD ${FETCH_ROWS} FROM association_rows`
+      )
+      for (const row of rows) {
+        const batch = batcher.add(toAssociationVariantRow(row), Number(row.total_genes))
+        if (batch !== null) yield batch
       }
-      currentGene = row.gene_symbol
-      currentGeneRows.push(row)
+      if (rows.length < FETCH_ROWS) break
     }
+    yield batcher.last()
+  }
 
-    if (currentGeneRows.length > 0) {
-      genes.push(...buildGeneContingencyData(currentGeneRows, groupA_ids, groupB_ids, covariateMap))
-    }
-
-    return { genes, non_autosomal_variants }
+  /** The stored spellings of the listed genes in the selected cases; null without a gene list. */
+  private async resolveGenes(
+    client: Queryable,
+    allIds: number[],
+    geneList: string[] | undefined
+  ): Promise<ResolvedGeneList | null> {
+    const keys = geneListKeys(geneList ?? [])
+    if (geneList === undefined || keys.length === 0) return null
+    // ILIKE without wildcards is equality without case, and can use the trigram index.
+    const { rows } = await client.query<{ gene_symbol: string }>(
+      `SELECT DISTINCT gene_symbol FROM ${this.schemaName}."variants"
+        WHERE case_id = ANY($1::bigint[]) AND gene_symbol ILIKE ANY($2::text[])`,
+      [allIds, keys.map(escapeLikePattern)]
+    )
+    return resolveGeneList(
+      geneList,
+      rows.map((row) => row.gene_symbol)
+    )
   }
 
   private buildSiteFilter(
@@ -186,6 +240,7 @@ export class PostgresAssociationDataBuilder {
   }
 
   private async countNonAutosomalVariants(
+    client: Queryable,
     allIds: number[],
     filters: VariantFilters
   ): Promise<number> {
@@ -195,7 +250,7 @@ export class PostgresAssociationDataBuilder {
       `${chrRankSql('v.chr')} > 22`
     )
 
-    const result = await this.pool.query<{ count: string }>(
+    const result = await client.query<{ count: string }>(
       `SELECT COUNT(*) FROM (
          SELECT DISTINCT v.chr, v.pos, v.ref, v.alt
          FROM ${this.schemaName}."variants" v
@@ -207,10 +262,12 @@ export class PostgresAssociationDataBuilder {
     return Number(result.rows[0].count)
   }
 
-  private async *streamVariantRows(
+  /** Open the cursor `association_rows`, in gene order. */
+  private async openVariantRows(
+    client: Queryable,
     allIds: number[],
     filters: VariantFilters
-  ): AsyncGenerator<AssociationVariantRow> {
+  ): Promise<void> {
     const { joins, whereParts, params } = this.buildSiteFilter(
       allIds,
       filters,
@@ -230,35 +287,27 @@ export class PostgresAssociationDataBuilder {
               r.gt_num,
               ${gtDosageSql('r.gt_num')} AS dosage,
               r.gnomad_af,
-              r.cadd
+              r.cadd,
+              (SELECT COUNT(DISTINCT gene_symbol) FROM selected) AS total_genes
          FROM selected s
          JOIN ${this.schemaName}."variants" r ON r.chr = s.chr AND r.pos = s.pos AND r.ref = s.ref AND r.alt = s.alt
         WHERE r.case_id IN (SELECT id FROM picked)
         ORDER BY s.gene_symbol COLLATE "C", r.chr COLLATE "C", r.pos, r.ref COLLATE "C", r.alt COLLATE "C", r.case_id`
 
-    if (typeof this.pool.connect === 'function') {
-      for await (const row of streamLongQuery(this.pool as Pick<Pool, 'connect'>, sql, params)) {
-        yield toAssociationVariantRow(row)
-      }
-      return
-    }
-
-    const result = await this.pool.query<Record<string, unknown>>(sql, params)
-    for (const row of result.rows) {
-      yield toAssociationVariantRow(row)
-    }
+    await client.query(`DECLARE association_rows NO SCROLL CURSOR FOR ${sql}`, params)
   }
 
   private async loadCovariates(
+    client: Queryable,
     caseIds: number[],
     covariateNames: string[]
   ): Promise<Map<number, number[]>> {
-    const meta = await this.pool.query<Record<string, unknown>>(
+    const meta = await client.query<Record<string, unknown>>(
       `SELECT case_id, sex, age FROM ${this.schemaName}."case_metadata"
         WHERE case_id = ANY($1::bigint[])`,
       [caseIds]
     )
-    const metrics = await this.pool.query<Record<string, unknown>>(
+    const metrics = await client.query<Record<string, unknown>>(
       `SELECT cm.case_id, md.name, cm.numeric_value
          FROM ${this.schemaName}."case_metrics" cm
          JOIN ${this.schemaName}."metric_definitions" md ON cm.metric_id = md.id

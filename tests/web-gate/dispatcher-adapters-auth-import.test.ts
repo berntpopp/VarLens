@@ -10,7 +10,11 @@ import { PasswordPolicyError } from '../../src/web/auth/PostgresWebAuthService'
 import { buildDispatcher } from '../../src/web/server/dispatcher'
 import { AppMetrics } from '../../src/web/server/metrics'
 import { stageExistingFileUpload } from '../../src/web/server/routes/upload-staging'
-import { makeDeps, startBatchAndAwaitResult } from './helpers/dispatcher-adapters'
+import {
+  makeDeps,
+  startBatchAndAwaitResult,
+  startImportAndAwaitResult
+} from './helpers/dispatcher-adapters'
 
 const ZIP_WITH_ONE_JSON_BASE64 =
   'UEsDBBQAAAgIAJRRwVwz5c4EEQAAAA8AAAARAAAAd2ViLXppcC1jYXNlLmpzb26rVkpOLE5Vsl' +
@@ -186,7 +190,8 @@ describe('web dispatcher adapters: auth and import', () => {
     const request = {
       session: {
         user: { id: 1, username: 'admin', role: 'admin', passwordChangedAt: null },
-        mustChangePassword: true
+        mustChangePassword: true,
+        sid: 'sid-1'
       }
     }
 
@@ -213,6 +218,9 @@ describe('web dispatcher adapters: auth and import', () => {
       .map(([task]) => task)
       .filter((task) => task.type === 'audit:append')
       .map((task) => task.params[0])
+    // Once, for the change that succeeded: the open event streams reconnect
+    // with the new cookie instead of being revoked.
+    expect(deps.events.reopenSession).toHaveBeenCalledExactlyOnceWith('sid-1')
     expect(audits).toEqual([
       expect.objectContaining({
         action_type: 'auth_password_change',
@@ -658,7 +666,8 @@ describe('web dispatcher adapters: auth and import', () => {
         userMessage: "case 'SAMPLE' already exists"
       })
       const { overrides } = buildDispatcher(deps)
-      const request = { session: { user: { id: 7, username: 'admin', role: 'admin' } } }
+      const log = { error: vi.fn(), warn: vi.fn(), info: vi.fn() }
+      const request = { log, session: { user: { id: 7, username: 'admin', role: 'admin' } } }
 
       const { accepted, result: batchResult } = await startBatchAndAwaitResult(
         overrides,
@@ -883,18 +892,23 @@ describe('web dispatcher adapters: auth and import', () => {
         sourcePath
       })
       const { deps, importSingleFile, reply } = makeDeps()
+      deps.metrics = new AppMetrics({ app: 'varlens', environment: 'dev' })
       const { overrides } = buildDispatcher(deps)
       const request = { session: { user: { id: 7, username: 'admin', role: 'admin' } } }
 
-      const result = await overrides['import:start'].handle(
+      const { result } = await startImportAndAwaitResult(
+        'import:start',
+        overrides,
         [upload.ref, 'Case A', { genomeBuild: 'GRCh38' }],
-        request as never,
-        reply as never,
+        request,
+        reply,
         deps
       )
 
       expect(reply.code).not.toHaveBeenCalled()
       expect(result).toMatchObject({ caseId: 11, variantCount: 2 })
+      // Counted when it ended, not when it was accepted.
+      expect(deps.metrics.metricsText()).toMatch(/operation="import",result="success"\} 1/)
       expect(importSingleFile).toHaveBeenCalledWith(
         expect.objectContaining({
           filePath: upload.storedPath,
@@ -938,10 +952,12 @@ describe('web dispatcher adapters: auth and import', () => {
       })
       const { overrides } = buildDispatcher(deps)
       const request = { session: { user: { id: 7, username: 'admin', role: 'admin' } } }
-      await overrides['import:start'].handle(
+      await startImportAndAwaitResult(
+        'import:start',
+        overrides,
         [upload.ref, 'Case A'],
-        request as never,
-        reply as never,
+        request,
+        reply,
         deps
       )
 
@@ -1029,7 +1045,9 @@ describe('web dispatcher adapters: auth and import', () => {
       const { overrides } = buildDispatcher(deps)
       const request = { session: { user: { id: 7, username: 'admin', role: 'admin' } } }
 
-      await overrides['import:startMultiFile'].handle(
+      await startImportAndAwaitResult(
+        'import:startMultiFile',
+        overrides,
         [
           'Case A',
           [
@@ -1043,8 +1061,8 @@ describe('web dispatcher adapters: auth and import', () => {
           { genomeBuild: 'GRCh38' },
           { bedPadding: 10, passOnly: true, minQual: 30, minGq: null }
         ],
-        request as never,
-        reply as never,
+        request,
+        reply,
         deps
       )
 
@@ -1148,15 +1166,17 @@ describe('web dispatcher adapters: auth and import', () => {
       const { overrides } = buildDispatcher(deps)
       const request = { session: { user: { id: 7, username: 'admin', role: 'admin' } } }
 
-      await overrides['import:startMultiFile'].handle(
+      await startImportAndAwaitResult(
+        'import:startMultiFile',
+        overrides,
         [
           'Case A',
           [{ filePath: vcfUpload.ref, variantType: 'snv', caller: null, annotationFormat: null }],
           { genomeBuild: 'GRCh38' },
           { bedFile: bedUpload.ref, bedPadding: 10 }
         ],
-        request as never,
-        reply as never,
+        request,
+        reply,
         deps
       )
 
@@ -1245,7 +1265,9 @@ describe('web dispatcher adapters: auth and import', () => {
       const { overrides } = buildDispatcher(deps)
       const request = { session: { user: { id: 7, username: 'admin', role: 'admin' } } }
 
-      await overrides['import:startMultiFile'].handle(
+      await startImportAndAwaitResult(
+        'import:startMultiFile',
+        overrides,
         [
           'Case A',
           [
@@ -1259,8 +1281,8 @@ describe('web dispatcher adapters: auth and import', () => {
           { genomeBuild: 'GRCh38' },
           null
         ],
-        request as never,
-        reply as never,
+        request,
+        reply,
         deps
       )
 

@@ -69,9 +69,9 @@ export function registerExportHandlers({
           `Invalid export:revealInFolder params: ${validated.error.message}`
         )
       }
-      if (!isAllowedExportRevealPath(validated.data)) {
+      if (!(await isAllowedExportRevealPath(validated.data))) {
         throw new InvalidParametersError(
-          `export:revealInFolder: path has no successful export authority: ${validated.data}`,
+          'export:revealInFolder: path has no successful export authority',
           'The exported file is no longer available to reveal.'
         )
       }
@@ -91,13 +91,9 @@ export function registerExportHandlers({
           throw new Error('Invalid parameters')
         }
 
-        mainLogger.debug(
-          `Export handler called with caseId=${validated.data.caseId}, caseName=${validated.data.caseName}`,
-          'export'
-        )
+        mainLogger.debug(`Export handler called with caseId=${validated.data.caseId}`, 'export')
 
-        const session = getDbManager().getCurrentSession()
-        const isPostgres = session.capabilities.backend === 'postgres'
+        const isPostgres = getDbManager().getCurrentSession().capabilities.backend === 'postgres'
 
         // Pre-check count/limit BEFORE showing save dialog to avoid
         // the user picking a file path only to be told the export is too large.
@@ -136,7 +132,7 @@ export function registerExportHandlers({
           if (result.canceled === true || result.filePath === undefined || result.filePath === '') {
             return { success: false, cancelled: true }
           }
-          assertNotDatabaseFile(result.filePath, getDbManager)
+          await assertNotDatabaseFile(result.filePath, getDbManager)
           outputFilePath = result.filePath
         }
 
@@ -150,6 +146,8 @@ export function registerExportHandlers({
         }
 
         if (isPostgres) {
+          // Asked for again: refused when another database was opened during the dialog.
+          const session = getDbManager().getCurrentSession()
           const rows = (await session.getReadExecutor().execute({
             type: 'export:variants',
             params: [
@@ -168,7 +166,7 @@ export function registerExportHandlers({
                   validated.data.filters.variant_type
                 )
               : await exportPostgresVariants(rows, outputFilePath, exportCallbacks)
-          if (result.success) addAllowedExportRevealPath(outputFilePath)
+          if (result.success) await addAllowedExportRevealPath(outputFilePath)
           return result
         }
 
@@ -184,7 +182,7 @@ export function registerExportHandlers({
           outputFilePath,
           exportCallbacks
         )
-        if (result.success) addAllowedExportRevealPath(outputFilePath)
+        if (result.success) await addAllowedExportRevealPath(outputFilePath)
         return result
       })
     }
@@ -199,12 +197,8 @@ export function registerExportHandlers({
         throw new Error('Invalid parameters')
       }
 
-      mainLogger.debug(
-        `Cohort export handler called with params: ${JSON.stringify(validated.data)}`,
-        'export'
-      )
-      const session = getDbManager().getCurrentSession()
-      const isPostgres = session.capabilities.backend === 'postgres'
+      mainLogger.debug('Cohort export handler called', 'export')
+      const isPostgres = getDbManager().getCurrentSession().capabilities.backend === 'postgres'
       const defaultFileName = `cohort_variants_${new Date().toISOString().slice(0, 10)}.${isPostgres ? 'csv' : 'xlsx'}`
       let outputFilePath = automatedExportPath(defaultFileName)
       const mainWindow = BrowserWindow.getAllWindows()[0]
@@ -235,7 +229,7 @@ export function registerExportHandlers({
         if (result.canceled === true || result.filePath === undefined || result.filePath === '') {
           return { success: false, cancelled: true }
         }
-        assertNotDatabaseFile(result.filePath, getDbManager)
+        await assertNotDatabaseFile(result.filePath, getDbManager)
         outputFilePath = result.filePath
       }
 
@@ -249,17 +243,18 @@ export function registerExportHandlers({
       }
 
       if (isPostgres) {
+        const session = getDbManager().getCurrentSession()
         const rows = (await session.getReadExecutor().execute({
           type: 'export:cohort',
           params: [validated.data]
         })) as AsyncIterable<Record<string, unknown>>
         const result = await exportPostgresCohort(rows, outputFilePath, exportCallbacks)
-        if (result.success) addAllowedExportRevealPath(outputFilePath)
+        if (result.success) await addAllowedExportRevealPath(outputFilePath)
         return result
       }
 
       const result = await exportCohort(getDb, validated.data, outputFilePath, exportCallbacks)
-      if (result.success) addAllowedExportRevealPath(outputFilePath)
+      if (result.success) await addAllowedExportRevealPath(outputFilePath)
       return result
     })
   })

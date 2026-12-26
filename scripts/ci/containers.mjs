@@ -13,6 +13,10 @@ import { receiptImages } from './container-images.mjs'
 import { runTool as pinnedTool } from './tools.mjs'
 import { createScratch as diskScratch } from './scratch.mjs'
 
+/** The same image as in docker-compose.postgres.yml and the workflows. */
+export const POSTGRES_IMAGE =
+  'postgres:16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084'
+
 const uniqueName = (kind) => `varlens-ci-${kind}-${randomUUID()}`
 const nativeProbe = `(async () => {
   require('./out/web/server.cjs');
@@ -115,7 +119,7 @@ export function createContainerServices(dependencies = {}) {
           'POSTGRES_DB=varlens_ci',
           '--env',
           `POSTGRES_PASSWORD=${password}`,
-          'postgres:16',
+          POSTGRES_IMAGE,
           // WAL lives on the 1 GiB data tmpfs; the PG16 default max_wal_size (1 GB) can fill it.
           '-c',
           'max_wal_size=256MB'

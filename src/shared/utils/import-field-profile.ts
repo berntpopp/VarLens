@@ -116,6 +116,8 @@ export class FieldProfileResolver {
   private distinctFields = 0
   private nameChars = 0
   private readonly used = new Map<string, Set<string>>()
+  /** Keys given by `textKey`, by source label. */
+  private readonly textKeys = new Map<string, string>()
   /** VCF header Type/Number by source label, for the dictionary. */
   private readonly headerDefs = new Map<string, { type: string; number: string }>()
 
@@ -221,6 +223,18 @@ export class FieldProfileResolver {
     sources.add(label)
   }
 
+  /** The key of a text kept only because no column or canonical key can show it. */
+  textKey(origin: FieldOrigin, name: string): string {
+    const label = sourceLabel(origin, name)
+    let key = this.textKeys.get(label)
+    if (key === undefined) {
+      key = this.uniqueKey(normaliseInfoKey(name))
+      this.textKeys.set(label, key)
+    }
+    this.noteUse(key, label)
+    return key
+  }
+
   record(): FieldRecord {
     return new FieldRecord(this)
   }
@@ -252,12 +266,24 @@ export class FieldRecord {
     const { key, canonical } = field
     if (key === null) return
     if (canonical !== null) this.addCandidate(canonical, field.label, name, text)
-    if (canonical !== null && key === canonical.key) return
+    if (canonical !== null && key === canonical.key) {
+      // Several different frequencies have no canonical value: keep what the file says.
+      if (canonical.mustAgree === true && new Set(numbersIn(text)).size > 1) {
+        this.keep(origin, name, text)
+      }
+      return
+    }
     this.values.set(key, text)
     if (!field.noted) {
       field.noted = true
       this.resolver.noteUse(key, field.label)
     }
+  }
+
+  /** The text of a column that could not show it as a number, under the source field's name. */
+  keep(origin: FieldOrigin, name: string, text: string): void {
+    if (this.resolver.isKept(origin, name))
+      this.values.set(this.resolver.textKey(origin, name), text)
   }
 
   /** A value already stored in a column that also feeds a canonical key. */
@@ -341,6 +367,7 @@ function deriveCanonical(
     }
     const nums = numbersIn(candidate.text)
     if (nums.length === 0) continue
+    if (field.mustAgree === true && new Set(nums).size > 1) return null
     const value = Math.max(...nums)
     sources.push(label)
     if (field.combine === 'first') return { value: String(value), sources }

@@ -37,7 +37,7 @@ describe('InlineEditableText', () => {
     await wrapper.find('.editable-text').trigger('click')
     await wrapper.find('textarea').setValue('new')
     await wrapper.find('textarea').trigger('blur')
-    expect(save).toHaveBeenCalledWith('new')
+    expect(save).toHaveBeenCalledWith('new', new Set(['old']))
     wrapper.unmount()
   })
 

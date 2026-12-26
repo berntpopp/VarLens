@@ -12,13 +12,14 @@
 import Bottleneck from 'bottleneck'
 import { bareContig } from '../../../shared/utils/contig'
 import { canonicalGenomeBuildId } from '../../../shared/config/genome-builds.config'
-import { ApiCache } from './ApiCache'
+import type { ResponseCache } from './ApiCache'
 import {
   VepResponseSchema,
   type VepResponse,
   type VepTranscriptConsequence
 } from './schemas/vep-response'
 import type { VepFetchResult } from '../../../shared/types/api-enrichment'
+import { selectPreferredVepTranscript } from '../../../shared/utils/vep-transcript'
 import { getSpliceAIMaxDelta } from './clinical-thresholds'
 import { mainLogger } from '../MainLogger'
 import { API_CONFIG } from '../../../shared/config'
@@ -50,8 +51,9 @@ export function resolveVepBuild(genomeBuild?: string): VepGenomeBuild {
 }
 
 /**
- * Cache key for a VEP lookup. `v3`: includes genome build so GRCh37 and GRCh38
- * coordinates never collide or reuse wrong-build responses from `v2`.
+ * Cache key for a VEP lookup. The version changes with the request: `v3` added
+ * the genome build, `v4` the MANE, canonical and HGVS fields (a `v3` response
+ * lacks them and must not be served).
  */
 export function vepCacheKey(
   chr: string,
@@ -61,7 +63,7 @@ export function vepCacheKey(
   genomeBuild?: string
 ): string {
   const build = resolveVepBuild(genomeBuild)
-  return `vep:v3:${build}:${normalizeChromosome(chr)}:${pos}:${ref}:${alt}`
+  return `vep:v4:${build}:${normalizeChromosome(chr)}:${pos}:${ref}:${alt}`
 }
 
 /**
@@ -106,13 +108,13 @@ export interface ExtractedScores {
 }
 
 export class VepApiClient {
-  private cache: ApiCache | null
+  private cache: ResponseCache | null
   private limiter: Bottleneck
   private abortController: AbortController | undefined
   private readonly baseUrl = 'https://rest.ensembl.org'
   private readonly baseUrlGrch37 = 'https://grch37.rest.ensembl.org'
 
-  constructor(cache: ApiCache | null) {
+  constructor(cache: ResponseCache | null) {
     this.cache = cache
 
     // Configure Bottleneck for VEP rate limits
@@ -188,40 +190,11 @@ export class VepApiClient {
       ])
     )
     if (fixture !== null) {
-      const data = VepResponseSchema.parse(fixture)
-      return {
-        success: true,
-        data,
-        cacheInfo: {
-          cached: false,
-          cachedAt: null
-        },
-        preferredTranscript: this.selectPreferredTranscript(data),
-        allTranscripts: this.getAllTranscripts(data)
-      }
+      return this.toResult(VepResponseSchema.parse(fixture), null)
     }
 
-    // Check cache first
-    const cached = this.cache?.get(cacheKey)
-    if (cached) {
-      try {
-        const data = VepResponseSchema.parse(JSON.parse(cached.data))
-        return {
-          success: true,
-          data,
-          cacheInfo: {
-            cached: true,
-            cachedAt: cached.createdAt
-          },
-          preferredTranscript: this.selectPreferredTranscript(data),
-          allTranscripts: this.getAllTranscripts(data)
-        }
-      } catch (error) {
-        // Cache entry corrupted, continue to fetch fresh data
-        const message = error instanceof Error ? error.message : String(error)
-        mainLogger.warn(`Corrupted cache entry for ${cacheKey}: ${message}`, 'api')
-      }
-    }
+    const cached = await this.cachedAnnotation(chr, pos, ref, alt, build)
+    if (cached !== null) return cached
 
     // Cancel any pending request
     this.cancelPendingRequest()
@@ -242,16 +215,7 @@ export class VepApiClient {
       // Cache response with 30-day TTL (actual 27-33 with jitter)
       this.cache?.set(cacheKey, JSON.stringify(rawResponse), 30)
 
-      return {
-        success: true,
-        data,
-        cacheInfo: {
-          cached: false,
-          cachedAt: null
-        },
-        preferredTranscript: this.selectPreferredTranscript(data),
-        allTranscripts: this.getAllTranscripts(data)
-      }
+      return this.toResult(data, null)
     } catch (error) {
       // Re-throw AbortError to signal cancellation
       if (error instanceof Error && error.name === 'AbortError') {
@@ -303,9 +267,11 @@ export class VepApiClient {
     // - CADD=1: Request CADD phred scores
     // - sift=b: Request SIFT prediction and score (b = both)
     // - polyphen=b: Request PolyPhen prediction and score (b = both)
+    // - hgvs=1: Request HGVS c. and p. notation (written when a transcript is taken over)
+    // - mane=1, canonical=1: Request the flags selectPreferredTranscript ranks by
     // Note: REVEL and SpliceAI are NOT available via REST API (require VEP plugins)
     const host = build === 'GRCh37' ? this.baseUrlGrch37 : this.baseUrl
-    const url = `${host}/vep/human/region/${vepRegionAllele(chr, pos, ref, alt)}?content-type=application/json&CADD=1&sift=b&polyphen=b&merged=1`
+    const url = `${host}/vep/human/region/${vepRegionAllele(chr, pos, ref, alt)}?content-type=application/json&CADD=1&sift=b&polyphen=b&merged=1&hgvs=1&mane=1&canonical=1`
 
     const response = await apiFetch(url, {
       signal: AbortSignal.any([signal, AbortSignal.timeout(API_CONFIG.LOOKUP_TIMEOUT_MS)]),
@@ -340,55 +306,42 @@ export class VepApiClient {
   }
 
   /**
-   * Get cached VEP response by cache key
-   * For IPC handler to check cache when offline
-   *
-   * @param cacheKey - Cache key (e.g., "vep:1:100:A:T")
-   * @returns Parsed VepResponse and creation timestamp, or null if not cached
+   * The stored annotation of a variant, or null when there is none. The same
+   * result shape as a fresh lookup; the IPC handler uses it while offline.
    */
-  getCached(cacheKey: string): { data: VepResponse; createdAt: number } | null {
-    const cached = this.cache?.get(cacheKey)
+  async cachedAnnotation(
+    chr: string,
+    pos: number,
+    ref: string,
+    alt: string,
+    genomeBuild?: string
+  ): Promise<VepFetchResult | null> {
+    const cacheKey = vepCacheKey(chr, pos, ref, alt, genomeBuild)
+    const cached = await this.cache?.get(cacheKey)
     if (!cached) return null
 
     try {
-      const data = VepResponseSchema.parse(JSON.parse(cached.data))
-      return {
-        data,
-        createdAt: cached.createdAt
-      }
-    } catch (e) {
-      mainLogger.warn(
-        'Corrupted VEP cache entry for ' +
-          cacheKey +
-          ': ' +
-          (e instanceof Error ? e.message : String(e)),
-        'api'
-      )
+      return this.toResult(VepResponseSchema.parse(JSON.parse(cached.data)), cached.createdAt)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      mainLogger.warn(`Corrupted cache entry for ${cacheKey}: ${message}`, 'api')
       return null
     }
   }
 
-  /**
-   * Select preferred transcript from VEP response
-   * Prioritizes MANE Select, then canonical, then first transcript
-   *
-   * @param response - VEP response array
-   * @returns Preferred transcript or null if no transcripts available
-   */
+  private toResult(data: VepResponse, cachedAt: number | null): VepFetchResult {
+    return {
+      success: true,
+      data,
+      cacheInfo: { cached: cachedAt !== null, cachedAt },
+      preferredTranscript: this.selectPreferredTranscript(data),
+      allTranscripts: this.getAllTranscripts(data)
+    }
+  }
+
+  /** The preferred transcript when the variant's own gene is not known here. */
   selectPreferredTranscript(response: VepResponse): VepTranscriptConsequence | null {
-    const transcripts = response[0]?.transcript_consequences
-    if (!transcripts || transcripts.length === 0) return null
-
-    // Priority 1: MANE Select transcript (clinically preferred)
-    const maneSelect = transcripts.find((tc) => tc.mane_select !== undefined)
-    if (maneSelect !== undefined) return maneSelect
-
-    // Priority 2: Canonical transcript
-    const canonical = transcripts.find((tc) => tc.canonical === 1)
-    if (canonical !== undefined) return canonical
-
-    // Priority 3: First transcript
-    return transcripts[0]
+    return selectPreferredVepTranscript(this.getAllTranscripts(response))
   }
 
   /**
@@ -432,7 +385,7 @@ export class VepApiClient {
    * Clear all cached VEP responses
    * For settings page "Clear VEP cache" button
    */
-  clearCache(): void {
-    this.cache?.clearByPrefix('vep:')
+  async clearCache(): Promise<void> {
+    await this.cache?.clearByPrefix('vep:')
   }
 }

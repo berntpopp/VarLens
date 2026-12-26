@@ -127,9 +127,12 @@ describe('PostgresWriteExecutor', () => {
     expect(workflow.annotations.upsertPerCaseAnnotation).toHaveBeenCalledWith(1, 2, {
       acmg_classification: 'VUS'
     })
-    expect(workflow.annotations.upsertPerCaseAnnotationWithAudit).toHaveBeenCalledWith(1, 2, {
-      acmg_classification: 'VUS'
-    })
+    expect(workflow.annotations.upsertPerCaseAnnotationWithAudit).toHaveBeenCalledWith(
+      1,
+      2,
+      { acmg_classification: 'VUS' },
+      undefined
+    )
     expect(workflow.panels.createPanel).toHaveBeenCalledWith({ name: 'Panel', source: 'manual' })
   })
 

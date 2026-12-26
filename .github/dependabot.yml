@@ -53,6 +53,9 @@ updates:
       # Electron major updates need manual migration
       - dependency-name: "electron"
         update-types: ["version-update:semver-major"]
+      # The types follow the Node version in .nvmrc and Electron, not the latest Node
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
 
   # Enable security updates for GitHub Actions
   - package-ecosystem: "github-actions"
@@ -63,4 +66,28 @@ updates:
       interval: "weekly"
     labels:
       - "github-actions"
+      - "dependencies"
+
+  # Digest-pinned base images. The Node version follows .nvmrc, the PostgreSQL
+  # major version follows production. Dependabot does not read `services:` in
+  # workflows: tests/scripts/image-pins.test.ts names the places to update by hand.
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    ignore:
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    labels:
+      - "docker"
+      - "dependencies"
+  - package-ecosystem: "docker-compose"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    ignore:
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
+    labels:
+      - "docker"
       - "dependencies"

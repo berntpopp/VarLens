@@ -5,7 +5,7 @@
  *
  * The viewer is mounted directly into a plain container div via the
  * PDBeMolstarPlugin API. The runtime and CSS are still lazy-loaded, but
- * they now flow through Vite's asset graph instead of a raw file:// script.
+ * they flow through Vite's asset graph.
  */
 
 import { ref, computed, watch, type Ref } from 'vue'

@@ -17,7 +17,6 @@ import { join } from 'node:path'
 import { createGzip, gzipSync } from 'node:zlib'
 import { createInterface } from 'node:readline'
 import { once } from 'node:events'
-import { performance } from 'node:perf_hooks'
 import {
   createCappedLineStream,
   LineTooLongError,
@@ -42,7 +41,7 @@ afterEach(() => {
 })
 
 /** Collect lines from a capped stream via readline, resolving with lines or rejecting with the stream's error. */
-function collectLines(
+async function collectLines(
   filePath: string,
   opts?: {
     maxLineBytes?: number
@@ -51,8 +50,8 @@ function collectLines(
     minCompressionRatioBytes?: number
   }
 ) {
+  const { stream } = await createCappedLineStream(filePath, opts)
   return new Promise<string[]>((resolve, reject) => {
-    const { stream } = createCappedLineStream(filePath, opts)
     const rl = createInterface({ input: stream, crlfDelay: Infinity })
     const lines: string[] = []
     let settled = false
@@ -77,9 +76,9 @@ function collectLines(
 }
 
 /** Count a large capped stream without retaining every decompressed line. */
-function countLines(filePath: string): Promise<number> {
+async function countLines(filePath: string): Promise<number> {
+  const { stream } = await createCappedLineStream(filePath)
   return new Promise<number>((resolve, reject) => {
-    const { stream } = createCappedLineStream(filePath)
     const rl = createInterface({ input: stream, crlfDelay: Infinity })
     let count = 0
     let settled = false
@@ -303,12 +302,20 @@ describe('GzipRatioPolicy', () => {
     const policy = new GzipRatioPolicy(MAX_GZIP_COMPRESSION_RATIO)
     const minifiedJson = Buffer.alloc(MAX_GZIP_FORMAT_INSPECTION_BYTES * 256, 0x61)
     minifiedJson.write('{"variants":[')
-    const startedAt = performance.now()
+    let bytesRead = 0
+    const counted = Object.assign(Buffer.from(minifiedJson.buffer), {
+      *[Symbol.iterator]() {
+        for (const byte of minifiedJson) {
+          bytesRead += 1
+          yield byte
+        }
+      }
+    }) as Buffer
 
-    policy.observe(minifiedJson)
+    policy.observe(counted)
 
-    expect(performance.now() - startedAt).toBeLessThan(100)
-    expect(MAX_GZIP_FORMAT_INSPECTION_BYTES).toBeLessThan(minifiedJson.length)
+    expect(bytesRead).toBeGreaterThan(0)
+    expect(bytesRead).toBeLessThanOrEqual(MAX_GZIP_FORMAT_INSPECTION_BYTES + 1)
     expect(policy.maxRatio()).toBe(MAX_GZIP_COMPRESSION_RATIO)
   })
 })

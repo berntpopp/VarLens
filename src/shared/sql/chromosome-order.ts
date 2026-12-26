@@ -13,12 +13,13 @@
  * `upper`, simple `CASE`). Both backends use expression indexes on this exact
  * expression, so the query side must emit it through this function and never
  * hand-write it:
- *   - SQLite: `idx_variants_case_chr_rank`, `idx_cvs_chr_rank`, `idx_cvs_carrier_chr_rank`
- *     (migration v33, `src/main/database/chr-rank-indexes.ts`)
- *   - PostgreSQL: the same three names (migration `0017_chr_rank_indexes.sql`)
+ *   - SQLite: `idx_variants_case_chr_rank` (migration v33), `idx_cvs_carrier_keyset`
+ *     (v37), `idx_cvs_chr_rank` (v62)
+ *   - PostgreSQL: the same names (migrations 0017, 0043)
  * Changing the expression means a new migration on both backends that rebuilds
  * those indexes; otherwise ORDER BY no longer matches them and falls back to a sort.
  */
+import { hasPrefixIndex, indexedPrefixSql } from './indexed-text'
 import { severitySortTerms, type SeverityRankSql } from './severity-sort'
 
 /** Rank shared by every contig that is not 1..22, X, Y or MT. */
@@ -122,6 +123,20 @@ export function genomicVariantOrderTerms(alias: string, dialect: SqlDialect = 's
   ]
 }
 
+/** `column DIR NULLS LAST`, led by the indexed prefix where PostgreSQL has one. */
+function columnOrderTerms(
+  key: string,
+  column: string,
+  order: 'asc' | 'desc',
+  dialect: SqlDialect
+): string[] {
+  const direction = `${order === 'desc' ? 'DESC' : 'ASC'} NULLS LAST`
+  const whole = `${column} ${direction}`
+  return dialect === 'postgres' && hasPrefixIndex(key)
+    ? [`${indexedPrefixSql(column)} ${direction}`, whole]
+    : [whole]
+}
+
 /** A user sort already resolved to a whitelisted SQL column reference. */
 export interface ResolvedVariantSort {
   key: string
@@ -137,7 +152,7 @@ export interface ResolvedVariantSort {
  * - `chr` → natural chromosome order, then `pos ASC` unless pos is sorted too;
  * - `consequence` (impact) / `clinvar` → the stored severity rank, then the
  *   text (severity-sort.ts);
- * - anything else → `column DIR NULLS LAST`.
+ * - anything else → `column DIR NULLS LAST` (columnOrderTerms).
  */
 export function buildVariantOrderTerms(
   sorts: ResolvedVariantSort[],
@@ -150,7 +165,7 @@ export function buildVariantOrderTerms(
   return sorts.flatMap((s) => {
     const bySeverity = severitySortTerms(s.key, alias, s.column, s.order, ranks)
     if (bySeverity !== null) return bySeverity
-    if (s.key !== 'chr') return [`${s.column} ${s.order === 'desc' ? 'DESC' : 'ASC'} NULLS LAST`]
+    if (s.key !== 'chr') return columnOrderTerms(s.key, s.column, s.order, dialect)
     const terms = chromosomeOrderTerms(s.column, s.order, dialect)
     return hasPosSort ? terms : [...terms, `${qualify(alias, 'pos')} ASC`]
   })
@@ -160,15 +175,17 @@ export function buildVariantOrderTerms(
  * Full ORDER BY clause for a cohort query (summary table or live aggregate).
  *
  * - `sortKey === 'chr'`: natural chromosome order in `direction`, then
- *   pos/ref/alt ascending within each chromosome.
+ *   pos/ref/alt ascending within each chromosome;
  * - `consequence` (impact) / `clinvar`: the stored severity rank, then the
  *   text (severity-sort.ts), then the genomic tiebreaker;
  * - any other key: `sortColumn direction NULLS LAST`, then the natural
  *   genomic tiebreaker (rank, chr, pos, ref, alt).
+ * Every order ends with variant_type and genome_build, the rest of a row's
+ * identity: without them, rows that share an allele could swap between pages (#743).
  *
  * `sortColumn` must come from a caller-side whitelist; it is emitted raw.
- * The default cohort order (`carrier_count DESC`) is served by
- * `idx_cvs_carrier_chr_rank`, and the chromosome sort by `idx_cvs_chr_rank`.
+ * The chromosome sort is served by `idx_cvs_chr_rank`; the default cohort order
+ * (`carrier_count DESC`) has its own terms (cohort-keyset.ts).
  */
 export function cohortOrderByClause(
   sortKey: string,
@@ -178,14 +195,15 @@ export function cohortOrderByClause(
   dialect: SqlDialect = 'sqlite'
 ): string {
   const chr = qualify(alias, 'chr')
-  const withinChromosome = ['pos', 'ref', 'alt'].map((c) => `${qualify(alias, c)} ASC`)
+  const withinChromosome = ['pos', 'ref', 'alt', 'variant_type', 'genome_build'].map(
+    (c) => `${qualify(alias, c)} ASC`
+  )
   const terms =
     sortKey === 'chr'
       ? [...chromosomeOrderTerms(chr, direction, dialect), ...withinChromosome]
       : [
-          ...(severitySortTerms(sortKey, alias, sortColumn, direction) ?? [
-            `${sortColumn} ${direction === 'asc' ? 'ASC' : 'DESC'} NULLS LAST`
-          ]),
+          ...(severitySortTerms(sortKey, alias, sortColumn, direction) ??
+            columnOrderTerms(sortKey, sortColumn, direction, dialect)),
           ...chromosomeOrderTerms(chr, 'asc', dialect),
           ...withinChromosome
         ]

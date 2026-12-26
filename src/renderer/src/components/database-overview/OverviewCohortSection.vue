@@ -56,7 +56,13 @@
 
         <!-- Inline edit form -->
         <v-expand-transition>
-          <v-card v-if="editingCohort !== null" variant="outlined" class="mt-2 mx-2">
+          <!-- Closed after the save: nothing typed meanwhile would be kept. -->
+          <v-card
+            v-if="editingCohort !== null"
+            variant="outlined"
+            class="mt-2 mx-2"
+            :inert="cohortSaving"
+          >
             <v-card-text>
               <div class="text-title-small mb-3">Edit "{{ editingCohort.name }}"</div>
               <v-text-field
@@ -69,6 +75,13 @@
                 maxlength="100"
                 counter
               />
+              <CommentConflictNotice
+                v-if="nameDraft.isConflict.value"
+                what="group name"
+                :stored="storedGroup?.name ?? null"
+                @replace="replaceStored(nameDraft, storedGroup?.name)"
+                @keep="nameDraft.open()"
+              />
               <v-text-field
                 v-model="cohortEditForm.description"
                 label="Description (optional)"
@@ -78,13 +91,21 @@
                 maxlength="500"
                 counter
               />
+              <CommentConflictNotice
+                v-if="descriptionDraft.isConflict.value"
+                what="description"
+                :stored="storedGroup?.description ?? null"
+                @replace="replaceStored(descriptionDraft, storedGroup?.description)"
+                @keep="descriptionDraft.open()"
+              />
+              <DeletedNotice v-if="listedGroup === undefined" what="group" />
               <div class="d-flex ga-2">
                 <v-btn
                   color="primary"
                   variant="flat"
                   size="small"
                   :loading="cohortSaving"
-                  :disabled="!isCohortFormValid"
+                  :disabled="!isCohortFormValid || hasConflict || listedGroup === undefined"
                   @click="saveCohortEdit"
                 >
                   Save
@@ -145,9 +166,14 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, reactive, watch } from 'vue'
 import type { OverviewCohortGroup } from '../../../../shared/types/database-overview'
 import { useApiService } from '../../composables/useApiService'
+import { expectedOf, useCommentDraft } from '../../composables/useCommentDraft'
+import { useOpenForm } from '../../composables/useDialogClose'
+import { asRead, useReadValue, withRow } from '../../composables/read-values'
+import DeletedNotice from '../DeletedNotice.vue'
+import CommentConflictNotice from '../CommentConflictNotice.vue'
 import {
   mdiAccountMultiple,
   mdiAlert,
@@ -157,9 +183,11 @@ import {
   mdiDelete,
   mdiPencil
 } from '@mdi/js'
+import { notSaved, unwrapDeleted, unwrapSaved } from '../../composables/refused-saves'
 import { logService } from '../../services/LogService'
 import { formatError } from '../../utils/ipc-result'
-import { isIpcError, unwrapIpcResult } from '../../../../shared/types/errors'
+import { isIpcError } from '../../../../shared/types/errors'
+import type { ExpectedValues } from '../../../../shared/types/expected-values'
 
 const props = defineProps<{
   cohortGroups: OverviewCohortGroup[]
@@ -172,12 +200,29 @@ const emit = defineEmits<{
 
 const { api } = useApiService()
 
+const shownGroups = useReadValue(() => props.cohortGroups)
 const expanded = ref(true)
 
 // Cohort edit state
 const editingCohort = ref<OverviewCohortGroup | null>(null)
-const cohortEditForm = ref({ name: '', description: '' })
+/** The edited group in the list; undefined once somebody deleted it. */
+const listedGroup = computed(() => props.cohortGroups.find((g) => g.id === editingCohort.value?.id))
+/** The edited group as it is stored now; as it was, once somebody deleted it. */
+const storedGroup = computed(() => listedGroup.value ?? editingCohort.value)
+const nameDraft = useCommentDraft(() => storedGroup.value?.name ?? null)
+const descriptionDraft = useCommentDraft(() => storedGroup.value?.description ?? null)
+const cohortEditForm = reactive({ name: nameDraft.text, description: descriptionDraft.text })
+// What the user has not changed follows the database.
+for (const draft of [nameDraft, descriptionDraft]) {
+  watch(storedGroup, () => draft.isUntouched.value && draft.open())
+}
 const cohortSaving = ref(false)
+useOpenForm({
+  isSaving: () => cohortSaving.value,
+  isDirty: () =>
+    editingCohort.value !== null &&
+    !(nameDraft.isUntouched.value && descriptionDraft.isUntouched.value)
+})
 
 // Cohort delete state
 const cohortDeleteDialog = ref(false)
@@ -195,10 +240,10 @@ function describeError(err: unknown): string {
 
 // Cohort name validation
 const cohortNameError = computed(() => {
-  if (editingCohort.value !== null && cohortEditForm.value.name.trim() === '') {
+  if (editingCohort.value !== null && cohortEditForm.name.trim() === '') {
     return 'Group name is required'
   }
-  const trimmedName = cohortEditForm.value.name.trim().toLowerCase()
+  const trimmedName = cohortEditForm.name.trim().toLowerCase()
   if (editingCohort.value) {
     const duplicate = props.cohortGroups.find(
       (g) => g.name.toLowerCase() === trimmedName && g.id !== editingCohort.value!.id
@@ -210,28 +255,35 @@ const cohortNameError = computed(() => {
   return ''
 })
 
+/** While a field was changed meanwhile, only its notice's buttons work. */
+const hasConflict = computed(() => nameDraft.isConflict.value || descriptionDraft.isConflict.value)
+
 const isCohortFormValid = computed(() => {
-  return cohortEditForm.value.name.trim() !== '' && cohortNameError.value === ''
+  return cohortEditForm.name.trim() !== '' && cohortNameError.value === ''
 })
 
 /** Start editing a cohort group */
 function startEditCohort(group: OverviewCohortGroup): void {
   editingCohort.value = group
-  cohortEditForm.value = {
-    name: group.name,
-    description: group.description ?? ''
-  }
+  nameDraft.open(group.name)
+  descriptionDraft.open(group.description)
 }
 
 /** Cancel cohort editing */
 function cancelCohortEdit(): void {
   editingCohort.value = null
-  cohortEditForm.value = { name: '', description: '' }
+  nameDraft.open('')
+  descriptionDraft.open('')
+}
+
+function replaceStored(draft: typeof nameDraft, stored: string | null | undefined): void {
+  draft.markSeen(stored ?? null)
+  if (!hasConflict.value) void saveCohortEdit() // else the other field has to be decided too
 }
 
 /** Save cohort edit */
 async function saveCohortEdit(): Promise<void> {
-  if (!isCohortFormValid.value || editingCohort.value === null) return
+  if (!isCohortFormValid.value || editingCohort.value === null || cohortSaving.value) return
 
   cohortSaving.value = true
   try {
@@ -239,12 +291,29 @@ async function saveCohortEdit(): Promise<void> {
     // would let a failed rename (e.g. a UNIQUE constraint violation) fall
     // through as if it had succeeded, closing the edit form and refreshing
     // the parent as though nothing went wrong.
-    unwrapIpcResult(
-      await api!.caseMetadata.updateCohort(editingCohort.value.id, {
-        name: cohortEditForm.value.name.trim(),
-        description: cohortEditForm.value.description.trim() || null
-      })
-    )
+    const { id } = editingCohort.value
+    const updates: { name?: string; description?: string | null } = {}
+    const expected: ExpectedValues = {}
+    // Only what the user changed: another user may have changed the other field.
+    if (!nameDraft.isUntouched.value) {
+      expected.name = expectedOf(nameDraft.seen.value)
+      updates.name = cohortEditForm.name.trim()
+    }
+    if (!descriptionDraft.isUntouched.value) {
+      expected.description = expectedOf(descriptionDraft.seen.value)
+      updates.description = descriptionDraft.value.value
+    }
+    if (Object.keys(updates).length > 0) {
+      await unwrapSaved(
+        await api!.caseMetadata.updateCohort(id, updates, expected),
+        ({ stored, changed }) =>
+          stored === null
+            ? 'This group was deleted meanwhile, so nothing was saved.'
+            : notSaved(changed.includes('name') ? 'group name' : 'description'),
+        () => emit('refresh')
+      )
+      shownGroups.own(withRow(id, updates))
+    }
     cancelCohortEdit()
     emit('refresh')
   } catch (err) {
@@ -259,7 +328,7 @@ async function saveCohortEdit(): Promise<void> {
 
 /** Open delete confirmation for a cohort group */
 function confirmDeleteCohort(group: OverviewCohortGroup): void {
-  cohortToDelete.value = group
+  cohortToDelete.value = asRead(shownGroups.read(), group)
   cohortDeleteDialog.value = true
 }
 
@@ -271,7 +340,12 @@ async function executeDeleteCohort(): Promise<void> {
   try {
     // Same discard-write hazard as saveCohortEdit: unwrap so a failed
     // delete throws instead of silently running the success branch below.
-    unwrapIpcResult(await api!.caseMetadata.deleteCohort(cohortToDelete.value.id))
+    const { id, name, description } = cohortToDelete.value
+    await unwrapDeleted(
+      await api!.caseMetadata.deleteCohort(id, { name: [name], description: [description] }),
+      'group',
+      () => emit('refresh')
+    )
 
     // If we're editing the deleted group, close the edit form
     if (editingCohort.value?.id === cohortToDelete.value.id) {

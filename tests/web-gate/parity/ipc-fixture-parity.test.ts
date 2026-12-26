@@ -14,7 +14,8 @@ import {
   type LaunchElectronAppResult
 } from '../../e2e/helpers/electron-app'
 import { startIsolatedWebSchema, startWebDriver, type WebDriver } from '../helpers/web-driver'
-import { callElectronApi, unwrapIpcResultForParity } from './electron-harness'
+import { callElectronApi } from './electron-harness'
+import { callWebApi } from './web-harness'
 import { IPC_SCENARIOS, REQUIRED_IPC_AREAS } from './ipc/scenarios'
 import {
   rowsOf,
@@ -47,6 +48,7 @@ interface IpcAreaResult {
   durationMs: number
   operationCount: number
   error?: string
+  expectedDifference?: string
 }
 
 interface IpcParityReport {
@@ -81,18 +83,6 @@ async function electronCall<T>(
   args: unknown[] = []
 ): Promise<T> {
   return await callElectronApi(session, domain, method, args)
-}
-
-async function webCall<T>(
-  driver: WebDriver,
-  domain: string,
-  method: string,
-  args: unknown[] = []
-): Promise<T> {
-  const response = await driver.api(domain, method, ...args)
-  expect(response.statusCode, response.body).toBe(200)
-  if (response.body.trim() === '') return undefined as T
-  return unwrapIpcResultForParity<T>(response.json())
 }
 
 function importEnvelope(raw: unknown): ImportEnvelope {
@@ -148,8 +138,11 @@ async function createWebRuntime(): Promise<{
 }> {
   const previousFixturesDir = process.env.VARLENS_API_FIXTURES_DIR
   const previousWebParityFixtures = process.env.VARLENS_WEB_PARITY_FIXTURES
+  const previousAuditFlush = process.env.VARLENS_AUDIT_FLUSH_INTERVAL_MS
   process.env.VARLENS_API_FIXTURES_DIR = API_FIXTURES_DIR
   process.env.VARLENS_WEB_PARITY_FIXTURES = '1'
+  // Reads are audited at once, so the audit area sees all of them.
+  process.env.VARLENS_AUDIT_FLUSH_INTERVAL_MS = '0'
   const exportDir = mkdtempSync(resolve(tmpdir(), 'varlens-web-export-'))
   let driver: WebDriver | undefined
 
@@ -162,13 +155,15 @@ async function createWebRuntime(): Promise<{
       else process.env.VARLENS_API_FIXTURES_DIR = previousFixturesDir
       if (previousWebParityFixtures === undefined) delete process.env.VARLENS_WEB_PARITY_FIXTURES
       else process.env.VARLENS_WEB_PARITY_FIXTURES = previousWebParityFixtures
+      if (previousAuditFlush === undefined) delete process.env.VARLENS_AUDIT_FLUSH_INTERVAL_MS
+      else process.env.VARLENS_AUDIT_FLUSH_INTERVAL_MS = previousAuditFlush
     }
   }
 
   try {
     driver = await startWebDriver()
     const call: ApiCall = async (domain, method, args = []) =>
-      await webCall(driver!, domain, method, args)
+      await callWebApi(driver!, domain, method, args)
     return { context: await seedRuntime(call, exportDir), cleanup }
   } catch (error) {
     await cleanup()
@@ -339,6 +334,11 @@ function renderReport(report: IpcParityReport): string {
       } | ${result.operationCount} | ${result.durationMs} |`
     )
   }
+  const expected = report.results.filter((result) => result.expectedDifference !== undefined)
+  if (expected.length > 0) {
+    lines.push('', '## Expected differences', '')
+    for (const result of expected) lines.push(`- ${result.area}: ${result.expectedDifference}`)
+  }
   const failures = report.results.filter((result) => result.status === 'failed')
   if (failures.length > 0) {
     lines.push('', '## Failures', '')
@@ -390,10 +390,17 @@ describe.skipIf(!SHOULD_RUN || !existsSync(ELECTRON_BUILD) || !HAS_PG)(
           let desktopValue: unknown
           let webValue: unknown
           try {
-            desktopValue = await scenario.run(electron.context)
-            webValue = await scenario.run(web.context)
+            const desktopResult = await scenario.run(electron.context)
+            const webResult = await scenario.run(web.context)
+            const expected = scenario.expectedDifference
+            const desktopSplit = expected?.split(desktopResult)
+            const webSplit = expected?.split(webResult)
+            desktopValue = desktopSplit?.shared ?? desktopResult
+            webValue = webSplit?.shared ?? webResult
             const desktopHash = hashResult(desktopValue)
             const webHash = hashResult(webValue)
+            expect(desktopSplit?.own, `${scenario.area}: desktop only`).toEqual(expected?.desktop)
+            expect(webSplit?.own, `${scenario.area}: web only`).toEqual(expected?.web)
             expect(stableStringify(normalize(webValue)), scenario.area).toEqual(
               stableStringify(normalize(desktopValue))
             )
@@ -405,7 +412,8 @@ describe.skipIf(!SHOULD_RUN || !existsSync(ELECTRON_BUILD) || !HAS_PG)(
               startedAt: areaStartedAt.toISOString(),
               finishedAt: new Date().toISOString(),
               durationMs: Date.now() - areaStartedAt.getTime(),
-              operationCount: Array.isArray(desktopValue) ? desktopValue.length : 1
+              operationCount: desktopResult.length,
+              expectedDifference: expected?.reason
             })
           } catch (error) {
             failed.push(scenario.area)

@@ -66,7 +66,7 @@ import {
 import {
   __resetDatabasePathAllowlistForTests,
   addAllowedDatabasePath,
-  isStrictlyEnrolledDatabasePath
+  isAllowedDatabasePath
 } from '../../../../src/main/security/database-path-allowlist'
 
 type HandlerCallback = (event: unknown, ...args: unknown[]) => Promise<unknown>
@@ -80,6 +80,7 @@ function makeDbManager(overrides: {
   recentPaths?: string[]
 }): ReturnType<typeof vi.fn> {
   return vi.fn().mockReturnValue({
+    whileFileIsUsed: (_path: string, work: () => unknown) => work(),
     getCurrentPath: vi.fn().mockReturnValue(overrides.currentPath ?? null),
     getRecentDatabases: vi
       .fn()
@@ -135,6 +136,9 @@ function expectInvalidParametersResult(result: unknown): void {
 // Path that is never enrolled and has no database recent/current authority.
 const UNAUTHORIZED_PATH = resolve('external', 'unrelated.db')
 
+const noDatabases = (): never =>
+  ({ getCurrentPath: () => null, getRecentDatabases: () => [] }) as never
+
 describe('database path-authority gate', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -145,11 +149,11 @@ describe('database path-authority gate', () => {
   it.each([
     ['relative', 'relative.db', resolve('relative.db')],
     ['non-normalized', `${tmpdir()}/authority/../database.db`, join(tmpdir(), 'database.db')]
-  ])('does not enroll a %s database path', (_label, candidate, resolvedAlias) => {
-    addAllowedDatabasePath(candidate)
+  ])('does not enroll a %s database path', async (_label, candidate, resolvedAlias) => {
+    await addAllowedDatabasePath(candidate)
 
-    expect(isStrictlyEnrolledDatabasePath(candidate)).toBe(false)
-    expect(isStrictlyEnrolledDatabasePath(resolvedAlias)).toBe(false)
+    expect(await isAllowedDatabasePath(candidate, noDatabases)).toBe(false)
+    expect(await isAllowedDatabasePath(resolvedAlias, noDatabases)).toBe(false)
   })
 
   const symlinkIt = process.platform === 'win32' ? it.skip : it
@@ -164,8 +168,8 @@ describe('database path-authority gate', () => {
         writeFileSync(targetA, 'a')
         writeFileSync(targetB, 'b')
         symlinkSync(targetA, selectedPath)
-        addAllowedDatabasePath(selectedPath)
-        expect(isStrictlyEnrolledDatabasePath(selectedPath)).toBe(true)
+        await addAllowedDatabasePath(selectedPath)
+        expect(await isAllowedDatabasePath(selectedPath, noDatabases)).toBe(true)
 
         unlinkSync(selectedPath)
         symlinkSync(targetB, selectedPath)
@@ -261,6 +265,33 @@ describe('database path-authority gate', () => {
     }
   )
 
+  describe('file dialogs', () => {
+    it.each([
+      ['database:selectFile', []],
+      ['database:selectSaveLocation', ['new-db.sqlite']]
+    ])('%s returns null when the dialog is cancelled', async (channel, args) => {
+      const ipcMain = makeIpcMain()
+      registerDatabaseHandlers(makeDeps(ipcMain) as never)
+      vi.mocked(dialog.showOpenDialog).mockResolvedValue({ canceled: true, filePaths: [] })
+      vi.mocked(dialog.showSaveDialog).mockResolvedValue({ canceled: true, filePath: '' })
+
+      expect(await invokeHandler(ipcMain, channel, ...args)).toBeNull()
+    })
+
+    it.each([
+      ['database:selectFile', []],
+      ['database:selectSaveLocation', ['new-db.sqlite']],
+      ['database:selectSaveLocation', [42]]
+    ])('%s returns a serialized error instead of rejecting', async (channel, args) => {
+      const ipcMain = makeIpcMain()
+      registerDatabaseHandlers(makeDeps(ipcMain) as never)
+      vi.mocked(dialog.showOpenDialog).mockRejectedValue(new Error('no portal'))
+      vi.mocked(dialog.showSaveDialog).mockRejectedValue(new Error('no portal'))
+
+      expect(isIpcError(await invokeHandler(ipcMain, channel, ...args))).toBe(true)
+    })
+  })
+
   describe('database:open', () => {
     it('rejects a path with no dialog/recent/active authority', async () => {
       const ipcMain = makeIpcMain()
@@ -326,7 +357,7 @@ describe('database path-authority gate', () => {
     })
 
     it('rejects a path enrolled only through the import path allowlist', async () => {
-      addAllowedImportPath(UNAUTHORIZED_PATH)
+      await addAllowedImportPath(UNAUTHORIZED_PATH)
       const ipcMain = makeIpcMain()
       registerDatabaseHandlers(makeDeps(ipcMain) as never)
 

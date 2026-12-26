@@ -1,4 +1,5 @@
 import { wrapHandler } from '../errorHandler'
+import { expectedArgument } from '../expected-argument'
 import { InvalidParametersError } from '../errors'
 import type { HandlerDependencies } from '../types'
 import {
@@ -9,6 +10,8 @@ import {
   BedImportSchema
 } from '../../../shared/types/ipc-schemas'
 import { mainLogger } from '../../services/MainLogger'
+import { withLocalCopy } from '../../services/drive/local-copy'
+import { MAX_BED_FILTER_DECOMPRESSED_BYTES } from '../../import/vcf/bed-filter'
 import { isStrictlyEnrolledPath } from '../../security/import-path-allowlist'
 
 /**
@@ -59,7 +62,7 @@ export function registerGeneListHandlers({
     })
   })
 
-  ipcMain.handle('gene-lists:delete', async (_event, id: unknown) => {
+  ipcMain.handle('gene-lists:delete', async (_event, id: unknown, expected: unknown) => {
     return wrapHandler(async () => {
       // ANTI-07: Runtime validation at IPC boundary
       const validated = GeneListIdSchema.safeParse(id)
@@ -69,9 +72,11 @@ export function registerGeneListHandlers({
       }
 
       const session = getDbManager().getCurrentSession()
-      await session
-        .getWriteExecutor()
-        .execute({ type: 'gene-lists:delete', params: [validated.data] })
+      await session.getWriteExecutor().execute({
+        type: 'gene-lists:delete',
+        params: [validated.data],
+        expected: expectedArgument('gene-lists:delete', expected)
+      })
       return undefined
     })
   })
@@ -103,35 +108,32 @@ export function registerGeneListHandlers({
     })
   })
 
-  ipcMain.handle('gene-lists:setGenes', async (_event, listId: unknown, genes: unknown) => {
-    return wrapHandler(async () => {
-      // ANTI-07: Runtime validation at IPC boundary
-      const validated = GeneListSetGenesSchema.safeParse({ listId, genes })
-      if (!validated.success) {
-        mainLogger.error(
-          `Invalid gene-lists:setGenes params: ${validated.error.message}`,
-          'gene-lists'
-        )
-        throw new Error('Invalid gene list parameters')
-      }
+  ipcMain.handle(
+    'gene-lists:setGenes',
+    async (_event, listId: unknown, genes: unknown, expected: unknown) => {
+      return wrapHandler(async () => {
+        // ANTI-07: Runtime validation at IPC boundary
+        const validated = GeneListSetGenesSchema.safeParse({ listId, genes })
+        if (!validated.success) {
+          mainLogger.error(
+            `Invalid gene-lists:setGenes params: ${validated.error.message}`,
+            'gene-lists'
+          )
+          throw new Error('Invalid gene list parameters')
+        }
 
-      const session = getDbManager().getCurrentSession()
-      if (session.capabilities.backend === 'postgres') {
+        const session = getDbManager().getCurrentSession()
         await session.getWriteExecutor().execute({
           type: 'gene-lists:setGenes',
-          params: [validated.data.listId, validated.data.genes]
+          params: [validated.data.listId, validated.data.genes],
+          expected: expectedArgument('gene-lists:setGenes', expected)
         })
         return await session
           .getReadExecutor()
           .execute({ type: 'gene-lists:getGenes', params: [validated.data.listId] })
-      }
-      await session.getWriteExecutor().execute({
-        type: 'gene-lists:setGenes',
-        params: [validated.data.listId, validated.data.genes]
       })
-      return getDb().geneLists.getGeneListGenes(validated.data.listId)
-    })
-  })
+    }
+  )
 
   // ============================================================
   // Region Files (BED)
@@ -201,17 +203,21 @@ export function registerGeneListHandlers({
         throw new Error('Invalid BED import parameters')
       }
 
-      if (!isStrictlyEnrolledPath(validated.data.filePath)) {
+      if (!(await isStrictlyEnrolledPath(validated.data.filePath))) {
         throw new InvalidParametersError(
           `region-files:importBed: filePath is not in the allowed import paths: ${validated.data.filePath}`,
           'The selected file is not in an allowed location.'
         )
       }
       const session = getDbManager().getCurrentSession()
-      return await session.getWriteExecutor().execute({
-        type: 'region-files:importBed',
-        params: [validated.data.fileId, validated.data.filePath, { rejectMalformedRows: false }]
-      })
+      const { fileId: id, filePath: bedPath } = validated.data
+      // The import holds the write connection until it has read the file.
+      return await withLocalCopy(bedPath, MAX_BED_FILTER_DECOMPRESSED_BYTES, (copy) =>
+        session.getWriteExecutor().execute({
+          type: 'region-files:importBed',
+          params: [id, copy, { rejectMalformedRows: false }]
+        })
+      )
     })
   })
 }

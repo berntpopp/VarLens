@@ -62,3 +62,34 @@ describe('BatchSummaryPhase: unrecognised ClinVar values (#469)', () => {
     expect(text).not.toContain('odd 13')
   })
 })
+
+describe('BatchSummaryPhase: a cancelled import', () => {
+  const cancelled = (caseName: string) => ({ ...detail(caseName), status: 'cancelled' as const })
+  const mountCancelled = (details: Array<{ status: string }>) =>
+    mount(BatchSummaryPhase, {
+      props: {
+        summary: {
+          succeeded: details.filter((d) => d.status === 'success').length,
+          failed: 0,
+          skipped: 0,
+          cancelled: true,
+          details: details as never
+        }
+      },
+      global: { plugins: [vuetify] }
+    })
+  const messageOf = (details: Array<{ status: string }>): string =>
+    mountCancelled(details).find('[data-testid="import-cancelled"]').text().replace(/\s+/g, ' ')
+
+  it('names the imported cases and the samples that were not imported', () => {
+    expect(messageOf([detail('A'), detail('B'), cancelled('C')])).toMatch(
+      /^The import was cancelled\. ?Imported before that: A, B ?Not imported: C$/
+    )
+    expect(mountCancelled([detail('A'), cancelled('C')]).text()).toContain('Not imported: 1')
+  })
+
+  it('says when nothing was imported, and when the cancel came too late', () => {
+    expect(messageOf([cancelled('C')])).toContain('Nothing was imported.')
+    expect(messageOf([detail('A')])).toContain('already processed')
+  })
+})

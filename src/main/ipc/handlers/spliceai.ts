@@ -1,28 +1,26 @@
 import { wrapHandler } from '../errorHandler'
 import type { HandlerDependencies } from '../types'
-import {
-  SpliceAIApiClient,
-  buildSpliceAiVariantId,
-  resolveSpliceAiAssembly
-} from '../../services/api/SpliceAIApiClient'
-import { ApiCache } from '../../services/api/ApiCache'
+import { SpliceAIApiClient, resolveSpliceAiAssembly } from '../../services/api/SpliceAIApiClient'
+import { SessionApiCache } from '../../services/api/SessionApiCache'
+import { OFFLINE_WITHOUT_CACHE } from '../../services/api/offline-result'
 import { networkStatus } from '../../services/network/NetworkStatus'
 import { VariantCoordsSchema } from '../../../shared/types/ipc-schemas'
+import type { SpliceAIFetchResult } from '../../../shared/types/api-enrichment'
 import { mainLogger } from '../../services/MainLogger'
 
 /**
  * SpliceAI Lookup (Broad Institute) IPC handlers
- * Channels: spliceai:fetch, spliceai:clearCache
+ * Channel: spliceai:fetch
  */
 
 // Singleton instances - lazy initialization
 let spliceAIClient: SpliceAIApiClient | null = null
-let apiCache: ApiCache | null = null
+let apiCache: SessionApiCache | null = null
 
 export function registerSpliceAIHandlers({ ipcMain, getDb }: HandlerDependencies): void {
   function getSpliceAIClient(): SpliceAIApiClient {
     if (!spliceAIClient) {
-      apiCache = new ApiCache(() => getDb().database)
+      apiCache = new SessionApiCache(getDb)
       spliceAIClient = new SpliceAIApiClient(apiCache)
     }
     return spliceAIClient
@@ -42,7 +40,7 @@ export function registerSpliceAIHandlers({ ipcMain, getDb }: HandlerDependencies
       alt: unknown,
       genomeBuild?: unknown
     ) => {
-      return wrapHandler(async () => {
+      return wrapHandler(async (): Promise<SpliceAIFetchResult> => {
         // ANTI-07: Runtime validation at IPC boundary
         const validated = VariantCoordsSchema.safeParse({ chr, pos, ref, alt, genomeBuild })
         if (!validated.success) {
@@ -54,36 +52,10 @@ export function registerSpliceAIHandlers({ ipcMain, getDb }: HandlerDependencies
         const assembly = resolveSpliceAiAssembly(validated.data.genomeBuild)
         const isOnline = networkStatus.getStatus()
 
-        // If offline, try to get cached data
+        // If offline, answer from the cache
         if (!isOnline) {
-          const variantId = buildSpliceAiVariantId(
-            validated.data.chr,
-            validated.data.pos,
-            validated.data.ref,
-            validated.data.alt
-          )
-          const cacheKey = `spliceai:${assembly}:${variantId}`
-          const cached = client.getCached(cacheKey)
-
-          if (cached) {
-            const scores = client.extractScores(cached.data)
-            if (scores) {
-              return {
-                success: true,
-                scores,
-                cacheInfo: {
-                  cached: true,
-                  cachedAt: cached.createdAt
-                }
-              }
-            }
-          }
-
-          return {
-            success: false,
-            error: 'No network connection and no cached data available',
-            offline: true
-          }
+          const { chr, pos, ref, alt } = validated.data
+          return (await client.cachedScores(chr, pos, ref, alt, assembly)) ?? OFFLINE_WITHOUT_CACHE
         }
 
         // Online - fetch normally
@@ -97,16 +69,4 @@ export function registerSpliceAIHandlers({ ipcMain, getDb }: HandlerDependencies
       })
     }
   )
-
-  /**
-   * Clear SpliceAI cache
-   */
-  ipcMain.handle('spliceai:clearCache', async () => {
-    return wrapHandler(async () => {
-      if (spliceAIClient) {
-        spliceAIClient.clearCache()
-      }
-      return { success: true }
-    })
-  })
 }

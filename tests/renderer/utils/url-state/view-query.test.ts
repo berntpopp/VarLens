@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { createFilterState } from '../../../../src/shared/filters/filterDefaults'
+import {
+  createFilterState,
+  createViewFilterState
+} from '../../../../src/shared/filters/filterDefaults'
 import {
   decodeFilterSnapshot,
   decodeSort,
@@ -51,6 +54,32 @@ describe('filter snapshot codec', () => {
       starredOnly: true,
       i: ['MODERATE']
     })
+  })
+
+  it('leaves out the scope each view starts with, and keeps the other one', () => {
+    for (const [view, own, other] of [
+      ['case', 'case', 'all'],
+      ['cohort', 'all', 'case']
+    ] as const) {
+      const initial = createViewFilterState(view)
+      expect(initial.annotationScope).toBe(own)
+      expect(encodeFilterSnapshot(initial, [], view)).toBeUndefined()
+
+      const encoded = encodeFilterSnapshot({ ...initial, annotationScope: other }, [], view)
+      const { state } = decodeFilterSnapshot(encoded!)!
+      expect(createViewFilterState(view, state).annotationScope).toBe(other)
+    }
+  })
+
+  it('round-trips the tag and inheritance filters of the cohort view', () => {
+    const state = createViewFilterState('cohort', {
+      tagIds: [4],
+      inheritanceModes: ['de_novo'],
+      analysisGroupId: 2,
+      deNovoMinGq: 30
+    })
+    const decoded = decodeFilterSnapshot(encodeFilterSnapshot(state, [], 'cohort')!)!
+    expect(createViewFilterState('cohort', decoded.state)).toEqual(state)
   })
 
   it('omits the key entirely for default filters', () => {

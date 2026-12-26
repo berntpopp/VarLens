@@ -58,29 +58,6 @@ export function registerGeneRefHandlers({ ipcMain }: HandlerDependencies): void 
   })
 
   /**
-   * Check if the gene reference DB needs updating.
-   * Returns age info and whether it's older than 90 days.
-   */
-  ipcMain.handle('gene-ref:check-updates', async () => {
-    return wrapHandler(async () => {
-      const geneRef = getGeneReferenceDb()
-      const info = geneRef.getInfo()
-      const nowMs = Date.now()
-      const builtAtMs = info.builtAt * 1000 // builtAt is Unix seconds
-      const daysSinceBuilt = Math.floor((nowMs - builtAtMs) / (1000 * 60 * 60 * 24))
-      const canUpdate = geneRefUpdateRunner() !== null
-      const needsUpdate = canUpdate && daysSinceBuilt > 90
-
-      return {
-        currentBuiltAt: info.builtAt,
-        daysSinceBuilt,
-        needsUpdate,
-        canUpdate
-      }
-    })
-  })
-
-  /**
    * Update the gene reference DB by running the build script.
    * Uses child_process to execute the build script, then copies the result
    * to userData path and reloads the DB singleton.

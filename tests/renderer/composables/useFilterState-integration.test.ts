@@ -67,14 +67,7 @@ describe('useFilterState (integration)', () => {
     expect(result.geneSymbolSuggestions).toBeDefined()
     expect(result.loadingSuggestions).toBeDefined()
     expect(result.selectedImpactPresets).toBeDefined()
-    expect(result.selectedAfPreset).toBeDefined()
-    expect(result.selectedCaddPreset).toBeDefined()
     expect(result.exporting).toBeDefined()
-
-    // Presets
-    expect(result.afPresets).toBeDefined()
-    expect(result.caddPresets).toBeDefined()
-    expect(result.impactPresets).toBeDefined()
 
     // Tags
     expect(result.availableTags).toBeDefined()
@@ -89,7 +82,6 @@ describe('useFilterState (integration)', () => {
     expect(typeof result.clearFilter).toBe('function')
     expect(typeof result.removeTagFilter).toBe('function')
     expect(typeof result.clearAllFilters).toBe('function')
-    expect(typeof result.handleGeneClear).toBe('function')
     expect(typeof result.searchGeneSymbols).toBe('function')
     expect(typeof result.emitFilters).toBe('function')
     expect(typeof result.loadFilterOptions).toBe('function')
@@ -104,12 +96,7 @@ describe('useFilterState (integration)', () => {
       'geneSymbolSuggestions',
       'loadingSuggestions',
       'selectedImpactPresets',
-      'selectedAfPreset',
-      'selectedCaddPreset',
       'exporting',
-      'afPresets',
-      'caddPresets',
-      'impactPresets',
       'availableTags',
       'hasActiveFilters',
       'activeFilterCount',
@@ -118,7 +105,6 @@ describe('useFilterState (integration)', () => {
       'clearFilter',
       'removeTagFilter',
       'clearAllFilters',
-      'handleGeneClear',
       'searchGeneSymbols',
       'emitFilters',
       'loadFilterOptions',

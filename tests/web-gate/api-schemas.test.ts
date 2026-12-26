@@ -279,14 +279,14 @@ describe('shared API schemas', () => {
     expect(requestSchema('/api/case-comments/update')).toEqual(
       expect.objectContaining({
         properties: expect.objectContaining({
-          args: expect.objectContaining({ minItems: 2, maxItems: 2 })
+          args: expect.objectContaining({ minItems: 2, maxItems: 3 })
         })
       })
     )
     expect(requestSchema('/api/case-comments/delete')).toEqual(
       expect.objectContaining({
         properties: expect.objectContaining({
-          args: expect.objectContaining({ minItems: 1, maxItems: 1 })
+          args: expect.objectContaining({ minItems: 1, maxItems: 2 })
         })
       })
     )
@@ -470,7 +470,7 @@ describe('shared API schemas', () => {
         properties: expect.objectContaining({
           args: expect.objectContaining({
             minItems: 3,
-            maxItems: 3,
+            maxItems: 4,
             'x-varlens-prefixItems': [
               expect.objectContaining({ type: 'integer', exclusiveMinimum: 0 }),
               expect.objectContaining({ type: 'integer', exclusiveMinimum: 0 }),
@@ -481,6 +481,9 @@ describe('shared API schemas', () => {
                   text_value: nullableSchema('string'),
                   date_value: nullableSchema('string')
                 })
+              }),
+              expect.objectContaining({
+                description: expect.stringContaining('STORED_VALUE_CHANGED')
               })
             ]
           })
@@ -492,10 +495,13 @@ describe('shared API schemas', () => {
         properties: expect.objectContaining({
           args: expect.objectContaining({
             minItems: 2,
-            maxItems: 2,
+            maxItems: 3,
             'x-varlens-prefixItems': [
               expect.objectContaining({ type: 'integer', exclusiveMinimum: 0 }),
-              expect.objectContaining({ type: 'integer', exclusiveMinimum: 0 })
+              expect.objectContaining({ type: 'integer', exclusiveMinimum: 0 }),
+              expect.objectContaining({
+                description: expect.stringContaining('STORED_VALUE_CHANGED')
+              })
             ]
           })
         })

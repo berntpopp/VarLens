@@ -51,7 +51,8 @@ import {
 import type { CaseRepository } from './CaseRepository'
 import type { MetadataRepository } from './MetadataRepository'
 import { compileEvidenceConfig, rankEvidenceSqlite, toCaseInfo } from './shortlist-evidence'
-import { openHpoGeneScorer } from '../services/phenotype/hpo-similarity-db'
+import { openHpoGeneScorer, type HpoGeneScorer } from '../services/phenotype/hpo-similarity-db'
+import type { CaseInfo } from '../services/scoring/evidence'
 import type { GeneReferenceDb } from './GeneReferenceDb'
 import {
   resolvePanelIntervalsInPlace,
@@ -73,10 +74,7 @@ import type { FilterPreset } from '../../shared/types/filter-presets'
 import type { HpoProfileTerm } from '../../shared/types/hpo-profile'
 import type { FilterState } from '../../shared/types/filters'
 import { ColumnFilterValueError } from '../../shared/filters/column-filter-validation'
-import {
-  DEFAULT_PANEL_GENOME_BUILD,
-  PanelRegionsUnavailableError
-} from '../../shared/filters/panel-intervals'
+import { DEFAULT_PANEL_GENOME_BUILD, PanelFilterError } from '../../shared/filters/panel-intervals'
 
 /**
  * Discriminated union for the shortlist request. `presetId` is the
@@ -123,8 +121,7 @@ export function throwShortlistQueryErrors(
   const detail = queryErrors.map((e) => `${e.type}: ${e.error.message}`).join('; ')
   mainLogger.warn(`${logLabel} query errors: ${detail}`, 'shortlist.service')
   const refusedFilter = queryErrors.find(
-    ({ error }) =>
-      error instanceof PanelRegionsUnavailableError || error instanceof ColumnFilterValueError
+    ({ error }) => error instanceof PanelFilterError || error instanceof ColumnFilterValueError
   )
   if (refusedFilter !== undefined) throw refusedFilter.error
   throw new ShortlistQueryError(
@@ -270,13 +267,14 @@ export class ShortlistService {
     let kept: ScoredCandidate[] = []
     let totalCandidates = 0
     const queryErrors: Array<{ type: VariantTypeKey; error: Error }> = []
+    const info = this.caseInfo(caseId)
 
     for (const type of scope) {
       try {
         const filter = this.stage1Filter(caseId, type, config, getGeneReference)
         forEachCandidatePage(this.stage1Source, filter, SHORTLIST_PAGE_SIZE, (page) => {
           totalCandidates += page.length
-          const scored = page.map((row) => ({ ...row, ...scoreRow(row, config.rankConfig) }))
+          const scored = page.map((row) => ({ ...row, ...scoreRow(row, config.rankConfig, info) }))
           kept = mergeTopScored(kept, scored, limit, config.tieBreakers)
         })
       } catch (e) {
@@ -315,11 +313,7 @@ export class ShortlistService {
           .map((t) => ({ hpoId: t.hpo_id, excluded: t.excluded, key: t.key }))
       : []
     const hpo = compiled.usesHpoResnik ? openHpoGeneScorer(profile) : null
-    const info = toCaseInfo(
-      this.stage1.cases.getCase(caseId)?.genome_build,
-      this.stage1.metadata.getCaseMetadata(caseId)?.sex,
-      hpo
-    )
+    const info = this.caseInfo(caseId, hpo)
     const result = rankEvidenceSqlite({
       source: this.stage1Source,
       filters,
@@ -339,6 +333,14 @@ export class ShortlistService {
     })
     if (result.queryErrors.length > 0) throwShortlistQueryErrors(result.queryErrors, 'shortlist')
     return result
+  }
+
+  private caseInfo(caseId: number, hpo?: HpoGeneScorer | null): CaseInfo {
+    return toCaseInfo(
+      this.stage1.cases.getCase(caseId)?.genome_build,
+      this.stage1.metadata.getCaseMetadata(caseId)?.sex,
+      hpo
+    )
   }
 
   /** The type's merged Stage-1 filter with its gene panel resolved. */

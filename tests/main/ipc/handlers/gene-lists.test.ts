@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { resolve } from 'node:path'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { isIpcError } from '../../../../src/shared/types/errors'
 
 import { registerGeneListHandlers } from '../../../../src/main/ipc/handlers/gene-lists'
@@ -91,21 +93,29 @@ describe('region-files:importBed IPC handler', () => {
     ).not.toHaveBeenCalled()
   })
 
-  it('accepts a dialog-enrolled BED path and delegates bounded streaming to storage', async () => {
+  it('hands storage a local copy of a dialog-enrolled BED file, and deletes it', async () => {
     const ipcMain = makeIpcMain()
     const deps = makeDeps(ipcMain)
     registerGeneListHandlers(deps as never)
 
-    const bedPath = resolve('external', 'regions.bed')
-    addAllowedImportPath(bedPath)
+    const bedPath = join(mkdtempSync(join(tmpdir(), 'varlens-bed-')), 'regions.bed')
+    writeFileSync(bedPath, 'chr1\t0\t10\n')
+    let copy = ''
+    const { execute } = deps.getDbManager().getCurrentSession().getWriteExecutor()
+    execute.mockImplementation(async ({ params }: { params: [number, string] }) => {
+      copy = params[1]
+      expect(readFileSync(copy, 'utf8')).toBe('chr1\t0\t10\n')
+    })
+    await addAllowedImportPath(bedPath)
     const result = await invokeHandler(ipcMain, 'region-files:importBed', 1, bedPath)
 
     expect(isIpcError(result)).toBe(false)
-    expect(deps.getDbManager().getCurrentSession().getWriteExecutor().execute).toHaveBeenCalledWith(
-      {
-        type: 'region-files:importBed',
-        params: [1, bedPath, { rejectMalformedRows: false }]
-      }
-    )
+    expect(copy).not.toBe(bedPath)
+    expect(execute).toHaveBeenCalledWith({
+      type: 'region-files:importBed',
+      params: [1, copy, { rejectMalformedRows: false }]
+    })
+    await vi.waitFor(() => expect(existsSync(copy)).toBe(false))
+    expect(existsSync(bedPath)).toBe(true)
   })
 })

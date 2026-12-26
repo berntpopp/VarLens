@@ -45,8 +45,7 @@ import {
   pinFor,
   typeChipColor,
   targetTabFor,
-  displayVariantType,
-  hasCommentFor as hasCommentForHelper
+  displayVariantType
 } from './shortlist-table-helpers'
 import {
   useTableKeyboardNav,
@@ -59,8 +58,7 @@ import type { AcmgClassification } from '../../../../shared/config/domain.config
 import ProteinViewMenuItem from '../protein/ProteinViewMenuItem.vue'
 import { useProteinViewShortcut } from '../../composables/useProteinViewShortcut'
 import { AppStateKey } from '../../composables/useAppState'
-import { annotationCache, ACMG_COLORS, ACMG_ABBREV } from '../../composables/useAnnotations'
-import { variantKey, getPerCaseByVariantId } from '../../composables/annotation-cache'
+import { ACMG_COLORS, ACMG_ABBREV, useAnnotations } from '../../composables/useAnnotations'
 import { useBulkTriageSelection } from '../../composables/useBulkTriageSelection'
 import { useDetailsLiveSync } from '../../composables/useDetailsLiveSync'
 import { SHORTCUTS } from '../../config/keyboardShortcuts'
@@ -147,18 +145,20 @@ function getRowProps({ item }: { item: ShortlistRow }) {
   return { class: { 'variant-row--selected': selectedItem.value?.id === item.id } }
 }
 
+const { getCaseAnnotation, getGlobalComment } = useAnnotations()
+
 function getAcmgFor(item: ShortlistRow): AcmgClassification | null {
-  return getPerCaseByVariantId(item.case_id, item.id, variantKey(item))?.acmg_classification ?? null
+  return getCaseAnnotation(item.case_id, item.id)?.acmg_classification ?? null
 }
 
 function hasCommentFor(item: ShortlistRow): boolean {
-  return hasCommentForHelper(item, annotationCache.value)
+  const inCase = getCaseAnnotation(item.case_id, item.id)?.per_case_comment ?? ''
+  return inCase !== '' || (getGlobalComment(item.chr, item.pos, item.ref, item.alt) ?? '') !== ''
 }
 
 function isStarredFor(item: ShortlistRow): boolean {
-  const perCase = getPerCaseByVariantId(item.case_id, item.id, variantKey(item))
-  if (perCase != null) return perCase.starred === 1
-  return item.is_starred
+  const stored = getCaseAnnotation(item.case_id, item.id)
+  return stored?.starred === undefined ? item.is_starred : stored.starred === 1
 }
 
 const sortBy = ref<Array<{ key: string; order?: 'asc' | 'desc' }>>([])
@@ -469,6 +469,7 @@ onKeyStroke(
     v-if="!props.readOnly"
     :selected-count="bulkSelection.selectedCount.value"
     :is-executing="bulkSelection.isExecuting.value"
+    :shown-classes="bulkSelection.shownClasses"
     @apply="bulkSelection.applyBulkTriage"
     @clear="bulkSelection.clearSelection"
   />

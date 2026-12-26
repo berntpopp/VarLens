@@ -110,7 +110,7 @@ describe('VepApiClient', () => {
 
   // VEP endpoint path used in nock mocks (extracted to stay within print width)
   const vepPath =
-    '/vep/human/region/1:100-100:1/T?content-type=application/json&CADD=1&sift=b&polyphen=b&merged=1'
+    '/vep/human/region/1:100-100:1/T?content-type=application/json&CADD=1&sift=b&polyphen=b&merged=1&hgvs=1&mane=1&canonical=1'
 
   describe('fetchVariantAnnotation', () => {
     // Ensembl default format: exact changed bases, '-' for a deleted
@@ -183,13 +183,13 @@ describe('VepApiClient', () => {
       await client.fetchVariantAnnotation('chr1', 100, 'A', 'T')
 
       // Check that cache key was normalized (chr prefix removed)
-      const cached = cache.get('vep:v3:GRCh38:1:100:A:T')
+      const cached = cache.get('vep:v4:GRCh38:1:100:A:T')
       expect(cached).not.toBe(null)
     })
 
     it('should return cached data when available', async () => {
       // Pre-populate cache
-      const cacheKey = 'vep:v3:GRCh38:1:100:A:T'
+      const cacheKey = 'vep:v4:GRCh38:1:100:A:T'
       cache.set(cacheKey, JSON.stringify(mockVepResponse), 30)
 
       // Should not make HTTP request - don't register any nock mocks
@@ -279,31 +279,29 @@ describe('VepApiClient', () => {
     })
   })
 
-  describe('getCached', () => {
-    it('should return cached response when available', () => {
-      const cacheKey = 'vep:v3:GRCh38:1:100:A:T'
-      cache.set(cacheKey, JSON.stringify(mockVepResponse), 30)
+  describe('cachedAnnotation', () => {
+    const cacheKey = 'vep:v4:GRCh38:1:100:A:T'
 
-      const result = client.getCached(cacheKey)
+    it('has the same shape as a fresh lookup', async () => {
+      nock('https://rest.ensembl.org').get(vepPath).reply(200, mockVepResponse)
+      const fresh = await client.fetchVariantAnnotation('1', 100, 'A', 'T')
 
-      expect(result).not.toBe(null)
-      if (result) {
-        expect(result.data).toHaveLength(1)
-        expect(result.createdAt).toBeTypeOf('number')
-      }
+      const cached = await client.cachedAnnotation('chr1', 100, 'A', 'T')
+
+      expect(cached).toEqual({
+        ...fresh,
+        cacheInfo: { cached: true, cachedAt: expect.any(Number) }
+      })
     })
 
-    it('should return null when not cached', () => {
-      const result = client.getCached('vep:v3:GRCh38:1:100:A:T')
-      expect(result).toBe(null)
+    it('should return null when not cached', async () => {
+      expect(await client.cachedAnnotation('1', 100, 'A', 'T')).toBe(null)
     })
 
-    it('should return null for corrupted cache entry', () => {
-      const cacheKey = 'vep:v3:GRCh38:1:100:A:T'
+    it('should return null for corrupted cache entry', async () => {
       cache.set(cacheKey, 'invalid json', 30)
 
-      const result = client.getCached(cacheKey)
-      expect(result).toBe(null)
+      expect(await client.cachedAnnotation('1', 100, 'A', 'T')).toBe(null)
     })
   })
 
@@ -504,18 +502,18 @@ describe('VepApiClient', () => {
   })
 
   describe('clearCache', () => {
-    it('should clear all VEP cache entries', () => {
+    it('should clear all VEP cache entries', async () => {
       // Add VEP cache entries
-      cache.set('vep:v3:GRCh38:1:100:A:T', JSON.stringify(mockVepResponse), 30)
+      cache.set('vep:v4:GRCh38:1:100:A:T', JSON.stringify(mockVepResponse), 30)
       cache.set('vep:2:200:C:G', JSON.stringify(mockVepResponse), 30)
 
       // Add HPO cache entry (should not be cleared)
       cache.set('hpo:test', JSON.stringify({ terms: [] }), 30)
 
-      client.clearCache()
+      await client.clearCache()
 
       // VEP entries should be gone
-      expect(cache.get('vep:v3:GRCh38:1:100:A:T')).toBe(null)
+      expect(cache.get('vep:v4:GRCh38:1:100:A:T')).toBe(null)
       expect(cache.get('vep:2:200:C:G')).toBe(null)
 
       // HPO entry should remain

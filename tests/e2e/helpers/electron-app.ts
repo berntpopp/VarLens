@@ -112,3 +112,15 @@ export async function dismissDisclaimerIfPresent(window: Page): Promise<void> {
 export function resolveAppPath(relativePath: string): string {
   return resolve(process.cwd(), relativePath)
 }
+
+/**
+ * After `window.api.database.open` or `create`: does what the app does once its views
+ * show the database. Main refuses what the page writes for any other one.
+ */
+export async function showOpenDatabase(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const info = await window.api.database.info()
+    if (info === null || 'code' in info) throw new Error('No database is open')
+    await window.api.database.viewsReplaced(info.sessionId!)
+  })
+}

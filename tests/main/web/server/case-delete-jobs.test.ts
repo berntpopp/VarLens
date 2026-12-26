@@ -39,18 +39,21 @@ function setup(overrides: Partial<CaseDeletionLifecycle> = {}) {
   const runner = new JobRunner()
   const { lifecycle, calls } = fakeLifecycle(overrides)
   const changes: Array<{ job: Job; owner: number | undefined }> = []
+  /** Announced case ids, each with the step before it. */
+  const announced: Array<[number, string | undefined]> = []
   const jobs = new PostgresCaseDeleteJobs({
     lifecycle,
     runner,
     logger: { info: vi.fn(), error: vi.fn() },
-    onJobChanged: (job, owner) => changes.push({ job, owner })
+    onJobChanged: (job, owner) => changes.push({ job, owner }),
+    onCaseHidden: (caseId) => announced.push([caseId, calls.at(-1)])
   })
-  return { runner, lifecycle, calls, changes, jobs }
+  return { runner, lifecycle, calls, changes, announced, jobs }
 }
 
 describe('PostgresCaseDeleteJobs (shared case_delete contract)', () => {
   it('returns a job id at once and completes with {deleted, cancelled}', async () => {
-    const { jobs, runner, calls } = setup()
+    const { jobs, runner, calls, announced } = setup()
 
     const handle = jobs.start({ mode: 'ids', ids: [5, 6] }, 42)
     expect(runner.get(handle.id)).toMatchObject({ kind: 'case_delete', status: 'running' })
@@ -61,6 +64,11 @@ describe('PostgresCaseDeleteJobs (shared case_delete contract)', () => {
     expect(job.params).toEqual({ mode: 'ids', ids: [5, 6] })
     expect(job.progress).toEqual({ current: 2, total: 2, message: 'finalizing' })
     expect(calls).toEqual(['hide:5', 'purge:5', 'hide:6', 'purge:6'])
+    // Each as soon as nobody can read it, not when all are gone.
+    expect(announced).toEqual([
+      [5, 'hide:5'],
+      [6, 'hide:6']
+    ])
   })
 
   it('reports contract phases with case counters and routes snapshots to the owner', async () => {

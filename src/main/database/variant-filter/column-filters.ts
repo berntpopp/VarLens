@@ -1,6 +1,7 @@
 import { isSeverityKey } from '../../../shared/config/severity.config'
 import { severityFilterOperands } from '../../../shared/filters/severity-filter'
-import { boundPredicate, PLACEHOLDER, whereSeverity } from './severity-filter'
+import { boundPredicate, PLACEHOLDER, whereFunc, whereSeverity } from './severity-filter'
+import { funcTermFilterSql, isFuncColumn } from '../../../shared/filters/func-term-filter'
 import { infoFieldFilterSql, infoFieldKey } from '../../../shared/filters/info-field-filter'
 import { sql } from 'kysely'
 import { escapeLikePattern } from '../search/search-clause-emitter'
@@ -13,6 +14,8 @@ import {
 import type { VariantFilter } from '../types'
 import type { VariantQueryBuilder } from './query-types'
 import { BASE_FILTERABLE_COLUMNS } from './sortable-columns'
+import { contigQueryNames } from '../../../shared/utils/contig'
+import { hasPrefixIndex, indexedTextInSql } from '../../../shared/sql/indexed-text'
 import { comparedColumnSql } from '../../../shared/sql/unsigned-columns'
 import { casePhenotypeScoreSql, PHENOTYPE_SCORE_KEY } from '../../../shared/sql/phenotype-score-sql'
 
@@ -127,6 +130,22 @@ function parseBareColumnFilter(
   return null
 }
 
+/** `chr != X` excludes every build's spelling of X (`chrX`, `X`); null for any other comparison. */
+function excludedContigs(sqlColumn: string, operator: '=' | '!=', value: unknown): string[] | null {
+  const isChr = sqlColumn === 'chr' || sqlColumn.endsWith('.chr')
+  return isChr && operator === '!=' ? contigQueryNames(String(value)) : null
+}
+
+/**
+ * PostgreSQL types a parameter by the column it is compared with, so `1.5` or
+ * `3e9` against an integer column fails the query. Any number outside `int4`
+ * is compared as `float8`, as SQLite does.
+ */
+function postgresNumberBinder(bind: ColumnFilterTranslationOptions['bind']): typeof bind {
+  return (value) =>
+    typeof value === 'number' && value !== (value | 0) ? `${bind(value)}::float8` : bind(value)
+}
+
 /**
  * Shared dialect-aware bare column filter translator across SQL variant query paths (Path 2 and 3).
  * Translates null checks, IN, LIKE/ILIKE, equality, and range comparisons.
@@ -136,12 +155,30 @@ export function translateBareColumnFilter(
   filterDef: { operator: string; value: unknown; includeEmpty?: boolean },
   options: ColumnFilterTranslationOptions
 ): string | null {
+  // `func` holds one or more consequence terms: matched by term (func-term-filter.ts).
+  const funcOperands = isFuncColumn(sqlColumn)
+    ? severityFilterOperands(filterDef.operator, filterDef.value)
+    : null
+  if (funcOperands !== null) {
+    return funcTermFilterSql(
+      funcOperands.values,
+      { column: sqlColumn, dialect: options.dialect, bind: options.bind },
+      funcOperands.negate
+    )
+  }
+
+  if (options.dialect === 'postgres' && options.numericColumn) {
+    options = { ...options, bind: postgresNumberBinder(options.bind) }
+  }
   const parsed = parseBareColumnFilter(
     filterDef,
     options.numericColumn,
     options.includeEmptyDefault ?? true
   )
   if (parsed === null) return null
+  const prefixIndexed = options.dialect === 'postgres' && hasPrefixIndex(sqlColumn)
+  // The order both backends sort text by.
+  const compared = prefixIndexed ? `${sqlColumn} COLLATE "C"` : sqlColumn
 
   switch (parsed.kind) {
     case 'null':
@@ -152,8 +189,10 @@ export function translateBareColumnFilter(
         options.dialect
       )
     case 'in': {
-      const placeholders = parsed.values.map((v) => options.bind(v)).join(', ')
-      return `${sqlColumn} IN (${placeholders})`
+      const placeholders = parsed.values.map((v) => options.bind(v))
+      return prefixIndexed
+        ? indexedTextInSql(sqlColumn, placeholders)
+        : `${sqlColumn} IN (${placeholders.join(', ')})`
     }
     case 'like': {
       const placeholder = options.bind(parsed.pattern)
@@ -166,16 +205,22 @@ export function translateBareColumnFilter(
       }
       return `${sqlColumn} LIKE ${placeholder} ESCAPE '\\' COLLATE NOCASE`
     }
-    case 'compare':
-      return `${sqlColumn} ${parsed.operator} ${options.bind(parsed.value)}`
+    case 'compare': {
+      const contigs = excludedContigs(sqlColumn, parsed.operator, parsed.value)
+      if (contigs !== null) return `${sqlColumn} NOT IN (${contigs.map(options.bind).join(', ')})`
+      const placeholder = options.bind(parsed.value)
+      return prefixIndexed && parsed.operator === '='
+        ? indexedTextInSql(sqlColumn, [placeholder])
+        : `${compared} ${parsed.operator} ${placeholder}`
+    }
     case 'range': {
-      const comparison = `${sqlColumn} ${parsed.operator} ${options.bind(parsed.value)}`
+      const comparison = `${compared} ${parsed.operator} ${options.bind(parsed.value)}`
       return parsed.includeEmpty ? `(${sqlColumn} IS NULL OR ${comparison})` : comparison
     }
     case 'between': {
       const low = options.bind(parsed.min)
       const high = options.bind(parsed.max)
-      const comparison = `(${sqlColumn} >= ${low} AND ${sqlColumn} <= ${high})`
+      const comparison = `(${compared} >= ${low} AND ${compared} <= ${high})`
       return parsed.includeEmpty ? `(${sqlColumn} IS NULL OR ${comparison})` : comparison
     }
   }
@@ -236,8 +281,11 @@ function applyColumnFilter(
       return query.where(
         sql<boolean>`${target(sqlColumn)} COLLATE NOCASE LIKE ${parsed.pattern} ESCAPE '\\'`
       )
-    case 'compare':
+    case 'compare': {
+      const contigs = excludedContigs(sqlColumn, parsed.operator, parsed.value)
+      if (contigs !== null) return query.where(target(sqlColumn), 'not in', contigs)
       return query.where(target(sqlColumn), parsed.operator, parsed.value)
+    }
     case 'range':
       return whereRange(query, sqlColumn, parsed.operator, parsed.value, parsed.includeEmpty)
     case 'between': {
@@ -292,10 +340,15 @@ export function applyBareColumnFilters(
     }
     const baseColumn = BASE_FILTERABLE_COLUMNS[column]
     if (baseColumn === undefined) continue
-    // Impact and ClinVar match by normalised category, like the cohort view.
-    const severity = isSeverityKey(column)
-      ? severityFilterOperands(filterDef.operator, filterDef.value)
-      : null
+    // Impact and ClinVar match by normalised category, func by term, like the cohort view.
+    const severity =
+      isSeverityKey(column) || column === 'func'
+        ? severityFilterOperands(filterDef.operator, filterDef.value)
+        : null
+    if (column === 'func' && severity !== null) {
+      filtered = whereFunc(filtered, severity.values, severity.negate)
+      continue
+    }
     if (isSeverityKey(column) && severity !== null) {
       filtered = whereSeverity(filtered, column, severity.values, severity.negate)
       continue

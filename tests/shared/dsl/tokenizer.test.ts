@@ -70,6 +70,13 @@ describe('tokenizer', () => {
     expect(tokenize('')).toEqual([])
   })
 
+  it('isDslInput stays fast on one long unbroken word', () => {
+    const start = performance.now()
+    expect(isDslInput('A'.repeat(60_000))).toBe(false)
+    expect(isDslInput(`${'A'.repeat(60_000)}:x`)).toBe(false)
+    expect(performance.now() - start).toBeLessThan(1_000) // quadratic: more than 10 s
+  })
+
   it('isDslInput recognizes shorthand for known columns', () => {
     expect(isDslInput('gene_symbol:PKD1')).toBe(true)
     expect(isDslInput('gene:BRCA1')).toBe(true)

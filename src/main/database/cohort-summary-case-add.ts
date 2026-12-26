@@ -69,6 +69,7 @@ import {
 } from './cohort-summary-case-removal'
 import * as sql from './cohort-summary-case-add-sql'
 import { countAddedCaseUniqueVariants } from './cohort-unique-variant-count'
+import { VARIANT_COORD_INDEX } from './redundant-index-migration'
 
 export interface ImportSummarySession {
   /** False once incremental upkeep was abandoned; `finish` then rebuilds. */
@@ -168,10 +169,8 @@ export function clearImportSession(db: DatabaseType): void {
 function hasCoordIndex(db: DatabaseType): boolean {
   return (
     db
-      .prepare(
-        "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_variants_chr_pos_ref_alt'"
-      )
-      .get() !== undefined
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?")
+      .get(VARIANT_COORD_INDEX) !== undefined
   )
 }
 
@@ -286,7 +285,7 @@ export function openImportSummarySession(
       if (exact && stmts) {
         const s = stmts
         try {
-          if (!hasCoordIndex(db)) throw new Error('idx_variants_chr_pos_ref_alt is missing')
+          if (!hasCoordIndex(db)) throw new Error(`${VARIANT_COORD_INDEX} is missing`)
           removal ??= openCaseSummaryRemoval(db)
           if (!removal) throw new Error('summary is stale')
           const remover = removal
@@ -298,7 +297,7 @@ export function openImportSummarySession(
             remover.afterDelete()
             s.resetReplacedFlags.run()
             applyPerCaseFlags()
-          })()
+          }).immediate()
           return
         } catch (e) {
           degrade('replace case', e)
@@ -339,7 +338,7 @@ export function openImportSummarySession(
             // was before this case joined it.
             s.captureGeneCoords.run(params)
             if ((s.countUnresolved.get() as { c: number }).c > 0) {
-              if (!hasCoordIndex(db)) throw new Error('idx_variants_chr_pos_ref_alt is missing')
+              if (!hasCoordIndex(db)) throw new Error(`${VARIANT_COORD_INDEX} is missing`)
               s.resolveGeneCoords.run(params)
             }
             s.upsertGeneBurden.run({ build: params.build })

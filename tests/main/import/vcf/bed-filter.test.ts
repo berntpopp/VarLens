@@ -84,16 +84,21 @@ describe('BedFilter', () => {
     })
 
     it('parses only the first four fields of a token-dense BED line', () => {
-      const denseRemainder = ' ignored'.repeat(1_000_000)
-      const startedAt = performance.now()
+      const line = `chr1 0 10 label${' ignored'.repeat(1_000_000)}`
+      const fastestOf = (run: () => unknown): number =>
+        Math.min(
+          ...[1, 2, 3].map(() => {
+            const startedAt = performance.now()
+            run()
+            return performance.now() - startedAt
+          })
+        )
 
-      expect(parseBedEntry(`chr1 0 10 label${denseRemainder}`)).toEqual({
-        chr: 'chr1',
-        start: 0,
-        end: 10,
-        label: 'label'
-      })
-      expect(performance.now() - startedAt).toBeLessThan(20)
+      expect(parseBedEntry(line)).toEqual({ chr: 'chr1', start: 0, end: 10, label: 'label' })
+      // Compared with splitting the same line here and now, so a slow machine cannot fail it.
+      expect(fastestOf(() => parseBedEntry(line))).toBeLessThan(
+        fastestOf(() => line.split(/\s+/)) / 2
+      )
     })
 
     it('bounds strict malformed-row diagnostics independently of the line cap', async () => {

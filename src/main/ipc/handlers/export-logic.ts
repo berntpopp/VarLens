@@ -5,8 +5,12 @@
  * and never touch IPC/Electron APIs directly. This makes them testable
  * without mocking Electron internals.
  */
+import { extname } from 'node:path'
 import { mainLogger } from '../../services/MainLogger'
 import { jobRunner } from '../../services/jobs/runner'
+import { giveUpChange, newChangeGate } from '../../services/drive/change-gate'
+import { DriveNotAnsweringError } from '../../services/drive/drive-files'
+import { keepAsStuck } from '../../services/drive/stuck-threads'
 import type { JobContext } from '../../services/jobs/JobRunner'
 import { ExportWorkerClient } from '../../workers/export-worker-client'
 import { COHORT_EXPORT_COLUMNS } from '../../workers/cohort-export'
@@ -18,7 +22,8 @@ import {
   CohortSummaryRefreshingError,
   waitForCurrentCohortSummary
 } from '../../../shared/errors/cohort-summary-refreshing'
-import type { ExportFilterSummary } from '../../../shared/types/export-worker'
+import type { ExportCompletion } from '../../../shared/types/export-worker'
+import type { ExportResult } from '../../../shared/ipc/domains/export'
 import {
   EXPORT_COLUMNS,
   getExportColumns,
@@ -26,7 +31,8 @@ import {
   type ExportColumn
 } from '../../workers/export-pipeline'
 import { csvEscape, formatCellValue } from '../../workers/export-renderer'
-import { resolveCohortPanelOnCallingThread } from './panelIntervalHelper'
+import { DEFAULT_PANEL_GENOME_BUILD } from '../../../shared/filters/panel-intervals'
+import { readDb } from '../../database/read-db'
 import { buildVariantFilter } from './variants-logic'
 import { AppError } from '../errors'
 import { ErrorCode } from '../../../shared/types/errors'
@@ -36,14 +42,6 @@ const EXPORT_HARD_LIMIT = 100_000
 /** Callbacks for emitting events to the renderer during export. */
 export interface ExportCallbacks {
   onProgress?: (data: { current: number; total: number }) => void
-}
-
-/** Result type for export operations. */
-export interface ExportResult {
-  success: boolean
-  filePath?: string
-  error?: string
-  cancelled?: boolean
 }
 
 const CANCELLED_RESULT: ExportResult = {
@@ -75,9 +73,28 @@ export async function cancelActiveExport(): Promise<boolean> {
   return running.length > 0
 }
 
+/** Never log the path: the default file name contains the case name. */
+function logExportComplete(label: string, rowCount: number, filePath: string): void {
+  const type = extname(filePath).slice(1).toLowerCase()
+  const format = type === 'csv' || type === 'xlsx' ? type : 'other'
+  mainLogger.info(`${label} complete: ${rowCount} rows (${format})`, 'export')
+}
+
+/**
+ * A failed export for the user, whose message may name the file ("EACCES …
+ * open '/x/Name_variants.xlsx'"). The technical message, which the IPC layer
+ * logs, does not.
+ */
+function exportFailure(label: string, message: string): AppError {
+  const withoutPaths = message.replace(/'.*[\\/].*'/g, "'<path>'")
+  mainLogger.error(`${label} error: ${withoutPaths}`, 'export')
+  return new AppError(ErrorCode.UNKNOWN, withoutPaths, message)
+}
+
 /** Bridge an export worker into a job: progress, cancel and completion. */
 function runWorkerExport(
   ctx: JobContext,
+  outputFilePath: string,
   callbacks: ExportCallbacks,
   start: (client: ExportWorkerClient, hooks: WorkerExportHooks) => void
 ): Promise<ExportResult> {
@@ -89,16 +106,16 @@ function runWorkerExport(
         ctx.reportProgress(current, total)
         callbacks.onProgress?.({ current, total })
       },
-      onComplete: (filePath, rowCount) => {
-        mainLogger.info(`Export complete: ${rowCount} rows to ${filePath}`, 'export')
-        resolve({ success: true, filePath })
+      onComplete: (completion) => {
+        logExportComplete('Export', completion.rowCount, completion.filePath)
+        resolve({ success: true, ...completion })
       },
       onError: (error) => {
-        mainLogger.error(`Export worker error: ${error}`, 'export')
-        reject(new AppError(ErrorCode.UNKNOWN, error, error))
+        reject(exportFailure('Export worker', error))
       },
-      onCancelled: () => {
+      onCancelled: (mayBeFinished) => {
         mainLogger.info('Export cancelled by user', 'export')
+        if (mayBeFinished) reject(new DriveNotAnsweringError(outputFilePath, true))
         resolve(CANCELLED_RESULT)
       }
     })
@@ -107,16 +124,15 @@ function runWorkerExport(
 
 interface WorkerExportHooks {
   onProgress: (current: number, total: number) => void
-  onComplete: (filePath: string, rowCount: number) => void
+  onComplete: (completion: ExportCompletion) => void
   onError: (error: string) => void
-  onCancelled: () => void
+  onCancelled: (mayBeFinished: boolean) => void
 }
 
 /**
  * Pre-check variant count and compile export query.
  * Throws a validation {@link AppError} when the count exceeds the hard limit.
- * The count runs in the read pool when one is available (it can be a
- * whole-case `count(*)`); compiling the SQL is cheap and stays on main.
+ * The count can be a whole-case `count(*)`; both run outside the main thread.
  */
 export async function prepareVariantExport(
   getDb: () => DatabaseService,
@@ -132,7 +148,7 @@ export async function prepareVariantExport(
   // (buildVariantFilter): the compiled export SQL only understands
   // `panel_intervals`, so an unresolved `active_panel_ids` would export the
   // whole case while the table shows the panel-restricted set (issue #447).
-  const fullFilter = buildVariantFilter(caseId, filters, getDb)
+  const fullFilter = buildVariantFilter(caseId, filters, getDb, getDbPool)
   const dbPool = getDbPool?.() ?? null
   const count =
     dbPool !== null
@@ -144,52 +160,8 @@ export async function prepareVariantExport(
     throw new AppError(ErrorCode.VALIDATION, msg, msg)
   }
 
-  const compiled = db.variants.compileExportQuery(fullFilter, EXPORT_HARD_LIMIT)
+  const compiled = await readDb(db, 'variants:compileExport', fullFilter, EXPORT_HARD_LIMIT)
   return { compiled, count }
-}
-
-/**
- * Build filter summary for metadata sheet from variant filters.
- */
-export function buildFilterSummary(filters: Partial<VariantFilter>): ExportFilterSummary {
-  return {
-    ...(filters.variant_type !== undefined && filters.variant_type !== ''
-      ? { variant_type: filters.variant_type }
-      : {}),
-    ...(filters.gene_symbol !== undefined && filters.gene_symbol !== ''
-      ? { gene_symbol: filters.gene_symbol }
-      : {}),
-    ...(filters.consequences !== undefined && filters.consequences.length > 0
-      ? { consequences: filters.consequences }
-      : {}),
-    ...(filters.funcs !== undefined && filters.funcs.length > 0 ? { funcs: filters.funcs } : {}),
-    ...(filters.clinvars !== undefined && filters.clinvars.length > 0
-      ? { clinvars: filters.clinvars }
-      : {}),
-    ...(filters.gnomad_af_max !== undefined ? { gnomad_af_max: filters.gnomad_af_max } : {}),
-    ...(filters.max_internal_af !== undefined ? { max_internal_af: filters.max_internal_af } : {}),
-    ...(filters.cadd_min !== undefined ? { cadd_min: filters.cadd_min } : {}),
-    ...(filters.carrier_count_max !== undefined
-      ? { carrier_count_max: filters.carrier_count_max }
-      : {}),
-    ...(filters.inheritance_modes !== undefined && filters.inheritance_modes.length > 0
-      ? { inheritance_modes: filters.inheritance_modes }
-      : {}),
-    ...(filters.active_panel_ids !== undefined && filters.active_panel_ids.length > 0
-      ? { active_panel_ids: filters.active_panel_ids }
-      : {}),
-    ...(filters.acmg_classifications !== undefined && filters.acmg_classifications.length > 0
-      ? { acmg_classifications: filters.acmg_classifications }
-      : {}),
-    ...(filters.tag_ids !== undefined && filters.tag_ids.length > 0
-      ? { tag_ids: filters.tag_ids }
-      : {}),
-    ...(filters.starred_only === true ? { starred_only: true } : {}),
-    ...(filters.has_comment === true ? { has_comment: true } : {}),
-    ...(filters.search_query !== undefined && filters.search_query !== ''
-      ? { search_query: filters.search_query }
-      : {})
-  }
 }
 
 /**
@@ -209,10 +181,9 @@ export function exportVariants(
   callbacks: ExportCallbacks
 ): Promise<ExportResult> {
   const db = getDb()
-  const filterSummary = buildFilterSummary(filters)
 
   return runExportJob('variants', (ctx) =>
-    runWorkerExport(ctx, callbacks, (client, hooks) =>
+    runWorkerExport(ctx, outputFilePath, callbacks, (client, hooks) =>
       client.start({
         dbPath: db.getPath(),
         encryptionKey: db.getEncryptionKey(),
@@ -220,17 +191,36 @@ export function exportVariants(
         compiledParams: compiled.parameters,
         outputFilePath,
         caseName,
-        filterSummary,
+        filters,
         ...hooks
       })
     )
   )
 }
 
-class ExportCancelledError extends Error {
-  constructor(readonly rowCount: number) {
-    super('Export cancelled')
-    this.name = 'ExportCancelledError'
+/** How long a cancelled export may take to remove its unfinished file. */
+const CANCEL_LIMIT_MS = 2_000
+
+/** `writing`, but only that long after a cancel: its drive may not answer any more. */
+async function untilCancelled(
+  writing: Promise<void>,
+  signal: AbortSignal,
+  giveUp: () => Error
+): Promise<void> {
+  const isOver = keepAsStuck()
+  writing.then(isOver, isOver)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const isLate = new Promise<never>((_, reject) => {
+    const wait = (): void => {
+      timer = setTimeout(() => reject(giveUp()), CANCEL_LIMIT_MS)
+    }
+    if (signal.aborted) wait()
+    else signal.addEventListener('abort', wait, { once: true })
+  })
+  try {
+    await Promise.race([writing, isLate])
+  } finally {
+    clearTimeout(timer)
   }
 }
 
@@ -240,22 +230,14 @@ async function exportRowsToCsv(
   columns: readonly ExportColumn[],
   callbacks: ExportCallbacks,
   label: string,
-  signal?: AbortSignal
+  signal: AbortSignal
 ): Promise<ExportResult> {
   let rowCount = 0
 
-  const isAborted = (): boolean => signal?.aborted === true
-
   async function* csvLines(): AsyncGenerator<string> {
-    if (isAborted()) {
-      throw new ExportCancelledError(0)
-    }
     yield `${columns.map((column) => csvEscape(column.header)).join(',')}\r\n`
 
     for await (const row of rows) {
-      if (isAborted()) {
-        throw new ExportCancelledError(rowCount)
-      }
       const line = columns
         .map((column) => csvEscape(formatCellValue(column.key, row[column.key])))
         .join(',')
@@ -269,19 +251,24 @@ async function exportRowsToCsv(
   }
 
   try {
-    await streamToExportFile(csvLines(), { outputFilePath, encoding: 'utf8' })
-    mainLogger.info(`${label} complete: ${rowCount} rows to ${outputFilePath}`, 'export')
-    return { success: true, filePath: outputFilePath }
+    const gate = newChangeGate()
+    const output = { outputFilePath, encoding: 'utf8', signal, gate } as const
+    await untilCancelled(streamToExportFile(csvLines(), output), signal, () =>
+      giveUpChange(gate)
+        ? (signal.reason as Error)
+        : new DriveNotAnsweringError(outputFilePath, true)
+    )
+    logExportComplete(label, rowCount, outputFilePath)
+    return { success: true, filePath: outputFilePath, rowCount }
   } catch (error) {
-    if (error instanceof ExportCancelledError) {
-      mainLogger.info(`${label} cancelled after ${error.rowCount} rows`, 'export')
+    if (error instanceof DriveNotAnsweringError) throw error
+    if (signal.aborted) {
+      mainLogger.info(`${label} cancelled after ${rowCount} rows`, 'export')
       return CANCELLED_RESULT
     }
-    const message = error instanceof Error ? error.message : String(error)
-    mainLogger.error(`${label} error: ${message}`, 'export')
     // Typed, user-facing: reported as it is rather than as a failed export.
     if (error instanceof CohortSummaryRefreshingError) throw error
-    throw new AppError(ErrorCode.UNKNOWN, message, message)
+    throw exportFailure(label, error instanceof Error ? error.message : String(error))
   }
 }
 
@@ -327,15 +314,16 @@ export function exportPostgresCohort(
  * understands `panel_intervals` — an unresolved `active_panel_ids` would
  * export the whole cohort while the table shows the panel-restricted set.
  */
-export function prepareCohortExportParams(
+export async function prepareCohortExportParams(
   getDb: () => DatabaseService,
   params: CohortSearchParams
-): CohortSearchParams {
-  return resolveCohortPanelOnCallingThread(getDb(), params, 'export')
+): Promise<CohortSearchParams> {
+  const genome_build = params.genome_build ?? DEFAULT_PANEL_GENOME_BUILD
+  return readDb(getDb(), 'cohort:resolvePanels', { ...params, genome_build })
 }
 
 /**
- * Export cohort variants to XLSX. The cohort query (≤100k rows) and the
+ * Export cohort variants to XLSX. The cohort query and the
  * workbook build run in the export worker; progress is relayed and the job
  * can be cancelled.
  */
@@ -350,17 +338,16 @@ export async function exportCohort(
   // The export reads the cohort summary. While it is being refreshed the file
   // would silently carry outdated values: wait a bounded time, else fail with
   // CohortSummaryRefreshingError.
-  await waitForCurrentCohortSummary(
-    () => db.cohortSummary.getStatus().is_stale,
-    options.refreshWaitMs
-  )
-  const params = prepareCohortExportParams(getDb, requestedParams)
+  await waitForCurrentCohortSummary(() => readDb(db, 'cohort:isStale'), options.refreshWaitMs)
+  const params = await prepareCohortExportParams(getDb, requestedParams)
   return runExportJob('cohort', (ctx) =>
-    runWorkerExport(ctx, callbacks, (client, hooks) =>
+    runWorkerExport(ctx, outputFilePath, callbacks, (client, hooks) =>
       client.startCohort({
         dbPath: db.getPath(),
         encryptionKey: db.getEncryptionKey(),
         params,
+        // `params` holds the panel as regions; the info sheet names the panel.
+        filters: { ...requestedParams, genome_build: params.genome_build },
         outputFilePath,
         ...hooks
       })

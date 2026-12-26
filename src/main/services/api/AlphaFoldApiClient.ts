@@ -7,7 +7,7 @@
  * - 404 treated as valid "no prediction" result
  */
 
-import { ApiCache } from './ApiCache'
+import type { ResponseCache } from './ApiCache'
 import { AlphaFoldResponseSchema } from './schemas/protein-response'
 import type { ProteinStructureResult, ProteinApiError } from '../../../shared/types/protein'
 import { mainLogger } from '../MainLogger'
@@ -16,11 +16,11 @@ import { apiFixturePath, readApiFixture } from './ApiFixtureLoader'
 import { apiFetch } from './http-fetch'
 
 export class AlphaFoldApiClient {
-  private cache: ApiCache | null
+  private cache: ResponseCache | null
   private readonly baseUrl = 'https://alphafold.ebi.ac.uk'
   private readonly cacheTtlDays = 90
 
-  constructor(cache: ApiCache | null) {
+  constructor(cache: ResponseCache | null) {
     this.cache = cache
   }
 
@@ -50,7 +50,7 @@ export class AlphaFoldApiClient {
     }
 
     // Check cache first
-    const cached = this.cache?.get(cacheKey)
+    const cached = await this.cache?.get(cacheKey)
     if (cached) {
       try {
         const raw = AlphaFoldResponseSchema.parse(JSON.parse(cached.data))
@@ -202,7 +202,7 @@ export class AlphaFoldApiClient {
   /**
    * Clear all cached AlphaFold responses
    */
-  clearCache(): void {
-    this.cache?.clearByPrefix('alphafold:')
+  async clearCache(): Promise<void> {
+    await this.cache?.clearByPrefix('alphafold:')
   }
 }

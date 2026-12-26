@@ -41,6 +41,7 @@ import { registerAuthLoginRateLimit } from './rate-limit'
 import { requestPath } from './request-path'
 import { newSessionId, SessionRevocations } from './session-revocation'
 import { isPublicApiDocsEnabled } from './instance-settings'
+import { refusesOtherUser } from './security/page-user'
 
 declare module '@fastify/secure-session' {
   interface SessionData {
@@ -290,6 +291,7 @@ export async function registerSessions(
     }
 
     const sessionUser = request.session.user
+    if (refusesOtherUser(request, reply, sessionUser.id)) return reply
 
     if (revocations.isRevoked(request.session.sid) === true) {
       request.session.delete()

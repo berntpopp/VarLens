@@ -107,7 +107,7 @@
         <v-list-item-subtitle>
           {{ caseItem.variant_count.toLocaleString() }} variants •
           <span :data-tooltip="formatFullDate(caseItem.created_at)" data-tooltip-location="top">{{
-            formatDate(caseItem.created_at)
+            formatRelativeDate(caseItem.created_at)
           }}</span>
         </v-list-item-subtitle>
 
@@ -150,7 +150,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, shallowRef, markRaw } from 'vue'
 import type { CaseWithCohorts, CaseSex, AffectedStatus } from '../../../shared/types/api'
-import { formatErrorMessage } from '../../../shared/errors/format-error-message'
 import { unwrapIpcResult } from '../../../shared/types/errors'
 import { logService } from '../services/LogService'
 import { formatError } from '../utils/ipc-result'
@@ -185,6 +184,10 @@ import {
   mdiMagnify
 } from '@mdi/js'
 import { usePermissions } from '../composables/usePermissions'
+import { useStoredCasesChanged } from '../composables/useStoredCasesChanged'
+import { useCaseFilterOptions } from '../composables/useCaseFilterOptions'
+import { useChangedCaseRows } from '../composables/useChangedCaseRows'
+import { formatFullDate, formatRelativeDate } from '../utils/relativeDate'
 const { canWrite } = usePermissions()
 
 const PAGE_SIZE = 50
@@ -192,6 +195,7 @@ const PAGE_SIZE = 50
 const emit = defineEmits<{
   'case-selected': [caseId: number, caseName: string, variantCount: number, createdAt: number]
   'case-deleted': [caseId: number]
+  'deletion-settled': []
   'cases-loaded': [count: number]
   'cases-load-failed': []
   'edit-case': [caseId: number, caseName: string, variantCount: number, createdAt: number]
@@ -209,6 +213,8 @@ const { api } = useApiService()
 
 const currentOffset = ref(0)
 const totalCaseCount = ref(0)
+// Deletions change the total too, at once and back again when they fail
+watch(totalCaseCount, (count) => emit('cases-loaded', count))
 const scrollKey = ref(0)
 let generation = 0
 
@@ -234,26 +240,7 @@ function caseSex(caseItem: CaseWithCohorts): CaseSex {
 const dialogRef = ref<InstanceType<typeof DeleteCaseDialog> | null>(null)
 const snackbarRef = ref<InstanceType<typeof AppSnackbar> | null>(null)
 
-// Available HPO terms for filter autocomplete
-const availableHpoTerms = ref<Array<{ hpo_id: string; label: string }>>([])
-
-// Load distinct HPO terms assigned across all cases
-async function loadHpoTerms(): Promise<void> {
-  if (!api) return
-  try {
-    const terms = unwrapIpcResult(await api.caseMetadata.distinctHpoTerms())
-    availableHpoTerms.value = terms.map((t) => ({
-      hpo_id: t.hpo_id,
-      label: `${t.hpo_label} (${t.hpo_id})`
-    }))
-  } catch (e) {
-    logService.warn(
-      'Failed to load HPO terms: ' + formatErrorMessage(e, 'Unknown error'),
-      'case-list'
-    )
-    availableHpoTerms.value = []
-  }
-}
+const { availableHpoTerms, loadHpoTerms } = useCaseFilterOptions(selectedCohortIds)
 
 // Whether any filter is active (for empty-state messaging)
 const hasActiveFilters = computed(
@@ -305,20 +292,22 @@ const onLoad = async ({
     done(result.data.length < PAGE_SIZE ? 'empty' : 'ok')
   } catch (e) {
     if (gen !== generation) return
-    logService.error(
-      'Failed to load cases page: ' + formatErrorMessage(e, 'Unknown error'),
-      'case-list'
-    )
+    logService.error('Failed to load cases page: ' + formatError(e), 'case-list')
     if (currentOffset.value === 0) emit('cases-load-failed')
     done('error')
   } finally {
-    if (gen === generation) loading.value = false
+    if (gen === generation) {
+      loading.value = false
+      if (refreshAfterLoad) void softRefreshCases()
+    }
   }
 }
 
-// Reset list (for search/filter changes)
+// Reset list (search/filter change, import, database switch). The multi-selection
+// goes with it: "Delete selected" must never reach a case the user cannot see.
 const resetList = (): void => {
   generation++
+  multiSelected.value = new Set()
   cases.value = markRaw([])
   currentOffset.value = 0
   scrollKey.value++
@@ -329,40 +318,6 @@ const { debouncedFn: debouncedReset } = useDebounce(resetList, 300)
 watch(searchTerm, debouncedReset)
 watch(selectedCohortIds, resetList)
 watch(selectedHpoIds, resetList)
-
-// Format date as relative time ("2 days ago") with full date on hover
-const formatDate = (timestamp: number): string => {
-  const now = Date.now()
-  const diff = now - timestamp
-  const seconds = Math.floor(diff / 1000)
-  const minutes = Math.floor(seconds / 60)
-  const hours = Math.floor(minutes / 60)
-  const days = Math.floor(hours / 24)
-  const weeks = Math.floor(days / 7)
-
-  if (seconds < 60) return 'Just now'
-  if (minutes < 60) return `${minutes}m ago`
-  if (hours < 24) return `${hours}h ago`
-  if (days < 7) return `${days}d ago`
-  if (weeks < 4) return `${weeks}w ago`
-
-  return new Intl.DateTimeFormat('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric'
-  }).format(new Date(timestamp))
-}
-
-const formatFullDate = (timestamp: number): string => {
-  return new Intl.DateTimeFormat('en-US', {
-    weekday: 'long',
-    month: 'long',
-    day: 'numeric',
-    year: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit'
-  }).format(new Date(timestamp))
-}
 
 // Watch selection changes and emit
 watch(selected, (newSelection) => {
@@ -446,8 +401,7 @@ const handleDelete = async (): Promise<void> => {
   // from the list now, fire the IPC async, and re-insert it with an error
   // snackbar on failure.
   const deleteGen = generation
-  const deletedId = caseToDelete.id
-  const deletedName = caseToDelete.name
+  const { id: deletedId, name: deletedName } = caseToDelete
   const priorIndex = cases.value.findIndex((c) => c.id === deletedId)
   const priorSnapshot = priorIndex >= 0 ? cases.value[priorIndex] : null
 
@@ -486,6 +440,7 @@ const handleDelete = async (): Promise<void> => {
       }
       snackbarRef.value?.show(`Failed to delete "${deletedName}": ${formatError(error)}`)
     })
+    .finally(() => emit('deletion-settled'))
 }
 
 const handleDeleteSelected = async (): Promise<void> => {
@@ -507,11 +462,15 @@ const handleDeleteSelected = async (): Promise<void> => {
     return sum + (caseItem?.variant_count ?? 0)
   }, 0)
 
+  const deleteGen = generation
   const confirmed = await dialogRef.value?.showBatch(ids.length, totalVariants)
   if (confirmed !== true) return
+  if (deleteGen !== generation) {
+    snackbarRef.value?.show('The case list has changed. Nothing was deleted.', 'error')
+    return
+  }
 
   // ── Optimistic UI update (same rationale as handleDelete above) ──
-  const deleteGen = generation
   const idSet = new Set(ids)
   const priorSnapshots = cases.value.filter((c) => idSet.has(c.id))
   const priorTotalCount = totalCaseCount.value
@@ -535,9 +494,7 @@ const handleDeleteSelected = async (): Promise<void> => {
   multiSelected.value = new Set()
 
   // Emit so the parent clears routing state for any currently-selected case.
-  for (const id of ids) {
-    emit('case-deleted', id)
-  }
+  ids.forEach((id) => emit('case-deleted', id))
   snackbarRef.value?.show(`Deleting ${ids.length} ${ids.length === 1 ? 'case' : 'cases'}…`)
 
   deleteCases(ids)
@@ -557,6 +514,7 @@ const handleDeleteSelected = async (): Promise<void> => {
       }
       snackbarRef.value?.show(`Failed to delete cases: ${formatError(error)}`)
     })
+    .finally(() => emit('deletion-settled'))
 }
 
 // Expose methods for parent to call after import/delete/db-switch
@@ -565,30 +523,37 @@ const refreshCases = async (): Promise<void> => {
   resetList()
 }
 
-// Cases were added while the list is on screen (a batch import is running):
-// merge every newly visible case in place (however many finished since the
-// last refresh), keeping the scroll position and loaded rows.
+// Cases were added or deleted while the list is on screen (a batch import is
+// running, another session deleted cases): bring it up to date in place,
+// keeping the scroll position and loaded rows.
+let refreshAfterLoad = false
 const softRefreshCases = async (): Promise<void> => {
-  // A page load or a reset in progress already brings current rows.
+  refreshAfterLoad = loading.value
   if (!api || loading.value) return
   const generation = scrollKey.value
+  const changed = takeChangedRows()
   try {
     const result = await refreshNewestRows({
       existing: cases.value,
       previousTotal: totalCaseCount.value,
       pageSize: PAGE_SIZE,
-      fetchPage: fetchCasePage
+      fetchPage: fetchCasePage,
+      changed
     })
-    if (generation !== scrollKey.value || loading.value) return
+    if (generation !== scrollKey.value) return
+    if (loading.value) {
+      noteChangedRows(changed)
+      refreshAfterLoad = true
+      return
+    }
     cases.value = markRaw(result.rows)
+    const listed = new Set(result.rows.map((row) => row.id))
+    multiSelected.value = new Set([...multiSelected.value].filter((id) => listed.has(id)))
     currentOffset.value = cases.value.length
     totalCaseCount.value = result.total
-    emit('cases-loaded', result.total)
   } catch (e) {
-    logService.warn(
-      'Failed to refresh cases: ' + formatErrorMessage(e, 'Unknown error'),
-      'case-list'
-    )
+    noteChangedRows(changed)
+    logService.warn('Failed to refresh cases: ' + formatError(e), 'case-list')
   }
 }
 
@@ -598,6 +563,12 @@ const selectCase = (caseId: number | null): boolean => {
   selected.value = caseId === null ? [] : [caseId]
   return true
 }
+
+useStoredCasesChanged(() => void softRefreshCases())
+const { takeChangedRows, noteChangedRows } = useChangedCaseRows({
+  isListed: (id) => hasActiveFilters.value || cases.value.some((c) => c.id === id),
+  refresh: softRefreshCases
+})
 
 defineExpose({ refreshCases, softRefreshCases, selectCase, cases })
 

@@ -8,7 +8,7 @@
  *
  * This file additionally owns the SQL-emitting helpers that translate
  * `column_filters` into JOIN + WHERE clauses (`buildExtensionJoinClauses`)
- * and EXISTS clauses (`buildExtensionExistsClauses`). Those helpers must
+ * and carrier-row conditions (`buildExtensionCarrierConditions`). Those helpers must
  * stay main-side because they are only ever called from the query builders.
  */
 import type { ColumnFilter, ColumnFiltersParam } from '../../shared/types/column-filters'
@@ -18,7 +18,6 @@ import {
   resolveExtensionColumnKey,
   type ExtensionTypeKey
 } from '../../shared/types/variant-extension-registry-data'
-import { carrierRowSql } from '../../shared/sql/genotype-dosage'
 import { translateBareColumnFilter } from './variant-filter/column-filters'
 
 export * from '../../shared/types/variant-extension-registry-data'
@@ -34,8 +33,8 @@ function isNumericKey(dottedKey: string): boolean {
  * Result of translating column_filters into extension JOIN + WHERE clauses.
  *
  * Used by Path 1 (VariantFilterBuilder) to wire extension-table filters into
- * the case-scoped variant query. Path 2 (CohortSearch EXISTS) uses a separate
- * `buildExtensionExistsClauses` helper that wraps the same primitives.
+ * the case-scoped variant query. Path 2 (CohortService) uses a separate
+ * `buildExtensionCarrierConditions` helper that wraps the same primitives.
  */
 export interface BuildExtensionJoinResult {
   /**
@@ -47,8 +46,8 @@ export interface BuildExtensionJoinResult {
    * form verbatim, because it composes its SQL by hand. Path 1
    * (`VariantFilterBuilder`) uses Kysely chain builders and drives joins
    * from `requiredJoinAliases` via `.leftJoin()` for type safety — it does
-   * NOT use this string. Path 2 (`CohortService`) uses the EXISTS-subquery
-   * variant (`buildExtensionExistsClauses`) and doesn't need joins at all.
+   * NOT use this string. Path 2 (`CohortService`) uses
+   * `buildExtensionCarrierConditions` and doesn't need joins at all.
    */
   joins: string
   /**
@@ -149,117 +148,47 @@ export function buildExtensionJoinClauses(
   }
 }
 
-// ── Extension filter → EXISTS subquery builder (cohort-listing path) ──
+// ── Extension filter → conditions on a cohort carrier row ─────
 
-/**
- * Result of translating column_filters into EXISTS subquery clauses.
- *
- * Used by Path 2 (CohortService) to wire extension-table filters into the
- * cohort-listing query. Cohort queries run against the pre-computed
- * `cohort_variant_summary` table, which has no `variant_id` column, so we
- * cannot JOIN the extension table directly. Instead, we emit an EXISTS
- * subquery that correlates on `(chr, pos, ref, alt, variant_type)` back to
- * `variants` + the extension table.
- */
-export interface BuildExtensionExistsResult {
-  /**
-   * Raw SQL fragment containing a single-type `cvs.variant_type = '…'`
-   * narrowing (when all filters target one type) plus one EXISTS block per
-   * distinct extension type, joined by ` AND `. Empty string when no
-   * extension filters were present.
-   */
-  whereClause: string
-  /** Ordered placeholder values matching each `?` in `whereClause`. */
+export interface ExtensionCarrierConditions {
+  /** Extension types with a filter; the summary row must be of the only one, if there is one. */
+  types: ExtensionTypeKey[]
+  /** Per type, one condition on the carrier row: its extension row passes every filter. */
+  conditions: string[]
+  /** Values of the `?` placeholders, in the order of `conditions`. */
   params: (string | number)[]
-  /**
-   * When all extension filters target a single type, reports that type so
-   * callers can fold it into higher-level narrowing. `null` when filters
-   * span multiple extension types (cross-type).
-   */
-  implicitTypeNarrowing: ExtensionTypeKey | null
 }
 
 /**
- * Translate a `column_filters` map into EXISTS subquery clauses against
- * `cohort_variant_summary`.
- *
- * Groups filters by extension type (so two CNV filters share one EXISTS
- * block). For each type, emits:
- * ```
- * EXISTS (
- *   SELECT 1 FROM variants v
- *   JOIN cases vc ON vc.id = v.case_id AND vc.genome_build IS cvs.genome_build
- *   JOIN <ext_table> <alias> ON <alias>.variant_id = v.id
- *   WHERE v.chr = cvs.chr AND v.pos = cvs.pos AND v.ref = cvs.ref
- *     AND v.alt = cvs.alt AND v.variant_type = cvs.variant_type
- *     AND <inner conditions>
- * )
- * ```
- *
- * When all filters target a single extension type, a leading
- * `<cvsAlias>.variant_type = '<type>'` narrowing is prepended to help the
- * query planner. Operator semantics match `buildExtensionJoinClauses` exactly
- * because both paths share the `translateExtensionFilter` primitive.
+ * Extension filters of the cohort listing. The summary has no variant id, so
+ * they are conditions on a carrier row `carrierAlias` of `variants`
+ * (shared/sql/cohort-carrier-filter-sql.ts). A blank filter adds nothing, and
+ * its type does not count either. Operators match `buildExtensionJoinClauses`.
  */
-export function buildExtensionExistsClauses(
+export function buildExtensionCarrierConditions(
   columnFilters: ColumnFiltersParam,
-  cvsAlias: string
-): BuildExtensionExistsResult {
-  const byType = new Map<ExtensionTypeKey, Array<{ column: string; filter: ColumnFilter }>>()
-  for (const [key, filter] of Object.entries(columnFilters)) {
-    const resolved = resolveExtensionColumnKey(key)
-    if (resolved === null) continue
-    if (!byType.has(resolved.typeKey)) byType.set(resolved.typeKey, [])
-    byType.get(resolved.typeKey)!.push({ column: resolved.column, filter })
-  }
-
-  if (byType.size === 0) {
-    return { whereClause: '', params: [], implicitTypeNarrowing: null }
-  }
-
-  const fragments: string[] = []
+  carrierAlias: string
+): ExtensionCarrierConditions {
+  const byType = new Map<ExtensionTypeKey, string[]>()
   const params: (string | number)[] = []
-
-  const filteredTypes: ExtensionTypeKey[] = []
-  for (const [typeKey, filters] of byType) {
-    const def = VARIANT_EXTENSION_REGISTRY[typeKey]
-    const alias = def.joinAlias
-    const innerConditions: string[] = []
-    for (const { column, filter } of filters) {
-      const col = `${alias}.${column}`
-      const numeric = isNumericKey(`${typeKey}.${column}`)
-      const clause = translateExtensionFilter(col, filter, params, numeric)
-      if (clause !== null) innerConditions.push(clause)
+  // Grouped before they bind: the values follow the text order of the types.
+  for (const typeKey of Object.keys(VARIANT_EXTENSION_REGISTRY) as ExtensionTypeKey[]) {
+    for (const [key, filter] of Object.entries(columnFilters)) {
+      const resolved = resolveExtensionColumnKey(key)
+      if (resolved === null || resolved.typeKey !== typeKey) continue
+      const column = `${resolved.def.joinAlias}.${resolved.column}`
+      const clause = translateExtensionFilter(column, filter, params, isNumericKey(key))
+      if (clause !== null) byType.set(typeKey, [...(byType.get(typeKey) ?? []), clause])
     }
-    if (innerConditions.length === 0) continue
-    fragments.push(
-      `EXISTS (
-        SELECT 1 FROM variants v
-        JOIN cases vc ON vc.id = v.case_id AND vc.import_status = 'ready'
-          AND vc.genome_build IS ${cvsAlias}.genome_build
-        JOIN ${def.table} ${alias} ON ${alias}.${def.variantIdColumn} = v.id
-        WHERE v.chr = ${cvsAlias}.chr
-          AND v.pos = ${cvsAlias}.pos
-          AND v.ref = ${cvsAlias}.ref
-          AND v.alt = ${cvsAlias}.alt
-          AND v.variant_type = ${cvsAlias}.variant_type
-          AND ${carrierRowSql('v')}
-          AND ${innerConditions.join(' AND ')}
-      )`
-    )
-    filteredTypes.push(typeKey)
   }
-
-  // A blank filter adds no predicate and must not narrow the type either
-  // (same rule as the PostgreSQL summary query).
-  const implicit = filteredTypes.length === 1 ? filteredTypes[0] : null
-  if (implicit !== null) {
-    fragments.unshift(
-      `${cvsAlias}.variant_type = '${VARIANT_EXTENSION_REGISTRY[implicit].variantTypeValue}'`
-    )
-  }
-
-  return { whereClause: fragments.join(' AND '), params, implicitTypeNarrowing: implicit }
+  const conditions = [...byType].map(([typeKey, clauses]) => {
+    const { table, joinAlias, variantIdColumn } = VARIANT_EXTENSION_REGISTRY[typeKey]
+    return `EXISTS (
+          SELECT 1 FROM ${table} ${joinAlias}
+          WHERE ${joinAlias}.${variantIdColumn} = ${carrierAlias}.id AND ${clauses.join(' AND ')}
+        )`
+  })
+  return { types: [...byType.keys()], conditions, params }
 }
 
 /**

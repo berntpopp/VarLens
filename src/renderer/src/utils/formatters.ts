@@ -9,7 +9,7 @@ import {
   INLINE_SEPARATOR,
   NO_GENE_LABEL
 } from '../config/displayConfig'
-import { VEP_CONSEQUENCE_SEPARATOR } from '../../../shared/config/vep.config'
+import { splitFuncTerms } from '../../../shared/config/consequence-severity.config'
 
 /**
  * Format a consequence type to human-readable form
@@ -18,8 +18,7 @@ import { VEP_CONSEQUENCE_SEPARATOR } from '../../../shared/config/vep.config'
  */
 export function formatConsequence(raw: string): string {
   if (!raw) return ''
-  return raw
-    .split(VEP_CONSEQUENCE_SEPARATOR)
+  return splitFuncTerms(raw)
     .map((term) => CONSEQUENCE_LABELS[term] || term.replace(/_/g, ' '))
     .join(CONSEQUENCE_JOIN)
 }

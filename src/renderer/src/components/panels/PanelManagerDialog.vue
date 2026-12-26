@@ -78,6 +78,16 @@
         {{ note }}
       </div>
 
+      <v-alert
+        v-if="loadError !== null"
+        type="error"
+        variant="tonal"
+        density="compact"
+        class="mx-4 my-2 flex-grow-0"
+        data-testid="panels-load-error"
+      >
+        The panel list could not be loaded: {{ loadError }}
+      </v-alert>
       <v-card-text class="pa-0">
         <v-table hover density="compact">
           <thead>
@@ -94,9 +104,11 @@
             <tr v-if="filteredPanels.length === 0">
               <td colspan="6" class="text-center text-medium-emphasis py-6">
                 {{
-                  panels.length === 0
-                    ? 'No panels yet. Create one to get started.'
-                    : 'No panels match your search.'
+                  loadError !== null
+                    ? 'No panels to show.'
+                    : panels.length === 0
+                      ? 'No panels yet. Create one to get started.'
+                      : 'No panels match your search.'
                 }}
               </td>
             </tr>
@@ -206,7 +218,7 @@
         <v-card-actions>
           <v-spacer />
           <v-btn variant="text" @click="deleteDialogOpen = false">Cancel</v-btn>
-          <v-btn color="error" variant="flat" @click="doDelete">Delete</v-btn>
+          <v-btn color="error" variant="flat" :loading="deleting" @click="doDelete">Delete</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -270,10 +282,11 @@ import PanelEditorDialog from './PanelEditorDialog.vue'
 import PanelAppImportDialog from './PanelAppImportDialog.vue'
 import StringDbGenerateDialog from './StringDbGenerateDialog.vue'
 import HpoDataRow from './HpoDataRow.vue'
+import { NotSentError } from '../../composables/annotation-messages'
 import { usePanelManager } from '../../composables/usePanelManager'
 import type { PanelListItem } from '../../composables/usePanelManager'
 import { useApiService } from '../../composables/useApiService'
-import { isIpcError, unwrapIpcResult } from '../../../../shared/types/errors'
+import { unwrapIpcResult } from '../../../../shared/types/errors'
 import {
   mdiClose,
   mdiContentCopy,
@@ -297,13 +310,21 @@ const emit = defineEmits<{
   panelsChanged: []
 }>()
 
-const { panels, loadPanels, duplicatePanel, deletePanel } = usePanelManager()
+const {
+  panels,
+  error: loadError,
+  loadPanels,
+  duplicatePanel,
+  deletePanel,
+  panelAsRead
+} = usePanelManager()
 const { api } = useApiService()
 
 const searchQuery = ref('')
 const editorOpen = ref(false)
 const editingPanelId = ref<number | null>(null)
 const deleteDialogOpen = ref(false)
+const deleting = ref(false)
 const deletingPanel = ref<PanelListItem | null>(null)
 const panelAppImportOpen = ref(false)
 const stringDbGenerateOpen = ref(false)
@@ -344,15 +365,7 @@ watch(
       try {
         geneRefInfo.value = api ? unwrapIpcResult(await api.geneRef.info()) : null
       } catch (e) {
-        logService.warn(
-          'Failed to load gene reference info: ' +
-            (e instanceof Error
-              ? e.message
-              : isIpcError(e)
-                ? (e.userMessage ?? e.message)
-                : String(e)),
-          'panels'
-        )
+        logService.warn('Failed to load gene reference info: ' + formatError(e), 'panels')
       }
     }
   },
@@ -390,6 +403,11 @@ function formatDate(dateStr: string | number): string {
   }
 }
 
+function showError(message: string): void {
+  errorSnackbarText.value = message
+  errorSnackbar.value = true
+}
+
 function openCreate(): void {
   editingPanelId.value = null
   editorOpen.value = true
@@ -401,18 +419,35 @@ function openEdit(id: number): void {
 }
 
 async function duplicate(panel: PanelListItem): Promise<void> {
-  await duplicatePanel(panel.id, panel.name + ' (copy)')
+  try {
+    await duplicatePanel(panel.id, panel.name + ' (copy)')
+  } catch (e) {
+    showError(`"${panel.name}" was not copied: ${formatError(e)}`)
+    return
+  }
   emit('panelsChanged')
 }
 
 function confirmDelete(panel: PanelListItem): void {
-  deletingPanel.value = panel
+  deletingPanel.value = panelAsRead(panel)
   deleteDialogOpen.value = true
 }
 
 async function doDelete(): Promise<void> {
-  if (!deletingPanel.value) return
-  await deletePanel(deletingPanel.value.id)
+  if (!deletingPanel.value || deleting.value) return
+  deleting.value = true
+  const { id, name, updated_at } = deletingPanel.value
+  try {
+    // As it was when the question was asked: the list may show a newer one by now.
+    await deletePanel(id, { updated_at: [updated_at] })
+  } catch (e) {
+    showError(`"${name}" was not deleted: ${formatError(e)}`)
+    // The question was about a panel that is stored no more: ask again about the new one.
+    if (e instanceof NotSentError) deleteDialogOpen.value = false
+    return
+  } finally {
+    deleting.value = false
+  }
   deleteDialogOpen.value = false
   deletingPanel.value = null
   emit('panelsChanged')
@@ -436,13 +471,10 @@ async function updateGeneRef(): Promise<void> {
     if (result.success === true) {
       geneRefInfo.value = unwrapIpcResult(await api.geneRef.info())
     } else {
-      errorSnackbarText.value = result.message
-      errorSnackbar.value = true
+      showError(result.message)
     }
   } catch (e) {
-    errorSnackbarText.value =
-      e instanceof Error ? e.message : isIpcError(e) ? (e.userMessage ?? e.message) : String(e)
-    errorSnackbar.value = true
+    showError(formatError(e))
   } finally {
     geneRefUpdating.value = false
   }
@@ -462,13 +494,10 @@ async function doExportBed(): Promise<void> {
       await api.panels.exportBed(exportingPanel.value.id, exportAssembly.value, exportPadding.value)
     )
     if (result.success === false && result.cancelled !== true) {
-      errorSnackbarText.value = 'Failed to export BED file'
-      errorSnackbar.value = true
+      showError('Failed to export BED file')
     }
   } catch (e) {
-    errorSnackbarText.value =
-      e instanceof Error ? e.message : isIpcError(e) ? (e.userMessage ?? e.message) : String(e)
-    errorSnackbar.value = true
+    showError(formatError(e))
   }
   exportAssemblyDialogOpen.value = false
   exportingPanel.value = null

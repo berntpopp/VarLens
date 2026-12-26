@@ -15,14 +15,13 @@
           hide-details
           style="min-width: 80px; max-width: 100px"
         />
-        <v-text-field
-          v-model.number="filterValue"
+        <DecimalField
+          ref="field"
+          v-model="filterValue"
+          v-model:invalid="invalid"
+          :integer="integer"
           :placeholder="`${columnTitle} value`"
           :aria-label="`${columnTitle} filter value`"
-          type="number"
-          density="compact"
-          variant="outlined"
-          hide-details
         />
       </div>
       <div v-if="min != null && max != null" class="text-caption text-medium-emphasis">
@@ -41,7 +40,9 @@
     <v-card-actions class="pa-1 px-2">
       <v-btn size="x-small" variant="text" @click="onClear">Clear</v-btn>
       <v-spacer />
-      <v-btn size="x-small" variant="text" color="primary" @click="onApply">Apply</v-btn>
+      <v-btn size="x-small" variant="text" color="primary" :disabled="invalid" @click="onApply">
+        Apply
+      </v-btn>
     </v-card-actions>
   </v-card>
 </template>
@@ -56,11 +57,14 @@
  * that defaults to ON (preserving unannotated variants).
  */
 import { ref, computed } from 'vue'
+import DecimalField from '../filters/DecimalField.vue'
 import type { ColumnFilterOperator } from '../../../../shared/types/column-filters'
 
 interface Props {
   /** Column display name shown in the card title */
   columnTitle: string
+  /** The column holds whole numbers */
+  integer?: boolean
   /** Minimum value hint from column metadata */
   min?: number
   /** Maximum value hint from column metadata */
@@ -90,21 +94,29 @@ const operators: ColumnFilterOperator[] = ['=', '!=', '<', '>', '<=', '>=']
 const RANGE_OPERATORS = new Set(['<', '>', '<=', '>='])
 
 const selectedOperator = ref<ColumnFilterOperator>(props.initialOperator)
-const filterValue = ref<number | undefined>(props.initialValue)
+const filterValue = ref<number | null>(props.initialValue ?? null)
+const invalid = ref(false)
+const field = ref<InstanceType<typeof DecimalField> | null>(null)
 const includeEmpty = ref(props.initialIncludeEmpty)
 
 const isRangeOperator = computed(() => RANGE_OPERATORS.has(selectedOperator.value))
 
 function onApply() {
-  if (filterValue.value == null) return
+  const value = filterValue.value
+  // Applying an erased value removes the filter; it never means 0.
+  if (value === null) {
+    emit('clear')
+    return
+  }
   emit('apply', {
     operator: selectedOperator.value,
-    value: Number(filterValue.value),
+    value,
     includeEmpty: isRangeOperator.value ? includeEmpty.value : undefined
   })
 }
 
 function onClear() {
+  field.value?.clear()
   emit('clear')
 }
 </script>

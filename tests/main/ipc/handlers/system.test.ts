@@ -14,8 +14,7 @@ vi.mock('@electron-toolkit/utils', () => ({
 }))
 
 vi.mock('../../../../src/main/ipc/dbPoolManager', () => ({
-  setWorkerThreads: vi.fn(),
-  getWorkerThreads: vi.fn(() => 0)
+  setWorkerThreads: vi.fn()
 }))
 
 import { registerSystemHandlers } from '../../../../src/main/ipc/handlers/system'

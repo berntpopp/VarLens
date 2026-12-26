@@ -6,12 +6,12 @@
 import {
   test,
   expect,
-  _electron as electron,
   type ElectronApplication,
   type Page
 } from '@playwright/test'
 import { readdirSync, existsSync } from 'fs'
 import { resolve, basename } from 'path'
+import { enrollImportPaths, launchSeededApp } from './helpers/seeded-app'
 
 const BENCH_DIR = '/tmp/varlens-bench'
 const files = existsSync(BENCH_DIR)
@@ -25,14 +25,9 @@ let app: ElectronApplication
 let window: Page
 
 test.beforeAll(async () => {
-  app = await electron.launch({
-    args: ['./out/main/index.js'],
-    env: {
-      ...process.env,
-      NODE_ENV: 'production'
-    }
-  })
+  app = await launchSeededApp('database')
   window = await app.firstWindow()
+  await enrollImportPaths(app, window, files)
   await window.waitForSelector('.v-application', { timeout: 15000 })
 
   // Dismiss disclaimer dialog if present
@@ -120,7 +115,7 @@ test('benchmark: import 50 files, verify, delete all', async ({}, testInfo) => {
   console.log(`\n=== DELETE ALL CASES ===\n`)
 
   // Open settings menu
-  const settingsBtn = window.locator('.v-app-bar .v-btn:has(.mdi-cog)')
+  const settingsBtn = window.locator('[data-testid="app-settings-menu"]')
   await settingsBtn.click()
   await window.waitForTimeout(300)
 

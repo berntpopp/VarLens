@@ -2,6 +2,7 @@
   <SlimFilterToolbar
     :filtered-count="totalCount ?? 0"
     :total-count="null"
+    :count-state="countState"
     :has-active-filters="mergedHasActiveFilters"
     :has-clearable-state="props.hasSort"
     :active-filter-count="activeFilterCount"
@@ -11,6 +12,7 @@
     :export-formats="isWebRuntime()"
     :columns="columns"
     @clear-all="handleClearAll"
+    @focus-lost="searchFieldRef?.focus({ openList: false })"
     @clear-filter="handleClearFilter"
     @open-filter-drawer="filterDrawerOpen = true"
     @open-columns-drawer="columnsDrawerOpen = true"
@@ -130,10 +132,11 @@
 
 <script setup lang="ts">
 import IconButton from '../common/IconButton.vue'
-import { ref, computed, watch, provide, onMounted, nextTick } from 'vue'
+import { ref, computed, toRef, watch, provide, onMounted } from 'vue'
+import type { CountState } from '../../composables/useOffsetPagination'
 import { useFilters } from '../../composables/useFilters'
 import { useFilterEmitScheduler } from '../../composables/useFilterEmitScheduler'
-import { useFilterPresetStore } from '../../composables/useFilterPresetStore'
+import { useFilterPresetActions } from '../../composables/useFilterPresetActions'
 import { useQuery } from '@pinia/colada'
 import { caseIdsQuery } from '../../queries/cases'
 import { queryKeys } from '../../queries/keys'
@@ -148,7 +151,7 @@ import PresetSaveDialog from '../PresetSaveDialog.vue'
 import PresetManageDialog from '../PresetManageDialog.vue'
 import type { ActiveFilter } from '../../../../shared/types/filters'
 import type { CohortVariant } from '../../../../shared/types/cohort'
-import type { ColumnFiltersParam } from '../../../../shared/types/column-filters'
+import type { ColumnFilterMeta, ColumnFiltersParam } from '../../../../shared/types/column-filters'
 import type { CohortFilterDrawerState } from './cohortFilterDrawerTypes'
 import FilterTypeNarrowingChip from '../filters/FilterTypeNarrowingChip.vue'
 import { buildColumnFilterChips } from '../../utils/filters/activeFilters'
@@ -159,13 +162,7 @@ import {
   mdiStar,
   mdiStarOutline
 } from '@mdi/js'
-import {
-  ACMG_FILTER_OPTIONS,
-  applyPresetStateToFilters,
-  buildPresetFilterJson,
-  isPresetDiverged,
-  summarizeInternalFilters
-} from '../../utils/filters'
+import { ACMG_FILTER_OPTIONS, isFilterGroupActive as isGroupActive } from '../../utils/filters'
 import { logService } from '../../services/LogService'
 import { formatError } from '../../utils/ipc-result'
 import { unwrapIpcResult } from '../../../../shared/types/errors'
@@ -177,9 +174,12 @@ import type { ExportFormat } from '../../../../shared/ipc/domains/export'
 
 interface Props {
   totalCount: number | null
+  countState?: CountState
   columns: Array<{ key: string; title: string }>
   visibleColumns: string[]
   exporting: boolean
+  /** Stored values per column, offered in the drawer */
+  columnMeta: ColumnFilterMeta[]
   hasSort?: boolean
   columnActiveFilters?: ActiveFilter[]
 }
@@ -217,10 +217,6 @@ const {
   filters,
   searchTerm,
   selectedImpactPresets,
-  selectedAfPreset,
-  selectedCaddPreset,
-  customGnomadAf,
-  customCadd,
   hasActiveFilters,
   activeFiltersList,
   clearAllFilters,
@@ -228,123 +224,29 @@ const {
 } = useFilters()
 
 const {
-  presets: allPresets,
+  allPresets,
   visiblePresets,
-  activePresetIds,
-  loadPresets,
-  togglePreset,
   isPresetActive,
+  loadPresets,
   clearActivePresets,
-  getActiveFilterState,
-  savePreset,
-  updatePreset: updatePresetStore,
-  deletePreset: deletePresetStore
-} = useFilterPresetStore('cohort')
-
-const showSavePresetDialog = ref(false)
-const showManagePresetsDialog = ref(false)
-const savingPreset = ref(false)
-const savePresetError = ref<string | null>(null)
-let applyingPresets = false
-
-async function handlePresetToggle(presetId: number): Promise<void> {
-  if (!(await canUseOrWarn('workflow.filterPresets'))) return
-  togglePreset(presetId)
-  applyActivePresets()
-}
-
-/**
- * Reset preset-managed filter fields to defaults, then re-apply
- * all currently active presets. Routes consequences to selectedImpactPresets
- * because the cohort query reads from that ref, not filters.consequences.
- */
-function applyActivePresets(): void {
-  applyingPresets = true
-  applyPresetStateToFilters({
-    filters,
-    presetState: getActiveFilterState(),
-    consequencesTarget: selectedImpactPresets,
-    includeCohortFields: true
-  })
-  void nextTick(() => {
-    applyingPresets = false
-  })
-}
-
-const presetDivergenceKey = computed(() =>
-  JSON.stringify([filters.value, selectedImpactPresets.value])
-)
-watch(presetDivergenceKey, () => {
-  if (applyingPresets || activePresetIds.value.size === 0) return
-  const idsToDeactivate: number[] = []
-  for (const id of activePresetIds.value) {
-    const preset = allPresets.value.find((p) => p.id === id)
-    if (
-      preset !== undefined &&
-      isPresetDiverged({
-        filters: filters.value,
-        presetFilterJson: preset.filterJson,
-        consequencesValue: selectedImpactPresets.value
-      })
-    ) {
-      idsToDeactivate.push(id)
-    }
-  }
-  for (const id of idsToDeactivate) {
-    togglePreset(id)
-  }
+  showSavePresetDialog,
+  showManagePresetsDialog,
+  savingPreset,
+  savePresetError,
+  handlePresetToggle,
+  handleSavePreset,
+  handleToggleVisibility,
+  handleDeletePreset
+} = useFilterPresetActions({
+  view: 'cohort',
+  filters,
+  impactPresets: selectedImpactPresets,
+  canUsePresets: () => canUseOrWarn('workflow.filterPresets')
 })
-
-async function handleSavePreset(data: { name: string; description: string | null }): Promise<void> {
-  if (!(await canUseOrWarn('workflow.filterPresets'))) return
-  savingPreset.value = true
-  savePresetError.value = null
-  try {
-    await savePreset({
-      name: data.name,
-      description: data.description,
-      filterJson: buildPresetFilterJson(filters.value, selectedImpactPresets.value)
-    })
-    showSavePresetDialog.value = false
-  } catch (e) {
-    savePresetError.value = formatError(e, 'The preset could not be saved.')
-    logService.warn('Failed to save cohort filter preset: ' + savePresetError.value, 'filters')
-  } finally {
-    savingPreset.value = false
-  }
-}
-
-async function handleToggleVisibility(id: number, visible: boolean): Promise<void> {
-  if (!(await canUseOrWarn('workflow.filterPresets'))) return
-  await updatePresetStore(id, { isVisible: visible })
-}
-
-async function handleDeletePreset(id: number): Promise<void> {
-  if (!(await canUseOrWarn('workflow.filterPresets'))) return
-  await deletePresetStore(id)
-}
 
 const columnsDrawerOpen = ref(false)
 const filterDrawerOpen = ref(false)
 const acmgFilterOptions = ACMG_FILTER_OPTIONS
-
-const impactPresets = [
-  { label: 'HIGH', value: 'HIGH', color: 'error' },
-  { label: 'MOD', value: 'MODERATE', color: 'warning' },
-  { label: 'LOW', value: 'LOW', color: 'info' }
-]
-
-const afPresets = [
-  { label: '1%', value: 0.01 },
-  { label: '0.1%', value: 0.001 },
-  { label: '0.01%', value: 0.0001 }
-]
-
-const caddPresets = [
-  { label: '15', value: 15 },
-  { label: '20', value: 20 },
-  { label: '25', value: 25 }
-]
 
 const mergedActiveFilters = computed<ActiveFilter[]>(() => [
   ...activeFiltersList.value,
@@ -361,51 +263,12 @@ const activeFilterCount = computed(() => mergedActiveFilters.value.length)
 const geneSymbolSuggestions = ref<string[]>([])
 const loadingGeneSuggestions = ref(false)
 
-const isFilterGroupActive = (groupId: string): boolean => {
-  switch (groupId) {
-    case 'search':
-      return searchTerm.value !== ''
-    case 'gene':
-      return filters.value.geneSymbol !== ''
-    case 'impact':
-      return selectedImpactPresets.value.length > 0
-    case 'function':
-      return filters.value.funcs.length > 0
-    case 'clinvar':
-      return filters.value.clinvars.length > 0
-    case 'internal-frequency':
-      return summarizeInternalFilters(filters.value) !== ''
-    case 'frequency':
-      return (
-        filters.value.maxGnomadAf !== null &&
-        !Number.isNaN(filters.value.maxGnomadAf) &&
-        filters.value.maxGnomadAf > 0
-      )
-    case 'cadd':
-      return (
-        filters.value.minCadd !== null &&
-        !Number.isNaN(filters.value.minCadd) &&
-        filters.value.minCadd >= 0
-      )
-    case 'starred':
-      return filters.value.starredOnly
-    case 'comments':
-      return filters.value.hasCommentOnly
-    case 'unreviewedHot':
-      return Boolean(filters.value.unreviewedHotOnly)
-    case 'acmg':
-      return filters.value.acmgClassifications.length > 0
-    case 'annotations':
-      return (
-        filters.value.starredOnly ||
-        filters.value.hasCommentOnly ||
-        Boolean(filters.value.unreviewedHotOnly) ||
-        filters.value.acmgClassifications.length > 0
-      )
-    default:
-      return false
-  }
-}
+const isFilterGroupActive = (groupId: string): boolean =>
+  isGroupActive(
+    groupId,
+    { ...filters.value, searchQuery: searchTerm.value },
+    selectedImpactPresets.value
+  )
 
 let geneSearchSeq = 0
 
@@ -458,7 +321,6 @@ const { emitNow: emitFilterChange, onStateChange } = useFilterEmitScheduler(() =
 const cohortFilterKey = computed(() => JSON.stringify({ ...filters.value, q: searchTerm.value }))
 watch(cohortFilterKey, onStateChange)
 watch(selectedImpactPresets, () => emitFilterChange())
-watch([selectedAfPreset, selectedCaddPreset], () => emitFilterChange())
 
 // Every case id in the database: the scope of the extension column metadata,
 // type-presence queries in the cohort drawer, and cohort INFO autocomplete.
@@ -534,18 +396,11 @@ function handleClearTypeFilter(typeKey: string): void {
 // Provide shared filter state for CohortFilterDrawer (via provide/inject)
 provide<CohortFilterDrawerState>('cohortFilterDrawerState', {
   filters,
-  searchTerm,
+  searchText: searchTerm,
   selectedImpactPresets,
-  selectedAfPreset,
-  selectedCaddPreset,
-  customGnomadAf,
-  customCadd,
   geneSymbolSuggestions,
-  loadingGeneSuggestions,
-  impactPresets,
-  afPresets,
-  caddPresets,
-  acmgFilterOptions,
+  loadingSuggestions: loadingGeneSuggestions,
+  columnMeta: toRef(props, 'columnMeta'),
   hasActiveFilters,
   activeFilterCount,
   activeFiltersList,
@@ -571,8 +426,6 @@ provide<CohortFilterDrawerState>('cohortFilterDrawerState', {
   onDslApply: () => applyDslFilters(),
   onDslClear: handleDslClear,
   onDslSuggestionSelect: applySuggestion,
-  dslColumnFilters,
-  columnFilters: computed(() => filters.value.columnFilters),
   cohortCaseIds,
   onColumnFiltersUpdate: (value) => {
     filters.value.columnFilters = value

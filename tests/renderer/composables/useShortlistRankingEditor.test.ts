@@ -1,3 +1,4 @@
+import { refusalOf } from '../helpers/guarded-save'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ref, type Ref } from 'vue'
 import { setActivePinia, createPinia } from 'pinia'
@@ -84,12 +85,24 @@ beforeEach(() => {
   localStorage.clear()
   presets = ref([legacy, builtInEvidence, mine, preset(9, 'A filter', {} as ShortlistConfig)])
   presets.value[3] = { ...presets.value[3], kind: 'filter', filterJson: {} }
+  const list = async () => presets.value
+  window.api = { presets: { list } } as unknown as typeof window.api
+  const store = (saved: FilterPreset): FilterPreset => {
+    presets.value = [...presets.value.filter((p) => p.id !== saved.id), saved]
+    return saved
+  }
   savePreset
     .mockReset()
-    .mockImplementation(async (p) => ({ ...preset(10, p.name, p.filterJson.shortlist) }))
-  updatePreset
-    .mockReset()
-    .mockImplementation(async (id, p) => ({ ...preset(id, p.name, p.filterJson.shortlist) }))
+    .mockImplementation(async (p) => store(preset(10, p.name, p.filterJson.shortlist)))
+  updatePreset.mockReset().mockImplementation(async (id, p, expected) => {
+    const refusal = refusalOf(
+      expected,
+      presets.value.find((one) => one.id === id)!,
+      p
+    )
+    if (refusal !== null) throw refusal
+    return store(preset(id, p.name, p.filterJson.shortlist))
+  })
   deletePreset.mockReset().mockImplementation(async (id: number) => {
     presets.value = presets.value.filter((p) => p.id !== id)
   })
@@ -290,8 +303,81 @@ describe('useShortlistRankingEditor — persistence', () => {
     await e.save()
     expect(updatePreset).toHaveBeenCalledWith(
       10,
-      expect.objectContaining({ name: 'My evidence ranking' })
+      expect.objectContaining({ name: 'My evidence ranking' }),
+      expect.objectContaining({ name: ['My evidence ranking'], description: [null] })
     )
+  })
+
+  it('does not save over a ranking that somebody else saved meanwhile', async () => {
+    const e = await editor(3)
+    e.draft.value!.name = 'My change'
+    const theirs = { ...mine, description: 'Theirs' }
+    presets.value = presets.value.map((p) => (p.id === 3 ? theirs : p))
+    await expect(e.save()).rejects.toThrow('changed meanwhile')
+    expect(presets.value).toContainEqual(theirs)
+    expect(e.draft.value?.name).toBe('My change')
+    expect(e.record.conflict.value).toContain('Theirs')
+
+    e.record.markSeen()
+    await e.save()
+    expect(updatePreset).toHaveBeenCalledTimes(2)
+    expect(e.record.conflict.value).toBeNull()
+
+    e.draft.value!.name = 'Again'
+    const later = { ...theirs, description: 'Later' }
+    presets.value = presets.value.map((p) => (p.id === 3 ? later : p))
+    await expect(e.save()).rejects.toThrow('changed meanwhile')
+    e.record.keepStored()
+    expect(e.draft.value).toMatchObject({ name: 'My lab', description: 'Later' })
+    expect(e.dirty.value).toBe(false)
+  })
+
+  it('keeps what is entered during a save as unsaved, and saves it next', async () => {
+    const e = await editor(3)
+    let answer!: () => void
+    const stored = updatePreset.getMockImplementation()!
+    updatePreset.mockImplementationOnce(async (id, p) => {
+      await new Promise<void>((resolve) => (answer = resolve))
+      return stored(id, p)
+    })
+    e.draft.value!.name = 'First'
+    const first = e.save()
+    await vi.waitFor(() => expect(updatePreset).toHaveBeenCalledOnce())
+    e.draft.value!.description = 'typed during the save'
+    // Ctrl+S again: no second save beside the first.
+    const again = e.save()
+    answer()
+    await Promise.all([first, again])
+
+    expect(updatePreset).toHaveBeenCalledOnce()
+    expect(e.record.conflict.value).toBeNull()
+    expect(e.draft.value).toMatchObject({ name: 'First', description: 'typed during the save' })
+    expect(e.dirty.value).toBe(true)
+    expect(e.unsavedText()).toContain('typed during the save')
+    await e.save()
+    expect(updatePreset).toHaveBeenLastCalledWith(
+      3,
+      expect.objectContaining({ name: 'First', description: 'typed during the save' }),
+      expect.objectContaining({ name: ['My lab', 'First'] })
+    )
+    expect(e.dirty.value).toBe(false)
+    expect(e.unsavedText()).toBeNull()
+  })
+
+  it('a save that ends after another ranking was opened leaves that one alone', async () => {
+    const e = await editor(3)
+    let answer!: (saved: FilterPreset) => void
+    updatePreset.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)))
+    e.draft.value!.name = 'First'
+    const first = e.save()
+    await vi.waitFor(() => expect(updatePreset).toHaveBeenCalledOnce())
+    e.newFromTemplate()
+    const opened = e.draft.value
+    answer(preset(3, 'First', evidenceConfig()))
+    await first
+    expect(e.draft.value).toStrictEqual(opened)
+    expect(e.draft.value?.presetId).toBeNull()
+    expect(e.dirty.value).toBe(true)
   })
 
   it('deletes user rankings only and clears a default that pointed at it', async () => {
@@ -302,7 +388,7 @@ describe('useShortlistRankingEditor — persistence', () => {
     expect(deletePreset).not.toHaveBeenCalled()
     e.select(3)
     await e.remove()
-    expect(deletePreset).toHaveBeenCalledWith(3)
+    expect(deletePreset).toHaveBeenCalledWith(expect.objectContaining({ id: 3 }))
     expect(settings.defaultShortlistPresetId).toBeNull()
     expect(e.selectedId.value).toBe(1)
   })

@@ -11,6 +11,8 @@
  * + getLogFilePath) and writes JSON log lines so web container logs stay
  * machine-readable even when aliased desktop logic logs through mainLogger.
  */
+import { sanitizeLogMessage } from '../../shared/utils/sanitizers'
+
 type LogLevel = 'debug' | 'info' | 'warn' | 'error'
 
 const LOG_LEVEL_VALUE: Record<LogLevel, number> = {
@@ -26,7 +28,8 @@ function writeLog(level: LogLevel, message: string, source: string): void {
       level: LOG_LEVEL_VALUE[level],
       time: Date.now(),
       source,
-      msg: message
+      // As the desktop logger does (src/main/services/MainLogger.ts).
+      msg: sanitizeLogMessage(message)
     }) + '\n'
   const stream = level === 'warn' || level === 'error' ? process.stderr : process.stdout
   stream.write(line)

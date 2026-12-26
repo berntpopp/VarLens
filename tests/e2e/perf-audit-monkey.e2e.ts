@@ -11,16 +11,11 @@
  * This is a smoke/monkey test — it clicks around rapidly and verifies
  * the app doesn't crash, freeze, or show errors.
  */
-import { test, expect, _electron as electron, type ElectronApplication } from '@playwright/test'
+import { test, expect, type ElectronApplication } from '@playwright/test'
+import { launchSeededApp } from './helpers/seeded-app'
 
 function launchApp(): Promise<ElectronApplication> {
-  return electron.launch({
-    args: ['./out/main/index.js'],
-    env: {
-      ...process.env,
-      NODE_ENV: 'production'
-    }
-  })
+  return launchSeededApp('cases')
 }
 
 // eslint-disable-next-line no-empty-pattern
@@ -121,58 +116,6 @@ test('monkey test: rapid navigation and interaction without crashes', async ({},
     await expect(appBar).toBeVisible()
 
     await window.screenshot({ path: testInfo.outputPath('06-final-state.png') })
-  } finally {
-    if (app) await app.close()
-  }
-})
-
-// eslint-disable-next-line no-empty-pattern
-test('monkey test: rapid cohort pagination stress', async ({}, testInfo) => {
-  let app: ElectronApplication | undefined
-  try {
-    app = await launchApp()
-    const window = await app.firstWindow()
-
-    await window.waitForSelector('.v-application', { timeout: 15000 })
-
-    // Dismiss disclaimer
-    const disclaimerBtn = window.locator('button:has-text("I Understand")')
-    if ((await disclaimerBtn.count()) > 0) {
-      await disclaimerBtn.click()
-      await window.waitForTimeout(300)
-    }
-
-    // Navigate to cohort view
-    const cohortBtn = window.locator('.mode-toggle .v-btn').nth(1)
-    await cohortBtn.click()
-    await window.waitForTimeout(1000)
-
-    await window.screenshot({ path: testInfo.outputPath('01-cohort-ready.png') })
-
-    // Attempt to click pagination buttons rapidly if they exist
-    // (tests skipCount wiring and activation gating)
-    const nextPageBtn = window.locator('.v-data-table-footer .v-btn[aria-label="Next page"]')
-    if ((await nextPageBtn.count()) > 0 && (await nextPageBtn.isEnabled())) {
-      for (let i = 0; i < 3; i++) {
-        await nextPageBtn.click()
-        await window.waitForTimeout(50) // very rapid
-      }
-      await window.waitForTimeout(500) // let it settle
-
-      const prevPageBtn = window.locator('.v-data-table-footer .v-btn[aria-label="Previous page"]')
-      if ((await prevPageBtn.count()) > 0 && (await prevPageBtn.isEnabled())) {
-        for (let i = 0; i < 3; i++) {
-          await prevPageBtn.click()
-          await window.waitForTimeout(50)
-        }
-      }
-    }
-
-    await window.screenshot({ path: testInfo.outputPath('02-after-pagination.png') })
-
-    // Verify app still responsive
-    const appEl = window.locator('.v-application')
-    await expect(appEl).toBeVisible({ timeout: 5000 })
   } finally {
     if (app) await app.close()
   }

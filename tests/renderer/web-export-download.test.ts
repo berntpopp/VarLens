@@ -70,6 +70,14 @@ describe('web export download (window.api.export in web mode)', () => {
     expect(clicks).toHaveLength(1)
   })
 
+  test('says when the server announces a truncated workbook', async () => {
+    const cut = { truncated: true, rowCount: 1_048_575, totalCount: 1_200_000 }
+    stubPrepare({ ...PREPARED, ...cut })
+    captureAnchorClicks()
+    const result = await createApi().export.cohort({}, { format: 'xlsx' })
+    expect(result).toMatchObject({ success: true, ...cut })
+  })
+
   test('a refused prepare (viewer role) returns the IPC error and starts no download', async () => {
     const refusal = {
       code: 'UNKNOWN',

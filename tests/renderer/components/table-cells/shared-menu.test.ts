@@ -7,7 +7,7 @@ import {
   ACMG_CLASSIFICATIONS,
   ACMG_EVIDENCE_LOCK_HINT
 } from '../../../../src/shared/config/domain.config'
-import { defineComponent, h } from 'vue'
+import { defineComponent, h, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
@@ -74,6 +74,9 @@ describe('useSharedMenu', () => {
 
 describe('AnnotationsCell with a table-provided ACMG menu', () => {
   const props = { isStarred: false, acmgClassification: null, hasComment: false }
+  /** Changes made while the table is shown. */
+  const row = ref<{ acmgClassification?: 'Pathogenic'; acmgLocked?: boolean }>({})
+  afterEach(() => void (row.value = {}))
 
   function mountTable(rows: number) {
     let state: ReturnType<typeof provideAcmgQuickMenu> | null = null
@@ -82,7 +85,9 @@ describe('AnnotationsCell with a table-provided ACMG menu', () => {
         state = provideAcmgQuickMenu()
         return () =>
           h('div', [
-            ...Array.from({ length: rows }, (_, i) => h(AnnotationsCell, { ...props, key: i })),
+            ...Array.from({ length: rows }, (_, i) =>
+              h(AnnotationsCell, { ...props, ...row.value, key: i })
+            ),
             h(AcmgQuickMenu, { state: state! })
           ])
       }
@@ -107,9 +112,25 @@ describe('AnnotationsCell with a table-provided ACMG menu', () => {
     expect(acmgButton.attributes('aria-expanded')).toBe('true')
     state().payload.value?.select('Benign')
     state().payload.value?.openEvidence()
-    expect(cells[1].emitted('acmg-select')).toEqual([['Benign']])
+    expect(cells[1].emitted('acmg-select')).toEqual([['Benign', undefined]])
     expect(cells[1].emitted('acmg-evidence-click')).toHaveLength(1)
     expect(cells[0].emitted('acmg-select')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  // A pick replaces what the menu shows, so it must show what the row shows.
+  it('follows a change another user makes while it is open', async () => {
+    const { wrapper, state } = mountTable(1)
+    const cell = wrapper.findComponent(AnnotationsCell)
+    await cell.findAll('button.annotation-btn')[1].trigger('click')
+    expect(document.body.textContent).not.toContain('Clear classification')
+    row.value = { acmgClassification: 'Pathogenic', acmgLocked: false }
+    await flushPromises()
+    expect(state().payload.value?.current).toBe('Pathogenic')
+    expect(document.body.textContent).toContain('Clear classification')
+    row.value = { acmgClassification: 'Pathogenic', acmgLocked: true }
+    await flushPromises()
+    expect(document.body.textContent).toContain(ACMG_EVIDENCE_LOCK_HINT)
     wrapper.unmount()
   })
 

@@ -23,9 +23,10 @@ export const QUERY_DEFAULTS = {
 } as const satisfies PiniaColadaOptions['queryOptions']
 
 /**
- * For data people edit, in the web workspace several at once, with no event
- * announcing another client's edit: refetched whenever a view showing it
- * mounts or moves to another scope, as it was before the query cache.
+ * For data people edit, on a shared database several at once: refetched
+ * whenever a view showing it mounts or moves to another scope. In the web
+ * workspace edits by others are announced as well (`useAnnotationEvents`,
+ * `useCaseEvents`); a desktop app on a shared database hears of none.
  */
 export const ALWAYS_STALE = 0
 

@@ -41,19 +41,9 @@ describe('case-metadata preload domain behavior', () => {
         case_count: 5
       })
       .mockResolvedValueOnce(undefined)
-      .mockResolvedValueOnce({
-        id: 1,
-        name: 'Cohort A',
-        description: 'Test cohort',
-        case_count: 5
-      })
-      .mockResolvedValueOnce([
-        { id: 1, name: 'Cohort A', description: 'Test cohort', case_count: 5 }
-      ])
       .mockResolvedValueOnce(undefined)
       .mockResolvedValueOnce(undefined)
       .mockResolvedValueOnce(undefined)
-      .mockResolvedValueOnce([{ hpo_id: 'HP:0001197', hpo_label: 'Abnormal palate morphology' }])
       .mockResolvedValueOnce({
         hpo_id: 'HP:0001197',
         hpo_label: 'Abnormal palate morphology'
@@ -123,7 +113,7 @@ describe('case-metadata preload domain behavior', () => {
     const { createCaseMetadataApi } = await import('../../../../src/preload/domains/case-metadata')
     const api = createCaseMetadataApi()
 
-    // Test all 23 channels
+    // Test all channels
     await expect(api.get(1)).resolves.toMatchObject({
       affected_status: 'affected'
     })
@@ -150,24 +140,11 @@ describe('case-metadata preload domain behavior', () => {
 
     await expect(api.deleteCohort(1)).resolves.toBeUndefined()
 
-    await expect(api.getCohortByName('Cohort A')).resolves.toMatchObject({
-      id: 1,
-      name: 'Cohort A'
-    })
-
-    await expect(api.getCaseCohorts(1)).resolves.toEqual(
-      expect.arrayContaining([expect.objectContaining({ id: 1 })])
-    )
-
     await expect(api.assignCohort(1, 1)).resolves.toBeUndefined()
 
     await expect(api.removeCohort(1, 1)).resolves.toBeUndefined()
 
     await expect(api.setCohorts(1, [1, 2])).resolves.toBeUndefined()
-
-    await expect(api.getHpoTerms(1)).resolves.toEqual(
-      expect.arrayContaining([expect.objectContaining({ hpo_id: 'HP:0001197' })])
-    )
 
     await expect(
       api.assignHpoTerm(1, 'HP:0001197', 'Abnormal palate morphology', { key: true })
@@ -216,11 +193,17 @@ describe('case-metadata preload domain behavior', () => {
 
     // Verify all channels were called
     expect(invoke).toHaveBeenNthCalledWith(1, 'case-metadata:get', 1)
-    expect(invoke).toHaveBeenNthCalledWith(2, 'case-metadata:upsert', 1, {
-      affected_status: 'affected',
-      sex: 'F',
-      notes: 'updated'
-    })
+    expect(invoke).toHaveBeenNthCalledWith(
+      2,
+      'case-metadata:upsert',
+      1,
+      {
+        affected_status: 'affected',
+        sex: 'F',
+        notes: 'updated'
+      },
+      undefined
+    )
     expect(invoke).toHaveBeenNthCalledWith(3, 'case-metadata:listCohorts')
     expect(invoke).toHaveBeenNthCalledWith(
       4,
@@ -228,52 +211,71 @@ describe('case-metadata preload domain behavior', () => {
       'Cohort B',
       'New cohort'
     )
-    expect(invoke).toHaveBeenNthCalledWith(5, 'case-metadata:updateCohort', 1, {
-      name: 'Cohort A Updated'
-    })
-    expect(invoke).toHaveBeenNthCalledWith(6, 'case-metadata:deleteCohort', 1)
-    expect(invoke).toHaveBeenNthCalledWith(7, 'case-metadata:getCohortByName', 'Cohort A')
-    expect(invoke).toHaveBeenNthCalledWith(8, 'case-metadata:getCaseCohorts', 1)
-    expect(invoke).toHaveBeenNthCalledWith(9, 'case-metadata:assignCohort', 1, 1)
-    expect(invoke).toHaveBeenNthCalledWith(10, 'case-metadata:removeCohort', 1, 1)
-    expect(invoke).toHaveBeenNthCalledWith(11, 'case-metadata:setCohorts', 1, [1, 2])
-    expect(invoke).toHaveBeenNthCalledWith(12, 'case-metadata:getHpoTerms', 1)
     expect(invoke).toHaveBeenNthCalledWith(
-      13,
+      5,
+      'case-metadata:updateCohort',
+      1,
+      {
+        name: 'Cohort A Updated'
+      },
+      undefined
+    )
+    expect(invoke).toHaveBeenNthCalledWith(6, 'case-metadata:deleteCohort', 1, undefined)
+    expect(invoke).toHaveBeenNthCalledWith(7, 'case-metadata:assignCohort', 1, 1)
+    expect(invoke).toHaveBeenNthCalledWith(8, 'case-metadata:removeCohort', 1, 1)
+    expect(invoke).toHaveBeenNthCalledWith(9, 'case-metadata:setCohorts', 1, [1, 2], undefined)
+    expect(invoke).toHaveBeenNthCalledWith(
+      10,
       'case-metadata:assignHpoTerm',
       1,
       'HP:0001197',
       'Abnormal palate morphology',
-      { key: true }
+      { key: true },
+      undefined
     )
-    expect(invoke).toHaveBeenNthCalledWith(14, 'case-metadata:removeHpoTerm', 1, 'HP:0001197')
-    expect(invoke).toHaveBeenNthCalledWith(15, 'case-metadata:getDataInfo', 1)
-    expect(invoke).toHaveBeenNthCalledWith(16, 'case-metadata:upsertDataInfo', 1, {
-      platform: 'Illumina',
-      platform_details: 'NovaSeq'
-    })
-    expect(invoke).toHaveBeenNthCalledWith(17, 'case-metadata:listExternalIds', 1)
     expect(invoke).toHaveBeenNthCalledWith(
-      18,
+      11,
+      'case-metadata:removeHpoTerm',
+      1,
+      'HP:0001197',
+      undefined
+    )
+    expect(invoke).toHaveBeenNthCalledWith(12, 'case-metadata:getDataInfo', 1)
+    expect(invoke).toHaveBeenNthCalledWith(
+      13,
+      'case-metadata:upsertDataInfo',
+      1,
+      {
+        platform: 'Illumina',
+        platform_details: 'NovaSeq'
+      },
+      undefined
+    )
+    expect(invoke).toHaveBeenNthCalledWith(14, 'case-metadata:listExternalIds', 1)
+    expect(invoke).toHaveBeenNthCalledWith(
+      15,
       'case-metadata:upsertExternalId',
       1,
       'EXTERNAL_CASE_ID',
-      'EC456'
+      'EC456',
+      undefined
     )
-    expect(invoke).toHaveBeenNthCalledWith(19, 'case-metadata:deleteExternalId', 1, 'SAMPLE_ID')
-    expect(invoke).toHaveBeenNthCalledWith(20, 'case-metadata:distinctHpoTerms')
-    expect(invoke).toHaveBeenNthCalledWith(21, 'case-metadata:distinctPlatforms')
-    expect(invoke).toHaveBeenNthCalledWith(22, 'case-metadata:distinctExternalIdTypes')
-    expect(invoke).toHaveBeenNthCalledWith(23, 'case-metadata:getFullMetadata', 1)
+    expect(invoke).toHaveBeenNthCalledWith(
+      16,
+      'case-metadata:deleteExternalId',
+      1,
+      'SAMPLE_ID',
+      undefined
+    )
+    expect(invoke).toHaveBeenNthCalledWith(17, 'case-metadata:distinctHpoTerms')
+    expect(invoke).toHaveBeenNthCalledWith(18, 'case-metadata:distinctPlatforms')
+    expect(invoke).toHaveBeenNthCalledWith(19, 'case-metadata:distinctExternalIdTypes')
+    expect(invoke).toHaveBeenNthCalledWith(20, 'case-metadata:getFullMetadata', 1)
   })
 
   it('preload index preserves case-metadata transport results when exposing window.api', async () => {
     const invoke = vi.fn(async (channel: string) => {
-      if (
-        channel === 'case-metadata:get' ||
-        channel === 'case-metadata:getDataInfo' ||
-        channel === 'case-metadata:getCohortByName'
-      ) {
+      if (channel === 'case-metadata:get' || channel === 'case-metadata:getDataInfo') {
         return {
           code: ErrorCode.DB_ERROR,
           message: `${channel} failed`,
@@ -314,7 +316,6 @@ describe('case-metadata preload domain behavior', () => {
       caseMetadata: {
         get: (caseId: number) => Promise<unknown>
         getDataInfo: (caseId: number) => Promise<unknown>
-        getCohortByName: (name: string) => Promise<unknown>
         deleteCohort: (cohortId: number) => Promise<unknown>
         distinctPlatforms: () => Promise<unknown>
       }
@@ -330,11 +331,6 @@ describe('case-metadata preload domain behavior', () => {
       message: 'case-metadata:getDataInfo failed'
     })
 
-    await expect(api.caseMetadata.getCohortByName('Cohort A')).resolves.toMatchObject({
-      code: ErrorCode.DB_ERROR,
-      message: 'case-metadata:getCohortByName failed'
-    })
-
     await expect(api.caseMetadata.deleteCohort(1)).resolves.toBeUndefined()
 
     await expect(api.caseMetadata.distinctPlatforms()).resolves.toEqual(
@@ -343,8 +339,7 @@ describe('case-metadata preload domain behavior', () => {
 
     expect(invoke).toHaveBeenCalledWith('case-metadata:get', 1)
     expect(invoke).toHaveBeenCalledWith('case-metadata:getDataInfo', 1)
-    expect(invoke).toHaveBeenCalledWith('case-metadata:getCohortByName', 'Cohort A')
-    expect(invoke).toHaveBeenCalledWith('case-metadata:deleteCohort', 1)
+    expect(invoke).toHaveBeenCalledWith('case-metadata:deleteCohort', 1, undefined)
     expect(invoke).toHaveBeenCalledWith('case-metadata:distinctPlatforms')
   })
 })

@@ -276,4 +276,52 @@ describe('VcfImportDialog — startImport error surfacing', () => {
     )
     expect(button?.disabled).toBe(true)
   })
+
+  it('does not import while a filter holds unusable text, and names the field', async () => {
+    startMultiFile().mockResolvedValue({ caseId: 1, totalVariants: 1, files: [], elapsed: 1 })
+    const importDomain = mockApi.import as unknown as { vcfMultiPreview: ReturnType<typeof vi.fn> }
+    importDomain.vcfMultiPreview.mockResolvedValue({
+      ...previewResult,
+      siblingBedFiles: ['/tmp/panel.bed']
+    })
+    mountDialog()
+    await flushPromises()
+    clickButtonByText('Browse files')
+    await flushPromises()
+    document.body.querySelector<HTMLInputElement>('input[value="GRCh38"]')!.click()
+    clickButtonByText('Use as filter')
+    const panel = () => document.body.querySelector<HTMLElement>('.v-expansion-panel-title')!
+    panel().click()
+    await flushPromises()
+
+    const padding = () =>
+      [...document.body.querySelectorAll('.v-text-field')]
+        .find((f) => f.textContent?.includes('Region padding (bp)'))!
+        .querySelector('input')!
+    const type = async (text: string): Promise<void> => {
+      for (let n = 1; n <= text.length; n++) {
+        padding().value = text.slice(0, n)
+        padding().dispatchEvent(new Event('input', { bubbles: true }))
+        await flushPromises()
+      }
+    }
+    for (const text of ['2,000', '2.000']) {
+      await type(text)
+      expect(document.body.textContent).toContain('Correct first: Region padding (bp)')
+      clickButtonByText('Import 1 file')
+      await flushPromises()
+      expect(startMultiFile()).not.toHaveBeenCalled()
+    }
+
+    // Closing the panel must not hide the problem and let the import go on.
+    panel().click()
+    await flushPromises()
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    expect(document.body.textContent).toContain('Correct first: Region padding (bp)')
+
+    await type('2000')
+    clickButtonByText('Import 1 file')
+    await flushPromises()
+    expect(JSON.stringify(startMultiFile().mock.calls[0])).toContain('"bedPadding":2000')
+  })
 })

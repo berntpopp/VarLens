@@ -15,6 +15,7 @@ import type {
 import { auditActorName } from '../../security/request-context'
 import { quoteIdentifier } from './identifiers'
 import { contigNamingFailed, scheduleContigNaming } from './postgres-contig-naming'
+import { alleleKeySql } from './allele-key-sql'
 import { withTransaction } from './transaction'
 
 export class PostgresBuildReviewRepository {
@@ -40,7 +41,7 @@ export class PostgresBuildReviewRepository {
       `SELECT r.case_id, c.name AS case_name, r.stored_build, r.suggested_build, r.reason
          FROM ${this.schemaName}."contig_build_review" r
          JOIN ${this.schemaName}."cases" c ON c.id = r.case_id
-        ORDER BY r.reason, c.name`
+        ORDER BY r.reason COLLATE "C", c.name COLLATE "C"`
     )
     const pending = await this.pool.query(
       `SELECT 1 FROM ${this.schemaName}."contig_naming_pending" LIMIT 1`
@@ -90,7 +91,7 @@ export class PostgresBuildReviewRepository {
            WHERE va.genome_build = $2 AND $1 <> $2
              AND EXISTS (SELECT 1 FROM ${this.schemaName}."variants_all" v WHERE v.case_id = $3
                AND v.chr = va.chr AND v.pos = va.pos AND v.ref = va.ref AND v.alt = va.alt)
-           ON CONFLICT (chr, pos, ref, alt, genome_build) DO NOTHING`,
+           ON CONFLICT (chr, pos, ${alleleKeySql((name) => `${this.schemaName}."${name}"`)}, genome_build) DO NOTHING`,
           [build, review.rows[0].genome_build, caseId]
         )
         await client.query(

@@ -4,10 +4,14 @@ import {
   assertDisjointGroups,
   runAssociationInProcess
 } from '../../../../src/main/ipc/handlers/association-logic'
-import { buildGeneContingencyData } from '../../../../src/main/statistics/contingency'
+import { expandGene, packGenes, runSamples } from '../../../../src/main/statistics/contingency'
 import { computeGeneAssociation } from '../../../../src/main/statistics/gene-tests'
 import { finalizeAssociationResults } from '../../../../src/main/statistics/finalize'
-import type { AssociationConfig } from '../../../../src/main/statistics/types'
+import type {
+  AssociationBatch,
+  AssociationConfig,
+  PackedGene
+} from '../../../../src/main/statistics/types'
 import { toPostgresFragment } from '../../../../src/main/storage/postgres/PostgresAssociationDataBuilder'
 
 const CONFIG: AssociationConfig = {
@@ -55,16 +59,24 @@ function rows() {
   return out
 }
 
-const built = () => ({
-  genes: buildGeneContingencyData(rows(), CONFIG.groupA_ids, CONFIG.groupB_ids, new Map()),
-  non_autosomal_variants: 2
-})
+const packed = () => packGenes(rows(), CONFIG.groupA_ids, CONFIG.groupB_ids, new Map())
+const SAMPLES = runSamples(CONFIG.groupA_ids, CONFIG.groupB_ids, new Map())
+
+/** A data builder's stream: one batch per entry of `batches`. */
+async function* stream(
+  batches: PackedGene[][] = [packed()],
+  samples = SAMPLES
+): AsyncGenerator<AssociationBatch> {
+  const total_genes = batches.flat().length
+  const info = { total_genes, samples, notes: { non_autosomal_variants: 2 } }
+  for (const genes of batches) yield { info, genes }
+}
 
 describe('association-logic (web in-process runner)', () => {
   it('matches the desktop pipeline: per-gene tests + shared FDR/sort tail', async () => {
-    const result = await runAssociationInProcess(CONFIG, async () => built(), { batchSize: 1 })
+    const result = await runAssociationInProcess(CONFIG, () => stream(), { sliceMs: 0 })
     const expected = finalizeAssociationResults(
-      built().genes.map((g) => computeGeneAssociation(g, 'uniform')),
+      packed().map((g) => computeGeneAssociation(expandGene(g, SAMPLES), 'uniform')),
       CONFIG,
       Date.now()
     )
@@ -74,12 +86,13 @@ describe('association-logic (web in-process runner)', () => {
     expect(result.results[0].q_value).not.toBeNull()
   })
 
-  it('reports progress per batch and stops on abort', async () => {
+  it('reports progress per turn and stops on abort', async () => {
     const onProgress = vi.fn()
     const controller = new AbortController()
     onProgress.mockImplementation(() => controller.abort())
-    const result = await runAssociationInProcess(CONFIG, async () => built(), {
-      batchSize: 1,
+    const result = await runAssociationInProcess(CONFIG, () => stream(), {
+      sliceMs: 0,
+      progressIntervalMs: 0,
       onProgress,
       signal: controller.signal
     })
@@ -88,22 +101,62 @@ describe('association-logic (web in-process runner)', () => {
     expect(result.warnings).toEqual(['Analysis cancelled'])
   })
 
+  it.each([
+    ['after each gene when each takes the whole slice', 10, 60],
+    ['only at the end when no time passes', 0, 1]
+  ])('lets other work run %s', async (_, msPerReading, expectedTurns) => {
+    let now = 0
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += msPerReading))
+    const genes = Array.from({ length: 60 }, (_, g) => ({
+      ...packed()[0],
+      gene_symbol: `GENE${g}`
+    }))
+    let otherWork = 0
+    let running = true
+    const tick = (): void => {
+      otherWork++
+      if (running) setImmediate(tick)
+    }
+    setImmediate(tick)
+    const onProgress = vi.fn()
+    const result = await runAssociationInProcess(CONFIG, () => stream([genes]), {
+      onProgress,
+      progressIntervalMs: 0,
+      sliceMs: 10
+    })
+    running = false
+    clock.mockRestore()
+    expect(result.results).toHaveLength(60)
+    expect(onProgress).toHaveBeenCalledTimes(expectedTurns)
+    expect(onProgress).toHaveBeenLastCalledWith({ completed: 60, total: 60 })
+    expect(otherWork).toBeGreaterThanOrEqual(expectedTurns)
+  })
+
+  it('keeps a gene whose tests throw, with a warning', async () => {
+    const genes = packed()
+    // A call of a sample that does not exist.
+    const broken = { ...genes[1], calls: Uint32Array.of(99, 0, 1) }
+    const result = await runAssociationInProcess(CONFIG, () => stream([[genes[0], broken]]))
+    expect(result.results.map((r) => [r.gene_symbol, r.fisher.p_value === null])).toEqual([
+      ['GENE1', false],
+      ['GENE2', true]
+    ])
+    expect(result.warnings).toContainEqual(expect.stringMatching(/^GENE2: the tests failed/))
+  })
+
   it('rejects overlapping groups with the desktop message', async () => {
     expect(() => assertDisjointGroups({ groupA_ids: [1, 2], groupB_ids: [2, 3] })).toThrow(
       'Groups overlap: case IDs 2 appear in both groups'
     )
     await expect(
-      runAssociationInProcess({ ...CONFIG, groupB_ids: [1] }, async () => built())
+      runAssociationInProcess({ ...CONFIG, groupB_ids: [1] }, () => stream())
     ).rejects.toThrow(/Groups overlap/)
   })
 
   it('no qualifying genes → empty result with a warning', async () => {
-    const result = await runAssociationInProcess(CONFIG, async () => ({
-      genes: [],
-      non_autosomal_variants: 5
-    }))
+    const result = await runAssociationInProcess(CONFIG, () => stream([[]]))
     expect(result.warnings).toEqual(['No genes with qualifying variants'])
-    expect(result.non_autosomal_variants).toBe(5)
+    expect(result.non_autosomal_variants).toBe(2)
   })
 })
 

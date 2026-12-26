@@ -14,11 +14,7 @@
 import { z } from 'zod'
 
 import { COHORT_EXPORT_COLUMNS } from '../../../main/workers/cohort-export'
-import {
-  buildMetadataSheet,
-  getExportColumns,
-  type ExportColumn
-} from '../../../main/workers/export-pipeline'
+import { getExportColumns, type ExportColumn } from '../../../main/workers/export-pipeline'
 import { csvEscape, formatCellValue } from '../../../main/workers/export-renderer'
 import { generateBedContentForSession } from '../../../main/ipc/handlers/panels-session'
 import type { StorageSession } from '../../../main/storage/session'
@@ -27,8 +23,8 @@ import {
   VariantExportParamsSchema
 } from '../../../shared/api/schemas/export'
 import { PanelExportBedSchema } from '../../../shared/types/ipc-schemas'
-import type { ExportFilterSummary } from '../../../shared/types/export-worker'
 import { getWebGeneReferenceService } from '../web-gene-reference'
+import { caseExportInfoRows, cohortExportInfoRows } from '../../../shared/export/filter-summary'
 import {
   xlsxStream,
   type XlsxCell,
@@ -48,6 +44,15 @@ export const ExportArtifactRequestSchema = z.discriminatedUnion('kind', [
 ])
 
 export type ExportArtifactRequest = z.infer<typeof ExportArtifactRequestSchema>
+
+/** A request as its download grant carries it. */
+export type PreparedExportArtifact = ExportArtifactRequest & {
+  /** Matching rows, known for XLSX (see {@link countXlsxRows}). */
+  totalCount?: number
+}
+
+type TabularRequest = Extract<ExportArtifactRequest, { kind: 'variants' | 'cohort' }>
+type TabularCohortParams = Extract<TabularRequest, { kind: 'cohort' }>['params']
 
 type Row = Record<string, unknown>
 
@@ -156,31 +161,38 @@ async function* xlsxCells(
   }
 }
 
-function filterSummary(filters: Record<string, unknown>): ExportFilterSummary {
-  const pick = <K extends keyof ExportFilterSummary>(key: K): ExportFilterSummary[K] =>
-    filters[key] as ExportFilterSummary[K]
-  return {
-    variant_type: pick('variant_type'),
-    gene_symbol: pick('gene_symbol'),
-    consequences: pick('consequences'),
-    funcs: pick('funcs'),
-    clinvars: pick('clinvars'),
-    gnomad_af_max: pick('gnomad_af_max'),
-    max_internal_af: pick('max_internal_af'),
-    cadd_min: pick('cadd_min'),
-    carrier_count_max: pick('carrier_count_max'),
-    inheritance_modes: pick('inheritance_modes'),
-    active_panel_ids: pick('active_panel_ids'),
-    acmg_classifications: pick('acmg_classifications'),
-    tag_ids: pick('tag_ids'),
-    starred_only: pick('starred_only'),
-    has_comment: pick('has_comment'),
-    search_query: pick('search_query')
-  }
+/** An export holds every matching row, whatever page the client was on. */
+function wholeCohort(params: TabularCohortParams): TabularCohortParams {
+  return { ...params, limit: undefined, offset: undefined, cursor: undefined }
+}
+
+/**
+ * Rows an XLSX export matches, or undefined for the formats without a row
+ * limit. Counted before the download starts, because the browser saves the
+ * stream on its own: this is the only chance to tell the user that Excel's
+ * row limit will cut the file.
+ */
+export async function countXlsxRows(
+  request: ExportArtifactRequest,
+  session: StorageSession
+): Promise<number | undefined> {
+  if (request.kind === 'panel-bed' || request.format !== 'xlsx') return undefined
+  const page = (await session.getReadExecutor().execute(
+    request.kind === 'variants'
+      ? {
+          type: 'variants:query',
+          params: [{ ...request.filters, case_id: request.caseId }, 1, 0, undefined, false, false]
+        }
+      : {
+          type: 'cohort:query',
+          params: [{ ...wholeCohort(request.params), limit: 0, _count_needed: true }]
+        }
+  )) as { total_count: number }
+  return page.total_count
 }
 
 async function openTabular(
-  request: Extract<ExportArtifactRequest, { kind: 'variants' | 'cohort' }>,
+  request: TabularRequest & Pick<PreparedExportArtifact, 'totalCount'>,
   session: StorageSession,
   progress: ArtifactProgress
 ): Promise<OpenedArtifact> {
@@ -189,7 +201,7 @@ async function openTabular(
     .execute(
       request.kind === 'variants'
         ? { type: 'export:variants', params: [{ ...request.filters, case_id: request.caseId }] }
-        : { type: 'export:cohort', params: [request.params] }
+        : { type: 'export:cohort', params: [wholeCohort(request.params)] }
     )) as AsyncIterable<Row>
   const { rows, release } = await primedRows(source)
   const counted = countRows(rows, progress)
@@ -209,15 +221,14 @@ async function openTabular(
   }
 
   const result: XlsxStreamResult = { rowCount: 0, truncated: false }
-  // Both kinds say when the Excel row cap cut the export; cohort requests carry no case metadata.
   const info = {
     name: 'Export Info',
-    rows: (r: XlsxStreamResult) => [
-      ...(request.kind === 'variants'
-        ? buildMetadataSheet(request.caseName, r.rowCount, filterSummary(request.filters))
-        : []),
-      ...truncationNote(r)
-    ]
+    rows: (r: XlsxStreamResult) => {
+      const counts = { ...r, totalCount: request.totalCount }
+      return request.kind === 'variants'
+        ? caseExportInfoRows(request.caseName, request.filters, counts)
+        : cohortExportInfoRows(request.params, counts)
+    }
   }
   const body = xlsxStream(
     {
@@ -229,11 +240,6 @@ async function openTabular(
     info
   )
   return { fileName, contentType: XLSX_TYPE, auditKey, body, release }
-}
-
-/** Info-sheet row for an XLSX export cut at the Excel row cap. */
-export function truncationNote(r: XlsxStreamResult): (string | number)[][] {
-  return r.truncated ? [['Truncated', 'Excel row limit reached; use CSV for all rows']] : []
 }
 
 async function openPanelBed(
@@ -263,7 +269,7 @@ async function openPanelBed(
 
 /** Open the artifact for streaming. Throws before any byte is produced on early failure. */
 export async function openExportArtifact(
-  request: ExportArtifactRequest,
+  request: PreparedExportArtifact,
   session: StorageSession,
   progress: ArtifactProgress
 ): Promise<OpenedArtifact> {

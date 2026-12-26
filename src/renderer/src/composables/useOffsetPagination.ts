@@ -4,6 +4,10 @@
  * Replaces cursor-based pagination. Uses simple OFFSET = (page - 1) * limit.
  * Maps directly to Vuetify's page-number model — no cursor cache or gap-filling.
  *
+ * The total is a request of its own, sent once the rows are on screen: counting
+ * a cohort can take far longer than reading a page of it, and may hit the
+ * server's time limit. A slow or failed count never holds back or hides rows.
+ *
  * DRY: Both case (VariantTable) and cohort (CohortTable) views use this composable.
  */
 
@@ -38,8 +42,17 @@ const normalizeSortBy = (items: SortItem[]): NormalizedSortItem[] =>
 
 export interface OffsetPageResult<T> {
   data: T[]
-  total_count: number
+  /** The rows of all pages, when reading this one told it. */
+  total?: number
+  /**
+   * Count the rows of all pages for the filters this page was read with, whatever the
+   * filters are by now. Not asked when a short page tells it.
+   */
+  count?: () => Promise<number>
 }
+
+/** `counting`: the rows are on screen, their total is not known yet. */
+export type CountState = 'known' | 'counting' | 'unavailable'
 
 export interface UseOffsetPaginationOptions<T> {
   /** Fetch a single page. sortBy is already normalized to 'asc'/'desc' (IPC-safe). */
@@ -47,8 +60,6 @@ export interface UseOffsetPaginationOptions<T> {
     offset: number
     limit: number
     sortBy: NormalizedSortItem[]
-    /** When true, the caller should skip the COUNT(*) query and reuse the cached value. */
-    skipCount: boolean
   }) => Promise<OffsetPageResult<T>>
   /** Called when sort state changes (e.g. to update "has sort" indicator) */
   onSortChange?: (hasSort: boolean) => void
@@ -65,6 +76,16 @@ export interface UseOffsetPaginationOptions<T> {
    * also wait while the view's URL state is still being applied (one query on open).
    */
   urlSortRoute?: ViewRoute
+  /**
+   * Called when the underlying data changed (the refetch* methods), before the
+   * new request: drop whatever was derived from earlier responses, such as
+   * keyset cursors.
+   */
+  onDataChanged?: () => void
+  /** Called when another list is asked for, or the same one after a data change. */
+  onListReplaced?: () => void
+  /** Called when the requested page is on screen, or its request has failed. */
+  onPageSettled?: () => void
 }
 
 export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
@@ -82,21 +103,25 @@ export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
 
   // Result state
   const items = shallowRef<T[]>([]) as Ref<T[]>
+  /** Rows the pager may page through: the total, or a lower bound while that is unknown. */
   const totalCount = ref(0)
+  /** The last total that was known; the current one when `countState` is `known`. */
+  const resultCount = ref(0)
+  const countState = ref<CountState>('known')
   const loading = ref(true)
   const error = ref<Error | null>(null)
 
   // Sort change detection (prevents spurious reloads on reference changes)
   let prevSortSerialized = ''
 
-  // Count cache — avoids redundant COUNT(*) queries on page navigation.
+  // Known total of the current filters: page navigation does not count again.
   // Invalidated via resetCount() when filters change.
   let cachedTotalCount: number | null = null
 
   // Page cache (LRU, reads do not evict): fetched and prefetched pages keyed
   // by offset + page size + sort + filter key, so prev/next/back navigation
   // within one filter set is served without a round trip. Cleared on any
-  // filter, sort or page-size change and on invalidateAndReload().
+  // filter, sort or page-size change and on every reload.
   const pageCache = createPageCache<Promise<OffsetPageResult<T>>>(8)
 
   function buildPrefetchKey(offset: number): string {
@@ -108,7 +133,7 @@ export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
   const prefetchAllowed = (): boolean =>
     settingsStore.prefetchEnabled && options.prefetchEnabled?.value !== false
 
-  /** Fire-and-forget: fetch one page (without COUNT) into the cache. */
+  /** Fire-and-forget: fetch one page into the cache. */
   function prefetchPage(offset: number): void {
     if (offset < 0 || offset >= totalCount.value) return
     const key = buildPrefetchKey(offset)
@@ -117,14 +142,16 @@ export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
       .fetchPage({
         offset,
         limit: itemsPerPage.value,
-        sortBy: normalizeSortBy(sortBy.value),
-        skipCount: true
+        sortBy: normalizeSortBy(sortBy.value)
       })
       .catch((err) => {
         // Drop failed entries so the normal fetch path runs when requested
-        pageCache.delete(key)
+        if (pageCache.get(key) === promise) pageCache.delete(key)
         throw err
       })
+    // Nobody may ever ask for this page: its failure is then not an unhandled
+    // rejection. A reader of the cached promise still sees it.
+    promise.catch(() => undefined)
     pageCache.set(key, promise)
   }
 
@@ -150,38 +177,90 @@ export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
   if (options.filterKey) {
     watch(options.filterKey, () => {
       pageCache.clear()
+      options.onListReplaced?.()
     })
   }
 
   // ─── Request ordering ─────────────────────────────────────────────────────
-  // Several sources can call loadPage concurrently (Vuetify update:options,
+  // Several sources can call loadCachedPage concurrently (Vuetify update:options,
   // filter watchers, case switches). Every call gets a monotonically
   // increasing id; only the most recent call may commit results or clear the
   // loading flag (latest-request-wins, same pattern as useShortlistQuery).
   // The transport has no abort support, so stale responses are dropped.
   let latestRequestId = 0
-  // An identical request already in flight is joined instead of re-issued.
+  // An identical request already in flight is joined instead of re-issued,
+  // except after a data change (see dropPreChangeResults).
   let inFlight: { signature: string; promise: Promise<void> } | null = null
   // Filter key of the most recently issued request (see reloadIfFiltersChanged).
   let lastIssuedFilterKey: string | undefined
 
-  /** Accept only finite, non-negative totals from the backend. */
-  const isValidTotal = (value: unknown): value is number =>
-    typeof value === 'number' && Number.isFinite(value) && value >= 0
+  // Bumped when the rows to count change: only the count of the current ones counts.
+  let countGeneration = 0
+  let countRequested = false
+  // The data changed, not the filters: the old total stays on screen until it is counted again.
+  let keepsOldTotal = false
 
-  const commitTotal = (fromResult: unknown, skipCount: boolean): void => {
-    if (!skipCount && isValidTotal(fromResult)) {
-      cachedTotalCount = fromResult
-      totalCount.value = fromResult
+  const setTotal = (total: number): void => {
+    cachedTotalCount = total
+    keepsOldTotal = false
+    totalCount.value = total
+    resultCount.value = total
+    countState.value = 'known'
+  }
+
+  async function requestCount(count: () => Promise<number>): Promise<void> {
+    countRequested = true
+    const generation = countGeneration
+    try {
+      const total = await count()
+      if (generation !== countGeneration || cachedTotalCount !== null) return
+      if (!Number.isFinite(total) || total < 0) throw new Error(`Invalid total: ${total}`)
+      setTotal(total)
+    } catch (err) {
+      if (generation !== countGeneration || cachedTotalCount !== null) return
+      countState.value = 'unavailable'
+      logService.warn(
+        `Counting the rows failed: ${formatError(err, 'unknown error')}`,
+        'pagination'
+      )
+    }
+  }
+
+  /** No new rows came for the count that was dropped: it is not coming either. */
+  const dropPendingCount = (): void => {
+    if (countState.value === 'counting') countState.value = 'unavailable'
+  }
+
+  /** Settle or ask for the total, now that the rows at `offset` are on screen. */
+  const updateTotal = (offset: number, result: OffsetPageResult<T>, limit: number): void => {
+    if (cachedTotalCount !== null) {
+      totalCount.value = cachedTotalCount
       return
     }
-    // Count skipped (or the backend returned garbage): keep the cached value,
-    // falling back to the last displayed total — never null/undefined/NaN.
-    if (cachedTotalCount !== null) totalCount.value = cachedTotalCount
+    if (result.total !== undefined) {
+      setTotal(result.total)
+      return
+    }
+    const rowCount = result.data.length
+    // A page that is not full is the last one.
+    if (rowCount < limit && (rowCount > 0 || offset === 0)) {
+      setTotal(offset + rowCount)
+      return
+    }
+    // One row more than seen so far keeps the next page within reach. An empty page
+    // is behind the last one: without a total, step back to the page before it.
+    const seen = countRequested || keepsOldTotal ? totalCount.value : 0
+    if (rowCount > 0) totalCount.value = Math.max(seen, offset + rowCount + 1)
+    else if (countState.value === 'unavailable') totalCount.value = offset
+    if (!countRequested && result.count !== undefined) {
+      if (!keepsOldTotal) countState.value = 'counting'
+      void requestCount(result.count)
+    }
   }
 
   async function runRequest(requestId: number, offset: number): Promise<void> {
     const key = buildPrefetchKey(offset)
+    const limit = itemsPerPage.value
     const isCurrent = (): boolean => requestId === latestRequestId
 
     try {
@@ -191,9 +270,8 @@ export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
         try {
           const result = await cached
           if (!isCurrent()) return
-          // Cached pages may lack a count, so keep the cached total
           items.value = result.data
-          commitTotal(result.total_count, cachedTotalCount !== null)
+          updateTotal(offset, result, limit)
           error.value = null
           prefetchAdjacentPages()
           return
@@ -206,20 +284,15 @@ export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
         }
       }
 
-      // Skip the COUNT(*) query when we already have a cached total for the
-      // current filter set. The cache is invalidated by resetCount().
-      const skipCount = cachedTotalCount !== null
-
       const result = await options.fetchPage({
         offset,
-        limit: itemsPerPage.value,
-        sortBy: normalizeSortBy(sortBy.value),
-        skipCount
+        limit,
+        sortBy: normalizeSortBy(sortBy.value)
       })
       if (!isCurrent()) return
 
       items.value = result.data
-      commitTotal(result.total_count, skipCount)
+      updateTotal(offset, result, limit)
       error.value = null
       pageCache.set(key, Promise.resolve(result))
       prefetchAdjacentPages()
@@ -228,23 +301,35 @@ export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
       // Keep the previous rows and total visible; surface the error instead.
       // unwrapIpcResult throws a plain SerializableError, so String(err)
       // would surface "[object Object]" in the table's error banner.
+      if (cachedTotalCount === null && !countRequested) dropPendingCount()
       error.value = err instanceof Error ? err : new Error(formatError(err, 'Failed to load data.'))
     } finally {
-      if (isCurrent()) loading.value = false
+      if (isCurrent()) {
+        loading.value = false
+        options.onPageSettled?.()
+      }
     }
   }
 
   /**
-   * Load the current page. Use as @update:options handler.
+   * Show the current page, from the page cache when it was fetched before.
+   * Use as @update:options handler, never after a data change (refetch*).
    * Reads page/sortBy/itemsPerPage from reactive refs (set by Vuetify v-model).
    */
-  const loadPage = (): Promise<void> => {
+  const loadCachedPage = (): Promise<void> => {
     if (viewStatePending?.value === true) {
       heldLoad = true
       return Promise.resolve()
     }
+    // A page or sort click can arrive before the paused reload of a filter
+    // change: it is then the first request for that filter set, so the total
+    // and the page number of the previous one no longer apply.
+    if (lastIssuedFilterKey !== undefined && options.filterKey?.value !== lastIssuedFilterKey) {
+      resetCount()
+      page.value = 1
+    }
     const offset = (page.value - 1) * itemsPerPage.value
-    const signature = `${buildPrefetchKey(offset)}|count:${cachedTotalCount === null ? 'need' : 'cached'}`
+    const signature = buildPrefetchKey(offset)
     if (inFlight !== null && inFlight.signature === signature) {
       return inFlight.promise
     }
@@ -261,32 +346,55 @@ export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
 
   /**
    * Invalidate the cached total count.
-   * Call this whenever filters change so the next loadPage re-queries COUNT(*).
+   * Call this whenever filters change so the next loadCachedPage re-queries COUNT(*).
    */
   const resetCount = (): void => {
     cachedTotalCount = null
+    countGeneration++
+    countRequested = false
+    keepsOldTotal = false
   }
 
   /**
-   * Reset to page 1 and reload.
-   * Use when filters change or data needs a full refresh.
+   * Reset to page 1 and query for the current filters. Only for filter changes:
+   * echoes of the same change join the request already in flight.
    */
-  const invalidateAndReload = async (): Promise<void> => {
+  const reloadForFilterChange = async (): Promise<void> => {
     pageCache.clear()
     resetCount()
     page.value = 1
-    await loadPage()
+    await loadCachedPage()
   }
+
+  /** The data changed: nothing asked before this point may be shown or cached. */
+  const dropPreChangeResults = (): void => {
+    pageCache.clear()
+    const hadTotal = cachedTotalCount !== null || keepsOldTotal
+    resetCount()
+    keepsOldTotal = hadTotal
+    inFlight = null // never join a query that started before the change
+    options.onDataChanged?.()
+    options.onListReplaced?.()
+  }
+
+  /** Rows of other pages changed: ask for those again when they are opened. */
+  const forgetOtherPages = (): void => pageCache.clear()
 
   /**
    * Refetch the page the user is on after the underlying data changed (for
    * example a case was imported). Keeps the page number, and the rows stay on
    * screen until the fresh ones arrive.
    */
-  const reloadCurrentPage = async (): Promise<void> => {
-    pageCache.clear()
-    resetCount()
-    await loadPage()
+  const refetchCurrentPage = async (): Promise<void> => {
+    dropPreChangeResults()
+    await loadCachedPage()
+  }
+
+  /** Refetch from page 1 after the underlying data changed. */
+  const refetchFromFirstPage = async (): Promise<void> => {
+    dropPreChangeResults()
+    page.value = 1
+    await loadCachedPage()
   }
 
   /**
@@ -296,14 +404,14 @@ export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
    */
   const reloadIfFiltersChanged = async (): Promise<void> => {
     if (options.filterKey !== undefined && options.filterKey.value === lastIssuedFilterKey) return
-    await invalidateAndReload()
+    await reloadForFilterChange()
   }
 
   if (viewStatePending !== null) {
     watch(viewStatePending, (pending) => {
       if (pending || !heldLoad) return
       heldLoad = false
-      void loadPage()
+      void loadCachedPage()
     })
   }
 
@@ -331,13 +439,14 @@ export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
     inFlight = null
     loading.value = true // show loading immediately to prevent "no data" flash
     items.value = []
-    totalCount.value = 0
+    setTotal(0)
     error.value = null
     page.value = 1
     sortBy.value = []
     prevSortSerialized = ''
-    cachedTotalCount = null
+    resetCount()
     pageCache.clear()
+    options.onListReplaced?.()
   }
 
   return {
@@ -350,13 +459,17 @@ export function useOffsetPagination<T>(options: UseOffsetPaginationOptions<T>) {
     // Result state
     items,
     totalCount,
+    resultCount,
+    countState,
     loading,
     error,
 
     // Methods
-    loadPage,
-    invalidateAndReload,
-    reloadCurrentPage,
+    loadCachedPage,
+    reloadForFilterChange,
+    forgetOtherPages,
+    refetchCurrentPage,
+    refetchFromFirstPage,
     reloadIfFiltersChanged,
     resetCount,
     resetSort,

@@ -34,6 +34,8 @@ const statuses = (db: Database.Database): unknown[] =>
 /** Take a current database back to what v39 looked like. */
 function rollBackToV39(db: Database.Database): void {
   db.exec(`DROP INDEX ${INDEX}`)
+  // Added by v65; it names the column.
+  db.exec('DROP TRIGGER compound_het_cases_changed')
   db.exec('ALTER TABLE cases DROP COLUMN import_status')
   db.pragma('user_version = 39')
 }

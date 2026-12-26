@@ -272,7 +272,10 @@ describe('runSessionBatchImport — parallel', () => {
 
     const result = await run
     expect(result).toMatchObject({ succeeded: 1, failed: 0, cancelled: true })
-    expect(result.details.map((d) => d.caseName)).toEqual(['S1'])
+    expect(result.details.map((d) => [d.caseName, d.status])).toEqual([
+      ['S1', 'success'],
+      ...['S2', 'S3', 'S4', 'S5', 'S6'].map((name) => [name, 'cancelled'])
+    ])
     expect(s.started).toEqual(['S1', 'S2', 'S3'])
     expect(s.events.at(-1)).toBe('close')
   })

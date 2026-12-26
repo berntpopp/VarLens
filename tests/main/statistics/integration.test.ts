@@ -2,11 +2,32 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import Database from 'better-sqlite3-multiple-ciphers'
 import { initializeSchema } from '../../../src/main/database/schema'
 import { runMigrations } from '../../../src/main/database/migrations'
-import { AssociationDataBuilder } from '../../../src/main/database/AssociationDataBuilder'
+import { AssociationDataBuilder } from './support/association-build'
 import { fisherExactTest } from '../../../src/main/statistics/fisher'
 import { logisticBurdenTest } from '../../../src/main/statistics/burden'
 import { benjaminiHochberg } from '../../../src/main/statistics/fdr'
-import type { GeneAssociationResult } from '../../../src/main/statistics/types'
+import type { AssociationBatch, GeneAssociationResult } from '../../../src/main/statistics/types'
+import type { DbPool } from '../../../src/main/database/DbPool'
+import type { WorkerPool } from '../../../src/main/statistics/WorkerPool'
+import type { DbTask } from '../../../src/shared/types/db-task'
+import { dispatchTask } from '../../../src/main/workers/db-worker-dispatch'
+
+/** WorkerPool.run with prepared results: reads the genes, tests nothing. */
+const testsReturning = (results: GeneAssociationResult[]) =>
+  vi.fn<WorkerPool['run']>(async (batches) => {
+    const read: AssociationBatch[] = []
+    for await (const batch of batches) read.push(batch)
+    return { info: read[0].info, results }
+  })
+
+/** A DbPool whose worker is this thread: the task and its port are the real ones. */
+const poolOn = (db: Database.Database) => {
+  const run = vi.fn((task: DbTask, ports: unknown[]) => {
+    expect(task.params[4]).toBe(ports[0])
+    return dispatchTask({ db, repos: {} as never, geneRefDb: null }, task)
+  })
+  return { run, dbPool: { run } as unknown as DbPool }
+}
 
 describe('Association analysis integration', () => {
   let db: Database.Database
@@ -123,7 +144,6 @@ describe('Association analysis integration', () => {
     const brca1 = genes.find((g) => g.gene_symbol === 'BRCA1')!
     const result = logisticBurdenTest(brca1.samples, 'uniform')
 
-    // Should produce a result (may use Firth due to small sample + separation)
     expect(result.p_value).not.toBeNull()
   })
 
@@ -186,13 +206,7 @@ describe('AssociationEngine with DbPool (off-thread build)', () => {
     const builder = new AssociationDataBuilder(db)
     const { genes: expectedGenes } = builder.build([1, 2, 3, 4, 5], [6, 7, 8, 9, 10], {}, [])
 
-    // Mock DbPool
-    const mockPoolRun = vi
-      .fn()
-      .mockResolvedValue({ genes: expectedGenes, non_autosomal_variants: 0 })
-    const mockDbPool = {
-      run: mockPoolRun
-    } as unknown as import('../../../src/main/database/DbPool').DbPool
+    const { run: mockPoolRun, dbPool: mockDbPool } = poolOn(db)
 
     // Mock WorkerPool (statistical tests)
     const mockResults: GeneAssociationResult[] = expectedGenes.map((g) => ({
@@ -213,13 +227,12 @@ describe('AssociationEngine with DbPool (off-thread build)', () => {
         p_value: 0.1,
         beta: null,
         se: null,
-        ci_lower: null,
-        ci_upper: null,
-        used_firth: false
+        wald_ci_lower: null,
+        wald_ci_upper: null
       }
     }))
 
-    const mockWorkerRun = vi.fn().mockResolvedValue(mockResults)
+    const mockWorkerRun = testsReturning(mockResults)
     vi.resetModules()
     vi.doMock('../../../src/main/statistics/WorkerPool', () => {
       function WorkerPool() {
@@ -243,10 +256,9 @@ describe('AssociationEngine with DbPool (off-thread build)', () => {
 
     // Verify DbPool was called with association:build task
     expect(mockPoolRun).toHaveBeenCalledOnce()
-    expect(mockPoolRun).toHaveBeenCalledWith({
-      type: 'association:build',
-      params: [[1, 2, 3, 4, 5], [6, 7, 8, 9, 10], {}, []]
-    })
+    const [task] = mockPoolRun.mock.calls[0]
+    expect(task.type).toBe('association:build')
+    expect(task.params.slice(0, 4)).toEqual([[1, 2, 3, 4, 5], [6, 7, 8, 9, 10], {}, []])
 
     // Verify results came through
     expect(results.results.length).toBeGreaterThan(0)
@@ -257,12 +269,9 @@ describe('AssociationEngine with DbPool (off-thread build)', () => {
     // AssociationEngine.run() → DbPool.run() → db-worker-dispatch without
     // touching the dispatch line. The engine should pass config.filters
     // through verbatim, so column_filters + clinvars show up in params[2].
-    const mockPoolRun = vi.fn().mockResolvedValue({ genes: [], non_autosomal_variants: 0 })
-    const mockDbPool = {
-      run: mockPoolRun
-    } as unknown as import('../../../src/main/database/DbPool').DbPool
+    const { run: mockPoolRun, dbPool: mockDbPool } = poolOn(db)
 
-    const mockWorkerRun = vi.fn().mockResolvedValue([])
+    const mockWorkerRun = testsReturning([])
     vi.resetModules()
     vi.doMock('../../../src/main/statistics/WorkerPool', () => {
       function WorkerPool() {
@@ -290,24 +299,23 @@ describe('AssociationEngine with DbPool (off-thread build)', () => {
     })
 
     expect(mockPoolRun).toHaveBeenCalledOnce()
-    expect(mockPoolRun).toHaveBeenCalledWith({
-      type: 'association:build',
-      params: [
-        [1, 2, 3, 4, 5],
-        [6, 7, 8, 9, 10],
-        {
-          gnomad_af_max: 0.01,
-          clinvars: ['Pathogenic'],
-          funcs: ['missense_variant'],
-          column_filters: { 'cnv.copy_number': { operator: '>=', value: 3 } }
-        },
-        []
-      ]
-    })
+    const [task] = mockPoolRun.mock.calls[0]
+    expect(task.type).toBe('association:build')
+    expect(task.params.slice(0, 4)).toEqual([
+      [1, 2, 3, 4, 5],
+      [6, 7, 8, 9, 10],
+      {
+        gnomad_af_max: 0.01,
+        clinvars: ['Pathogenic'],
+        funcs: ['missense_variant'],
+        column_filters: { 'cnv.copy_number': { operator: '>=', value: 3 } }
+      },
+      []
+    ])
   })
 
   it('falls back to main-thread builder when dbPool is null', async () => {
-    const mockWorkerRun = vi.fn().mockResolvedValue([])
+    const mockWorkerRun = testsReturning([])
     vi.resetModules()
     vi.doMock('../../../src/main/statistics/WorkerPool', () => {
       function WorkerPool() {
@@ -339,7 +347,7 @@ describe('AssociationEngine with DbPool (off-thread build)', () => {
     db.prepare(
       "INSERT INTO variants (case_id, chr, pos, ref, alt, gene_symbol, gt_num) VALUES (1, 'chrX', 5000, 'G', 'A', 'DMD', '1')"
     ).run()
-    const mockWorkerRun = vi.fn().mockResolvedValue([])
+    const mockWorkerRun = testsReturning([])
     vi.resetModules()
     vi.doMock('../../../src/main/statistics/WorkerPool', () => {
       function WorkerPool() {
@@ -422,14 +430,13 @@ describe('AssociationEngine parallel execution', () => {
           p_value: 0.1,
           beta: null,
           se: null,
-          ci_lower: null,
-          ci_upper: null,
-          used_firth: false
+          wald_ci_lower: null,
+          wald_ci_upper: null
         }
       }
     ]
 
-    const mockRun = vi.fn().mockResolvedValue(mockResults)
+    const mockRun = testsReturning(mockResults)
     vi.resetModules()
     vi.doMock('../../../src/main/statistics/WorkerPool', () => {
       function WorkerPool() {
@@ -457,8 +464,8 @@ describe('AssociationEngine parallel execution', () => {
 
     // WorkerPool.run should have been called with the gene data
     expect(mockRun).toHaveBeenCalledOnce()
-    const [genesArg, weightSchemeArg] = mockRun.mock.calls[0]
-    expect(genesArg.length).toBeGreaterThan(0)
+    const [, weightSchemeArg] = mockRun.mock.calls[0]
+    expect((await mockRun.mock.results[0].value).info.total_genes).toBe(2)
     expect(weightSchemeArg).toBe('uniform')
 
     // Results should include FDR-corrected output from the mocked worker results
@@ -471,10 +478,11 @@ describe('AssociationEngine parallel execution', () => {
   it('propagates abort to WorkerPool', async () => {
     const mockAbort = vi.fn()
     let engineRef: { abort: () => void } | null = null
-    const mockRun = vi.fn().mockImplementation(async () => {
+    const mockRun = vi.fn(async (batches: AsyncGenerator<AssociationBatch>) => {
       // Simulate mid-run abort: engine.abort() is called while pool.run() is awaited
+      const { info } = (await batches.next()).value as AssociationBatch
       engineRef?.abort()
-      return []
+      return { info, results: [] }
     })
 
     vi.resetModules()

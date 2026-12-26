@@ -21,7 +21,6 @@ describe('cohort preload domain behavior', () => {
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce({ is_stale: false, last_rebuilt_at: 1000000 })
-      .mockResolvedValueOnce(undefined)
       .mockResolvedValueOnce({
         code: ErrorCode.DB_ERROR,
         message: 'association failed',
@@ -61,7 +60,6 @@ describe('cohort preload domain behavior', () => {
       is_stale: false,
       last_rebuilt_at: 1000000
     })
-    await expect(api.rebuildSummary()).resolves.toBeUndefined()
     await expect(api.runAssociation({})).resolves.toMatchObject({
       code: ErrorCode.DB_ERROR,
       message: 'association failed'
@@ -81,9 +79,8 @@ describe('cohort preload domain behavior', () => {
     })
     expect(invoke).toHaveBeenNthCalledWith(5, 'cohort:geneBurden')
     expect(invoke).toHaveBeenNthCalledWith(6, 'cohort:summaryStatus')
-    expect(invoke).toHaveBeenNthCalledWith(7, 'cohort:rebuildSummary')
-    expect(invoke).toHaveBeenNthCalledWith(8, 'cohort:geneBurdenCompare', {})
-    expect(invoke).toHaveBeenNthCalledWith(9, 'cohort:geneBurdenCancel')
+    expect(invoke).toHaveBeenNthCalledWith(7, 'cohort:geneBurdenCompare', {})
+    expect(invoke).toHaveBeenNthCalledWith(8, 'cohort:geneBurdenCancel')
   })
 
   it('preload index preserves cohort transport results when exposing window.api', async () => {
@@ -95,7 +92,7 @@ describe('cohort preload domain behavior', () => {
           userMessage: `Could not run ${channel}`
         }
       }
-      if (channel === 'cohort:rebuildSummary' || channel === 'cohort:geneBurdenCancel') {
+      if (channel === 'cohort:geneBurdenCancel') {
         return undefined
       }
       if (channel === 'cohort:summary') {
@@ -136,7 +133,6 @@ describe('cohort preload domain behavior', () => {
         }) => Promise<unknown>
         getGeneBurden: () => Promise<unknown>
         getSummaryStatus: () => Promise<unknown>
-        rebuildSummary: () => Promise<unknown>
         runAssociation: (config: unknown) => Promise<unknown>
         cancelAssociation: () => Promise<unknown>
       }
@@ -166,7 +162,6 @@ describe('cohort preload domain behavior', () => {
       is_stale: false,
       last_rebuilt_at: 1000000
     })
-    await expect(api.cohort.rebuildSummary()).resolves.toBeUndefined()
     await expect(api.cohort.runAssociation({})).resolves.toMatchObject({
       code: ErrorCode.DB_ERROR,
       message: 'cohort:geneBurdenCompare failed'
@@ -186,7 +181,6 @@ describe('cohort preload domain behavior', () => {
     })
     expect(invoke).toHaveBeenCalledWith('cohort:geneBurden')
     expect(invoke).toHaveBeenCalledWith('cohort:summaryStatus')
-    expect(invoke).toHaveBeenCalledWith('cohort:rebuildSummary')
     expect(invoke).toHaveBeenCalledWith('cohort:geneBurdenCompare', {})
     expect(invoke).toHaveBeenCalledWith('cohort:geneBurdenCancel')
   })

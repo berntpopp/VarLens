@@ -11,6 +11,8 @@ export enum ErrorCode {
   VALIDATION = 'VALIDATION',
   NOT_FOUND = 'NOT_FOUND',
   CONFLICT = 'CONFLICT',
+  /** Refused, nothing written: another value is stored than the caller expected (`details.stored`). */
+  STORED_VALUE_CHANGED = 'STORED_VALUE_CHANGED',
   /** The session's role may not call this method (web client / dispatcher). */
   FORBIDDEN = 'FORBIDDEN',
   UNAUTHENTICATED = 'UNAUTHENTICATED',

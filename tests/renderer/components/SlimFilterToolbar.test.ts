@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { createVuetify } from 'vuetify'
@@ -16,11 +16,11 @@ const baseProps = {
   activeFiltersList: [{ id: 'gene', label: 'Gene', value: 'BRCA2' }]
 }
 
-function mountToolbar(props: Record<string, unknown> = baseProps) {
+function mountToolbar(props: Record<string, unknown> = baseProps, plugin = vuetify) {
   return mount(SlimFilterToolbar, {
     props: props as typeof baseProps,
     attachTo: document.body,
-    global: { plugins: [vuetify] },
+    global: { plugins: [plugin] },
     slots: { filters: '<input class="search-input" />' }
   })
 }
@@ -39,7 +39,7 @@ describe('SlimFilterToolbar loading stability', () => {
     wrapper.unmount()
   })
 
-  it('moves focus to the search input when Clear removes the focused control', async () => {
+  it('reports lost focus when Clear removes the focused control', async () => {
     // Like the real parents, empty the filter list synchronously on clear-all,
     // which unmounts the focused "Clear all" button.
     const wrapper: ReturnType<typeof mountToolbar> = mountToolbar({
@@ -59,7 +59,7 @@ describe('SlimFilterToolbar loading stability', () => {
     await nextTick()
 
     expect(wrapper.emitted('clear-all')).toHaveLength(1)
-    expect(document.activeElement?.classList.contains('search-input')).toBe(true)
+    expect(wrapper.emitted('focus-lost')).toHaveLength(1)
     wrapper.unmount()
   })
 })
@@ -72,6 +72,49 @@ describe('SlimFilterToolbar count label', () => {
     const noTotal = mountToolbar({ ...baseProps, totalCount: null })
     expect(noTotal.find('.results-chip').attributes('aria-label')).toBe('10 variants shown')
     noTotal.unmount()
+  })
+})
+
+describe('SlimFilterToolbar with rows but no count', () => {
+  const chip = (wrapper: ReturnType<typeof mountToolbar>): string =>
+    wrapper.find('.results-chip').text()
+
+  it('says so when counting failed, and can still export', async () => {
+    const width = window.innerWidth
+    window.innerWidth = 1920 // wide enough for the Export button
+    const wrapper = mountToolbar(
+      { ...baseProps, filteredCount: 0, countState: 'unavailable' },
+      createVuetify({ components, directives })
+    )
+    window.innerWidth = width
+    expect(chip(wrapper)).toBe('Count not available')
+    expect(wrapper.find('.results-chip').attributes('aria-label')).toBe('Count not available')
+    const button = wrapper.findAll('button').find((b) => b.text().includes('Export'))!
+    expect(button.attributes('disabled')).toBeUndefined()
+
+    await wrapper.setProps({ filteredCount: 0, countState: 'known' })
+    expect(chip(wrapper)).toContain('0')
+    expect(button.attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('replaces the old count once a new one takes longer', async () => {
+    vi.useFakeTimers()
+    const wrapper = mountToolbar()
+    try {
+      await wrapper.setProps({ countState: 'counting' })
+      expect(chip(wrapper)).toContain('10')
+      vi.advanceTimersByTime(200)
+      await nextTick()
+      expect(chip(wrapper)).toBe('Counting…')
+      vi.advanceTimersByTime(400)
+      await wrapper.setProps({ countState: 'known', filteredCount: 7 })
+      await nextTick()
+      expect(chip(wrapper)).toContain('7')
+    } finally {
+      vi.useRealTimers()
+      wrapper.unmount()
+    }
   })
 })
 

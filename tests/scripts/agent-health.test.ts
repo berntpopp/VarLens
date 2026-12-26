@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -170,11 +170,11 @@ describe('check-agent-health', () => {
 
     expectNoSpawnError(result)
     expect(result.status).toBe(0)
-    expect(result.stdout).toContain('Existing oversized files unchanged or improved')
+    expect(result.stdout).toContain('Oversized files at their baseline')
     expect(result.stdout).toContain('13 -> 13')
   })
 
-  it('passes when a baseline source file is smaller', () => {
+  it('fails when a baseline source file shrank, so the slack cannot be used up again', () => {
     const root = createTempRepo()
     writeLines(root, 'src/main/baseline.ts', 12)
     writeJson(root, 'scripts/agent-health-baseline.json', {
@@ -193,9 +193,10 @@ describe('check-agent-health', () => {
     const result = runAgentCheck(root)
 
     expectNoSpawnError(result)
-    expect(result.status).toBe(0)
-    expect(result.stdout).toContain('Existing oversized files unchanged or improved')
+    expect(result.status).toBe(1)
+    expect(result.stdout).toContain('Baseline entries above the current size')
     expect(result.stdout).toContain('13 -> 12')
+    expect(result.stdout).toContain('--tighten-baseline')
   })
 
   it('reports actual line count when a baseline source file falls below threshold', () => {
@@ -217,7 +218,7 @@ describe('check-agent-health', () => {
     const result = runAgentCheck(root)
 
     expectNoSpawnError(result)
-    expect(result.status).toBe(0)
+    expect(result.status).toBe(1)
     expect(result.stdout).toContain('13 -> 8')
     expect(result.stdout).toMatch(/below threshold|remove from baseline/)
   })
@@ -241,8 +242,41 @@ describe('check-agent-health', () => {
     const result = runAgentCheck(root)
 
     expectNoSpawnError(result)
-    expect(result.status).toBe(0)
+    expect(result.status).toBe(1)
     expect(result.stdout).toMatch(/missing|remove from baseline/)
+  })
+
+  it('tightens lowered, below-threshold and deleted entries but never admits growth', () => {
+    const root = createTempRepo()
+    const entry = (path: string) => ({
+      path,
+      lines: 20,
+      threshold: 10,
+      category: 'source',
+      reason: `why ${path}`
+    })
+    writeLines(root, 'src/main/shrunk.ts', 15)
+    writeLines(root, 'src/main/split.ts', 4)
+    writeLines(root, 'src/main/grown.ts', 25)
+    writeLines(root, 'src/main/new.ts', 30)
+    writeJson(root, 'scripts/agent-health-baseline.json', {
+      version: 1,
+      files: ['shrunk', 'split', 'gone', 'grown'].map((name) => entry(`src/main/${name}.ts`))
+    })
+
+    expect(runAgentCheck(root, ['--tighten-baseline']).status).toBe(0)
+
+    const baseline = JSON.parse(
+      readFileSync(join(root, 'scripts/agent-health-baseline.json'), 'utf8')
+    ) as unknown
+    expect(baseline).toEqual({
+      version: 1,
+      files: [{ ...entry('src/main/shrunk.ts'), lines: 15 }, entry('src/main/grown.ts')]
+    })
+    const result = runAgentCheck(root)
+    expect(result.status).toBe(1)
+    expect(result.stdout).toContain('20 -> 25')
+    expect(result.stdout).toContain('src/main/new.ts')
   })
 
   it('reports oversized tests without failing phase 1', () => {
@@ -456,7 +490,7 @@ describe('check-agent-health', () => {
     writeJson(root, 'scripts/agent-health-baseline.json', { version: 1, files: [] })
     writeFileSync(
       join(root, 'scripts/agent-health-postgres-baseline.json'),
-      `${JSON.stringify({ generatedAt: '', count: 999, violations: [] }, null, 2)}\n`,
+      `${JSON.stringify({ generatedAt: '', count: 0, violations: [] }, null, 2)}\n`,
       'utf8'
     )
     const repoFile = join(root, 'src/main/storage/postgres/PostgresBadRepository.ts')
@@ -494,7 +528,7 @@ describe('check-agent-health', () => {
       files: [
         {
           path: 'src/main/storage/postgres/PostgresGoodRepository.ts',
-          lines: 100,
+          lines: 18,
           threshold: 10,
           category: 'source',
           reason: 'fixture repo for runNamed grep test'
@@ -503,7 +537,7 @@ describe('check-agent-health', () => {
     })
     writeFileSync(
       join(root, 'scripts/agent-health-postgres-baseline.json'),
-      `${JSON.stringify({ generatedAt: '', count: 999, violations: [] }, null, 2)}\n`,
+      `${JSON.stringify({ generatedAt: '', count: 0, violations: [] }, null, 2)}\n`,
       'utf8'
     )
     const repoFile = join(root, 'src/main/storage/postgres/PostgresGoodRepository.ts')

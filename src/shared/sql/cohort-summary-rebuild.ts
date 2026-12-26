@@ -20,6 +20,28 @@ import {
 
 const SUMMARY_KEY = ['chr', 'pos', 'ref', 'alt', 'variant_type', 'genome_build'] as const
 
+/** Summary rows that are deleted and written again keep their rowid, which the compound-het index names. */
+export const KEPT_SUMMARY_IDS_TABLE_SQL = `
+  CREATE TEMP TABLE IF NOT EXISTS kept_summary_ids (
+    chr TEXT, pos INTEGER, ref TEXT, alt TEXT, variant_type TEXT, genome_build TEXT, id INTEGER,
+    PRIMARY KEY (${SUMMARY_KEY.join(', ')})
+  );
+`
+/**
+ * While rows are deleted and written again with their rowids, in one transaction: tells the
+ * trigger of the compound-het index that they come back (compound-het-index-migration.ts).
+ */
+export const SUMMARY_IDS_KEPT_SQL = 'INSERT OR IGNORE INTO compound_het_changes VALUES (-2, -2)'
+export const SUMMARY_IDS_BACK_SQL = 'DELETE FROM compound_het_changes WHERE case_id = -2'
+/** Notes the rowids of the summary rows that meet the condition appended to it. */
+export const KEEP_SUMMARY_IDS_SQL = `
+  INSERT INTO temp.kept_summary_ids
+  SELECT ${SUMMARY_KEY.join(', ')}, rowid FROM cohort_variant_summary WHERE `
+const KEPT_ID_SQL = `(SELECT k.id FROM temp.kept_summary_ids k WHERE ${SUMMARY_KEY.map(
+  (column) => `k.${column} IS d.${column}`
+).join(' AND ')}),
+    `
+
 /**
  * INSERT-SELECT that (re)computes cohort_variant_summary rows from `variants`.
  * `variantFilter` is appended after the `JOIN cases` of the per-case step
@@ -35,17 +57,19 @@ const SUMMARY_KEY = ['chr', 'pos', 'ref', 'alt', 'variant_type', 'genome_build']
  * `cohort_frequency` is deliberately not written (it stays NULL): readers
  * derive it from carrier_count and the build's case count — see
  * src/main/database/cohort-frequency-sql.ts.
+ *
+ * With `keepIds` a row that {@link KEEP_SUMMARY_IDS_SQL} noted gets its rowid back.
  */
-export function variantSummaryInsertSql(variantFilter = ''): string {
+export function variantSummaryInsertSql(variantFilter = '', keepIds = false): string {
   return `
   INSERT INTO cohort_variant_summary (
-    chr, pos, ref, alt, ${REPRESENTATIVE_COLUMNS.join(', ')},
+    ${keepIds ? 'rowid, ' : ''}chr, pos, ref, alt, ${REPRESENTATIVE_COLUMNS.join(', ')},
     carrier_count, het_count, hom_count,
     has_star, has_comment, acmg_best,
     variant_key, variant_type, genome_build
   )
   SELECT
-    d.chr, d.pos, d.ref, d.alt, ${representativeColumnList('d')},
+    ${keepIds ? KEPT_ID_SQL : ''}d.chr, d.pos, d.ref, d.alt, ${representativeColumnList('d')},
     d.carrier_count, d.het_count, d.hom_count,
     CASE WHEN va.starred = 1 THEN 1 ELSE 0 END,
     CASE WHEN va.global_comment IS NOT NULL AND va.global_comment != '' THEN 1 ELSE 0 END,
@@ -84,8 +108,34 @@ export function variantSummaryInsertSql(variantFilter = ''): string {
 `
 }
 
-export const REBUILD_VARIANT_SUMMARY_SQL = `
+/** Empties the compound-het index: it names summary rows by rowid, and a rebuild numbers them anew. */
+export const RESET_COMPOUND_HET_INDEX_SQL = `
+  DELETE FROM compound_het_slots;
+  DELETE FROM compound_het_carriers;
+`
+
+/**
+ * Rows written again have new rowids. Noticed here, not where it happens: an earlier version
+ * of the app, which knows no index, may do it. A row that lost its last carrier is in no
+ * slot. A note with a negative case makes the next fill start anew, and one is enough; this
+ * version leaves one while it writes rows under their old rowids (SUMMARY_IDS_KEPT_SQL).
+ */
+export const SUMMARY_DELETED_TRIGGER_SQL = `
+  CREATE TRIGGER IF NOT EXISTS compound_het_summary_deleted
+    AFTER DELETE ON cohort_variant_summary
+    WHEN OLD.carrier_count > 0 AND EXISTS (SELECT 1 FROM compound_het_slots)
+      AND NOT EXISTS (SELECT 1 FROM compound_het_changes WHERE case_id < 0)
+    BEGIN INSERT OR IGNORE INTO compound_het_changes VALUES (-1, -1);
+  END;`
+
+/** All rows of the summary, without the trigger: with one, SQLite deletes them one by one. */
+export const EMPTY_SUMMARY_SQL = `${RESET_COMPOUND_HET_INDEX_SQL}
+  DROP TRIGGER IF EXISTS compound_het_summary_deleted;
   DELETE FROM cohort_variant_summary;
+  ${SUMMARY_DELETED_TRIGGER_SQL}
+`
+
+export const REBUILD_VARIANT_SUMMARY_SQL = `${EMPTY_SUMMARY_SQL}
 ${variantSummaryInsertSql()}`
 
 /**
@@ -190,6 +240,18 @@ export const TOUCH_SUMMARY_CONTENT_SQL = `
 `
 
 /**
+ * Meta key of a token that changes whenever a stored variant row is edited in
+ * place (a transcript switch, a contig rename), whether or not the summary could be patched: the
+ * per-case column metadata cache (variant-column-meta.ts) checks it.
+ */
+export const VARIANT_EDIT_STAMP_KEY = 'variant_edit_stamp'
+
+export const TOUCH_VARIANT_EDIT_SQL = `
+  INSERT OR REPLACE INTO cohort_summary_meta (key, value)
+  VALUES ('${VARIANT_EDIT_STAMP_KEY}', lower(hex(randomblob(8))));
+`
+
+/**
  * Last step of every full rebuild, in its transaction.
  *
  * The rebuild made the summary match every variant committed so far, so it
@@ -215,66 +277,3 @@ export const MARK_STALE_SQL = `
 /** Check if summary tables exist (for workers on pre-v13 databases) */
 export const CHECK_TABLE_EXISTS_SQL =
   "SELECT COUNT(*) as c FROM sqlite_master WHERE type='table' AND name='cohort_variant_summary'"
-
-/**
- * Legacy per-case add of CohortSummaryService.incrementalAdd: counters only
- * for known variants, the case's best row for new ones. Its caller flags the
- * summary stale, so the next rebuild settles the representative.
- */
-export const INCREMENTAL_ADD_SQL = `
-  INSERT INTO cohort_variant_summary (
-    chr, pos, ref, alt, ${REPRESENTATIVE_COLUMNS.join(', ')},
-    carrier_count, het_count, hom_count,
-    has_star, has_comment, acmg_best,
-    variant_key, variant_type, genome_build
-  )
-  SELECT
-    d.chr, d.pos, d.ref, d.alt, ${representativeColumnList('d')},
-    1,
-    CASE WHEN d.gt_num IN ${HET} THEN 1 ELSE 0 END,
-    CASE WHEN d.gt_num IN ${HOM} THEN 1 ELSE 0 END,
-    0, 0, NULL,
-    d.chr || ':' || d.pos || ':' || d.ref || ':' || d.alt,
-    d.variant_type, d.genome_build
-  FROM (
-    SELECT v.chr, v.pos, v.ref, v.alt, v.variant_type, c.genome_build,
-      ${summaryColumnsOverWindow('v', 'case_key', 'sqlite')},
-      ${resolvedGtSql('v.gt_num', 'sqlite', ' OVER case_key')} AS gt_num,
-      ROW_NUMBER() OVER (case_key ORDER BY ${transcriptOrderBy('v', 'sqlite')}) AS rn
-    FROM variants v
-    JOIN cases c ON c.id = v.case_id
-    WHERE v.case_id = ? AND ${carrierRowSql('v')}
-    WINDOW case_key AS (PARTITION BY v.chr, v.pos, v.ref, v.alt, v.variant_type, c.genome_build)
-  ) d
-  WHERE d.rn = 1
-  ON CONFLICT(chr, pos, ref, alt, variant_type, genome_build) DO UPDATE SET
-    carrier_count = cohort_variant_summary.carrier_count + 1,
-    het_count = cohort_variant_summary.het_count + excluded.het_count,
-    hom_count = cohort_variant_summary.hom_count + excluded.hom_count;
-`
-
-export const INCREMENTAL_REMOVE_SQL = `
-  UPDATE cohort_variant_summary SET
-    carrier_count = cohort_variant_summary.carrier_count - 1,
-    het_count = cohort_variant_summary.het_count - sub.het_count,
-    hom_count = cohort_variant_summary.hom_count - sub.hom_count
-  FROM (
-    SELECT v.chr, v.pos, v.ref, v.alt, v.variant_type, c.genome_build,
-      CASE WHEN ${resolvedGtSql('v.gt_num', 'sqlite')} IN ${HET} THEN 1 ELSE 0 END AS het_count,
-      CASE WHEN ${resolvedGtSql('v.gt_num', 'sqlite')} IN ${HOM} THEN 1 ELSE 0 END AS hom_count
-    FROM variants v
-    JOIN cases c ON c.id = v.case_id
-    WHERE v.case_id = ? AND ${carrierRowSql('v')}
-    GROUP BY v.chr, v.pos, v.ref, v.alt, v.variant_type, c.genome_build
-  ) sub
-  WHERE cohort_variant_summary.chr = sub.chr
-    AND cohort_variant_summary.pos = sub.pos
-    AND cohort_variant_summary.ref = sub.ref
-    AND cohort_variant_summary.alt = sub.alt
-    AND cohort_variant_summary.variant_type = sub.variant_type
-    AND cohort_variant_summary.genome_build = sub.genome_build;
-`
-
-export const CLEANUP_ZERO_CARRIERS_SQL = `
-  DELETE FROM cohort_variant_summary WHERE carrier_count <= 0;
-`

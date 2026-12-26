@@ -11,6 +11,7 @@ import type {
   CohortVariantIdentity
 } from '../../../shared/types/cohort'
 import { cohortVariantKey } from '../../../shared/utils/cohort-variant-key'
+import { annotationTotalsSql, readAnnotationTotals } from './annotation-totals-sql'
 import { cohortVariantTotalsSql, geneBurdenSql } from './cohort-gene-summary-sql'
 import {
   prepareCohortRead,
@@ -18,7 +19,13 @@ import {
   requireCurrentCohortSummary,
   type CohortReadWarnings
 } from './cohort-read-freshness'
-import { quoteIdentifier, toNumber } from './identifiers'
+import {
+  planCompoundHetSearch,
+  prepareCompoundHetIndex,
+  readableCompoundHetIndex
+} from './compound-het-index-job'
+import { quoteIdentifier } from './identifiers'
+import { toNullableNumber, toNullableString, toNumber } from './row-values'
 import { cohortAnnotationExportColumns, withAnnotationCells } from './postgres-annotation-export'
 import { streamLongQuery } from './long-running-client'
 import { POSTGRES_VARIANT_COLUMN_DEFINITIONS } from './postgres-variant-columns'
@@ -27,6 +34,7 @@ import { querySummaryPage } from './postgres-cohort-summary-page'
 import { carrierTotalsSql, summaryVersionSql } from './postgres-carrier-totals'
 import { buildSummaryExportSql, buildSummaryQueryParts } from './postgres-cohort-summary-query'
 import { SUMMARY_FREQUENCY_SQL, summaryBuildTotalsJoin } from './postgres-carrier-frequency-sql'
+import { inReadSnapshot } from './transaction'
 import {
   PostgresPanelIntervalResolver,
   type PanelIntervalLookup
@@ -38,6 +46,7 @@ import {
   COHORT_SUMMARY_FILTER_COLUMNS
 } from '../../../shared/filters/cohort-column-filter-keys'
 import { cohortCarriersSql } from '../../../shared/sql/cohort-call-sql'
+import { compoundHetModes } from '../../../shared/sql/compound-het-index-sql'
 import {
   attachCohortPhenotype,
   cohortPhenotypePageParams,
@@ -122,15 +131,6 @@ const SUPPORTED_COLUMN_FILTERS = new Set<string>([
   ...Object.keys(POSTGRES_VARIANT_COLUMN_DEFINITIONS).filter((key) => key.includes('.'))
 ])
 
-function toNullableNumber(value: unknown): number | null {
-  if (value === null || value === undefined) return null
-  const numberValue = typeof value === 'number' ? value : Number(value)
-  return Number.isFinite(numberValue) ? numberValue : null
-}
-
-const toNullableString = (value: unknown): string | null =>
-  value === null || value === undefined ? null : String(value)
-
 export class PostgresCohortRepository {
   private readonly schema: string
   private readonly schemaName: string
@@ -208,7 +208,9 @@ export class PostgresCohortRepository {
   async queryVariantsWithStaleness(
     params: CohortSearchParams
   ): Promise<CohortPaginatedResult & { warnings?: CohortReadWarnings }> {
-    const { warnings } = await prepareCohortRead({ pool: this.pool, schema: this.schema })
+    const scope = { pool: this.pool, schema: this.schema }
+    const { warnings } = await prepareCohortRead(scope)
+    await prepareCompoundHetIndex(scope, params)
     const result = await this.queryVariants(params)
     return warnings === undefined ? result : { ...result, warnings }
   }
@@ -226,18 +228,25 @@ export class PostgresCohortRepository {
     params: CohortSearchParams,
     totalCases: number
   ): Promise<CohortPaginatedResult | null> {
-    return querySummaryPage(
-      {
-        pool: this.pool as Pool,
-        schema: this.schema,
-        table: this.tbl('cohort_variant_summary'),
-        tbl: (table) => this.tbl(table),
-        carrierTotals: await carrierTotalsSql(this.pool, this.schema),
-        toVariant: (row) => this.toCohortVariant(row, totalCases)
-      },
-      params,
-      totalCases
-    )
+    const ctx = {
+      schema: this.schema,
+      table: this.tbl('cohort_variant_summary'),
+      tbl: (table: string) => this.tbl(table),
+      carrierTotals: await carrierTotalsSql(this.pool, this.schema),
+      toVariant: (row: Record<string, unknown>) => this.toCohortVariant(row, totalCases)
+    }
+    if (compoundHetModes(params.inheritance_modes).length === 0) {
+      return querySummaryPage({ ...ctx, pool: this.pool, compoundHet: null }, params, totalCases)
+    }
+    return inReadSnapshot(this.pool, async (client) => {
+      const compoundHet = await readableCompoundHetIndex(
+        client,
+        this.schema,
+        params.inheritance_modes
+      )
+      if (compoundHet !== null) await planCompoundHetSearch(client, params.inheritance_modes)
+      return querySummaryPage({ ...ctx, pool: client, compoundHet }, params, totalCases)
+    })
   }
 
   async getSummary(): Promise<CohortSummary> {
@@ -251,36 +260,8 @@ export class PostgresCohortRepository {
          (${totals.totalVariants}) AS total_variants,
          (${totals.uniqueVariants}) AS unique_variants,
          (${totals.genesWithVariants}) AS genes_with_variants,
-         (
-           SELECT COUNT(DISTINCT (va.chr, va.pos, va.ref, va.alt))::bigint
-           FROM ${this.schemaName}."variant_annotations" va
-           WHERE va.starred = 1
-         ) AS starred_variants,
-         (
-           SELECT COUNT(DISTINCT (va.chr, va.pos, va.ref, va.alt))::bigint
-           FROM ${this.schemaName}."variant_annotations" va
-           WHERE va.acmg_classification = 'Pathogenic'
-         ) AS pathogenic,
-         (
-           SELECT COUNT(DISTINCT (va.chr, va.pos, va.ref, va.alt))::bigint
-           FROM ${this.schemaName}."variant_annotations" va
-           WHERE va.acmg_classification = 'Likely pathogenic'
-         ) AS likely_pathogenic,
-         (
-           SELECT COUNT(DISTINCT (va.chr, va.pos, va.ref, va.alt))::bigint
-           FROM ${this.schemaName}."variant_annotations" va
-           WHERE va.acmg_classification = 'Uncertain significance'
-         ) AS vus,
-         (
-           SELECT COUNT(DISTINCT (va.chr, va.pos, va.ref, va.alt))::bigint
-           FROM ${this.schemaName}."variant_annotations" va
-           WHERE va.acmg_classification = 'Likely benign'
-         ) AS likely_benign,
-         (
-           SELECT COUNT(DISTINCT (va.chr, va.pos, va.ref, va.alt))::bigint
-           FROM ${this.schemaName}."variant_annotations" va
-           WHERE va.acmg_classification = 'Benign'
-         ) AS benign`
+         annotations.*
+       FROM (${annotationTotalsSql(this.tbl('variant_annotations'))}) annotations`
     )
     const row = (result.rows[0] ?? {}) as Record<string, unknown>
     const totalCases = toNumber(row.total_cases)
@@ -292,14 +273,7 @@ export class PostgresCohortRepository {
       unique_variants: toNumber(row.unique_variants),
       avg_variants_per_case: totalCases > 0 ? totalVariants / totalCases : 0,
       genes_with_variants: toNumber(row.genes_with_variants),
-      starred_variants: toNumber(row.starred_variants),
-      acmg_counts: {
-        pathogenic: toNumber(row.pathogenic),
-        likely_pathogenic: toNumber(row.likely_pathogenic),
-        vus: toNumber(row.vus),
-        likely_benign: toNumber(row.likely_benign),
-        benign: toNumber(row.benign)
-      },
+      ...readAnnotationTotals(row),
       // The maintained figures (unique variants, genes) lag while the summary
       // is being rebuilt: say so instead of presenting them as exact.
       ...(warnings !== undefined ? { warnings } : {})
@@ -390,7 +364,7 @@ export class PostgresCohortRepository {
       options.refreshWaitMs
     )
     const totalCases = await this.getTotalCases(this.pool, resolvedParams)
-    const { parts } = buildSummaryQueryParts(resolvedParams, totalCases, this.schema)
+    const { parts } = buildSummaryQueryParts(resolvedParams, totalCases, this.schema, 'carriers')
     const values = [...parts.values]
     const limitOffset: string[] = []
     if (resolvedParams.limit !== undefined) {

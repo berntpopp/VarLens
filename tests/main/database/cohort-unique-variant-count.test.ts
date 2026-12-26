@@ -66,7 +66,6 @@ describe('exact unique-variant counter (#460)', () => {
 
   async function remove(caseId: number): Promise<void> {
     await deleteCasesIncrementally(db(), [caseId], {
-      deletingAll: false,
       isCancelled: () => false,
       onProgress: () => undefined,
       summary: openCaseSummaryRemoval(db())

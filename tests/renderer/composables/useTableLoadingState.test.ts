@@ -1,6 +1,7 @@
 import { nextTick, ref } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { withSetup } from '../../utils/test-helpers'
+import type { CountState } from '@renderer/composables/useOffsetPagination'
 import { useDelayedFlag } from '@renderer/composables/useDelayedFlag'
 import { useTableLoadingState } from '@renderer/composables/useTableLoadingState'
 
@@ -145,5 +146,31 @@ describe('useTableLoadingState', () => {
     loading.value = true
     await nextTick()
     expect(state.firstLoad.value).toBe(true)
+  })
+
+  it('names only the rows shown while their total is unknown', async () => {
+    const loading = ref(true)
+    const totalCount = ref(0)
+    const countState = ref<CountState>('known')
+    const [state, a] = withSetup(() => useTableLoadingState({ loading, totalCount, countState }))
+    app = a
+    loading.value = false
+    countState.value = 'counting'
+    await nextTick()
+    expect(state.pageText.value).toBe('{0}-{1}, counting…')
+    expect(state.liveMessage.value).toBe('')
+
+    countState.value = 'unavailable'
+    await nextTick()
+    expect(state.pageText.value).toBe('{0}-{1}, count not available')
+    expect(state.liveMessage.value).toBe('Count not available')
+
+    totalCount.value = 1234
+    countState.value = 'counting'
+    await nextTick()
+    countState.value = 'known'
+    await nextTick()
+    expect(state.pageText.value).toBe('$vuetify.dataFooter.pageText')
+    expect(state.liveMessage.value).toBe(`${(1234).toLocaleString()} variants`)
   })
 })

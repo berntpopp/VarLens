@@ -667,23 +667,25 @@ describe('ShortlistService', () => {
       // to the bottom) while the rest of the pipeline still completes.
       const realScoreRow = scoringModule.scoreRow
       let crashed = false
-      const spy = vi.spyOn(scoringModule, 'scoreRow').mockImplementation((row, config) => {
-        if (!crashed) {
-          crashed = true
-          // Simulate the internal fallback that scoreRow already has —
-          // this is the state the service sees when a per-type scorer
-          // throws and scoreRow catches. We return the ZERO_COMPONENTS
-          // shape directly because the real catch block is the contract
-          // under test and we're substituting its output.
-          return {
-            rank_score: 0,
-            rank_components: scoringModule.ZERO_COMPONENTS,
-            rank_clinvar_pinned: false,
-            rank_starred_pinned: false
+      const spy = vi
+        .spyOn(scoringModule, 'scoreRow')
+        .mockImplementation((row, config, caseInfo) => {
+          if (!crashed) {
+            crashed = true
+            // Simulate the internal fallback that scoreRow already has —
+            // this is the state the service sees when a per-type scorer
+            // throws and scoreRow catches. We return the ZERO_COMPONENTS
+            // shape directly because the real catch block is the contract
+            // under test and we're substituting its output.
+            return {
+              rank_score: 0,
+              rank_components: scoringModule.ZERO_COMPONENTS,
+              rank_clinvar_pinned: false,
+              rank_starred_pinned: false
+            }
           }
-        }
-        return realScoreRow(row, config)
-      })
+          return realScoreRow(row, config, caseInfo)
+        })
 
       // Run the shortlist — a single row gets ZERO_COMPONENTS, the rest
       // score normally, and the envelope still returns a full result set.

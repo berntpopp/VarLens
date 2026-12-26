@@ -34,12 +34,15 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod'
 
 import type { StorageReadTask } from '../../main/storage/read-executor'
 import type { StorageWriteTask } from '../../main/storage/write-executor'
+import { splitExpectedArgument } from '../../main/ipc/expected-argument'
+import { identifierProblem } from '../../shared/api/schemas/identifier'
 import { ErrorCode, type SerializableError } from '../../shared/types/errors'
-import { httpStatusForErrorCode } from '../../shared/errors/error-status'
 import {
   applyJsonResponseHeaders,
+  logThrownError,
   safeIdentifier,
-  toSerializableWebError
+  toSerializableWebError,
+  toThrownWebError
 } from './dispatcher-errors'
 import { AUTO_ROUTE_ARG_SCHEMAS } from './auto-route-schemas'
 import { isReadTaskType, isWriteTaskType, toTaskDomain } from './task-types'
@@ -80,7 +83,8 @@ import {
   DispatcherInvokeBodySchema,
   DispatcherParamsSchema
 } from '../../shared/api/schemas/dispatcher'
-import type { AppMetrics, OperationMetricName } from './metrics'
+import { announcingChange } from './annotation-events'
+import { recordOperationMetrics } from './operation-metrics'
 
 /**
  * Methods reachable to a session that still has
@@ -96,20 +100,6 @@ import type { AppMetrics, OperationMetricName } from './metrics'
  */
 const PRE_ROTATION_ALLOWED = new Set<string>(['auth:changePassword', 'auth:logout', 'auth:login'])
 const DEV_API_LATENCY_ENV = 'VARLENS_WEB_API_LATENCY_MS'
-
-/**
- * Dispatcher keys that count as one user-visible operation in
- * `varlens_operation_events_total`. Deliberately an explicit allowlist rather
- * than an `import:` / `batch-import:` prefix match: progress polls, cancels,
- * previews and file pickers share those prefixes, so a prefix match turns the
- * import counter into a request counter with no relation to how many imports
- * actually ran.
- */
-export const OPERATION_METRIC_KEYS: Record<string, OperationMetricName> = {
-  'import:start': 'import',
-  'import:startMultiFile': 'import',
-  'batch-import:start': 'batch-import'
-}
 
 async function invokeAsIpcResult(
   reply: FastifyReply,
@@ -129,15 +119,13 @@ async function invokeAsIpcResult(
     return result
   } catch (error) {
     // The stack goes to the server log only; the client gets the
-    // sanitised SerializableError built by toSerializableWebError. The
+    // sanitised SerializableError built by toThrownWebError. The
     // status comes from the error code (parity spec §4.4): a name clash is
     // a 409, an ownership failure a 403, and only real faults stay 500.
-    const serialized = toSerializableWebError(error)
-    const status = httpStatusForErrorCode(serialized.code)
-    reply.code(status)
-    if (status >= 500) reply.log.error({ err: error }, 'web dispatcher: handler threw')
-    else reply.log.info({ code: serialized.code }, 'web dispatcher: handler rejected request')
-    return serialized
+    const answer = toThrownWebError(error)
+    reply.code(answer.status)
+    logThrownError(reply.log, error, answer, 'web dispatcher')
+    return answer.body
   }
 }
 
@@ -165,84 +153,6 @@ async function applyDevApiLatency(): Promise<void> {
   const delayMs = resolveDevApiLatencyMs()
   if (delayMs <= 0) return
   await new Promise((resolve) => setTimeout(resolve, delayMs))
-}
-
-function operationMetricForKey(key: string): OperationMetricName | undefined {
-  return OPERATION_METRIC_KEYS[key]
-}
-
-function recordDispatcherOperationMetrics(params: {
-  metrics: AppMetrics | undefined
-  key: string
-  statusCode: number
-  result: unknown
-}): void {
-  const operation = operationMetricForKey(params.key)
-  if (operation === undefined) return
-  const failed = params.statusCode >= 400 || resultLooksLikeFailure(params.result)
-  params.metrics?.recordOperationEvent({
-    operation,
-    result: failed ? 'error' : 'success',
-    failureClass: failed ? failureClassForResult(params.result, params.statusCode) : undefined
-  })
-}
-
-/**
- * A non-empty `errors[]` is not considered a failure when some variants were imported:
- * import results carry per-row warnings there, so a partial import that skipped a few
- * malformed rows still succeeded as an operation. However, if variantCount is 0 or
- * missing, a non-empty `errors[]` indicates a total failure.
- */
-function resultLooksLikeFailure(result: unknown): boolean {
-  if (result === null || typeof result !== 'object') return false
-  const body = result as Record<string, unknown>
-  if (typeof body.error === 'string' && body.error.trim() !== '') return true
-  if (typeof body.code === 'string' && body.code.trim() !== '') return true
-  if (
-    Array.isArray(body.errors) &&
-    body.errors.length > 0 &&
-    (typeof body.variantCount !== 'number' || body.variantCount === 0)
-  ) {
-    return true
-  }
-  return false
-}
-
-function failureClassForResult(result: unknown, statusCode: number): string {
-  if (result !== null && typeof result === 'object') {
-    const body = result as Record<string, unknown>
-    const raw =
-      typeof body.error === 'string'
-        ? body.error
-        : typeof body.code === 'string'
-          ? body.code
-          : undefined
-    const mapped = mapKnownFailureClass(raw)
-    if (mapped !== undefined) return mapped
-  }
-  if (statusCode === 400) return 'validation'
-  if (statusCode === 401) return 'unauthenticated'
-  if (statusCode === 403) return 'forbidden'
-  if (statusCode === 404) return 'not-found'
-  if (statusCode >= 500) return 'server-error'
-  return 'unknown'
-}
-
-function mapKnownFailureClass(raw: string | undefined): string | undefined {
-  switch (raw) {
-    case 'FORBIDDEN_ORIGIN':
-      return 'forbidden-origin'
-    case 'NOT_FOUND':
-      return 'not-found'
-    case 'UNAUTHENTICATED':
-      return 'unauthenticated'
-    case 'UNKNOWN':
-      return 'server-error'
-    case 'upload-not-found':
-      return 'upload-not-found'
-    default:
-      return undefined
-  }
 }
 
 export type { DispatcherDeps, InvokeBody, OverrideHandler } from './routes/types'
@@ -306,6 +216,14 @@ export function buildDispatcher(_deps: DispatcherDeps): {
   return { overrides, publicMethods: publicOverrideKeys(overrides) }
 }
 
+/** Writes that store nothing to hand back, but whose contract answers `{ success }`. */
+const ACKNOWLEDGED_WRITES = new Set<StorageWriteTask['type']>([
+  'panels:delete',
+  'panels:setGenes',
+  'panels:activate',
+  'panels:deactivate'
+])
+
 /**
  * Resolve `<domain>:<method>` to the function that serves it: a per-domain
  * override first, then the read / write executor autoroutes. Undefined means
@@ -327,21 +245,23 @@ function resolveInvocation(
   const schema = AUTO_ROUTE_ARG_SCHEMAS[key]
   if (schema === undefined || !(isReadTaskType(key) || isWriteTaskType(key))) return undefined
   return async () => {
-    const parsed = schema.safeParse(args)
+    const { args: params, expected } = splitExpectedArgument(key, args)
+    const parsed = schema.safeParse(params)
     if (!parsed.success) {
       reply.code(400)
       return {
         code: ErrorCode.INVALID_PARAMETERS,
         message: `invalid arguments for ${key}`,
-        userMessage: 'Invalid request.'
+        userMessage: identifierProblem(parsed.error) ?? 'Invalid request.'
       } satisfies SerializableError
     }
     if (isReadTaskType(key)) {
       const task = { type: key, params: parsed.data } as StorageReadTask
       return deps.session.getReadExecutor().execute(task)
     }
-    const task = { type: key, params: parsed.data } as StorageWriteTask
-    return deps.session.getWriteExecutor().execute(task)
+    const task = { type: key, params: parsed.data, expected } as StorageWriteTask
+    const result = await deps.session.getWriteExecutor().execute(task)
+    return ACKNOWLEDGED_WRITES.has(key) ? { success: true } : result
   }
 }
 
@@ -417,8 +337,8 @@ export function registerDispatcher(
           } satisfies SerializableError
         }
 
-        const invoke = resolveInvocation(key, args, request, reply, deps, override)
-        if (invoke === undefined) {
+        const resolved = resolveInvocation(key, args, request, reply, deps, override)
+        if (resolved === undefined) {
           reply.code(404)
           return {
             code: ErrorCode.NOT_FOUND,
@@ -428,15 +348,20 @@ export function registerDispatcher(
           } satisfies SerializableError
         }
 
+        const invoke = announcingChange(key, args, request, reply, deps.events, resolved)
         // One wrapper for every method: role check from the security map,
         // request context (actor) for the handler, then the audit rule.
-        const result = await secure(key, request, reply, deps, invoke, invokeAsIpcResult)
-        recordDispatcherOperationMetrics({
-          metrics: deps.metrics,
-          key,
-          statusCode: reply.statusCode,
-          result
-        })
+        const result = await secure(key, request, reply, deps, args, invoke, invokeAsIpcResult)
+        // An accepted run is counted when it ends (routes/accept-run.ts).
+        const { accepted } = (result ?? {}) as { accepted?: unknown }
+        if (accepted !== true) {
+          recordOperationMetrics({
+            metrics: deps.metrics,
+            key,
+            statusCode: reply.statusCode,
+            result
+          })
+        }
         return result
       })
   )

@@ -7,19 +7,16 @@
 import {
   test,
   expect,
-  _electron as electron,
   type ElectronApplication,
   type Page
 } from '@playwright/test'
+import { launchSeededApp } from './helpers/seeded-app'
 
 let app: ElectronApplication
 let page: Page
 
 test.beforeAll(async () => {
-  app = await electron.launch({
-    args: ['./out/main/index.js'],
-    env: { ...process.env, NODE_ENV: 'production' }
-  })
+  app = await launchSeededApp('cases')
   page = await app.firstWindow()
   await page.waitForSelector('.v-application', { timeout: 15000 })
 })
@@ -31,8 +28,8 @@ test.afterAll(async () => {
 test.describe.serial('ACMG Classification Pathways', () => {
   // eslint-disable-next-line no-empty-pattern
   test('01 - navigate to case and load variants', async ({}, testInfo) => {
-    // Click on TestCase_001 in sidebar
-    const caseItem = page.locator('text=TestCase_001')
+    // Click on perf-case-a in sidebar
+    const caseItem = page.locator('text=perf-case-a')
     await expect(caseItem).toBeVisible({ timeout: 5000 })
     await caseItem.click()
 
@@ -43,7 +40,7 @@ test.describe.serial('ACMG Classification Pathways', () => {
     await page.screenshot({ path: testInfo.outputPath('01-case-loaded.png') })
 
     // Verify we have annotation icons
-    const stars = await page.locator('.mdi-star-outline, .mdi-star').count()
+    const stars = await page.getByRole('button', { name: 'Star variant' }).count()
     console.log(`Stars visible: ${stars}`)
     expect(stars).toBeGreaterThan(0)
   })
@@ -51,7 +48,7 @@ test.describe.serial('ACMG Classification Pathways', () => {
   // eslint-disable-next-line no-empty-pattern
   test('02 - table actions: open ACMG menu', async ({}, testInfo) => {
     // Click the ACMG icon in first row
-    const acmgIcon = page.locator('.mdi-clipboard-check-outline').first()
+    const acmgIcon = page.getByRole('button', { name: /ACMG/ }).first()
     await expect(acmgIcon).toBeVisible({ timeout: 5000 })
     await acmgIcon.click()
     await page.waitForTimeout(500)
@@ -105,7 +102,7 @@ test.describe.serial('ACMG Classification Pathways', () => {
     await page.screenshot({ path: testInfo.outputPath('04-after-clear.png') })
 
     // Verify chip is gone, icon is back
-    const acmgIcon = page.locator('td .mdi-clipboard-check-outline').first()
+    const acmgIcon = page.getByRole('button', { name: 'Set ACMG classification' }).first()
     await expect(acmgIcon).toBeVisible({ timeout: 3000 })
     console.log('Classification cleared successfully')
   })
@@ -172,23 +169,14 @@ test.describe.serial('ACMG Classification Pathways', () => {
       .locator('aside[aria-label="Variant details"].v-navigation-drawer--active')
     const acmgSection = drawer.locator('.acmg-section')
 
-    // Click the X (clear) chip
-    const clearIcon = acmgSection.locator('.v-chip .mdi-close').first()
-    if ((await clearIcon.count()) > 0) {
-      await clearIcon.click()
-    } else {
-      // Toggle off by clicking VUS again
-      const vusChip = acmgSection.locator('.v-chip:has-text("VUS")')
-      await vusChip.click()
-    }
+    // Toggle off by clicking VUS again
+    await acmgSection.locator('.v-chip:has-text("VUS")').click()
     await page.waitForTimeout(500)
 
     await page.screenshot({ path: testInfo.outputPath('08-sidebar-cleared.png') })
 
     // Verify no active chip
-    const activeChips = acmgSection.locator('.v-chip--variant-flat')
-    const activeCount = await activeChips.count()
-    console.log(`Active chips after clear: ${activeCount}`)
+    await expect(acmgSection.locator('.v-chip--variant-flat')).toHaveCount(0)
   })
 
   // eslint-disable-next-line no-empty-pattern
@@ -222,13 +210,7 @@ test.describe.serial('ACMG Classification Pathways', () => {
 
     // Should show VUS (not LP!) per ACMG/AMP 2015 rules
     const classAlert = drawer.locator('.classification-banner')
-    if ((await classAlert.count()) > 0) {
-      const alertText = await classAlert.textContent()
-      console.log(`Classification after PVS1: ${alertText}`)
-      expect(alertText).toContain('VUS')
-    } else {
-      console.log('No classification banner (may show empty state for VUS with no combination)')
-    }
+    await expect(classAlert).toContainText('Uncertain significance')
   })
 
   // eslint-disable-next-line no-empty-pattern
@@ -237,7 +219,7 @@ test.describe.serial('ACMG Classification Pathways', () => {
       .locator('aside[aria-label="Variant details"].v-navigation-drawer--active')
 
     // Click PM2
-    const pm2 = drawer.locator('button:has-text("PM2")').first()
+    const pm2 = drawer.getByRole('button', { name: /^PM2:/ })
     await pm2.click()
     await page.waitForTimeout(500)
 
@@ -247,7 +229,7 @@ test.describe.serial('ACMG Classification Pathways', () => {
     const classAlert = drawer.locator('.classification-banner')
     const alertText = await classAlert.textContent()
     console.log(`Classification after PVS1+PM2: ${alertText}`)
-    expect(alertText).toContain('Likely Pathogenic')
+    expect(alertText).toContain('Likely pathogenic')
   })
 
   // eslint-disable-next-line no-empty-pattern
@@ -256,7 +238,7 @@ test.describe.serial('ACMG Classification Pathways', () => {
       .locator('aside[aria-label="Variant details"].v-navigation-drawer--active')
 
     // Click PP3
-    const pp3 = drawer.locator('button:has-text("PP3")').first()
+    const pp3 = drawer.getByRole('button', { name: /^PP3:/ })
     await pp3.click()
     await page.waitForTimeout(500)
 
@@ -266,7 +248,7 @@ test.describe.serial('ACMG Classification Pathways', () => {
     const classAlert = drawer.locator('.classification-banner')
     const alertText = await classAlert.textContent()
     console.log(`Classification after PVS1+PM2+PP3: ${alertText}`)
-    expect(alertText).toContain('Pathogenic')
+    expect(alertText).toMatch(/^\s*Pathogenic/)
   })
 
   // eslint-disable-next-line no-empty-pattern
@@ -291,7 +273,7 @@ test.describe.serial('ACMG Classification Pathways', () => {
 
     // Toggle off PVS1, PM2, PP3
     for (const code of ['PVS1', 'PM2', 'PP3']) {
-      const btn = drawer.locator(`button:has-text("${code}")`).first()
+      const btn = drawer.getByRole('button', { name: new RegExp(`^${code}:`) })
       if ((await btn.count()) > 0) {
         await btn.click()
         await page.waitForTimeout(200)
@@ -301,8 +283,7 @@ test.describe.serial('ACMG Classification Pathways', () => {
 
     await page.screenshot({ path: testInfo.outputPath('14-all-cleared.png') })
 
-    const emptyHint = drawer.locator('.empty-state-hint')
-    console.log(`Empty state visible: ${await emptyHint.count()}`)
+    await expect(drawer.locator('.empty-state-hint')).toBeVisible()
   })
 
   // eslint-disable-next-line no-empty-pattern
@@ -312,7 +293,7 @@ test.describe.serial('ACMG Classification Pathways', () => {
     await page.waitForTimeout(500)
 
     // Click ACMG icon to open menu
-    const acmgIcon = page.locator('td .mdi-clipboard-check-outline').first()
+    const acmgIcon = page.getByRole('button', { name: 'Set ACMG classification' }).first()
     if ((await acmgIcon.count()) > 0) {
       await acmgIcon.click()
     } else {
@@ -323,7 +304,7 @@ test.describe.serial('ACMG Classification Pathways', () => {
 
     // Click Evidence editor
     const evidenceLink = page.locator('.v-overlay--active').locator('text=Evidence editor')
-    if ((await evidenceLink.count()) > 0) {
+    {
       await evidenceLink.click()
       await page.waitForTimeout(500)
 
@@ -333,8 +314,7 @@ test.describe.serial('ACMG Classification Pathways', () => {
       await expect(dialog).toBeVisible({ timeout: 3000 })
 
       // Check title
-      const title = dialog.locator('text=ACMG Evidence Classification')
-      console.log(`Dialog title: ${await title.count()}`)
+      await expect(dialog.getByText('ACMG Evidence Classification')).toBeVisible()
 
       // Check for variant label (first text-caption in dialog card-text)
       const label = dialog.locator('.v-card-text > .text-caption.text-medium-emphasis').first()
@@ -344,12 +324,8 @@ test.describe.serial('ACMG Classification Pathways', () => {
       }
 
       // Close dialog via X button
-      const closeBtn = dialog
-        .locator('button')
-        .filter({ has: page.locator('.mdi-close') })
-        .first()
-      await closeBtn.click()
-      await page.waitForTimeout(300)
+      await dialog.getByRole('button', { name: /close/i }).first().click()
+      await expect(dialog).toBeHidden()
     }
   })
 
@@ -380,19 +356,10 @@ test.describe.serial('ACMG Classification Pathways', () => {
     await page.screenshot({ path: testInfo.outputPath('16-ba1-benign.png') })
 
     const classAlert = drawer.locator('.classification-banner')
-    if ((await classAlert.count()) > 0) {
-      const alertText = await classAlert.textContent()
-      console.log(`Classification after BA1: ${alertText}`)
-      expect(alertText).toContain('Benign')
-    }
+    await expect(classAlert).toContainText('Benign')
 
     // Clean up
     await ba1.click()
     await page.waitForTimeout(300)
-  })
-
-  // eslint-disable-next-line no-empty-pattern
-  test('17 - final screenshot', async ({}, testInfo) => {
-    await page.screenshot({ path: testInfo.outputPath('17-final.png'), fullPage: true })
   })
 })

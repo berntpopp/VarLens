@@ -7,7 +7,7 @@
 import { HPO_LOCUS_SCORING_CONFIG as CFG } from '../config/hpo-locus-scoring.config'
 import type { HpoLocusNote } from '../types/hpo-profile'
 import type { DosageRegion, LocusReference } from '../types/locus-reference'
-import { isInPAR } from '../utils/par-regions'
+import { isMostlyInPAR } from '../utils/par-regions'
 import { isDosageSensitive as sensitive } from './reference-sources'
 
 export type CnvType = 'del' | 'dup'
@@ -73,15 +73,34 @@ export interface CnvScore {
 
 const bareChr = (chr: string): string => chr.replace(/^chr/i, '').toUpperCase()
 
-/** Reference copy number: 1 on chrX/chrY outside the PARs in a male, else 2. */
-function referenceCopyNumber(call: CnvCall, ctx: Pick<CnvScoreContext, 'build' | 'sex'>): number {
+/**
+ * Copy number of a normal genome at the call. Outside the PARs a male has one
+ * chrX and one chrY and a female has no chrY; everywhere else, and for a case
+ * without a recorded sex, it is 2. A call that crosses a PAR boundary counts
+ * as pseudoautosomal when at least half of it lies in the PAR.
+ */
+export function referenceCopyNumber(
+  call: Pick<CnvCall, 'chr' | 'pos' | 'end_pos' | 'sv_length'>,
+  ctx: Pick<CnvScoreContext, 'build' | 'sex'>
+): number {
   const chr = bareChr(call.chr)
-  const haploid =
-    ctx.sex === 'male' && (chr === 'X' || chr === 'Y') && !isInPAR(call.chr, call.pos, ctx.build)
-  return haploid ? 1 : CFG.referenceCopyNumber
+  if (
+    ctx.sex === null ||
+    (chr !== 'X' && chr !== 'Y') ||
+    isMostlyInPAR(chr, call.pos, cnvEnd(call), ctx.build)
+  ) {
+    return CFG.referenceCopyNumber
+  }
+  if (ctx.sex === 'male') return 1
+  return chr === 'Y' ? 0 : CFG.referenceCopyNumber
 }
 
-/** DEL or DUP from `sv_type`, else copy number against the reference CN; null for INV/BND/INS. */
+/**
+ * DEL or DUP from `sv_type`, else copy number against the reference CN; null for
+ * INV/BND/INS. Both shortlist rankings use it: the caller's DEL/DUP stands even
+ * when the copy number looks normal, because the reference CN is a guess when
+ * the sex is not recorded or the call crosses a PAR boundary.
+ */
 export function cnvType(
   call: CnvCall,
   ctx: Pick<CnvScoreContext, 'build' | 'sex'>
@@ -97,7 +116,7 @@ export function cnvType(
 }
 
 /** b = end_pos, else pos + |sv_length|. */
-export const cnvEnd = (call: CnvCall): number =>
+export const cnvEnd = (call: Pick<CnvCall, 'pos' | 'end_pos' | 'sv_length'>): number =>
   call.end_pos ?? call.pos + Math.abs(call.sv_length ?? 0)
 
 /** v(cov) (§4.2): 1 at ≥ full, linear from min to full, 0 below min. */

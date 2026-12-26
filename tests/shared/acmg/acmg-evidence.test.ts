@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 
 import {
   acmgEvidenceFields,
+  keptClassReason,
+  mergedOverrideReasonMissing,
   overrideReasonMissing,
   parseAcmgEvidence
 } from '../../../src/shared/acmg/acmg-evidence'
@@ -56,6 +58,24 @@ describe('ACMG override reason (#567)', () => {
     expect(parseAcmgEvidence(reasoned)?.overrideReason).toBe('Segregation data')
   })
 
+  // It says that nobody judged this class again, so it cannot stand for a new one.
+  it('an automatic reason counts for the class it names only', () => {
+    const kept = evidence({
+      is_override: true,
+      override_reason: keptClassReason('Benign', 'Pathogenic')
+    })
+    const missing = (acmg_classification: string | null): boolean =>
+      overrideReasonMissing({ acmg_classification, acmg_evidence: kept })
+    expect([missing('Benign'), missing('B')]).toEqual([false, false])
+    expect([missing('Likely benign'), missing(null)]).toEqual([true, true])
+
+    const stored = { acmg_classification: 'Benign', acmg_evidence: kept }
+    expect(mergedOverrideReasonMissing({ acmg_classification: 'Likely benign' }, stored)).toBe(true)
+    expect(mergedOverrideReasonMissing({ acmg_evidence: kept }, stored)).toBe(false)
+    expect(acmgEvidenceFields(kept, 'Benign').overrideReason).toContain('not reassessed')
+    expect(acmgEvidenceFields(kept, 'Likely benign').overrideReason).toBeNull()
+  })
+
   it('updates without evidence are not checked here', () => {
     expect(overrideReasonMissing({ acmg_classification: 'Benign' })).toBe(false)
     expect(overrideReasonMissing({ starred: true } as never)).toBe(false)
@@ -75,14 +95,14 @@ describe('ACMG override reason (#567)', () => {
 
 describe('ACMG export fields (#574)', () => {
   it('reports net points and the override reason', () => {
-    expect(acmgEvidenceFields(evidence({ override_reason: 'x' }))).toEqual({
+    expect(acmgEvidenceFields(evidence({ override_reason: 'x' }), 'Benign')).toEqual({
       points: 12,
       overrideReason: 'x'
     })
   })
 
   it('old string codes count at their default strength', () => {
-    expect(acmgEvidenceFields(JSON.stringify({ pathogenic: ['PM2'], benign: [] }))).toEqual({
+    expect(acmgEvidenceFields(JSON.stringify({ pathogenic: ['PM2'], benign: [] }), null)).toEqual({
       points: 1,
       overrideReason: null
     })
@@ -90,9 +110,9 @@ describe('ACMG export fields (#574)', () => {
 
   it('is empty without evidence or criteria, and for unreadable JSON', () => {
     const none = { points: null, overrideReason: null }
-    expect(acmgEvidenceFields(null)).toEqual(none)
-    expect(acmgEvidenceFields('{')).toEqual(none)
-    expect(acmgEvidenceFields(JSON.stringify({ pathogenic: [], benign: [] }))).toEqual(none)
+    expect(acmgEvidenceFields(null, null)).toEqual(none)
+    expect(acmgEvidenceFields('{', null)).toEqual(none)
+    expect(acmgEvidenceFields(JSON.stringify({ pathogenic: [], benign: [] }), null)).toEqual(none)
   })
 })
 

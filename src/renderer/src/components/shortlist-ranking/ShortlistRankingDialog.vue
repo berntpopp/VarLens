@@ -4,7 +4,7 @@
  * the left, the evidence-ranking editor on the right, problems and Save in
  * the footer. Logic lives in `useShortlistRankingEditor`; the sections inject it.
  */
-import { nextTick, provide, ref, watch } from 'vue'
+import { computed, nextTick, provide, ref, watch } from 'vue'
 import {
   mdiAlertCircleOutline,
   mdiClose,
@@ -16,6 +16,7 @@ import {
   mdiSortVariant
 } from '@mdi/js'
 import RankingList from './RankingList.vue'
+import RecordNotice from '../RecordNotice.vue'
 import RankingCandidatesSection from './RankingCandidatesSection.vue'
 import RankingModesSection from './RankingModesSection.vue'
 import RankingGroupCard from './RankingGroupCard.vue'
@@ -29,8 +30,11 @@ import {
 } from '../../composables/useShortlistRankingEditor'
 import { useAppState } from '../../composables/useAppState'
 import { usePermissions } from '../../composables/usePermissions'
+import { useUnsavedText } from '../../composables/useTypedText'
 import { SHORTLIST_RANKING_EDITOR as COPY } from '../../config/shortlistRankingEditor'
 import { downloadBlob } from '../../utils/download'
+import { NumberFormKey } from '../../composables/useNumberForm'
+import { FilterResetCountKey } from '../../utils/filters/filterReset'
 import { formatError } from '../../utils/ipc-result'
 import { logService } from '../../services/LogService'
 import { problemKey, type EvidenceProblem } from '../../../../shared/evidence/ruleset-problems'
@@ -40,13 +44,20 @@ const props = defineProps<{ presetId: number | null }>()
 
 const editor = useShortlistRankingEditor()
 provide(RankingEditorKey, editor)
+provide(NumberFormKey, editor.numberForm)
 const { draft, selected, readOnly, dirty, problems } = editor
+
+// Another ranking opened or imported: number fields drop unusable text.
+const draftCount = ref(0)
+provide(FilterResetCountKey, draftCount)
+watch(draft, () => draftCount.value++)
 const { canWrite } = usePermissions()
 const { showSnack } = useAppState()
 
 const saving = ref(false)
 const openGroups = ref<number[]>([])
 const editorPane = ref<HTMLElement | null>(null)
+useUnsavedText(editorPane, editor.unsavedText)
 // The preview sits beside the editor so the effect of an edit stays in view.
 const showPreview = ref(false)
 // Confirmed in the footer: a snackbar would cover the dialog's own buttons.
@@ -67,6 +78,12 @@ function guarded(action: () => void): void {
   savedName.value = null
   openGroups.value = []
   editorPane.value?.scrollTo({ top: 0 })
+}
+
+/** The copy keeps what was entered, and of a deleted ranking there is nothing else to keep. */
+function duplicate(): void {
+  if (editor.record.isDeleted.value) editor.duplicate()
+  else guarded(editor.duplicate)
 }
 
 function close(): void {
@@ -98,6 +115,17 @@ async function save(): Promise<void> {
   }
 }
 
+/** While another version is stored, only the notice's buttons work. */
+const canSave = computed(
+  () =>
+    !readOnly.value && dirty.value && problems.value.length === 0 && !editor.record.isBlocked.value
+)
+
+function replaceStored(): Promise<void> {
+  editor.record.markSeen()
+  return save()
+}
+
 async function remove(): Promise<void> {
   const name = selected.value?.name ?? ''
   if (!window.confirm(COPY.confirm.remove(name))) return
@@ -117,7 +145,7 @@ function addGroup(): void {
 function onKeydown(event: KeyboardEvent): void {
   if ((event.ctrlKey || event.metaKey) && event.key === 's') {
     event.preventDefault()
-    if (!readOnly.value && dirty.value && problems.value.length === 0) void save()
+    if (canSave.value) void save()
   }
 }
 
@@ -174,6 +202,12 @@ async function jumpTo(problem: EvidenceProblem): Promise<void> {
         <v-divider vertical />
         <div ref="editorPane" class="ranking-dialog__editor" data-testid="ranking-editor">
           <template v-if="draft">
+            <RecordNotice
+              what="ranking"
+              :record="editor.record"
+              :way-out="COPY.errors.copyIt"
+              @replace="replaceStored"
+            />
             <div class="editor-head">
               <template v-if="readOnly">
                 <div class="editor-head__name">
@@ -217,7 +251,7 @@ async function jumpTo(problem: EvidenceProblem): Promise<void> {
                 :color="selected?.isBuiltIn ? 'primary' : undefined"
                 :prepend-icon="mdiContentCopy"
                 data-testid="ranking-duplicate"
-                @click="guarded(editor.duplicate)"
+                @click="duplicate"
               >
                 {{ readOnly ? COPY.actions.duplicate : COPY.actions.copy }}
               </v-btn>
@@ -281,7 +315,7 @@ async function jumpTo(problem: EvidenceProblem): Promise<void> {
                 color="primary"
                 :prepend-icon="mdiContentCopy"
                 data-testid="ranking-duplicate"
-                @click="guarded(editor.duplicate)"
+                @click="duplicate"
               >
                 {{ COPY.actions.duplicate }}
               </v-btn>
@@ -354,7 +388,7 @@ async function jumpTo(problem: EvidenceProblem): Promise<void> {
           v-if="!readOnly && draft"
           color="primary"
           variant="flat"
-          :disabled="!dirty || problems.length > 0"
+          :disabled="!canSave"
           :loading="saving"
           data-testid="ranking-save"
           @click="save"

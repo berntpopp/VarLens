@@ -13,7 +13,7 @@
  *   node --input-type=module -e "
  *     import { writeFileSync } from 'node:fs';
  *     import { gzipSync } from 'node:zlib';
- *     const big_alt = 'A'.repeat(9700);
+ *     const big_alt = 'A' + randomBases(9699); // tests/utils/random-bases.ts
  *     const special_info = 'k1=back\\\\slash;k2=multi\\\\\\\\backs;k3=trail\\\\';
  *     let vcf = '##fileformat=VCFv4.2\\n##INFO=<ID=k1,Number=1,Type=String,Description=\"k1\">\\n##INFO=<ID=k2,Number=1,Type=String,Description=\"k2\">\\n##INFO=<ID=k3,Number=1,Type=String,Description=\"k3\">\\n##contig=<ID=chr1>\\n#CHROM\\tPOS\\tID\\tREF\\tALT\\tQUAL\\tFILTER\\tINFO\\tFORMAT\\tSAMPLE\\n';
  *     for (let i = 1; i <= 100; i++) vcf += 'chr1\\t' + (1000 + i) + '\\t.\\tA\\tG\\t100\\tPASS\\t.\\tGT\\t0/1\\n';
@@ -35,6 +35,7 @@ import { Client } from 'pg'
 import { resolve } from 'node:path'
 
 import { hashCoord } from '../main/storage/coord-hash-encoding'
+import { randomBases } from '../utils/random-bases'
 import {
   dismissDisclaimerIfPresent,
   launchElectronApp,
@@ -56,7 +57,7 @@ test('postgres dev mode COPY round-trips a 9.7 KB ALT + special-char INFO', asyn
     process.cwd(),
     'tests/test-data/vcf/large-allele-9.7kb-with-special-info.vcf.gz'
   )
-  const expectedAlt = 'A'.repeat(9700)
+  const expectedAlt = `A${randomBases(9699)}`
 
   let launched: Awaited<ReturnType<typeof launchElectronApp>> | undefined
   let importResult: unknown

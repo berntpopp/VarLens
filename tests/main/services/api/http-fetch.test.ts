@@ -26,7 +26,7 @@ describe('apiFetch', () => {
     const globalFetch = vi.fn(async () => new Response('ok'))
     vi.stubGlobal('fetch', globalFetch)
     await apiFetch('https://example.org/a')
-    expect(globalFetch).toHaveBeenCalledWith('https://example.org/a', undefined)
+    expect(globalFetch).toHaveBeenCalledWith('https://example.org/a', { redirect: 'manual' })
   })
 
   it('routes reference API clients through the installed fetch', async () => {

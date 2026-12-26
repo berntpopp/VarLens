@@ -44,6 +44,9 @@ const parentId = (value: string): string | null => (value === '0' ? null : value
 export function parsePed(text: string): PedParseResult {
   const individuals: PedIndividual[] = []
   const errors: PedError[] = []
+  // The parser splits on whitespace, so a space cannot occur in either ID.
+  const byId = new Map<string, PedIndividual>()
+  const key = (familyId: string, individualId: string): string => `${familyId} ${individualId}`
 
   text.split(/\r?\n/).forEach((raw, index) => {
     const line = index + 1
@@ -67,9 +70,7 @@ export function parsePed(text: string): PedParseResult {
       errors.push({ line, message: `${individualId} is listed as its own parent` })
     }
     if (individualId === '0' || !sex || !phenotype) return
-    const duplicate = individuals.find(
-      (i) => i.familyId === familyId && i.individualId === individualId
-    )
+    const duplicate = byId.get(key(familyId, individualId))
     if (duplicate) {
       errors.push({
         line,
@@ -77,7 +78,7 @@ export function parsePed(text: string): PedParseResult {
       })
       return
     }
-    individuals.push({
+    const individual: PedIndividual = {
       familyId,
       individualId,
       fatherId: parentId(father),
@@ -85,15 +86,14 @@ export function parsePed(text: string): PedParseResult {
       sex,
       phenotype,
       line
-    })
+    }
+    individuals.push(individual)
+    byId.set(key(familyId, individualId), individual)
   })
 
   for (const child of individuals) {
     const check = (id: string | null, expected: PedSex, label: string): void => {
-      const parent =
-        id === null
-          ? undefined
-          : individuals.find((i) => i.familyId === child.familyId && i.individualId === id)
+      const parent = id === null ? undefined : byId.get(key(child.familyId, id))
       if (parent && parent.sex !== 'unknown' && parent.sex !== expected) {
         errors.push({
           line: child.line,

@@ -2,27 +2,18 @@
  * E2E test for enhanced case metadata feature
  *
  * Tests the tabbed metadata modal with Comments and Metrics tabs.
- * Uses Playwright's native Electron support with the existing user data.
+ * Uses Playwright's native Electron support on a throwaway profile.
  */
 
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
-import { _electron as electron } from 'playwright'
-import { join } from 'path'
-
-const APP_PATH = join(__dirname, '../../out/main/index.js')
+import { PERF_CASE_NAMES, selectCaseByName } from './helpers/perf-fixture'
+import { launchSeededApp } from './helpers/seeded-app'
 
 let app: ElectronApplication
 let window: Page
 
 test.beforeEach(async () => {
-  app = await electron.launch({
-    args: [APP_PATH],
-    env: {
-      ...process.env,
-      NODE_ENV: 'production',
-      DISPLAY: ':0'
-    }
-  })
+  app = await launchSeededApp('cases')
 
   window = await app.firstWindow()
   await window.waitForSelector('.v-application', { timeout: 30000 })
@@ -34,14 +25,7 @@ test.beforeEach(async () => {
     await window.waitForTimeout(500)
   }
 
-  // Select the first case in the sidebar, skip if not available
-  const testCaseLocator = window.locator('text=TestCase_001')
-  if ((await testCaseLocator.count()) === 0) {
-    test.skip()
-    return
-  }
-  await testCaseLocator.first().click({ force: true })
-  await window.waitForTimeout(2000)
+  await selectCaseByName(window, PERF_CASE_NAMES[0])
 })
 
 test.afterEach(async () => {
@@ -49,30 +33,21 @@ test.afterEach(async () => {
 })
 
 async function openMetadataModal(page: Page): Promise<void> {
-  // The metadata modal opens by clicking the case name or the info icon in the header
-  // The info icon is mdi-information-outline next to the case name
-  const infoIcon = page.locator('.mdi-information-outline').first()
-  if ((await infoIcon.count()) > 0) {
-    await infoIcon.click({ force: true })
-  } else {
-    // Fallback: click the case name text in the header
-    await page.locator('.clickable-case-name').first().click({ force: true })
-  }
-  await page.waitForTimeout(1000)
+  await page.getByRole('button', { name: 'Case details' }).click()
+  await expect(page.getByRole('dialog', { name: 'Case Metadata' })).toBeVisible()
 }
 
 test.describe('Enhanced Case Metadata', () => {
-  test('metadata modal has three tabs (Overview, Comments, Metrics)', async () => {
+  test('metadata modal has its tabs (Overview, Comments, Metrics, Data)', async () => {
     // Open the metadata modal
     await openMetadataModal(window)
 
-    // Verify three tabs exist
-    const tabs = window.locator('.v-tab')
+    const tabs = window.getByRole('dialog', { name: 'Case Metadata' }).locator('.v-tab')
     const tabCount = await tabs.count()
     const tabTexts = await tabs.allTextContents()
     console.log(`Tabs found: ${tabCount}, texts: ${tabTexts}`)
 
-    expect(tabCount).toBe(3)
+    expect(tabCount).toBe(4)
     expect(tabTexts.some((t) => t.includes('Overview'))).toBeTruthy()
     expect(tabTexts.some((t) => t.includes('Comments'))).toBeTruthy()
     expect(tabTexts.some((t) => t.includes('Metrics'))).toBeTruthy()
@@ -128,28 +103,11 @@ test.describe('Enhanced Case Metadata', () => {
     await autocomplete.fill('Height')
     await window.waitForTimeout(500)
 
-    // Check suggestions appeared in the dropdown overlay
-    const menuItems = window.locator('.v-overlay--active .v-list-item')
-    const menuCount = await menuItems.count()
-    console.log(`Metric suggestions found: ${menuCount}`)
+    // Select the first suggestion, enter a value and save
+    await window.locator('.v-overlay--active [role="option"]').first().click()
+    await dialog.getByRole('textbox', { name: 'Value (cm)' }).fill('175')
+    await dialog.locator('button:has-text("Save")').click()
 
-    if (menuCount > 0) {
-      // Select first suggestion
-      await menuItems.first().click()
-      await window.waitForTimeout(500)
-
-      // Enter a numeric value (scoped to dialog)
-      const valueInput = dialog.locator('input[type="number"]')
-      if ((await valueInput.count()) > 0) {
-        await valueInput.fill('175')
-
-        // Save
-        await dialog.locator('button:has-text("Save")').click()
-        await window.waitForTimeout(1000)
-
-        // Verify metric appears in the list
-        expect(await dialog.locator('text=175').count()).toBeGreaterThan(0)
-      }
-    }
+    await expect(dialog.getByText('175').first()).toBeVisible()
   })
 })

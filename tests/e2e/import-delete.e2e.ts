@@ -12,11 +12,11 @@
 import {
   test,
   expect,
-  _electron as electron,
   type ElectronApplication,
   type Page
 } from '@playwright/test'
 import { resolve } from 'path'
+import { launchSeededApp } from './helpers/seeded-app'
 
 const FIXTURE_DIR = resolve(__dirname, '../fixtures/import')
 
@@ -24,13 +24,7 @@ let app: ElectronApplication
 let window: Page
 
 test.beforeAll(async () => {
-  app = await electron.launch({
-    args: ['./out/main/index.js'],
-    env: {
-      ...process.env,
-      NODE_ENV: 'production'
-    }
-  })
+  app = await launchSeededApp('database')
   window = await app.firstWindow()
   await window.waitForSelector('.v-application', { timeout: 15000 })
 
@@ -96,7 +90,7 @@ test('import files, verify case list, then delete all', async ({}, testInfo) => 
 
   // Step 2: Delete all cases and verify UI stays responsive
   console.log('Opening settings menu...')
-  const settingsBtn = window.locator('.v-app-bar .v-btn:has(.mdi-cog)')
+  const settingsBtn = window.locator('[data-testid="app-settings-menu"]')
   await settingsBtn.click()
   await window.waitForTimeout(300)
 

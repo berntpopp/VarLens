@@ -21,9 +21,16 @@ import {
   UPLOAD_RELEASE_GRACE_MS,
   type StagedUpload
 } from '../../src/web/server/routes/upload-staging'
-import { makeDeps, startBatchAndAwaitResult } from './helpers/dispatcher-adapters'
+import {
+  makeDeps,
+  startBatchAndAwaitResult,
+  startImportAndAwaitResult
+} from './helpers/dispatcher-adapters'
 
-const REQUEST = { session: { user: { id: 7, username: 'admin', role: 'admin' } } }
+const REQUEST = {
+  log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
+  session: { user: { id: 7, username: 'admin', role: 'admin' } }
+}
 let root: string
 
 async function stage(): Promise<StagedUpload> {
@@ -75,14 +82,14 @@ describe('staged upload cleanup (#498)', () => {
     const { deps, importSingleFile, reply } = makeDeps()
     if (fails) importSingleFile.mockRejectedValue(new Error('import failed'))
     const start = (): Promise<unknown> =>
-      Promise.resolve(
-        buildDispatcher(deps).overrides['import:start'].handle(
-          [upload.ref, 'Case A'],
-          REQUEST as never,
-          reply as never,
-          deps
-        )
-      ).catch(() => undefined)
+      startImportAndAwaitResult(
+        'import:start',
+        buildDispatcher(deps).overrides,
+        [upload.ref, 'Case A'],
+        REQUEST,
+        reply,
+        deps
+      )
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] })
     await start()
@@ -153,8 +160,15 @@ describe('staged upload cleanup (#498)', () => {
         }
         const { overrides } = buildDispatcher(deps)
         const before = Date.now()
-        await (route === 'batch-import:start'
-          ? startBatchAndAwaitResult(overrides, args(upload.ref), REQUEST, reply, deps)
+        await (route !== 'region-files:importBed'
+          ? startImportAndAwaitResult(
+              route as never,
+              overrides,
+              args(upload.ref),
+              REQUEST,
+              reply,
+              deps
+            )
           : Promise.resolve(
               overrides[route].handle(args(upload.ref), REQUEST as never, reply as never, deps)
             ).catch(() => undefined))

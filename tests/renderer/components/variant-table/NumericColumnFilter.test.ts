@@ -67,9 +67,9 @@ describe('NumericColumnFilter', () => {
       const wrapper = mountFilter({ initialValue: 25 })
       // Find standalone VTextField (not the one inside VSelect)
       const textFields = wrapper.findAllComponents({ name: 'VTextField' })
-      const valueField = textFields.find((tf) => tf.props('type') === 'number')
+      const valueField = textFields.find((tf) => tf.find('input[inputmode="decimal"]').exists())
       expect(valueField).toBeDefined()
-      expect(valueField!.props('modelValue')).toBe(25)
+      expect(valueField!.props('modelValue')).toBe('25')
     })
 
     it('defaults operator to = when not provided', () => {
@@ -102,11 +102,62 @@ describe('NumericColumnFilter', () => {
       expect(wrapper.emitted('clear')).toBeTruthy()
     })
 
+    it('clears unusable text and its error', async () => {
+      const wrapper = mountFilter()
+      const input = wrapper.find('input[inputmode="decimal"]')
+      await input.setValue('1.000,5')
+      await wrapper
+        .findAllComponents({ name: 'VBtn' })
+        .find((b) => b.text() === 'Clear')!
+        .trigger('click')
+      expect((input.element as HTMLInputElement).value).toBe('')
+      expect(wrapper.text()).not.toContain('Enter a plain number')
+    })
+
+    async function typeAndApply(typed: string) {
+      const wrapper = mountFilter({ initialOperator: '<=', initialValue: 20 })
+      await wrapper.find('input[inputmode="decimal"]').setValue(typed)
+      await wrapper
+        .findAllComponents({ name: 'VBtn' })
+        .find((b) => b.text() === 'Apply')!
+        .trigger('click')
+      return wrapper
+    }
+
+    it('clears the filter when an erased value is applied, never filters on 0', async () => {
+      const wrapper = await typeAndApply('')
+      expect(wrapper.emitted('apply')).toBeFalsy()
+      expect(wrapper.emitted('clear')).toHaveLength(1)
+    })
+
+    it('applies a decimal comma, and nothing while the text is no number', async () => {
+      const comma = await typeAndApply('0,05')
+      expect(comma.emitted('apply')).toEqual([
+        [{ operator: '<=', value: 0.05, includeEmpty: true }]
+      ])
+      const junk = await typeAndApply('1.000,5')
+      expect(junk.emitted('apply')).toBeFalsy()
+      expect(junk.emitted('clear')).toBeFalsy()
+      expect(junk.text()).toContain('Enter a plain number')
+    })
+
+    it('applies a typed 0', async () => {
+      const wrapper = await typeAndApply('0')
+      expect(wrapper.emitted('apply')).toEqual([[{ operator: '<=', value: 0, includeEmpty: true }]])
+    })
+
     it('does not emit apply when value is empty', async () => {
       const wrapper = mountFilter()
       const applyBtn = wrapper.findAllComponents({ name: 'VBtn' }).find((b) => b.text() === 'Apply')
       await applyBtn!.trigger('click')
       expect(wrapper.emitted('apply')).toBeFalsy()
+    })
+
+    it('refuses "1.000" for a column of whole numbers', async () => {
+      const wrapper = mountFilter({ integer: true })
+      await wrapper.find('input[inputmode="decimal"]').setValue('1.000')
+      const apply = wrapper.findAllComponents({ name: 'VBtn' }).find((b) => b.text() === 'Apply')!
+      expect(apply.props('disabled')).toBe(true)
     })
   })
 })

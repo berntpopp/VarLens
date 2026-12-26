@@ -248,6 +248,7 @@ interface ImportOutcome {
   skipped: number
   /** Error of each file, by file name; absent for a file that imported. */
   errors: Record<string, string>
+  warnings?: string[]
 }
 
 interface FileSpec {
@@ -270,7 +271,7 @@ const rowText = (r: Record<string, unknown>): string =>
 describe('VCF import filters: every file, both backends', () => {
   let dir: string
   let bedPath: string
-  const file = (key: FileKey | 'grch37' | 'grch37b'): FileSpec => ({
+  const file = (key: FileKey | 'grch37' | 'grch37b' | 'low' | 'low2' | 'gone'): FileSpec => ({
     filePath: key in SHIPPED ? resolve(VCF_DIR, SHIPPED[key]) : join(dir, `${key}.vcf`),
     variantType: 'auto',
     caller: null,
@@ -284,6 +285,8 @@ describe('VCF import filters: every file, both backends', () => {
     writeFileSync(join(dir, 'depth.vcf'), DEPTH_VCF)
     writeFileSync(join(dir, 'grch37.vcf'), GRCH37_VCF)
     writeFileSync(join(dir, 'grch37b.vcf'), GRCH37_VCF)
+    writeFileSync(join(dir, 'low.vcf'), GRCH37_VCF.replace('\t50\t', '\t5\t'))
+    writeFileSync(join(dir, 'low2.vcf'), GRCH37_VCF.replace('\t50\t', '\t5\t'))
     bedPath = join(dir, 'regions.bed')
     writeFileSync(bedPath, BED)
   })
@@ -298,7 +301,11 @@ describe('VCF import filters: every file, both backends', () => {
 
   const outcomeOf = (
     rows: Array<Record<string, unknown>>,
-    result: { totalSkipped: number; files: Array<{ filePath: string; error?: string }> }
+    result: {
+      totalSkipped: number
+      warnings?: string[]
+      files: Array<{ filePath: string; error?: string }>
+    }
   ): ImportOutcome => ({
     rows: rows.map(rowText).sort(),
     skipped: result.totalSkipped,
@@ -306,7 +313,8 @@ describe('VCF import filters: every file, both backends', () => {
       result.files
         .filter((f) => f.error !== undefined)
         .map((f) => [f.filePath.split('/').pop(), f.error])
-    )
+    ),
+    warnings: result.warnings
   })
 
   const importSqlite: Backend = async (files, c, vcfOptions) => {
@@ -375,6 +383,44 @@ describe('VCF import filters: every file, both backends', () => {
       180_000
     )
 
+    it('says so when the filters removed every row', async () => {
+      const outcome = await importCase(
+        [file('grch37')],
+        { name: '', filters: { minQual: 1000 }, expected: [] },
+        undefined
+      )
+      expect(outcome.rows).toEqual([])
+      expect(outcome.warnings).toEqual([
+        'No variants were imported: 1 row removed by the import filters.'
+      ])
+    }, 60_000)
+
+    it('names each file that yielded nothing, first or later, next to one that did', async () => {
+      const empty = 'No variants were imported: 1 row removed by the import filters.'
+      const filters = { minQual: 45, minDp: 10 }
+      for (const [keys, warnings] of [
+        [['grch37', 'low'], [`low.vcf: ${empty}`]],
+        [['low', 'grch37'], [`low.vcf: ${empty}`]],
+        [
+          ['low', 'low2'],
+          [`low.vcf: ${empty}`, `low2.vcf: ${empty}`]
+        ],
+        // A failed file has its own error; it is not reported as empty.
+        [['grch37', 'gone'], undefined]
+      ] as const) {
+        const outcome = await importCase(
+          keys.map(file),
+          { name: '', filters, expected: [] },
+          undefined
+        )
+        expect(outcome.warnings, keys.join()).toEqual(warnings)
+        expect(outcome.rows.length).toBe(keys.some((key) => key === 'grch37') ? 1 : 0)
+        expect(Object.keys(outcome.errors)).toEqual(
+          keys.some((key) => key === 'gone') ? ['gone.vcf'] : []
+        )
+      }
+    }, 120_000)
+
     it('reads the sample of the first file in every file when none is selected', async () => {
       // The import dialog sends no sample: file 1 lists A first, file 2 lists B first.
       const outcome = await importCase(
@@ -409,14 +455,19 @@ describe('VCF import filters: every file, both backends', () => {
     }, 60_000)
 
     it('rejects a file of another reference assembly before inserting its rows', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
       const outcome = await importCase([file('snv'), file('grch37')], undefined, {
         genomeBuild: 'GRCh38'
       })
       expect(outcome.errors).toEqual({
         'grch37.vcf': expect.stringMatching(
-          /Genome build mismatch: case is locked to GRCh38 but .*grch37\.vcf declares GRCh37/
+          // The file name only: a web user must not see the server's folders.
+          /^Genome build mismatch: case is locked to GRCh38 but grch37\.vcf declares GRCh37/
         )
       })
+      // File names often hold the patient's name.
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('grch37.vcf')
+      warn.mockRestore()
       expect(outcome.rows).toEqual([...ROWS.snv].sort())
     }, 60_000)
 

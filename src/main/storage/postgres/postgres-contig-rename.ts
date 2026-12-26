@@ -12,7 +12,6 @@
  * that locus move now too, so each note stays with its own locus.
  */
 import type { PoolClient } from 'pg'
-import { quoteIdentifier } from './identifiers'
 
 import { serializeAuditContractValue } from '../../../shared/audit/audit-contract'
 import {
@@ -24,6 +23,8 @@ import {
 } from '../../../shared/genome/annotation-remap'
 import type { ContigRename } from '../../../shared/genome/contig-naming-plan'
 import { contigQueryNames } from '../../../shared/utils/contig'
+import { auditEntityKey } from './audit-entity-key'
+import { quoteIdentifier } from './identifiers'
 
 type QueryClient = Pick<PoolClient, 'query'>
 type Locus = { pos: number; ref: string; alt: string }
@@ -115,7 +116,7 @@ async function applyGroupRemap(
        VALUES ($1, 'acmg_classify', 'variant_annotation', $2, $3, $4, $5)`,
       [
         schema,
-        a.key,
+        auditEntityKey(a.key),
         serializeAuditContractValue(JSON.stringify({ acmg_classification: a.discarded })),
         serializeAuditContractValue(
           JSON.stringify({ acmg_classification: a.kept, reason: `contig_merge of ${a.from}` })

@@ -75,6 +75,8 @@ export interface PanelResolutionStatus {
   unmappedGenes: UnmappedPanelGene[]
 }
 
+export type PanelAppRegion = 'uk' | 'aus'
+
 export interface PanelAppSearchResult {
   id: number
   name: string
@@ -87,5 +89,15 @@ export interface PanelAppSearchResult {
     number_of_genes: number
   }
   types: Array<{ name: string; slug: string }>
-  region: 'uk' | 'aus'
+  region: PanelAppRegion
+}
+
+/**
+ * Panels found, and the regions that could not be searched. An empty `results`
+ * with a failure does not mean that no panel matches.
+ */
+export interface PanelAppSearchResponse {
+  results: PanelAppSearchResult[]
+  /** `message` is written for the user. */
+  failures: Array<{ region: PanelAppRegion; message: string }>
 }

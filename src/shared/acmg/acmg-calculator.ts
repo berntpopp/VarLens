@@ -66,6 +66,8 @@ export interface PointBreakdown {
 
 export interface ClassificationResult extends PointBreakdown {
   classification: AcmgClassification | null
+  /** Set when the class is uncertain because pathogenic and benign rules are both met. */
+  contradictory?: true
 }
 
 /**
@@ -120,8 +122,54 @@ function countByStrength(codes: EvidenceCode[]): StrengthCounts {
   }
 }
 
+/** Pathogenic side of the ACMG/AMP 2015 combination rules; null when no rule is met. */
+function pathogenicClass(p: StrengthCounts): 'Pathogenic' | 'Likely pathogenic' | null {
+  // PVS1 combinations
+  if (p.veryStrong >= 2) return 'Pathogenic' // ≥2 PVS
+  if (p.veryStrong >= 1) {
+    if (p.strong >= 1) return 'Pathogenic' // PVS + PS
+    if (p.moderate >= 2) return 'Pathogenic' // PVS + 2 PM
+    if (p.moderate >= 1 && p.supporting >= 1) return 'Pathogenic' // PVS + PM + PP
+    if (p.supporting >= 2) return 'Pathogenic' // PVS + 2 PP
+  }
+  // Multiple strong
+  if (p.strong >= 2) return 'Pathogenic'
+  // PS + multiple PM/PP
+  if (p.strong >= 1) {
+    if (p.moderate >= 3) return 'Pathogenic' // PS + 3 PM
+    if (p.moderate >= 2 && p.supporting >= 2) return 'Pathogenic' // PS + 2 PM + 2 PP
+    if (p.moderate >= 1 && p.supporting >= 4) return 'Pathogenic' // PS + 1 PM + 4 PP
+  }
+
+  if (p.veryStrong >= 1) {
+    if (p.moderate >= 1) return 'Likely pathogenic' // PVS + PM
+    if (p.supporting >= 1) return 'Likely pathogenic' // PVS + PP
+  }
+  if (p.strong >= 1) {
+    if (p.moderate >= 1) return 'Likely pathogenic' // PS + 1-2 PM
+    if (p.supporting >= 2) return 'Likely pathogenic' // PS + 2 PP
+  }
+  if (p.moderate >= 3) return 'Likely pathogenic' // 3 PM
+  if (p.moderate >= 2 && p.supporting >= 2) return 'Likely pathogenic' // 2 PM + 2 PP
+  if (p.moderate >= 1 && p.supporting >= 4) return 'Likely pathogenic' // 1 PM + 4 PP
+  return null
+}
+
+/** Benign side of the ACMG/AMP 2015 combination rules without BA1; null when no rule is met. */
+function benignClass(counted: StrengthCounts): 'Benign' | 'Likely benign' | null {
+  // The benign rules know only BS and BP. A benign criterion raised to Very
+  // Strong still counts as BS, one set to Moderate as BP, so that changing a
+  // strength never drops the criterion from the rule check.
+  const strong = counted.strong + counted.veryStrong
+  const supporting = counted.supporting + counted.moderate
+  if (strong >= 2) return 'Benign'
+  if (strong >= 1 && supporting >= 1) return 'Likely benign'
+  if (supporting >= 2) return 'Likely benign'
+  return null
+}
+
 /**
- * ACMG/AMP 2015 rule-based classification.
+ * ACMG/AMP 2015 rule-based classification (Richards et al. 2015, Table 5).
  *
  * Pathogenic requires one of:
  *   1. PVS + ≥1 PS
@@ -142,73 +190,41 @@ function countByStrength(codes: EvidenceCode[]): StrengthCounts {
  *   6. 2 PM + ≥2 PP
  *   7. 1 PM + ≥4 PP
  *
- * Benign requires one of (checked first — BA1/strong benign always wins):
+ * Benign requires one of:
  *   1. BA1 (stand-alone)
  *   2. ≥2 BS
  *
- * Likely Benign requires one of (checked after pathogenic/LP to avoid
- * weak benign evidence overriding strong pathogenic combinations):
+ * Likely Benign requires one of:
  *   1. 1 BS + 1 BP
  *   2. ≥2 BP
  *
- * Otherwise: VUS
+ * Contradictory evidence: a variant that meets a pathogenic rule and a benign
+ * rule is of uncertain significance ("the criteria for benign and pathogenic
+ * are contradictory"). A single BS or BP next to a pathogenic rule meets no
+ * benign rule, so it does not contradict it.
+ *
+ * BA1 is the exception: it is stand-alone evidence and stays Benign whatever
+ * else is selected. The table does not say how BA1 and a pathogenic rule
+ * combine; this is VarLens' choice.
  */
 export function classifyByRules(
   pathogenic: EvidenceCode[],
   benign: EvidenceCode[]
 ): AcmgClassification {
-  const p = countByStrength(pathogenic)
-  const counted = countByStrength(benign)
-  // The benign rules know only BS and BP. A benign criterion raised to Very
-  // Strong still counts as BS, one set to Moderate as BP, so that changing a
-  // strength never drops the criterion from the rule check.
-  const b = {
-    standAlone: counted.standAlone,
-    strong: counted.strong + counted.veryStrong,
-    supporting: counted.supporting + counted.moderate
-  }
-
-  // --- Benign stand-alone (BA1) and strong benign (≥2 BS) always win ---
+  if (isContradictory(pathogenic, benign)) return 'Uncertain significance'
+  const b = countByStrength(benign)
   if (b.standAlone >= 1) return 'Benign'
-  if (b.strong >= 2) return 'Benign'
+  return pathogenicClass(countByStrength(pathogenic)) ?? benignClass(b) ?? 'Uncertain significance'
+}
 
-  // --- Pathogenic rules (evaluated before Likely Benign to avoid
-  //     weak benign evidence overriding strong pathogenic combinations) ---
-  // PVS1 combinations
-  if (p.veryStrong >= 2) return 'Pathogenic' // ≥2 PVS
-  if (p.veryStrong >= 1) {
-    if (p.strong >= 1) return 'Pathogenic' // PVS + PS
-    if (p.moderate >= 2) return 'Pathogenic' // PVS + 2 PM
-    if (p.moderate >= 1 && p.supporting >= 1) return 'Pathogenic' // PVS + PM + PP
-    if (p.supporting >= 2) return 'Pathogenic' // PVS + 2 PP
-  }
-  // Multiple strong
-  if (p.strong >= 2) return 'Pathogenic'
-  // PS + multiple PM/PP
-  if (p.strong >= 1) {
-    if (p.moderate >= 3) return 'Pathogenic' // PS + 3 PM
-    if (p.moderate >= 2 && p.supporting >= 2) return 'Pathogenic' // PS + 2 PM + 2 PP
-    if (p.moderate >= 1 && p.supporting >= 4) return 'Pathogenic' // PS + 1 PM + 4 PP
-  }
-
-  // --- Likely Pathogenic rules ---
-  if (p.veryStrong >= 1) {
-    if (p.moderate >= 1) return 'Likely pathogenic' // PVS + PM
-    if (p.supporting >= 1) return 'Likely pathogenic' // PVS + PP
-  }
-  if (p.strong >= 1) {
-    if (p.moderate >= 1) return 'Likely pathogenic' // PS + 1-2 PM
-    if (p.supporting >= 2) return 'Likely pathogenic' // PS + 2 PP
-  }
-  if (p.moderate >= 3) return 'Likely pathogenic' // 3 PM
-  if (p.moderate >= 2 && p.supporting >= 2) return 'Likely pathogenic' // 2 PM + 2 PP
-  if (p.moderate >= 1 && p.supporting >= 4) return 'Likely pathogenic' // 1 PM + 4 PP
-
-  // --- Likely Benign rules (after pathogenic/LP to avoid overriding strong pathogenic evidence) ---
-  if (b.strong >= 1 && b.supporting >= 1) return 'Likely benign'
-  if (b.supporting >= 2) return 'Likely benign'
-
-  return 'Uncertain significance'
+/** Both a pathogenic and a benign rule are met, and BA1 does not settle it: see {@link classifyByRules}. */
+export function isContradictory(pathogenic: EvidenceCode[], benign: EvidenceCode[]): boolean {
+  const b = countByStrength(benign)
+  return (
+    b.standAlone === 0 &&
+    benignClass(b) !== null &&
+    pathogenicClass(countByStrength(pathogenic)) !== null
+  )
 }
 
 /**
@@ -225,6 +241,7 @@ export function calculateClassification(
 
   return {
     ...points,
-    classification: hasConfirmed ? classifyByRules(pathogenic, benign) : null
+    classification: hasConfirmed ? classifyByRules(pathogenic, benign) : null,
+    ...(isContradictory(pathogenic, benign) ? { contradictory: true as const } : {})
   }
 }

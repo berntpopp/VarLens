@@ -1,3 +1,5 @@
+import { isIPv6 } from 'node:net'
+
 import type { ClientConfig, PoolConfig } from 'pg'
 import type {
   PostgresConnectionProfilePublic,
@@ -224,16 +226,34 @@ export function buildPostgresPoolConfig(config: PostgresStorageConfig): PoolConf
   }
 }
 
+/**
+ * The driver reads the parts of the URL back: `decodeURIComponent` on the host,
+ * `decodeURI` on the database. The setters ignore a host they cannot parse, and
+ * no URL carries every database name, so anything that would reach the driver
+ * changed is refused instead of connecting elsewhere.
+ */
+function setUrlTarget(url: URL, host: string, database: string): void {
+  const address = host.replace(/^\[(.+)\]$/, '$1')
+  url.hostname = isIPv6(address) ? `[${address}]` : encodeURIComponent(host)
+  if (!url.hostname.startsWith('[') && decodeURIComponent(url.hostname) !== host) {
+    throw new Error(`Invalid PostgreSQL host: ${host}`)
+  }
+  url.pathname = `/${encodeURI(database)}`
+  if (decodeURI(url.pathname) !== `/${database}`) {
+    throw new Error(`Unsupported PostgreSQL database name: ${database}`)
+  }
+}
+
 export function buildPostgresStorageConfigFromProfile(
   profile: PostgresConnectionProfilePublic,
   secrets: PostgresConnectionProfileSecretInput
 ): PostgresStorageConfig {
   const url = new URL('postgresql://localhost')
-  url.hostname = profile.host
+  setUrlTarget(url, profile.host, profile.database)
   url.port = String(profile.port)
-  url.pathname = `/${profile.database}`
-  url.username = profile.username
-  url.password = secrets.password
+  // The setters leave `%41` as it is, and the driver would decode it to `A`.
+  url.username = encodeURIComponent(profile.username)
+  url.password = encodeURIComponent(secrets.password)
 
   return {
     url: url.toString(),

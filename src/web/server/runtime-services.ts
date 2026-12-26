@@ -4,8 +4,9 @@
  *
  * Kept out of server.ts so the bootstrap stays readable. `close()` is called
  * from the Fastify onClose hook BEFORE the storage session (and its pool)
- * closes: job runners stop between batches (interrupted work resumes at the
- * next boot) and pending audit rows are flushed on SIGTERM/SIGINT.
+ * closes: pending audit rows are flushed on SIGTERM/SIGINT once the jobs have
+ * stopped. `stopWork()` runs earlier (preClose): Fastify reaches onClose only
+ * when every request has ended, and an event stream holds its request open.
  */
 import type { Pool } from 'pg'
 
@@ -13,14 +14,18 @@ import { PostgresAuditLogRepository } from '../../main/storage/postgres/Postgres
 import { PostgresCaseLifecycleRepository } from '../../main/storage/postgres/PostgresCaseLifecycleRepository'
 import type { JobRunner } from '../../main/services/jobs/JobRunner'
 import { jobRunner } from '../../main/services/jobs/runner'
+import { cancelImport } from '../../main/ipc/handlers/import-logic'
 import { AuditBuffer, resolveAuditBufferSettings } from './audit-buffer'
 import type { WebEventHub } from './events'
 import { PostgresCaseDeleteJobs } from './jobs/case-delete-jobs'
 import { WebJobRegistry } from './jobs/web-job-registry'
+import { announceStoredCase } from './case-events'
 import { WEB_EVENT_COHORT_SUMMARY_REBUILT } from './web-event-types'
+import { allRunsEnded } from './web-runs'
 
 export const CASE_DELETE_BATCH_SIZE_ENV = 'VARLENS_PG_DELETE_BATCH_SIZE'
 const DEFAULT_CASE_DELETE_BATCH_SIZE = 5000
+const JOB_STOP_TIMEOUT_MS = 3000
 
 export interface RuntimeLogger {
   info: (obj: object, msg?: string) => void
@@ -33,6 +38,8 @@ export interface WebRuntimeServices {
   jobs: { runner: JobRunner; caseDelete: PostgresCaseDeleteJobs; registry: WebJobRegistry }
   /** Re-queue work interrupted by a previous shutdown/crash (fire-and-forget). */
   resumeInterruptedWork: () => void
+  /** Tell running jobs to stop, without waiting for them. */
+  stopWork: () => void
   close: () => Promise<void>
 }
 
@@ -81,18 +88,18 @@ export function createWebRuntimeServices(options: {
     runner,
     logger: options.logger,
     batchSize: resolveCaseDeleteBatchSize(env),
-    onJobChanged: (job, ownerUserId) => {
+    onCaseHidden: (caseId) => announceStoredCase(options.events, caseId),
+    onJobChanged: (job) => {
       // `jobs:changed` itself is pushed by the registry (owner + admins).
-      if (ownerUserId === undefined) return
-      // Cohort views refresh around a delete, as with the old synchronous path.
+      // Cases are shared: every open cohort view refreshes, as after an import.
       if (job.status === 'running' && !staleAnnounced.has(job.id)) {
         staleAnnounced.add(job.id)
-        options.events.publish(ownerUserId, WEB_EVENT_COHORT_SUMMARY_REBUILT, { is_stale: true })
-      } else if (job.status === 'completed' || job.status === 'cancelled') {
+        options.events.publish(undefined, WEB_EVENT_COHORT_SUMMARY_REBUILT, { is_stale: true })
+      } else if (['completed', 'cancelled', 'failed'].includes(job.status)) {
+        // Also when it failed: some of its cases may be gone, and each of those
+        // took its share out of the summary in the same transaction.
         staleAnnounced.delete(job.id)
-        options.events.publish(ownerUserId, WEB_EVENT_COHORT_SUMMARY_REBUILT, { is_stale: false })
-      } else if (job.status === 'failed') {
-        staleAnnounced.delete(job.id)
+        options.events.publish(undefined, WEB_EVENT_COHORT_SUMMARY_REBUILT, { is_stale: false })
       }
     }
   })
@@ -111,9 +118,28 @@ export function createWebRuntimeServices(options: {
         }
       )
     },
+    stopWork() {
+      // Case deletes stop between batches (the next boot resumes them);
+      // `runner.cancel` would let them finish the current case first.
+      caseDelete.interrupt()
+      for (const job of runner.list({ status: 'running' })) {
+        if (job.kind !== 'case_delete') void runner.cancel(job.id)
+      }
+      cancelImport()
+    },
     async close() {
+      // First what is already there: a job that is slow to stop must not cost it.
+      await auditBuffer?.flush()
       await resuming
       await caseDelete.close()
+      await runner.waitForIdle(JOB_STOP_TIMEOUT_MS)
+      const unfinished = await allRunsEnded(JOB_STOP_TIMEOUT_MS)
+      if (unfinished.length > 0) {
+        options.logger.error(
+          { event: 'shutdown', runs: unfinished },
+          'runs did not end before the shutdown, their audit rows may be missing'
+        )
+      }
       registry.close()
       await auditBuffer?.close()
     }

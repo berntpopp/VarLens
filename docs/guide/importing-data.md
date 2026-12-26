@@ -1,6 +1,6 @@
 # Importing Data
 
-VarLens supports importing variant data from JSON files in several layouts.
+VarLens imports annotated VCF files (`.vcf`, `.vcf.gz`) and JSON files in several layouts.
 
 ## Supported Formats
 
@@ -10,7 +10,7 @@ VarLens accepts several JSON formats for variant data:
 - **Object format:** `{ "metadata": {...}, "samples": { "sampleId": { "variants": [...] } } }` — structured variant objects
 - **Simple format:** `{ "variants": [...] }` — flat array of variant objects
 
-Files must be gzip-compressed (`.json.gz`); uncompressed `.json` files are not currently supported.
+Files may be gzip-compressed (`.json.gz`) or plain (`.json`).
 
 For detailed format specifications, see [Supported Formats](../reference/supported-formats.md).
 
@@ -29,7 +29,7 @@ VarLens keeps **every annotation field** of an import by default, not only the c
 
 Common evidence fields get one **canonical key** whatever their source, so the same rule works for varvis exports and for VCFs from the annotation pipeline: `REVEL`, `METARNN`, `BAYESDEL`, `ALPHAMISSENSE`, `SPLICEAI_MAX` (the highest of the four SpliceAI scores), `PANGOLIN`, `GNOMAD_POPMAX_AF`, `GNOMAD_HOM`, `LOEUF`, `LOF_OE`, `MISSENSE_Z` and `CLINVAR_REVSTAT`. Field names that are not valid keys are adjusted (`AltAF-Index` → `AltAF_Index`).
 
-**Finding a case's fields.** Typing `info.` (or the start of a key) in the case view's filter bar lists the case's kept fields with their original source field, e.g. `info.REVEL` from `CSQ:REVEL_score`. The variant details panel shows each stored field under **Annotation fields** with its source, and the case's **Data Info** tab lists all kept fields. A key the open case does not have is flagged while you type: such a filter only matches `is:null`. Cases imported before VarLens recorded field sources show no list. `info.<KEY>` filters work in the case view only.
+**Finding a case's fields.** Typing `info.` (or the start of a key) in the case view's filter bar lists the case's kept fields with their original source field, e.g. `info.REVEL` from `CSQ:REVEL_score`. The variant details panel shows each stored field under **Annotation fields** with its source, and the case's **Data Info** tab lists all kept fields. A key the open case does not have is flagged while you type: such a filter only matches `is:null`. Cases imported before VarLens recorded field sources show no list. In the cohort view an `info.<KEY>` filter looks at [each carrier](../features/cohort-analysis.md#filters-on-what-a-carrier-has).
 
 **Choosing fields per import.** Step 2 of the import wizard lists the fields found in the file — for JSON with type, fill rate and sample values, for VCF including the CSQ/ANN subfields — and lets you keep, skip or rename each one. **Save as default** stores your choices.
 
@@ -73,6 +73,22 @@ Click the case name in the header bar to open the case metadata modal. Here you 
 
 For importing multiple files at once, click the **+** button in the sidebar and choose **Import Multiple Files**, **Import Folder**, or **Import ZIP Archive**. Files are processed sequentially with duplicate detection and a summary on completion.
 
+A ZIP archive may hold the same files as a folder: `.vcf`, `.json` and `.gz` (which covers `.vcf.gz` and `.json.gz`). Other entries are ignored, and the wizard names them. Each file may be up to 128 MB unpacked, 512 MB in total; import larger files directly.
+
+**JSON files with several samples.** The wizard lists the samples of each such file. All are selected; clear the ones you do not want, and change the case names if needed (the default is the sample name). A file with one sample is named after the file, as before. A file with more than 5,000 samples is not imported; split it first. In the web version, reading very large files for their samples stops after about 20 seconds: the wizard then names the files it did not check, and only the first sample of such a file is imported. To choose its samples, import the file on its own, or split it into one file per sample.
+
+**Overwriting an existing case.** The new file is imported completely before the old case is removed. A file that yields no variants (header only, no genotypes, wrong sample) never replaces a case: the import of that file fails, says why, and the old case stays as it is.
+
+An overwrite deletes the old case with everything recorded for it:
+
+- its own ACMG classifications, stars and comments, its tags and its transcript choices
+- case details, data notes, HPO terms, metrics, external IDs and case comments
+- its active gene panels, and its membership in cohort groups and families / analysis groups
+
+Global classifications, stars and comments belong to the variant, not to a case, and stay.
+
+**Rows that were left out.** The summary warns when rows of a file were skipped, with the count and the reasons, and when a new case ended up without variants. A VCF row without a `GT` genotype is skipped, because VarLens cannot tell whether the sample carries the variant (SV, CNV and STR rows are kept).
+
 ## Genome Build
 
 Every case is stored with the genome build (GRCh38 or GRCh37) its coordinates use. VarLens suggests the build and you confirm it:
@@ -88,4 +104,6 @@ Every case is stored with the genome build (GRCh38 or GRCh37) its coordinates us
 
 - Large files (>100,000 variants) may take a few minutes to import
 - Import progress shows the current phase (reading, parsing, inserting) and variant count
-- You can cancel an import in progress without losing previously imported data
+- If the files are on a network drive that stops answering, the import waits for it. You can go on working, or cancel the import
+- You can cancel an import in progress without losing previously imported data. The summary then names the cases that were imported and the samples or files that were not
+- In the web version, an import runs on the server: it goes on when you reload or close the page. The background tasks list shows whether it is still running and how it ended

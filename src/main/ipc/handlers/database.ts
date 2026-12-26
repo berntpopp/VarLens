@@ -15,7 +15,8 @@ import type { HandlerDependencies } from '../types'
 import { mainLogger } from '../../services/MainLogger'
 import {
   addAllowedDatabasePath,
-  isAllowedDatabasePath
+  isAllowedDatabasePath,
+  isKnownDatabasePath
 } from '../../security/database-path-allowlist'
 import {
   DatabaseOpenSchema,
@@ -26,6 +27,7 @@ import {
   DatabaseSetRecoveryPassphraseSchema,
   FilePathSchema
 } from '../../../shared/types/ipc-schemas'
+import { assertDriveAnswers, DRIVE_LIMIT_MS } from '../../services/drive/drive-files'
 import { getDbKeyStore as getDefaultDbKeyStore } from '../../database/db-key-store-instance'
 import { triggerStartupRebuildIfNeeded } from './cohort'
 import {
@@ -238,52 +240,56 @@ export function registerDatabaseHandlers({
    * Show file picker for selecting database file
    */
   ipcMain.handle('database:selectFile', async () => {
-    const result = await dialog.showOpenDialog({
-      title: 'Open Database',
-      properties: ['openFile'],
-      filters: [
-        { name: 'Database Files', extensions: ['sqlite', 'db', 'sqlite3'] },
-        { name: 'All Files', extensions: ['*'] }
-      ]
+    return wrapHandler(async () => {
+      const result = await dialog.showOpenDialog({
+        title: 'Open Database',
+        properties: ['openFile'],
+        filters: [
+          { name: 'Database Files', extensions: ['sqlite', 'db', 'sqlite3'] },
+          { name: 'All Files', extensions: ['*'] }
+        ]
+      })
+
+      if (result.canceled || result.filePaths.length === 0) {
+        return null
+      }
+
+      const filePath = result.filePaths[0]
+      await addAllowedDatabasePath(filePath)
+      return filePath
     })
-
-    if (result.canceled || result.filePaths.length === 0) {
-      return null
-    }
-
-    const filePath = result.filePaths[0]
-    addAllowedDatabasePath(filePath)
-    return filePath
   })
 
   /**
    * Show file picker for selecting save location for new database
    */
   ipcMain.handle('database:selectSaveLocation', async (_event, defaultName: unknown) => {
-    // ANTI-07: Runtime validation at IPC boundary
-    const validated = FilePathSchema.safeParse(defaultName)
-    if (!validated.success) {
-      mainLogger.error(
-        `Invalid database:selectSaveLocation defaultName: ${validated.error.message}`,
-        'database'
-      )
-      throw new Error('Invalid file name')
-    }
-    const result = await dialog.showSaveDialog({
-      title: 'Create New Database',
-      defaultPath: validated.data,
-      filters: [
-        { name: 'Database Files', extensions: ['sqlite', 'db'] },
-        { name: 'All Files', extensions: ['*'] }
-      ]
+    return wrapHandler(async () => {
+      // ANTI-07: Runtime validation at IPC boundary
+      const validated = FilePathSchema.safeParse(defaultName)
+      if (!validated.success) {
+        mainLogger.error(
+          `Invalid database:selectSaveLocation defaultName: ${validated.error.message}`,
+          'database'
+        )
+        throw new Error('Invalid file name')
+      }
+      const result = await dialog.showSaveDialog({
+        title: 'Create New Database',
+        defaultPath: validated.data,
+        filters: [
+          { name: 'Database Files', extensions: ['sqlite', 'db'] },
+          { name: 'All Files', extensions: ['*'] }
+        ]
+      })
+
+      if (result.canceled || !result.filePath) {
+        return null
+      }
+
+      await addAllowedDatabasePath(result.filePath)
+      return result.filePath
     })
-
-    if (result.canceled || !result.filePath) {
-      return null
-    }
-
-    addAllowedDatabasePath(result.filePath)
-    return result.filePath
   })
 
   /**
@@ -296,10 +302,12 @@ export function registerDatabaseHandlers({
         mainLogger.error(`Invalid database:open params: ${validated.error.message}`, 'database')
         throw new Error('Invalid database open parameters')
       }
-      if (!isAllowedDatabasePath(validated.data.path, getDbManager)) {
+      if (!(await isAllowedDatabasePath(validated.data.path, getDbManager))) {
         throwUnallowedDatabasePath('database:open', validated.data.path)
       }
-      return openDatabase(validated.data, getDb, getDbManager, lifecycleCallbacks, getDbKeyStore())
+      return getDbManager().whileFileIsUsed(validated.data.path, () =>
+        openDatabase(validated.data, getDb, getDbManager, lifecycleCallbacks, getDbKeyStore())
+      )
     })
   })
 
@@ -315,13 +323,20 @@ export function registerDatabaseHandlers({
           mainLogger.error(`Invalid database:create params: ${validated.error.message}`, 'database')
           throw new Error('Invalid database create parameters')
         }
-        if (!isAllowedDatabasePath(validated.data.path, getDbManager)) {
+        if (!(await isAllowedDatabasePath(validated.data.path, getDbManager))) {
           throwUnallowedDatabasePath('database:create', validated.data.path)
         }
-        return createDatabase(validated.data, getDbManager, getDbKeyStore())
+        return getDbManager().whileFileIsUsed(validated.data.path, () =>
+          createDatabase(validated.data, getDbManager, getDbKeyStore())
+        )
       })
     }
   )
+
+  /** Stops the openings on their way; what is open now stays open. */
+  ipcMain.handle('database:cancelSwitch', async () => {
+    return wrapHandler(async () => getDbManager().cancelSwitch())
+  })
 
   /**
    * Change the encryption key for the current database
@@ -352,6 +367,9 @@ export function registerDatabaseHandlers({
         )
         throw new Error('Invalid recovery passphrase')
       }
+      // Before the passphrase is changed: it also writes a file next to the database.
+      const path = getDbManager().getCurrentPath()
+      if (path !== null) await assertDriveAnswers(path)
       return setRecoveryPassphrase(validated.data.passphrase, getDbManager, getDbKeyStore())
     })
   })
@@ -537,7 +555,7 @@ export function registerDatabaseHandlers({
         )
         throw new Error('Invalid file path')
       }
-      if (!isAllowedDatabasePath(validated.data, getDbManager)) {
+      if (!isKnownDatabasePath(validated.data, getDbManager)) {
         throwUnallowedDatabasePath('database:removeRecent', validated.data)
       }
       return removeRecentDatabase(validated.data, getDbManager)
@@ -554,7 +572,7 @@ export function registerDatabaseHandlers({
         mainLogger.error(`Invalid database:deleteFile path: ${validated.error.message}`, 'database')
         throw new Error('Invalid file path')
       }
-      if (!isAllowedDatabasePath(validated.data, getDbManager)) {
+      if (!(await isAllowedDatabasePath(validated.data, getDbManager, DRIVE_LIMIT_MS))) {
         throwUnallowedDatabasePath('database:deleteFile', validated.data)
       }
       return deleteDbFile(validated.data, getDbManager, getDbKeyStore())
@@ -570,7 +588,7 @@ export function registerDatabaseHandlers({
       if (!validated.success) {
         throw new Error('Invalid file path')
       }
-      if (!isAllowedDatabasePath(validated.data, getDbManager)) {
+      if (!(await isAllowedDatabasePath(validated.data, getDbManager, DRIVE_LIMIT_MS))) {
         throwUnallowedDatabasePath('database:showInFolder', validated.data)
       }
       shell.showItemInFolder(validated.data)

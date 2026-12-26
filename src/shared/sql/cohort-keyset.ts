@@ -15,7 +15,8 @@
  * columns, so it is total and a cursor never skips a tied row.
  *
  * Both backends index this exact expression list (`idx_cvs_carrier_keyset`,
- * SQLite migration v37 / PostgreSQL 0021); emit it only through these helpers.
+ * SQLite migration v37 / PostgreSQL 0021; up to `pos` since PostgreSQL 0043,
+ * whose btree cannot hold a long allele); emit it only through these helpers.
  */
 import { chrRankSql, type SqlDialect } from './chromosome-order'
 
@@ -31,6 +32,13 @@ export const COHORT_KEYSET_FIELDS = [
   'variant_type',
   'genome_build'
 ] as const
+
+/**
+ * Longest cursor a request may carry (the request schema enforces it). Long
+ * alleles make a longer one, which is not issued: the client then asks for the
+ * next page by OFFSET.
+ */
+export const MAX_COHORT_CURSOR_LENGTH = 2048
 
 export type CohortKeysetField = (typeof COHORT_KEYSET_FIELDS)[number]
 

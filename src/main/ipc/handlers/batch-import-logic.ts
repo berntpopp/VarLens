@@ -5,12 +5,13 @@
  * and never touch IPC/Electron APIs directly. This makes them testable
  * without mocking Electron internals.
  */
-import type { ImportFieldProfile } from '../../../shared/config/import-fields.config'
 import { basename } from 'path'
 import { randomUUID } from 'node:crypto'
+import { errorForLog } from '../error-for-log'
+import { AppError, ConflictError, ImportFileError } from '../errors'
 import { mainLogger } from '../../services/MainLogger'
 import { jobRunner } from '../../services/jobs/runner'
-import { checkDuplicates } from '../../import/batch-utils'
+import { expandSampleChoices } from '../../import/batch-utils'
 import { TempDirectoryManager } from '../../import'
 import {
   extractZipOffThread,
@@ -19,9 +20,12 @@ import {
 } from '../../import/zip-worker-client'
 import { ImportWorkerClient } from '../../workers/import-worker-client'
 import { importDataReport } from '../../import/unranked-clinvar'
+import type { ImportDataReport, ZipExtraction } from '../../../shared/types/import'
 import { API_CONFIG } from '../../../shared/config'
+import type { BatchImportStartOptions } from '../../../shared/types/batch-import'
 import type { FileImportRequest } from '../../../shared/types/import-worker'
 import type { DatabaseService } from '../../database/DatabaseService'
+import { readDb } from '../../database/read-db'
 import type { BatchFileComplete, BatchProgress, DuplicateChoice } from '../../../shared/types/api'
 import { formatErrorMessage } from '../../../shared/errors/format-error-message'
 import { BatchFileEventReporter } from './batch-import-file-events'
@@ -64,17 +68,17 @@ const MAX_ACTIVE_ZIP_EXTRACTIONS = 4
 /**
  * Check which files have duplicate case names in the database.
  */
-export function checkDuplicateFiles(
+export async function checkDuplicateFiles(
   getDb: () => DatabaseService,
   filePaths: string[],
   stripText?: string
-): {
+): Promise<{
   files: Array<{ filePath: string; fileName: string; caseName: string; isDuplicate: boolean }>
   duplicateCount: number
-} {
+}> {
   try {
     const db = getDb()
-    const result = checkDuplicates(db, filePaths, stripText)
+    const result = await readDb(db, 'cases:duplicates', filePaths, stripText)
 
     return {
       files: result.files.map((f) => ({
@@ -89,7 +93,7 @@ export function checkDuplicateFiles(
     // A DB/lookup failure here is not the same as "no duplicates found" — let
     // it propagate so wrapHandler structures it and the caller sees an error
     // instead of a falsely-empty duplicate check.
-    mainLogger.error(`checkDuplicates error: ${error}`, 'import')
+    mainLogger.error(`checkDuplicates error: ${errorForLog(error)}`, 'import')
     throw error
   }
 }
@@ -100,18 +104,16 @@ export interface BatchImportResult {
   failed: number
   skipped: number
   cancelled: boolean
-  details: Array<{
-    filePath: string
-    fileName: string
-    status: string
-    caseName?: string
-    variantCount?: number
-    error?: string
-    unrankedClinvar?: string[]
-    /** Variants whose gnomAD AF lies outside [0, 1] (stored as imported). */
-    afOutOfRange?: number
-    csqAmbiguousSites?: number
-  }>
+  details: Array<
+    ImportDataReport & {
+      filePath: string
+      fileName: string
+      status: string
+      caseName?: string
+      variantCount?: number
+      error?: string
+    }
+  >
 }
 
 /** Params tracked on the `import_batch` job (see {@link JobRunner}). */
@@ -137,26 +139,51 @@ export async function startBatchImport(
   stripText: string | undefined,
   callbacks: BatchImportCallbacks,
   fallbackGenomeBuild?: string,
-  fieldProfile?: ImportFieldProfile
+  { fieldProfile, samples }: BatchImportStartOptions = {}
 ): Promise<BatchImportResult> {
+  const entries = expandSampleChoices(
+    filePaths.map((inputPath) => ({ inputPath, fileName: basename(inputPath) || 'unknown' })),
+    samples
+  )
   let db: DatabaseService | undefined
+  let fileEvents: BatchFileEventReporter | undefined
   const stale = createCohortStaleAnnouncer(callbacks.onCohortStale)
   try {
     db = getDb()
 
     // Build FileImportRequest array with duplicate info
-    const checkResult = checkDuplicates(db, filePaths, stripText)
-
-    const files = checkResult.files.map((f) => ({
-      filePath: f.filePath,
-      caseName: f.caseName,
-      isDuplicate: f.isDuplicate,
-      duplicateStrategy,
-      fallbackGenomeBuild,
-      fieldProfile
-    }))
+    const wholeFiles = entries.flatMap((e) => (e.sample === undefined ? [e.inputPath] : []))
+    const duplicates = await readDb(db, 'cases:duplicates', wholeFiles, stripText)
+    const checked = new Map(duplicates.files.map((file) => [file.filePath, file]))
+    const existing = await readDb(
+      db,
+      'cases:existingNames',
+      entries.flatMap(({ caseName }) => (caseName === undefined ? [] : [caseName]))
+    )
+    const files = entries.map(({ inputPath, fileName, sample, caseName }): FileImportRequest => {
+      const target =
+        caseName === undefined
+          ? checked.get(inputPath)!
+          : { caseName, isDuplicate: existing.has(caseName) }
+      return {
+        filePath: inputPath,
+        caseName: target.caseName,
+        isDuplicate: target.isDuplicate,
+        duplicateStrategy,
+        fallbackGenomeBuild,
+        fieldProfile,
+        ...(sample === undefined ? {} : { displayName: fileName, vcfSelectedSamples: [sample] })
+      }
+    })
 
     const database = db
+    const events = new BatchFileEventReporter(files, (event) => {
+      // An imported file changed the summary the cohort filter metadata is
+      // cached from; drop it before the renderer is told to refresh.
+      if (event.status === 'success') invalidateCohortReadCaches(database)
+      callbacks.onFileComplete?.(event)
+    })
+    fileEvents = events
     const handle = jobRunner.enqueue<BatchImportParams, BatchImportResult>(
       'import_batch',
       { files },
@@ -165,7 +192,7 @@ export async function startBatchImport(
         workerClient = client
         ctx.registerCancel(() => client.cancel())
         try {
-          return await runBatchWorker(database, p.files, callbacks, client, stale)
+          return await runBatchWorker(database, p.files, callbacks, client, stale, events)
         } finally {
           if (workerClient === client) workerClient = null
         }
@@ -173,22 +200,27 @@ export async function startBatchImport(
     )
     return await handle.result
   } catch (error) {
-    mainLogger.error(`batch-import:start error: ${error}`, 'import')
+    mainLogger.error(`batch-import:start error: ${errorForLog(error)}`, 'import')
     // A worker that died mid-batch may have left the summary behind.
     if (db !== undefined) {
       await settleCohortSummaryAfterImport(db, callbacks.onCohortStale, undefined, stale)
     }
-    return {
-      succeeded: 0,
-      failed: filePaths.length,
-      skipped: 0,
-      cancelled: false,
-      details: filePaths.map((fp) => ({
-        filePath: fp,
-        fileName: basename(fp) || 'unknown',
+    // Files done before the worker died stay imported: only the others failed.
+    const details = entries.map(({ inputPath, fileName }, index) => ({
+      filePath: inputPath,
+      fileName,
+      ...(fileEvents?.outcomes[index] ?? {
         status: 'failed' as const,
         error: formatBatchImportError(error)
-      }))
+      })
+    }))
+    const count = (status: string): number => details.filter((d) => d.status === status).length
+    return {
+      succeeded: count('success'),
+      failed: count('failed'),
+      skipped: count('skipped'),
+      cancelled: false,
+      details
     }
   }
 }
@@ -206,14 +238,9 @@ function runBatchWorker(
   files: FileImportRequest[],
   callbacks: BatchImportCallbacks,
   client: ImportWorkerClient,
-  stale: CohortStaleAnnouncer
+  stale: CohortStaleAnnouncer,
+  fileEvents: BatchFileEventReporter
 ): Promise<BatchImportResult> {
-  const fileEvents = new BatchFileEventReporter(files, (event) => {
-    // An imported file changed the summary the cohort filter metadata is
-    // cached from; drop it before the renderer is told to refresh.
-    if (event.status === 'success') invalidateCohortReadCaches(db)
-    callbacks.onFileComplete?.(event)
-  })
   return new Promise((resolve, reject) => {
     client.start({
       files,
@@ -335,7 +362,7 @@ export async function testZipPassword(
     const success = await testZipPasswordOffThread(zipPath, password)
     return { success }
   } catch (error) {
-    mainLogger.error(`batch-import:testZipPassword error: ${error}`, 'import')
+    mainLogger.error(`batch-import:testZipPassword error: ${errorForLog(error)}`, 'import')
     throw error
   }
 }
@@ -346,15 +373,17 @@ export async function testZipPassword(
 export async function extractZip(
   zipPath: string,
   password?: string,
-  onExtractedFile?: (filePath: string) => void,
+  onExtractedFile?: (filePath: string) => Promise<void>,
   onRemoveExtractedFile?: (filePath: string) => void
-): Promise<{ files: string[]; errors: string[]; extractionId: string }> {
+): Promise<ZipExtraction> {
   const manager = new TempDirectoryManager()
   const extractionId = randomUUID()
   try {
     retryOrphanedZipCleanups()
     if (zipExtractions.size >= MAX_ACTIVE_ZIP_EXTRACTIONS) {
-      throw new Error('Too many active ZIP extractions; clean up an existing extraction first')
+      throw new ConflictError(
+        'Too many active ZIP extractions; clean up an existing extraction first'
+      )
     }
     const targetDir = manager.create()
     const extraction: ActiveZipExtraction = { manager, enrolledPaths: [] }
@@ -367,7 +396,7 @@ export async function extractZip(
     // Fail the whole archive on any candidate error; the catch below removes
     // the temporary directory so already-written files cannot be imported.
     if (result.errors.length > 0) {
-      throw new Error(
+      throw new ImportFileError(
         `ZIP extraction failed for ${result.errors.length} candidate ` +
           `entr${result.errors.length === 1 ? 'y' : 'ies'}: ${result.errors.join('; ')}`
       )
@@ -377,7 +406,7 @@ export async function extractZip(
       extraction.revokeEnrollment = onRemoveExtractedFile
       for (const extractedFile of result.extractedFiles) {
         extraction.enrolledPaths.push(extractedFile)
-        onExtractedFile(extractedFile)
+        await onExtractedFile(extractedFile)
       }
     }
 
@@ -385,6 +414,7 @@ export async function extractZip(
       JSON.stringify({
         files: result.extractedFiles,
         errors: result.errors,
+        ignored: result.ignored,
         extractionId
       })
     )
@@ -395,16 +425,18 @@ export async function extractZip(
     // archive, fs failure, or the all-entries-failed case thrown above) is an
     // infrastructure fault and must not be reshaped into a fake-success
     // zero-file result.
-    mainLogger.error(`batch-import:extractZip error: ${error}`, 'import')
+    mainLogger.error(`batch-import:extractZip error: ${errorForLog(error)}`, 'import')
     try {
       cleanupZipTemp(extractionId)
     } catch (cleanupError) {
       orphanedZipExtractions.add(extractionId)
       const cleanupMessage = formatErrorMessage(cleanupError, 'cleanup failed')
-      throw new Error(
-        `${formatErrorMessage(error, 'ZIP extraction failed')}; temporary-file cleanup also failed: ${cleanupMessage}`,
-        { cause: cleanupError }
-      )
+      const message = `${formatErrorMessage(error, 'ZIP extraction failed')}; temporary-file cleanup also failed: ${cleanupMessage}`
+      // Entry names in a message for the user stay out of the logs only while its type says so.
+      if (error instanceof AppError) {
+        throw Object.assign(new ImportFileError(message), { cause: cleanupError })
+      }
+      throw new Error(message, { cause: cleanupError })
     }
     throw error
   }

@@ -10,6 +10,7 @@ import {
   COHORT_SUMMARY_FILTER_COLUMNS,
   UnsupportedCohortColumnFilterError
 } from '../../../shared/filters/cohort-column-filter-keys'
+import { funcTermFilterSql } from '../../../shared/filters/func-term-filter'
 import type { ColumnFilter } from '../../../shared/types/column-filters'
 import type { CohortSearchParams } from '../../../shared/types/cohort'
 import { POSTGRES_VARIANT_COLUMN_DEFINITIONS } from './postgres-variant-columns'
@@ -17,19 +18,30 @@ import {
   cohortPhenotypeScoreSql,
   PHENOTYPE_SCORE_KEY
 } from '../../../shared/sql/phenotype-score-sql'
+import { isNonEmptyArray } from './row-values'
 import { HGVS_TOKEN, hgvsSearchSql } from './postgres-variant-column-filters'
 import { translateBareColumnFilter } from '../../database/variant-filter/column-filters'
 import { booleanSearchSql } from '../../../shared/utils/boolean-search'
+import {
+  COHORT_SEARCH_COLUMNS,
+  cohortTermPattern
+} from '../../database/search/cohort-search-emitter'
 import { escapeLikePattern } from '../../database/search/search-clause-emitter'
 import { cohortOrderByClause } from '../../../shared/sql/chromosome-order'
 import { singleFrequencyDenominator } from '../../../shared/sql/carrier-frequency'
-import { carrierRowSql } from '../../../shared/sql/genotype-dosage'
 import {
-  cohortInfoExistsClauses,
+  CARRIER_ROW,
+  cohortCarrierWhere,
+  type CarrierLookup,
+  type CohortCarrierSqlContext,
+  type CohortCarrierWhere
+} from '../../../shared/sql/cohort-carrier-filter-sql'
+import {
+  carrierInfoConditions,
   cohortUnreviewedHotClause
 } from '../../../shared/sql/cohort-info-filter-sql'
 import { infoFieldKey } from '../../../shared/filters/info-field-filter'
-import { SUMMARY_FREQUENCY_SQL } from './postgres-carrier-frequency-sql'
+import { SUMMARY_FREQUENCY_SQL, summaryBuildTotalsJoin } from './postgres-carrier-frequency-sql'
 import { cohortKeysetOrderByClause, isCohortKeysetSort } from '../../../shared/sql/cohort-keyset'
 
 /**
@@ -50,6 +62,8 @@ export interface SummaryQueryParts {
   keyset: boolean
   /** True when a WHERE predicate uses the frequency, so the count needs the build totals. */
   needsBuildTotals: boolean
+  /** What the carrier filters allow besides; see cohort-carrier-filter-sql.ts. */
+  carriers: Pick<CohortCarrierWhere, 'fromCarriers' | 'matches' | 'with' | 'sample'>
 }
 
 /** `WHERE ...` clause (or empty string) for a summary-page query. */
@@ -109,10 +123,16 @@ export function buildSummaryPageSql(
   _totalCases: number,
   limitParamIndex: number,
   offsetParamIndex: number,
-  buildTotalsJoin: string
+  buildTotalsJoin: string,
+  withTotalCount = false
 ): string {
   return `SELECT
-      ${summarySelectList()},
+      ${summarySelectList()},${
+        withTotalCount
+          ? `
+      COUNT(*) OVER () AS _total_count,`
+          : ''
+      }
       cvs.variant_type AS _keyset_variant_type,
       cvs.genome_build AS _keyset_genome_build
     FROM ${qualifiedTable} cvs
@@ -161,26 +181,26 @@ export interface BuildSummaryResult {
  * Sort key → direct `cvs` column. Aggregate sorts in the live builder
  * (e.g. `ORDER BY carrier_count`) become direct column sorts on `cvs`.
  * `cadd_phred` maps to the stored `cadd` column; `cohort_frequency` is the
- * read-time expression.
+ * read-time expression. Text sorts bytewise, as on SQLite.
  */
 const SUMMARY_SORT_COLUMNS: Record<string, string> = {
   chr: 'cvs.chr',
   pos: 'cvs.pos',
-  gene_symbol: 'cvs.gene_symbol',
-  cdna: 'cvs.cdna',
-  aa_change: 'cvs.aa_change',
+  gene_symbol: 'cvs.gene_symbol COLLATE "C"',
+  cdna: 'cvs.cdna COLLATE "C"',
+  aa_change: 'cvs.aa_change COLLATE "C"',
   carrier_count: 'cvs.carrier_count',
   cohort_frequency: SUMMARY_FREQUENCY_SQL,
   het_count: 'cvs.het_count',
   hom_count: 'cvs.hom_count',
-  consequence: 'cvs.consequence',
-  func: 'cvs.func',
-  clinvar: 'cvs.clinvar',
+  consequence: 'cvs.consequence COLLATE "C"',
+  func: 'cvs.func COLLATE "C"',
+  clinvar: 'cvs.clinvar COLLATE "C"',
   gnomad_af: 'cvs.gnomad_af',
   cadd_phred: 'cvs.cadd',
-  transcript: 'cvs.transcript',
+  transcript: 'cvs.transcript COLLATE "C"',
   end_pos: 'cvs.end_pos',
-  sv_type: 'cvs.sv_type',
+  sv_type: 'cvs.sv_type COLLATE "C"',
   sv_length: 'cvs.sv_length',
   phenotype_score: 'phenotype_score' // resolved with the schema in buildSummaryQueryParts
 }
@@ -216,10 +236,6 @@ const EXTENSION_COLUMN_KEYS = new Set<string>(
   Object.keys(POSTGRES_VARIANT_COLUMN_DEFINITIONS).filter((key) => key.includes('.'))
 )
 
-function isNonEmptyArray(value: unknown): value is unknown[] {
-  return Array.isArray(value) && value.length > 0
-}
-
 type ExtensionPrefix = 'sv' | 'cnv' | 'str'
 
 /** Extension table, the alias its column SQL uses, and the variant type it belongs to. */
@@ -243,23 +259,19 @@ function extensionFilters(
 }
 
 /**
- * WHERE fragments for the extension column filters: per extension table one
- * `EXISTS` over the visible carrier rows of the summary row (same coordinate,
- * variant type AND genome build: the summary has one row per build), plus the variant
- * type itself when only one table is filtered (it lets the planner use the
- * type index). Range filters exclude rows without a value unless the filter
- * asks for them — a missing extension row means "not of this type".
+ * Extension column filters as conditions on the carrier row `cv`: per
+ * extension table, its row passes every filter. Range filters exclude rows
+ * without a value unless the filter asks for them. A blank filter adds nothing,
+ * and its table does not count as filtered either.
  */
-function extensionExistsConditions(
+function extensionCarrierConditions(
   params: CohortSearchParams,
-  schema: string,
+  tbl: (table: string) => string,
   addParam: (value: unknown) => string
-): string[] {
-  const byType = extensionFilters(params)
-  const tbl = (table: string): string => `"${schema.replace(/"/g, '""')}"."${table}"`
+): { types: ExtensionPrefix[]; conditions: string[] } {
   const conditions: string[] = []
-  const filtered: ExtensionPrefix[] = []
-  for (const [prefix, filters] of byType) {
+  const types: ExtensionPrefix[] = []
+  for (const [prefix, filters] of extensionFilters(params)) {
     const { table, alias } = EXTENSION_TABLES[prefix]
     const inner = filters
       .map(({ column, filter }) => {
@@ -275,24 +287,12 @@ function extensionExistsConditions(
       .filter((condition) => condition !== '')
     if (inner.length === 0) continue
     conditions.push(`EXISTS (
-        SELECT 1
-        FROM ${tbl('variants')} ext_v
-        JOIN ${tbl('cases')} ext_c
-          ON ext_c.id = ext_v.case_id AND ext_c.genome_build = cvs.genome_build
-        JOIN ${tbl(table)} ${alias} ON ${alias}.variant_id = ext_v.id
-        WHERE ext_v.chr = cvs.chr
-          AND ext_v.pos = cvs.pos
-          AND ext_v.ref = cvs.ref
-          AND ext_v.alt = cvs.alt
-          AND ext_v.variant_type = cvs.variant_type
-          AND ${carrierRowSql('ext_v')}
-          AND ${inner.join('\n          AND ')}
-      )`)
-    filtered.push(prefix)
+          SELECT 1 FROM ${tbl(table)} ${alias}
+          WHERE ${alias}.variant_id = ${CARRIER_ROW}.id AND ${inner.join(' AND ')}
+        )`)
+    types.push(prefix)
   }
-  // A blank filter adds no predicate and must not narrow the type either.
-  if (filtered.length === 1) conditions.unshift(`cvs.variant_type = '${filtered[0]}'`)
-  return conditions
+  return { types, conditions }
 }
 
 function emptyParts(): SummaryQueryParts {
@@ -302,7 +302,8 @@ function emptyParts(): SummaryQueryParts {
     orderBy: '',
     values: [],
     keyset: false,
-    needsBuildTotals: false
+    needsBuildTotals: false,
+    carriers: { fromCarriers: false, matches: null }
   }
 }
 
@@ -350,15 +351,66 @@ function summaryTermSql(term: string, addParam: (value: unknown) => string): str
     return `(cvs.chr IN (${names}) AND cvs.pos = ${addParam(Number(genomicMatch[2]))})`
   }
   if (HGVS_TOKEN.test(term)) return hgvsSearchSql('cvs', term, addParam)
-  const like = (column: string): string =>
-    `cvs.${column} ILIKE ${addParam(`%${escapeLikePattern(term)}%`)} ESCAPE '\\'`
-  return `(${like('gene_symbol')} OR ${like('consequence')} OR ${like('omim_mim_number')})`
+  // ASCII without a space: one comparison of all columns takes half the time of
+  // five. It folds ASCII only, like SQLite. Anything else could match across the
+  // line break between two columns, or needs the case rules of the database.
+  if (/^[!-~]+$/.test(term)) {
+    const columns = COHORT_SEARCH_COLUMNS.map((column) => `COALESCE(cvs.${column}, '')`)
+    const pattern = addParam(cohortTermPattern(term).toLowerCase())
+    return `(lower((${columns.join(` || E'\\n' || `)}) COLLATE "C") LIKE ${pattern})`
+  }
+  const pattern = addParam(cohortTermPattern(term))
+  const like = COHORT_SEARCH_COLUMNS.map((column) => `cvs.${column} ILIKE ${pattern} ESCAPE '\\'`)
+  return `(${like.join(' OR ')})`
+}
+
+/**
+ * Conditions on what one carrier has (cohort-carrier-filter-sql.ts), after all
+ * others: the compound-het modes repeat those, with the same placeholders.
+ */
+function addCarrierConditions(
+  params: CohortSearchParams,
+  schema: string | undefined,
+  { whereParts, needsBuildTotals }: Pick<SummaryQueryParts, 'whereParts' | 'needsBuildTotals'>,
+  addParam: (value: unknown) => string,
+  lookup: CarrierLookup,
+  compoundHet: CohortCarrierSqlContext['compoundHet']
+): SummaryQueryParts['carriers'] {
+  const table = (name: string): string =>
+    schema === undefined ? name : `"${schema.replace(/"/g, '""')}"."${name}"`
+  const { types, conditions } = extensionCarrierConditions(params, table, addParam)
+  conditions.push(
+    ...carrierInfoConditions(params.column_filters, CARRIER_ROW, 'postgres', addParam)
+  )
+  if (types.length === 1) whereParts.push(`cvs.variant_type = '${types[0]}'`)
+
+  const summaryConditions = [...whereParts]
+  const found = cohortCarrierWhere(
+    params,
+    {
+      dialect: 'postgres',
+      table,
+      bind: addParam,
+      rowConditions: () => conditions,
+      summaryRows: () => ({
+        from: `${table('cohort_variant_summary')} cvs ${needsBuildTotals ? summaryBuildTotalsJoin(table) : ''}`,
+        conditions: summaryConditions
+      }),
+      compoundHet
+    },
+    lookup,
+    summaryConditions.length > 0
+  )
+  whereParts.push(...found.conditions)
+  return found
 }
 
 export function buildSummaryQueryParts(
   params: CohortSearchParams,
   totalCases: number,
-  schema?: string
+  schema?: string,
+  lookup: CarrierLookup = 'summary',
+  compoundHet?: CohortCarrierSqlContext['compoundHet']
 ): BuildSummaryResult {
   void totalCases // The frequency denominator is per genome build, joined in as `bt.total`.
 
@@ -435,7 +487,13 @@ export function buildSummaryQueryParts(
   }
 
   if (isNonEmptyArray(params.funcs)) {
-    whereParts.push(`cvs.func IN (${params.funcs.map((value) => addParam(value)).join(', ')})`)
+    whereParts.push(
+      funcTermFilterSql(params.funcs, {
+        column: 'cvs.func',
+        dialect: 'postgres',
+        bind: addParam
+      }) as string
+    )
   }
 
   if (isNonEmptyArray(params.clinvars)) {
@@ -444,8 +502,8 @@ export function buildSummaryQueryParts(
     )
   }
 
-  // 0 means no filter, as on SQLite (cohort.ts).
-  if (params.gnomad_af_max !== undefined && params.gnomad_af_max > 0) {
+  // 0 keeps the variants gnomAD has not seen, as in the case view and on SQLite.
+  if (params.gnomad_af_max !== undefined) {
     whereParts.push(`(cvs.gnomad_af IS NULL OR cvs.gnomad_af <= ${addParam(params.gnomad_af_max)})`)
   }
 
@@ -464,21 +522,6 @@ export function buildSummaryQueryParts(
     whereParts.push(`cvs.variant_type = ${addParam(params.variant_type)}`)
   }
 
-  // Annotation flags — kept current by C5a, read as stored columns.
-  if (params.starred_only === true) {
-    whereParts.push('cvs.has_star = true')
-  }
-
-  if (params.has_comment === true) {
-    whereParts.push('cvs.has_comment = true')
-  }
-
-  if (isNonEmptyArray(params.acmg_classifications)) {
-    whereParts.push(
-      `cvs.acmg_best IN (${params.acmg_classifications.map((value) => addParam(value)).join(', ')})`
-    )
-  }
-
   if (params.unreviewed_hot === true) {
     const pfx = schema !== undefined ? `"${schema.replace(/"/g, '""')}".` : ''
     whereParts.push(cohortUnreviewedHotClause('cvs', 'postgres', pfx))
@@ -490,7 +533,7 @@ export function buildSummaryQueryParts(
     for (const column of Object.keys(params.column_filters)) {
       const filter = params.column_filters[column]
       if (filter === undefined) continue
-      if (EXTENSION_COLUMN_KEYS.has(column) || infoFieldKey(column) !== null) continue // EXISTS probes below
+      if (EXTENSION_COLUMN_KEYS.has(column) || infoFieldKey(column) !== null) continue // carrier conditions below
       const expression =
         column === PHENOTYPE_SCORE_KEY ? phenotypeSql() : SUMMARY_COLUMN_FILTER_SQL[column]
       // Never drop a filter: an unknown key must fail, not widen the result.
@@ -501,17 +544,6 @@ export function buildSummaryQueryParts(
       if (column === 'cohort_frequency') needsBuildTotals = true
     }
   }
-
-  if (schema !== undefined) whereParts.push(...extensionExistsConditions(params, schema, addParam))
-  whereParts.push(
-    ...cohortInfoExistsClauses(
-      params.column_filters,
-      'cvs',
-      'postgres',
-      (v) => addParam(v),
-      schema !== undefined ? `"${schema.replace(/"/g, '""')}".` : ''
-    )
-  )
 
   // Aggregate predicates (HAVING → WHERE over stored counts).
   // 0 means "no frequency filter" and rows without a frequency are kept — the
@@ -529,6 +561,15 @@ export function buildSummaryQueryParts(
   if (params.carrier_count_max !== undefined && params.carrier_count_max >= 1) {
     whereParts.push(`cvs.carrier_count <= ${addParam(params.carrier_count_max)}::bigint`)
   }
+
+  const carriers = addCarrierConditions(
+    params,
+    schema,
+    { whereParts, needsBuildTotals },
+    addParam,
+    lookup,
+    compoundHet
+  )
 
   const sortKey =
     params.sort_by !== undefined && SUMMARY_SORT_COLUMNS[params.sort_by] !== undefined
@@ -551,7 +592,7 @@ export function buildSummaryQueryParts(
     : cohortOrderByClause(sortKey, sortColumn, direction, 'cvs', 'postgres')
 
   return {
-    parts: { joins: '', whereParts, orderBy, values, keyset, needsBuildTotals },
+    parts: { joins: '', whereParts, orderBy, values, keyset, needsBuildTotals, carriers },
     unavailable: false
   }
 }

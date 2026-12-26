@@ -47,7 +47,6 @@ function isRoleRefusal(statusCode: number, body: unknown): boolean {
 const REFUSAL_ONLY = new Set<string>([
   'batch-import:start',
   'cohort:runAssociation',
-  'cohort:rebuildSummary',
   'import:start',
   'import:startMultiFile'
 ])

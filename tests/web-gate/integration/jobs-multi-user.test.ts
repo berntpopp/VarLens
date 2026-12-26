@@ -3,7 +3,12 @@ import { Pool } from 'pg'
 
 import type { Job } from '../../../src/shared/types/jobs'
 import { PostgresWebAuthService } from '../../../src/web/auth/PostgresWebAuthService'
-import { SAME_ORIGIN_HEADERS, startWebDriver, type WebDriver } from '../helpers/web-driver'
+import {
+  runOnWeb,
+  SAME_ORIGIN_HEADERS,
+  startWebDriver,
+  type WebDriver
+} from '../helpers/web-driver'
 
 /**
  * Multi-user jobs against the real Postgres stack (PR-W6, P-07/P-13):
@@ -155,9 +160,12 @@ describe.skipIf(!HAS_PG)('jobs across users (web/Postgres)', () => {
       const b = await seedCase(pool, driver.schema, 'bulk-b')
       const keep = await seedCase(pool, driver.schema, 'bulk-keep')
 
-      const bulk = await call(driver, dave, 'cases/deleteBatch', [[a, b]])
-      expect(bulk.statusCode, bulk.body).toBe(200)
-      expect(bulk.json()).toBe(2)
+      const asDave: Pick<WebDriver, 'api'> = {
+        api: (domain, method, ...args) => call(driver, dave, `${domain}/${method}`, args)
+      }
+      expect(await runOnWeb(asDave, 'case-delete', 'deleteBatch', [[a, b]])).toMatchObject({
+        deleted: 2
+      })
 
       const all = await call(driver, dave, 'cases/deleteAll')
       expect(all.statusCode, all.body).toBe(403)
@@ -170,9 +178,7 @@ describe.skipIf(!HAS_PG)('jobs across users (web/Postgres)', () => {
       const remaining = (await call(driver, dave, 'cases/list')).json() as Array<{ id: number }>
       expect(remaining.map((c) => Number(c.id))).toEqual([keep])
 
-      const byAdmin = await driver.api('cases', 'deleteAll')
-      expect(byAdmin.statusCode, byAdmin.body).toBe(200)
-      expect(byAdmin.json()).toBe(1)
+      expect(await runOnWeb(driver, 'case-delete', 'deleteAll', [])).toMatchObject({ deleted: 1 })
     } finally {
       await pool.end()
       await driver.close()

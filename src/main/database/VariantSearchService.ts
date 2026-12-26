@@ -4,7 +4,7 @@ import { sql } from 'kysely'
 import type { VarlensDatabase } from '../../shared/types/database-schema'
 import type { Variant } from './types'
 import type { VariantQueryBuilder } from './VariantFilterBuilder'
-import { tokenize, parse } from '../../shared/utils/boolean-search'
+import { parseSearch, unquoteTerm } from '../../shared/utils/boolean-search'
 import {
   classifySearchAst,
   composeSearchClauses,
@@ -12,6 +12,7 @@ import {
   type SearchClause
 } from './search/search-clause-emitter'
 import { EXTENSION_FTS_TABLES } from './variant-extension-registry'
+import { VARIANT_TERMS_FTS_TABLE } from './fts-trigger-management'
 import { mainLogger } from '../services/MainLogger'
 
 /**
@@ -31,36 +32,21 @@ export class VariantSearchService {
    * Handles boolean operators (AND/OR/NOT) and HGVS pattern matching.
    *
    * Routes through the classify-then-compose path so FTS term leaves
-   * expand into a UNION subquery across `variants_fts` plus every
-   * extension FTS table (`variant_sv_fts`, `variant_str_fts`, ...).
+   * expand into a UNION subquery across `variants_fts`, `variant_terms_fts`
+   * and every extension FTS table (`variant_sv_fts`, `variant_str_fts`, ...).
    */
   applySearchFilter(query: VariantQueryBuilder, searchQuery: string): VariantQueryBuilder {
     const term = searchQuery.trim()
     if (term === '') return query
 
-    const hasBooleanOps = /\b(AND|OR|NOT)\b/.test(term)
-
-    if (!hasBooleanOps) {
-      return this.applySingleSearchToken(query, term)
-    }
-
-    // Parse boolean expression into AST, classify, and compose SQL
-    const tokens = tokenize(term)
-    if (tokens.length === 0) return query
-    let ast
-    try {
-      ast = parse(tokens)
-    } catch (e) {
-      // Malformed boolean expression — fall back to single-term search
+    const ast = parseSearch(term, (e) =>
       mainLogger.warn(
-        'Malformed boolean search expression, falling back to single-term: ' +
+        'Malformed boolean search expression, falling back to plain words: ' +
           (e instanceof Error ? e.message : String(e)),
         'VariantSearchService'
       )
-      return this.applySingleSearchToken(query, term)
-    }
-    const clause = classifySearchAst(ast)
-    return this.applyComposedSearchClause(query, clause)
+    )
+    return this.applyComposedSearchClause(query, classifySearchAst(ast))
   }
 
   /**
@@ -68,10 +54,10 @@ export class VariantSearchService {
    *
    * Routes through the same composer as the boolean AST path so HGVS
    * tokens become base-table LIKE and FTS tokens become the UNION of
-   * `variants_fts` plus every extension FTS table.
+   * all FTS tables.
    */
   applySingleSearchToken(query: VariantQueryBuilder, token: string): VariantQueryBuilder {
-    const clause = classifySearchAst({ type: 'term', value: token })
+    const clause = classifySearchAst({ type: 'term', value: unquoteTerm(token) })
     return this.applyComposedSearchClause(query, clause)
   }
 
@@ -95,7 +81,7 @@ export class VariantSearchService {
     // near-free to query). Leaving this as a deliberate simplicity win.
     const { sql: composedSql, params } = composeSearchClauses(clause, {
       baseFts: 'variants_fts',
-      extensionFts: EXTENSION_FTS_TABLES
+      extensionFts: [{ ftsTable: VARIANT_TERMS_FTS_TABLE }, ...EXTENSION_FTS_TABLES]
     })
     const segments = composedSql.split('?')
     let rawExpr = sql<boolean>`${sql.raw(segments[0])}`
@@ -105,23 +91,15 @@ export class VariantSearchService {
     return query.where(rawExpr)
   }
 
-  /**
-   * Search variants using FTS5 full-text index, ranked by BM25.
-   */
+  /** The first `limit` variants of a case that its search box would find. */
   searchVariants(caseId: number, query: string, limit: number = 50): Variant[] {
-    const ftsQuery = `"${query.replace(/"/g, '""')}"*`
-    const results = this.db
-      .prepare(
-        `
-      SELECT v.* FROM variants v
-      JOIN variants_fts fts ON v.id = fts.rowid
-      WHERE v.case_id = ? AND variants_fts MATCH ?
-      ORDER BY bm25(variants_fts)
-      LIMIT ?
-    `
-      )
-      .all(caseId, ftsQuery, limit) as Variant[]
-    return results
+    if (query.trim() === '') return []
+    const variants: VariantQueryBuilder = this.kysely
+      .selectFrom('variants')
+      .selectAll('variants')
+      .where('case_id', '=', caseId)
+    const compiled = this.applySearchFilter(variants, query).orderBy('id').limit(limit).compile()
+    return this.db.prepare(compiled.sql).all(...compiled.parameters) as Variant[]
   }
 
   /**

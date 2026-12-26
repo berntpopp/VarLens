@@ -54,24 +54,26 @@ function createFirstUser(
   db: DatabaseType,
   op: Extract<AuthWriteOp, { op: 'createFirstUser' }>
 ): AuthWriteResult {
-  return db.transaction(() => {
-    const existing = db.prepare('SELECT id FROM users WHERE role = ? LIMIT 1').get(ROLE_ADMIN)
-    if (existing !== undefined) throw new Error('Admin user already exists')
-    db.prepare('INSERT INTO database_settings (key, value) VALUES (?, ?)').run(
-      'recovery_key_hash',
-      op.recoveryKeyHash
-    )
-    db.prepare(
-      "INSERT OR REPLACE INTO database_settings (key, value) VALUES ('accounts_enabled', 'true')"
-    ).run()
-    const result = db
-      .prepare(
-        `INSERT INTO users (username, display_name, password_hash, role, password_changed_at)
-         VALUES (?, ?, ?, ?, datetime('now'))`
+  return db
+    .transaction(() => {
+      const existing = db.prepare('SELECT id FROM users WHERE role = ? LIMIT 1').get(ROLE_ADMIN)
+      if (existing !== undefined) throw new Error('Admin user already exists')
+      db.prepare('INSERT INTO database_settings (key, value) VALUES (?, ?)').run(
+        'recovery_key_hash',
+        op.recoveryKeyHash
       )
-      .run(op.username, op.displayName, op.passwordHash, ROLE_ADMIN)
-    return { id: Number(result.lastInsertRowid) }
-  })()
+      db.prepare(
+        "INSERT OR REPLACE INTO database_settings (key, value) VALUES ('accounts_enabled', 'true')"
+      ).run()
+      const result = db
+        .prepare(
+          `INSERT INTO users (username, display_name, password_hash, role, password_changed_at)
+         VALUES (?, ?, ?, ?, datetime('now'))`
+        )
+        .run(op.username, op.displayName, op.passwordHash, ROLE_ADMIN)
+      return { id: Number(result.lastInsertRowid) }
+    })
+    .immediate()
 }
 
 function createUser(
@@ -94,26 +96,28 @@ function createUser(
 
 /** Role change; never demotes the last active admin (checked inside the write). */
 function setRole(db: DatabaseType, op: Extract<AuthWriteOp, { op: 'setRole' }>): AuthWriteResult {
-  return db.transaction(() => {
-    const user = db.prepare('SELECT role FROM users WHERE username = ?').get(op.username) as
-      { role: string } | undefined
-    if (user === undefined) throw new Error(`User not found: ${op.username}`)
-    if (user.role === op.role) return { changes: 0 }
-    if (user.role === ROLE_ADMIN) {
-      const others = db
-        .prepare(
-          'SELECT COUNT(*) AS c FROM users WHERE role = ? AND is_active = 1 AND username <> ?'
-        )
-        .get(ROLE_ADMIN, op.username) as { c: number }
-      if (others.c === 0) throw new Error('Cannot demote the last active admin')
-    }
-    return changes(
-      db,
-      "UPDATE users SET role = ?, updated_at = datetime('now') WHERE username = ?",
-      op.role,
-      op.username
-    )
-  })()
+  return db
+    .transaction(() => {
+      const user = db.prepare('SELECT role FROM users WHERE username = ?').get(op.username) as
+        { role: string } | undefined
+      if (user === undefined) throw new Error(`User not found: ${op.username}`)
+      if (user.role === op.role) return { changes: 0 }
+      if (user.role === ROLE_ADMIN) {
+        const others = db
+          .prepare(
+            'SELECT COUNT(*) AS c FROM users WHERE role = ? AND is_active = 1 AND username <> ?'
+          )
+          .get(ROLE_ADMIN, op.username) as { c: number }
+        if (others.c === 0) throw new Error('Cannot demote the last active admin')
+      }
+      return changes(
+        db,
+        "UPDATE users SET role = ?, updated_at = datetime('now') WHERE username = ?",
+        op.role,
+        op.username
+      )
+    })
+    .immediate()
 }
 
 /**

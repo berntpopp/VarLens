@@ -5,7 +5,6 @@
  * The public API (UseFilterStateReturn) is unchanged from the monolithic version.
  *
  * Sub-composables:
- * - useFilterPresets — impact/AF/CADD preset chips with bidirectional sync
  * - useGeneAutocomplete — gene symbol suggestions via IPC
  * - useFilterOptionsCache — filter options loading with LRU cache
  * - useFilterComputed — active filter tracking and manipulation
@@ -25,13 +24,14 @@ import {
   type UseFilterStateOptions,
   type UseFilterStateReturn
 } from './filter-types'
-import { useFilterPresets } from './useFilterPresets'
 import { useFilterExport } from './useFilterExport'
 import { useGeneAutocomplete } from './useGeneAutocomplete'
 import { useFilterOptionsCache } from './useFilterOptionsCache'
 import { useFilterComputed } from './useFilterComputed'
 import { useFilterLifecycle } from './useFilterLifecycle'
 import { useFilterUrlParam } from './useViewUrlBindings'
+import { useDeletedFilterValues } from './useDeletedFilterValues'
+import { usePanelFilterSync } from './usePanelFilterSync'
 
 // Re-export types so existing consumers (e.g. filterDrawerTypes.ts) continue to work
 export type { FilterState, ActiveFilter, ExportResult, UseFilterStateReturn } from './filter-types'
@@ -67,18 +67,15 @@ export function useFilterState(
   const filters = ref<FilterState>(createFilterState())
 
   // -------------------------------------------------------------------------
-  // 4. Presets (delegated to useFilterPresets)
+  // 4. Impact chips (HIGH/MOD/LOW), sent together with filters.consequences
   // -------------------------------------------------------------------------
 
-  const {
-    selectedImpactPresets,
-    selectedAfPreset,
-    selectedCaddPreset,
-    afPresets,
-    caddPresets,
-    impactPresets,
-    resetPresets
-  } = useFilterPresets(filters, () => emitNow())
+  const selectedImpactPresets = ref<string[]>([])
+  watch(selectedImpactPresets, () => emitNow())
+
+  const resetPresets = (): void => {
+    selectedImpactPresets.value = []
+  }
 
   // -------------------------------------------------------------------------
   // 5. Filter emission with debounce
@@ -112,6 +109,8 @@ export function useFilterState(
 
   // URL `?f=` (case view): restore/serialise drawer filters + impact chips.
   useFilterUrlParam('case', filters, selectedImpactPresets)
+  usePanelFilterSync(filters)
+  useDeletedFilterValues(filters)
 
   // Export state
   const exporting = ref(false)
@@ -129,8 +128,10 @@ export function useFilterState(
   // -------------------------------------------------------------------------
 
   // Gene autocomplete
-  const { geneSymbolSuggestions, loadingSuggestions, searchGeneSymbols, handleGeneClear } =
-    useGeneAutocomplete(api, caseIdRef, filters)
+  const { geneSymbolSuggestions, loadingSuggestions, searchGeneSymbols } = useGeneAutocomplete(
+    api,
+    caseIdRef
+  )
 
   // Filter options cache
   const { filterOptions, loadFilterOptions: loadFilterOptionsInternal } =
@@ -150,9 +151,7 @@ export function useFilterState(
     selectedImpactPresets,
     availableTags,
     resetPresets,
-    onResetSort,
-    selectedAfPreset,
-    selectedCaddPreset
+    onResetSort
   })
 
   // Filter lifecycle (case-switch watcher, reset, initial search)
@@ -184,14 +183,7 @@ export function useFilterState(
     geneSymbolSuggestions,
     loadingSuggestions,
     selectedImpactPresets,
-    selectedAfPreset,
-    selectedCaddPreset,
     exporting,
-
-    // Presets (readonly)
-    afPresets,
-    caddPresets,
-    impactPresets,
 
     // Tags
     availableTags,
@@ -206,7 +198,6 @@ export function useFilterState(
     clearFilter,
     removeTagFilter,
     clearAllFilters,
-    handleGeneClear,
     searchGeneSymbols,
     emitFilters,
     loadFilterOptions: loadFilterOptionsPublic,

@@ -221,4 +221,55 @@ describe('ApiCache', () => {
       expect(stats.totalBytes).toBe(vepData.length + hpoData.length)
     })
   })
+
+  describe('when the cache itself fails', () => {
+    it('does not fail the lookup that wants to store or read a response', () => {
+      cache.set('vep:kept', 'x')
+      db.exec(
+        "CREATE TRIGGER full BEFORE INSERT ON api_cache BEGIN SELECT RAISE(FAIL, 'full'); END"
+      )
+      expect(() => cache.set('vep:new', 'x')).not.toThrow()
+      expect(cache.get('vep:kept')?.data).toBe('x')
+
+      db.close()
+      expect(() => cache.set('vep:new', 'x')).not.toThrow()
+      expect(cache.get('vep:kept')).toBeNull()
+    })
+  })
+
+  describe('byte limit', () => {
+    const payload = 'é'.repeat(50) // 100 bytes in UTF-8
+
+    it('drops the oldest rows of the SQLite cache, from the first write of a session on', () => {
+      const insert = db.prepare('INSERT INTO api_cache VALUES (NULL, ?, ?, ?, ?)')
+      for (let i = 0; i < 5; i++) insert.run(`vep:${i}`, payload, i, Date.now() + 1e9)
+
+      new ApiCache(db, { sqliteBytes: 300 }).set('vep:new', payload)
+
+      expect(db.prepare('SELECT cache_key FROM api_cache ORDER BY id').pluck().all()).toEqual([
+        'vep:3',
+        'vep:4',
+        'vep:new'
+      ])
+    })
+
+    it('drops the oldest entries of the in-memory fallback', () => {
+      const memory = new ApiCache(
+        () => {
+          throw new Error('no database')
+        },
+        { memoryBytes: 100 }
+      )
+      memory.set('vep:a', 'x'.repeat(60))
+      memory.set('vep:a', 'y'.repeat(60)) // replaced, not counted twice
+      memory.set('vep:b', 'x'.repeat(40))
+      expect(memory.get('vep:a')).not.toBeNull()
+
+      memory.set('vep:c', 'x'.repeat(40))
+
+      expect(memory.get('vep:a')).toBeNull()
+      expect(memory.get('vep:b')).not.toBeNull()
+      expect(memory.get('vep:c')).not.toBeNull()
+    })
+  })
 })

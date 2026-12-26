@@ -27,6 +27,20 @@ const RANK_COLUMNS = ['impact_rank', 'clinvar_rank'] as const
 /** The variants UPDATE trigger re-indexes the row for full-text search. */
 const FTS_UPDATE_TRIGGER = 'variants_fts_au'
 
+/**
+ * Run an update of `variants` columns the search index does not hold without
+ * the trigger that would delete and re-insert every row's full-text entry.
+ * For use inside the caller's transaction.
+ */
+export function withoutSearchTrigger(db: Database.Database, update: () => void): void {
+  const trigger = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?")
+    .get(FTS_UPDATE_TRIGGER) as { sql: string } | undefined
+  if (trigger !== undefined) db.exec(`DROP TRIGGER ${FTS_UPDATE_TRIGGER}`)
+  update()
+  if (trigger !== undefined) db.exec(trigger.sql)
+}
+
 function hasTable(db: Database.Database, table: string): boolean {
   return (
     db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) !==
@@ -89,21 +103,14 @@ export function backfillVariantSeverityRanks(db: Database.Database): void {
   }
   if (assignments.length === 0) return
 
-  // The ranks are not part of the search index: without its trigger the
-  // update does not delete and re-insert every row's full-text entry.
-  const trigger = db
-    .prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?")
-    .get(FTS_UPDATE_TRIGGER) as { sql: string } | undefined
-  if (trigger !== undefined) db.exec(`DROP TRIGGER ${FTS_UPDATE_TRIGGER}`)
-
-  db.exec(`
+  withoutSearchTrigger(db, () =>
+    db.exec(`
     UPDATE variants
        SET ${assignments.map(({ column, value }) => `${column} = ${value}`).join(',\n           ')}
      WHERE ${assignments.map(({ column, value }) => `${column} <> ${value}`).join('\n        OR ')};
     DROP TABLE IF EXISTS temp.severity_clinvar_ranks;
   `)
-
-  if (trigger !== undefined) db.exec(trigger.sql)
+  )
 }
 
 /**

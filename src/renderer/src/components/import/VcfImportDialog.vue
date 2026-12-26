@@ -164,7 +164,7 @@
                 <v-icon :icon="mdiTune" size="18" />
                 Advanced options
                 <v-chip
-                  v-if="hasFiltersApplied"
+                  v-if="activeFilterCount > 0"
                   size="x-small"
                   color="primary"
                   variant="tonal"
@@ -174,7 +174,7 @@
                 </v-chip>
               </div>
             </v-expansion-panel-title>
-            <v-expansion-panel-text>
+            <v-expansion-panel-text :eager="numberForm.invalid.value.length > 0">
               <ImportFilterOptions
                 :filters="filters"
                 :suggested-bed-files="previewResult?.siblingBedFiles ?? []"
@@ -224,6 +224,7 @@
       <v-card-actions v-if="phase === 'review'" class="pa-3">
         <v-btn variant="text" @click="resetToSelect">Back</v-btn>
         <v-spacer />
+        <InvalidNumberFields :fields="numberForm.invalid.value" />
         <v-btn
           color="primary"
           variant="flat"
@@ -250,17 +251,23 @@ import type {
 } from '../../../../shared/types/api'
 import type { VcfMultiPreviewResult } from '../../../../shared/types/import'
 import { unwrapIpcResult } from '../../../../shared/types/errors'
-import { formatErrorMessage } from '../../../../shared/errors/format-error-message'
+import { formatError, isFromOtherDatabase } from '../../utils/ipc-result'
+import { IMPORT_MESSAGES } from '../../../../shared/config/import.config'
 import { useApiService } from '../../composables/useApiService'
 import { useAppState } from '../../composables/useAppState'
+import { onDatabaseSwitch } from '../../composables/useDatabaseSwitch'
+import { useNumberForm } from '../../composables/useNumberForm'
 import { useImportStatusStore } from '../../stores/importStatusStore'
 import { useSettingsStore } from '../../stores/settingsStore'
 import { logService } from '../../services/LogService'
 import { logImportDataWarnings } from '../../utils/unranked-clinvar'
+import { fileName } from '../../utils/file-path'
 import VcfFileList, { type VariantTypeOverride } from './VcfFileList.vue'
 import ImportFilterOptions, { type ImportFilterState } from './ImportFilterOptions.vue'
+import InvalidNumberFields from '../filters/InvalidNumberFields.vue'
 import ImportProgressView, { type FileStatusEntry } from './ImportProgressView.vue'
 import ImportSummaryView from './ImportSummaryView.vue'
+import { completeMultiFileResult } from './multi-file-result'
 import { CASE_NAME_MESSAGES } from '../../config/importConfig'
 import GenomeBuildField from './GenomeBuildField.vue'
 import {
@@ -295,29 +302,23 @@ const emit = defineEmits<{
 }>()
 
 const { api } = useApiService()
-const { selectCase } = useAppState()
-// Shared store that drives the bottom `ImportStatusBar` pill. Wiring the VCF
-// wizard into the same store gives the multi-file import the same "Continue
-// in Background" capability the JSON batch importer already has: once the
-// user dismisses the dialog, the store keeps reflecting live progress via
-// the persistent status bar, and the user can expand the dialog again to
-// return to the full per-file view.
+const { selectCase, showSnack } = useAppState()
+// Shared store that drives the bottom `ImportStatusBar` pill, which keeps showing
+// progress (and an Expand button) after "Continue in Background".
 const importStore = useImportStatusStore()
 const settingsStore = useSettingsStore()
 
-// ---------------------------------------------------------------------------
 // Phase state
-// ---------------------------------------------------------------------------
 const phase = ref<Phase>('select')
 const errorMessage = ref<string | null>(null)
+/** An import ended with errors while the dialog was closed: keep them for the next opening. */
+let unseenOutcome = false
 
 const phaseLabels = ['Select', 'Review', 'Import', 'Done']
 const phaseOrder: Record<Phase, number> = { select: 0, review: 1, progress: 2, summary: 3 }
 const currentPhaseIndex = computed<number>(() => phaseOrder[phase.value] ?? 0)
 
-// ---------------------------------------------------------------------------
 // Select phase
-// ---------------------------------------------------------------------------
 const isDragging = ref(false)
 const previewLoading = ref(false)
 const pendingFileCount = ref(0)
@@ -341,6 +342,7 @@ const defaultFilters = (): ImportFilterState => ({
   bedPadding: 50
 })
 const filters = ref<ImportFilterState>(defaultFilters())
+const numberForm = useNumberForm()
 
 const caseNameError = computed<string[]>(() => {
   if (phase.value !== 'review') return []
@@ -354,7 +356,8 @@ const canImport = computed(
     caseName.value.trim() !== '' &&
     previewResult.value !== null &&
     previewResult.value.files.length > 0 &&
-    !isBuildImportBlocked(caseBuildDetection.value)
+    !isBuildImportBlocked(caseBuildDetection.value) &&
+    numberForm.invalid.value.length === 0
 )
 
 const hasLargeFiles = computed(() => {
@@ -392,15 +395,6 @@ const pipelineLabel = computed(() => {
   return `${callers.size} callers`
 })
 
-const hasFiltersApplied = computed(
-  () =>
-    filters.value.passOnly === true ||
-    filters.value.minQual !== null ||
-    filters.value.minGq !== null ||
-    filters.value.minDp !== null ||
-    isBedApplied.value
-)
-
 const activeFilterCount = computed(() => {
   let count = 0
   if (filters.value.passOnly === true) count++
@@ -422,35 +416,34 @@ function useSuggestedBed(): void {
   filters.value = { ...filters.value, bedPath: suggestedBedFile.value }
 }
 
-// ---------------------------------------------------------------------------
 // Progress phase
-// ---------------------------------------------------------------------------
 const fileStatuses = ref(new Map<string, FileStatusEntry>())
 const currentFile = ref<string | null>(null)
 const overallPercent = ref(0)
 
 let cleanupProgress: (() => void) | null = null
 
-// ---------------------------------------------------------------------------
 // Summary phase
-// ---------------------------------------------------------------------------
 const importResult = ref<MultiFileImportResult | null>(null)
 
-// ---------------------------------------------------------------------------
 // Dialog lifecycle
-// ---------------------------------------------------------------------------
 watch(
   () => props.open,
   (open) => {
-    // Only reset when opening a FRESH session. If the user dismissed the
-    // dialog via "Continue in Background" while an import was running and
-    // is now reopening it (via ImportStatusBar's Expand button), we want
-    // to resume in the progress phase with the running state intact.
-    if (open && phase.value !== 'progress') {
-      resetToSelect()
-    }
+    // Only reset when opening a FRESH session. After "Continue in Background"
+    // reopening resumes the running import, or shows how it failed.
+    if (open && phase.value !== 'progress' && !unseenOutcome) resetToSelect()
+    if (open) unseenOutcome = false
   }
 )
+
+// The files were prepared for, and "View case" leads to, the database that was open before.
+onDatabaseSwitch(() => {
+  if (phase.value === 'progress') return
+  discardStagedUploads()
+  resetToSelect()
+  unseenOutcome = false
+})
 
 onMounted(() => {
   if (api === undefined) return
@@ -475,9 +468,7 @@ function discardStagedUploads(): void {
     ...(previewResult.value?.files.map((f) => f.filePath) ?? []),
     filters.value.bedPath
   ].filter((p): p is string => typeof p === 'string' && p.length > 0)
-  if (refs.length > 0) {
-    window.dispatchEvent(new CustomEvent('varlens:web-upload-discard', { detail: { refs } }))
-  }
+  if (refs.length > 0) importStore.discardUploads(refs)
 }
 
 function handleClose(): void {
@@ -570,10 +561,6 @@ async function loadPreview(filePaths: string[]): Promise<void> {
     const result = unwrapIpcResult(await api.import.vcfMultiPreview(filePaths))
     previewResult.value = result
     caseName.value = result.suggestedCaseName
-
-    // Auto-detect BED suggestion when only one sibling BED exists and warrants use
-    // (No automatic selection — only show as suggestion to user.)
-
     phase.value = 'review'
   } catch (err) {
     handleError('VCF preview failed', err)
@@ -615,8 +602,8 @@ async function startImport(): Promise<void> {
   // "Continue in Background" — matches the JSON batch import flow.
   importStore.startImport(specs.length)
 
+  errorMessage.value = null
   phase.value = 'progress'
-
   try {
     // Map the wizard's filter state into the serializable IPC payload shape.
     // Only meaningful filter content is sent; an empty payload skips the filter
@@ -645,8 +632,7 @@ async function startImport(): Promise<void> {
       )
     )
 
-    // Reconcile final per-file statuses with server results
-    const serverResult = result as MultiFileImportResult
+    const serverResult = completeMultiFileResult(result, specs)
     for (const fileRes of serverResult.files) {
       markFileStatus(fileRes.filePath, {
         ...(fileRes.error !== undefined
@@ -671,9 +657,16 @@ async function startImport(): Promise<void> {
       caseName: caseName.value.trim(),
       variantCount: serverResult.totalVariants
     })
+    // After the success message of `case-imported`: this one must win.
+    const failed = serverResult.files.filter((file) => file.error !== undefined)
+    if (failed.length > 0) {
+      notifyIfClosed(
+        `Case "${caseName.value.trim()}" is incomplete. Not imported: ` +
+          failed.map((file) => fileName(file.filePath)).join(', ')
+      )
+    }
   } catch (err) {
-    // Preserve SerializableError user messages instead of stringifying the object.
-    const message = formatErrorMessage(err, String(err))
+    const message = formatError(err)
     logService.error(`Multi-file VCF import failed: ${message}`, 'VcfImportDialog')
     // Mark current file as errored
     if (currentFile.value !== null) {
@@ -682,20 +675,27 @@ async function startImport(): Promise<void> {
     errorMessage.value = message
     // Clear the background pill — the import stopped.
     importStore.reset()
+    if (isFromOtherDatabase(err)) {
+      const text = IMPORT_MESSAGES.stoppedBySwitch([caseName.value.trim()])
+      return showSnack(text, 'error', { timeout: -1 })
+    }
     // Return to review so the user can retry or adjust
     phase.value = 'review'
+    notifyIfClosed(`VCF import of "${caseName.value.trim()}" did not finish: ${message}`)
   }
 }
 
-/**
- * Progress events from the backend are now tagged with an explicit
- * `fileIndex` + `filePath` (see `startMultiFileImport#wrapCallbacksForFile`
- * and the `ProgressUpdate` type). The previous implementation had to
- * infer file transitions from a "count reset" heuristic, which
- * occasionally misattributed counts between files (for example the CNV
- * file's card would display the SV file's cumulative count after a fast
- * transition). Now we trust the backend's identification completely.
- */
+/** Report errors of an import the user sent to the background; they stay until read. */
+function notifyIfClosed(message: string): void {
+  if (props.open) return
+  unseenOutcome = true
+  showSnack(message, 'error', {
+    timeout: -1,
+    action: { text: 'Details', callback: () => emit('update:open', true) }
+  })
+}
+
+/** Backend events name their file (`startMultiFileImport#wrapCallbacksForFile`). */
 function handleProgressUpdate(update: ProgressUpdate): void {
   if (phase.value !== 'progress' || previewResult.value === null) return
 
@@ -773,9 +773,7 @@ function markFileStatus(filePath: string, entry: Partial<FileStatusEntry>): void
   fileStatuses.value = next
 }
 
-// ---------------------------------------------------------------------------
 // Summary actions
-// ---------------------------------------------------------------------------
 function handleViewCase(): void {
   if (importResult.value === null) return
   selectCase({
@@ -787,17 +785,8 @@ function handleViewCase(): void {
   handleClose()
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-function fileName(filePath: string): string {
-  const normalized = filePath.replace(/\\/g, '/')
-  const idx = normalized.lastIndexOf('/')
-  return idx === -1 ? normalized : normalized.slice(idx + 1)
-}
-
 function handleError(context: string, err: unknown): void {
-  const message = formatErrorMessage(err, String(err))
+  const message = formatError(err)
   errorMessage.value = `${context}: ${message}`
   logService.error(`${context}: ${message}`, 'VcfImportDialog')
 }

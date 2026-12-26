@@ -1,16 +1,15 @@
-import { Pool } from 'pg'
-
-import { buildPostgresPoolConfig, type PostgresStorageConfig } from '../config'
+import type { PostgresStorageConfig } from '../config'
 import { classifyPostgresFailureMessage } from './PostgresHealthDiagnostics'
 import { PostgresStorageSession } from './PostgresStorageSession'
 import { POSTGRES_MIGRATIONS } from './migrations/definitions'
 import { PostgresMigrationRunner } from './migrations/PostgresMigrationRunner'
+import { createPostgresPool } from './postgres-pool'
 import { wrapPoolForCounters } from './query-counters'
 
 export async function createPostgresStorageSession(
   config: PostgresStorageConfig
 ): Promise<PostgresStorageSession> {
-  const pool = new Pool(buildPostgresPoolConfig(config))
+  const pool = createPostgresPool(config)
 
   try {
     const migrationResult = await new PostgresMigrationRunner(

@@ -41,6 +41,16 @@ export function isTrioMode(mode: string): boolean {
   return (TRIO_MODES as readonly string[]).includes(mode)
 }
 
+/** Over a large cohort a page of these takes seconds: it reads every child and its parents. */
+const SLOW_COHORT_MODES: readonly string[] = [
+  'candidate_compound_het',
+  'compound_het',
+  'de_novo',
+  'autosomal_dominant'
+]
+export const areSlowModes = (modes: readonly string[]): boolean =>
+  modes.some((mode) => SLOW_COHORT_MODES.includes(mode))
+
 export interface InheritanceModeMeta {
   mode: InheritanceMode
   abbr: string
@@ -48,6 +58,7 @@ export interface InheritanceModeMeta {
   /** What the filter selects and what it does not establish. */
   help: string
   requiresFamily: boolean
+  /** Fill of the selected chip: a Vuetify colour whose text on it has a contrast of 4.5 or more. */
   color: string
 }
 
@@ -69,7 +80,7 @@ export const INHERITANCE_MODE_META: Record<
     label: 'Heterozygous',
     help: 'One copy of the variant (0/1), including assumed het calls (1/. or ./1), whose other allele is missing.',
     requiresFamily: false,
-    color: 'blue'
+    color: 'blue-darken-2'
   },
   x_hemizygous: {
     mode: 'x_hemizygous',
@@ -77,7 +88,7 @@ export const INHERITANCE_MODE_META: Record<
     label: 'X-linked hemizygous',
     help: 'On chrX: a haploid call (1), or 1/1 unless the sex of the case is female (a female 1/1 is homozygous). A case of unknown, other or unset sex keeps 1/1. Pseudoautosomal regions are not told apart.',
     requiresFamily: false,
-    color: 'pink'
+    color: 'pink-darken-2'
   },
   candidate_compound_het: {
     mode: 'candidate_compound_het',
@@ -91,9 +102,9 @@ export const INHERITANCE_MODE_META: Record<
     mode: 'de_novo',
     abbr: 'DN',
     label: 'De novo',
-    help: 'Het (including assumed het calls) or haploid (1) in the proband, or 1/1 on chrX when the sex of the case is male, and neither parent has a call at the variant other than reference. A parent without a row counts as a non-carrier: reference and uncovered sites are not stored. An uncalled parent withholds the variant.',
+    help: 'Het (including assumed het calls) or haploid (1) in the proband, or 1/1 on chrX when the sex of the case is male, and neither parent has a call at the variant other than reference. A parent without a row counts as a non-carrier: reference and uncovered sites are not stored. An uncalled parent withholds the variant. Needs a father and a mother in the analysis group: without both, no variant matches.',
     requiresFamily: true,
-    color: 'red'
+    color: 'red-darken-2'
   },
   autosomal_recessive: {
     mode: 'autosomal_recessive',
@@ -109,7 +120,7 @@ export const INHERITANCE_MODE_META: Record<
     label: 'Compound het (one from each parent)',
     help: 'Het variants (including assumed het calls) of one gene inherited from opposite parents: one parent carries the variant and the other has a reference call or is without a row. Variants both parents carry, or with an uncalled parent, are left out.',
     requiresFamily: true,
-    color: 'deep-orange'
+    color: 'deep-orange-darken-4'
   },
   autosomal_dominant: {
     mode: 'autosomal_dominant',
@@ -125,7 +136,7 @@ export const INHERITANCE_MODE_META: Record<
     label: 'X-linked recessive',
     help: 'On non-PAR chrX: hemizygous in a male proband or homozygous (1/1) in a female proband, with a het carrier mother (if in the group) and a reference unaffected father (if in the group).',
     requiresFamily: true,
-    color: 'teal'
+    color: 'teal-darken-2'
   },
   x_dominant: {
     mode: 'x_dominant',

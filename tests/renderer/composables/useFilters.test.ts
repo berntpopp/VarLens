@@ -1,16 +1,16 @@
 /**
  * Unit tests for useFilters composable
  *
- * Tests bidirectional preset/custom sync, filter state management,
+ * Tests filter state management,
  * hasActiveFilters computed, clear methods, and IPC parameter generation.
  *
  * Uses createFilters() factory directly — each test gets its own instance.
  */
 
 import { describe, it, expect, afterEach } from 'vitest'
-import { nextTick } from 'vue'
 import { withSetup } from '../../utils/test-helpers'
 import { createFilters } from '@renderer/composables/useFilters'
+import { createFilterState } from '../../../src/shared/filters/filterDefaults'
 
 describe('useFilters', () => {
   let app: { unmount: () => void }
@@ -46,16 +46,6 @@ describe('useFilters', () => {
       app = appInstance
 
       expect(result.selectedImpactPresets.value).toEqual([])
-      expect(result.selectedAfPreset.value).toBeNull()
-      expect(result.selectedCaddPreset.value).toBeNull()
-    })
-
-    it('initializes with no custom inputs', () => {
-      const [result, appInstance] = withSetup(() => createFilters())
-      app = appInstance
-
-      expect(result.customGnomadAf.value).toBeNull()
-      expect(result.customCadd.value).toBeNull()
     })
 
     it('hasActiveFilters returns false for initial state', () => {
@@ -115,12 +105,13 @@ describe('useFilters', () => {
       expect(result.hasActiveFilters.value).toBe(true)
     })
 
-    it('returns false when maxGnomadAf is 0', () => {
+    // 0 = only variants gnomAD has never seen (or without a frequency)
+    it('returns true when maxGnomadAf is 0', () => {
       const [result, appInstance] = withSetup(() => createFilters())
       app = appInstance
 
       result.filters.value.maxGnomadAf = 0
-      expect(result.hasActiveFilters.value).toBe(false)
+      expect(result.hasActiveFilters.value).toBe(true)
     })
 
     it('returns true when minCadd is set (>= 0)', () => {
@@ -152,22 +143,6 @@ describe('useFilters', () => {
       app = appInstance
 
       result.selectedImpactPresets.value = ['high']
-      expect(result.hasActiveFilters.value).toBe(true)
-    })
-
-    it('returns true when AF preset is selected', () => {
-      const [result, appInstance] = withSetup(() => createFilters())
-      app = appInstance
-
-      result.selectedAfPreset.value = 0.01
-      expect(result.hasActiveFilters.value).toBe(true)
-    })
-
-    it('returns true when CADD preset is selected', () => {
-      const [result, appInstance] = withSetup(() => createFilters())
-      app = appInstance
-
-      result.selectedCaddPreset.value = 15
       expect(result.hasActiveFilters.value).toBe(true)
     })
 
@@ -230,26 +205,10 @@ describe('useFilters', () => {
       app = appInstance
 
       result.selectedImpactPresets.value = ['high']
-      result.selectedAfPreset.value = 0.01
-      result.selectedCaddPreset.value = 15
 
       result.clearAllFilters()
 
       expect(result.selectedImpactPresets.value).toEqual([])
-      expect(result.selectedAfPreset.value).toBeNull()
-      expect(result.selectedCaddPreset.value).toBeNull()
-    })
-
-    it('clears all custom inputs', () => {
-      const [result, appInstance] = withSetup(() => createFilters())
-      app = appInstance
-
-      result.customGnomadAf.value = 5
-      result.customCadd.value = 20
-      result.clearAllFilters()
-
-      expect(result.customGnomadAf.value).toBeNull()
-      expect(result.customCadd.value).toBeNull()
     })
   })
 
@@ -288,34 +247,26 @@ describe('useFilters', () => {
       expect(result.filters.value.consequences).toEqual([])
     })
 
-    it('clears frequency filter and associated preset/custom', () => {
+    it('clears frequency filter', () => {
       const [result, appInstance] = withSetup(() => createFilters())
       app = appInstance
 
       result.filters.value.maxGnomadAf = 0.01
-      result.selectedAfPreset.value = 0.01
-      result.customGnomadAf.value = 1
 
       result.clearFilter('frequency')
 
       expect(result.filters.value.maxGnomadAf).toBeNull()
-      expect(result.selectedAfPreset.value).toBeNull()
-      expect(result.customGnomadAf.value).toBeNull()
     })
 
-    it('clears CADD filter and associated preset/custom', () => {
+    it('clears CADD filter', () => {
       const [result, appInstance] = withSetup(() => createFilters())
       app = appInstance
 
       result.filters.value.minCadd = 20
-      result.selectedCaddPreset.value = 15
-      result.customCadd.value = 25
 
       result.clearFilter('cadd')
 
       expect(result.filters.value.minCadd).toBeNull()
-      expect(result.selectedCaddPreset.value).toBeNull()
-      expect(result.customCadd.value).toBeNull()
     })
 
     it('clears impact presets', () => {
@@ -338,174 +289,6 @@ describe('useFilters', () => {
       result.clearFilter('search')
 
       expect(result.searchTerm.value).toBe('')
-    })
-  })
-
-  describe('Bidirectional preset/custom sync', () => {
-    // '' is what v-model.number leaves in an emptied field, null is the clear (X) button
-    it.each([
-      ['emptying', ''],
-      ['the clear button on', null]
-    ])('%s the custom CADD field clears the filter (#504)', async (_how, empty) => {
-      const [result, appInstance] = withSetup(() => createFilters())
-      app = appInstance
-      result.customCadd.value = 22
-      await nextTick()
-
-      result.customCadd.value = empty as unknown as number
-      await nextTick()
-
-      expect(result.filters.value.minCadd).toBeNull()
-    })
-
-    it.each([
-      ['emptying', ''],
-      ['the clear button on', null]
-    ])('%s the custom AF field clears the filter', async (_how, empty) => {
-      const [result, appInstance] = withSetup(() => createFilters())
-      app = appInstance
-      result.customGnomadAf.value = 0.5
-      await nextTick()
-
-      result.customGnomadAf.value = empty as unknown as number
-      await nextTick()
-
-      expect(result.filters.value.maxGnomadAf).toBeNull()
-    })
-
-    it('setting customGnomadAf to 0 clears maxGnomadAf when no preset selected', async () => {
-      const [result, appInstance] = withSetup(() => createFilters())
-      app = appInstance
-      result.filters.value.maxGnomadAf = 0.01
-      result.customGnomadAf.value = 0
-      await nextTick()
-
-      expect(result.filters.value.maxGnomadAf).toBeNull()
-    })
-
-    it('a custom AF typed over an active preset stays applied', async () => {
-      const [result, appInstance] = withSetup(() => createFilters())
-      app = appInstance
-      result.selectedAfPreset.value = 0.01
-      await nextTick()
-
-      result.customGnomadAf.value = 0.5
-      await nextTick()
-
-      expect(result.filters.value.maxGnomadAf).toBe(0.005)
-      expect(result.selectedAfPreset.value).toBeNull()
-      expect(result.customGnomadAf.value).toBe(0.5)
-    })
-
-    it('a custom CADD typed over an active preset stays applied', async () => {
-      const [result, appInstance] = withSetup(() => createFilters())
-      app = appInstance
-      result.selectedCaddPreset.value = 20
-      await nextTick()
-
-      result.customCadd.value = 22
-      await nextTick()
-
-      expect(result.filters.value.minCadd).toBe(22)
-      expect(result.selectedCaddPreset.value).toBeNull()
-      expect(result.customCadd.value).toBe(22)
-    })
-
-    it('deselecting a preset chip removes its filter', async () => {
-      const [result, appInstance] = withSetup(() => createFilters())
-      app = appInstance
-      result.selectedAfPreset.value = 0.01
-      result.selectedCaddPreset.value = 20
-      await nextTick()
-
-      result.selectedAfPreset.value = null
-      result.selectedCaddPreset.value = null
-      await nextTick()
-
-      expect(result.filters.value.maxGnomadAf).toBeNull()
-      expect(result.filters.value.minCadd).toBeNull()
-    })
-
-    it('setting selectedAfPreset updates maxGnomadAf and clears customGnomadAf', async () => {
-      const [result, appInstance] = withSetup(() => createFilters())
-      app = appInstance
-
-      result.customGnomadAf.value = 5
-      await nextTick()
-
-      result.selectedAfPreset.value = 0.01
-      await nextTick()
-
-      expect(result.filters.value.maxGnomadAf).toBe(0.01)
-      expect(result.customGnomadAf.value).toBeNull()
-    })
-
-    it('setting customGnomadAf (> 0) updates maxGnomadAf and clears selectedAfPreset', async () => {
-      const [result, appInstance] = withSetup(() => createFilters())
-      app = appInstance
-
-      // First clear any preset
-      result.selectedAfPreset.value = null
-      await nextTick()
-
-      // Then set custom value
-      result.customGnomadAf.value = 5 // 5% -> 0.05 decimal
-      await nextTick()
-
-      expect(result.filters.value.maxGnomadAf).toBe(0.05)
-      expect(result.selectedAfPreset.value).toBeNull()
-    })
-
-    it('setting selectedCaddPreset updates minCadd and clears customCadd', async () => {
-      const [result, appInstance] = withSetup(() => createFilters())
-      app = appInstance
-
-      result.customCadd.value = 25
-      await nextTick()
-
-      result.selectedCaddPreset.value = 15
-      await nextTick()
-
-      expect(result.filters.value.minCadd).toBe(15)
-      expect(result.customCadd.value).toBeNull()
-    })
-
-    it('setting customCadd (>= 0) updates minCadd and clears selectedCaddPreset', async () => {
-      const [result, appInstance] = withSetup(() => createFilters())
-      app = appInstance
-
-      // First clear any preset
-      result.selectedCaddPreset.value = null
-      await nextTick()
-
-      // Then set custom value
-      result.customCadd.value = 20
-      await nextTick()
-
-      expect(result.filters.value.minCadd).toBe(20)
-      expect(result.selectedCaddPreset.value).toBeNull()
-    })
-
-    it('validates customGnomadAf range (0-100)', async () => {
-      const [result, appInstance] = withSetup(() => createFilters())
-      app = appInstance
-
-      result.customGnomadAf.value = 150 // Invalid - exceeds max
-      await nextTick()
-
-      expect(result.customGnomadAf.value).toBeNull()
-      expect(result.filters.value.maxGnomadAf).toBeNull()
-    })
-
-    it('validates customCadd range (0-60)', async () => {
-      const [result, appInstance] = withSetup(() => createFilters())
-      app = appInstance
-
-      result.customCadd.value = 70 // Invalid - exceeds max
-      await nextTick()
-
-      expect(result.customCadd.value).toBeNull()
-      expect(result.filters.value.minCadd).toBeNull()
     })
   })
 
@@ -647,5 +430,55 @@ describe('useFilters: carrier cap (#455)', () => {
     } finally {
       app.unmount()
     }
+  })
+
+  describe('Filters on what a carrier has', () => {
+    const NAMES = {
+      tag: (id: number) => (id === 4 ? 'Candidate' : undefined),
+      family: (id: number) => (id === 2 ? 'Smith' : undefined)
+    }
+    const chips = (f: ReturnType<typeof createFilters>) =>
+      f.activeFiltersList.value.map(({ id, value }) => [id, value])
+
+    it('reads global annotations by default and has a chip only for another scope', () => {
+      const f = createFilters()
+      expect(f.filters.value.annotationScope).toBe('all')
+      f.filters.value.annotationScope = 'case'
+      expect(chips(f)).toEqual([]) // it changes nothing without an annotation filter
+      f.filters.value.starredOnly = true
+      expect(chips(f)).toEqual([
+        ['starred', 'only'],
+        ['annotationScope', "Carrier's own"]
+      ])
+      f.clearFilter('annotationScope')
+      expect(f.filters.value.annotationScope).toBe('all')
+      f.filters.value.annotationScope = 'case'
+      f.clearAllFilters()
+      expect(f.filters.value.annotationScope).toBe('all')
+    })
+
+    it('names the tags and the family on the chips', () => {
+      const f = createFilters(NAMES)
+      f.filters.value.tagIds = [4, 5]
+      f.filters.value.inheritanceModes = ['homozygous']
+      expect(chips(f)).toEqual([
+        ['tags', 'Candidate, tag 5'],
+        ['inheritance', 'HOM']
+      ])
+      f.filters.value.inheritanceModes = ['de_novo']
+      expect(chips(f)[1]).toEqual(['inheritance', 'DN (any family)'])
+      f.filters.value.analysisGroupId = 2
+      expect(chips(f)[1]).toEqual(['inheritance', 'DN (Smith)'])
+
+      f.clearFilter('inheritance')
+      f.clearFilter('tags')
+      expect(f.filters.value.analysisGroupId).toBeNull()
+      expect(f.hasActiveFilters.value).toBe(false)
+    })
+
+    it('has every filter field of the case view', () => {
+      const f = createFilters()
+      expect(Object.keys(f.filters.value).sort()).toEqual(Object.keys(createFilterState()).sort())
+    })
   })
 })

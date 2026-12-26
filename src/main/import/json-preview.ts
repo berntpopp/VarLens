@@ -17,6 +17,7 @@ import { isJsonNumberText } from '../../shared/filters/info-value'
 import { jsonValueText } from '../../shared/utils/import-field-profile'
 import { parseHeader } from '../workers/import-mapper-pipeline'
 import { createDataPipeline } from './format-detection'
+import { jsonVariantPaths } from './json-array-stream'
 import { columnarCellText, type ColumnarHeaderItem } from './transforms/FieldMapper'
 import type { ColumnIndices } from './config/fieldMapping'
 import type { RawVariantRow } from './types'
@@ -86,11 +87,9 @@ export async function getJsonFieldPreview(
   const collector = new FieldCollector()
   let readRow: (value: unknown) => void
   if (formatInfo.format === 'columnar') {
-    const wrapped = formatInfo.wrapped !== false
-    const headerPath = wrapped ? `${formatInfo.caseKey}.header` : 'header'
     let header: Awaited<ReturnType<typeof parseHeader>>
     try {
-      header = await parseHeader(filePath, headerPath)
+      header = await parseHeader(filePath, jsonVariantPaths(formatInfo).header ?? [])
     } catch (error) {
       stream.destroy() // the data stream is already open
       throw error

@@ -1,5 +1,6 @@
-import { whereSeverity } from './severity-filter'
+import { whereFunc, whereSeverity } from './severity-filter'
 import { escapeLikePattern } from '../search/search-clause-emitter'
+import { LONG_SPAN_BP, longSpanSql } from '../../../shared/genome/sequence-end'
 import { contigQueryNames, intervalsForAllSpellings } from '../../../shared/utils/contig'
 import { sql, type Kysely } from 'kysely'
 import type { VarlensDatabase } from '../../../shared/types/database-schema'
@@ -29,7 +30,7 @@ export function applyAnnotationValueFilters(
           filter.consequence !== '',
         (qb) => qb.where('consequence', '=', filter.consequence!)
       )
-      .$if((filter.funcs?.length ?? 0) > 0, (qb) => qb.where('func', 'in', filter.funcs!))
+      .$if((filter.funcs?.length ?? 0) > 0, (qb) => whereFunc(qb, filter.funcs!))
       .$if((filter.clinvars?.length ?? 0) > 0, (qb) =>
         whereSeverity(qb, 'clinvar', filter.clinvars!)
       )
@@ -127,12 +128,12 @@ export function applyPanelIntervalFilter(
   const requested = filter.panel_intervals.length
   const panelIntervals = intervalsForAllSpellings(filter.panel_intervals)
   if (forceOrChain === true) {
-    // Rows starting inside a region: region-driven, one two-sided index range
-    // each (seeking `pos <= end` alone walks the case's chromosome per region).
-    // Spanning rows starting before one: no index holds case_id and end_pos,
-    // so the case's rows with an end_pos are read once and tested per region.
+    // Rows starting inside a region or shortly before: region-driven, one
+    // two-sided index range each (seeking `pos <= end` alone walks the case's
+    // chromosome per region). Long spans starting before one: no index holds
+    // case_id and end_pos, so the case is read once and only they are tested.
     return query.where(
-      sql<boolean>`variants.id IN (WITH iv(chr, s, e) AS MATERIALIZED (SELECT value ->> 'chr', value ->> 'start', value ->> 'end' FROM json_each(${JSON.stringify(panelIntervals)})) SELECT pv.id FROM iv CROSS JOIN variants pv WHERE pv.case_id = ${filter.case_id} AND pv.chr = iv.chr AND pv.pos BETWEEN iv.s AND iv.e AND COALESCE(pv.end_pos, pv.pos) >= iv.s UNION ALL SELECT pv.id FROM variants pv WHERE pv.case_id = ${filter.case_id} AND pv.end_pos IS NOT NULL AND EXISTS (SELECT 1 FROM iv WHERE iv.chr = pv.chr AND pv.end_pos >= iv.s AND pv.pos < iv.s))`
+      sql<boolean>`variants.id IN (WITH iv(chr, s, e) AS MATERIALIZED (SELECT value ->> 'chr', value ->> 'start', value ->> 'end' FROM json_each(${JSON.stringify(panelIntervals)})) SELECT pv.id FROM iv CROSS JOIN variants pv WHERE pv.case_id = ${filter.case_id} AND pv.chr = iv.chr AND pv.pos BETWEEN iv.s - ${sql.raw(String(LONG_SPAN_BP))} AND iv.e AND COALESCE(pv.end_pos, pv.pos) >= iv.s UNION ALL SELECT pv.id FROM variants pv WHERE pv.case_id = ${filter.case_id} AND ${sql.raw(longSpanSql('pv.'))} AND EXISTS (SELECT 1 FROM iv WHERE iv.chr = pv.chr AND pv.end_pos >= iv.s AND pv.pos < iv.s))`
     )
   }
   if (requested < PANEL_TEMP_TABLE_THRESHOLD) {

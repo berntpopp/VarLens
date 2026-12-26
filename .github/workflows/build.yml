@@ -13,10 +13,12 @@ permissions:
   pull-requests: read
 
 # Cancel stale in-flight runs on the same PR branch when a new push arrives.
-# Gated on pull_request so a push-to-main or release run is never cancelled
-# mid-flight. Pattern: https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency
+# Every other event gets a group of its own: `cancel-in-progress: false` only
+# protects the *running* job, while GitHub keeps one *pending* run per group, so
+# quick pushes to main dropped commits that release.yml then refused to publish.
+# Pattern: https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -266,6 +268,12 @@ jobs:
         if: runner.os == 'Linux'
         run: xvfb-run --auto-servernum --server-args="-screen 0 1280x960x24" npx playwright test tests/e2e/startup-smoke.e2e.ts --workers=1
 
+      # VCF import, filter, export, ACMG classification and case delete through
+      # the UI, on a throwaway profile. ~30 s; mirrors `make core-flow-gates`.
+      - name: Run core flow gates (Linux)
+        if: runner.os == 'Linux'
+        run: make core-flow-gates
+
       # Table interaction-quality gates (audit 2026-10-06 §9): CLS <= 0.02 and
       # INP < 200 ms per case/cohort interaction, one visible-page query per
       # sort, no stale render under a delayed first response. ~35 s on the
@@ -430,7 +438,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:16
+        image: postgres:16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
         env:
           POSTGRES_DB: varlens_web_ci
           POSTGRES_USER: varlens

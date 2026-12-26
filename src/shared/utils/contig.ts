@@ -11,6 +11,14 @@
 import { GENOME_BUILDS, IMPORTABLE_GENOME_BUILDS } from '../config/genome-builds.config'
 import { normalizeContigName } from '../sql/chromosome-order'
 
+/**
+ * Rows with a longer chromosome name are skipped, with a reason, by every
+ * import: PostgreSQL indexes hold the name whole (at most 2,704 bytes), and the
+ * names in the reference dictionaries are far shorter.
+ */
+export const MAX_CONTIG_NAME_CHARS = 255
+export const CONTIG_NAME_TOO_LONG = `chromosome name exceeds ${MAX_CONTIG_NAME_CHARS} characters`
+
 const PRIMARY: ReadonlySet<string> = new Set([
   ...Array.from({ length: 22 }, (_, i) => String(i + 1)),
   'X',

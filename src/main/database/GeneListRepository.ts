@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-import { BaseRepository } from './BaseRepository'
+import { BaseRepository, laterStamp } from './BaseRepository'
 import type { GeneList, GeneListWithCount, RegionFile } from './types'
 import { TransactionError } from './errors'
 import { MAX_BED_FILTER_DECOMPRESSED_BYTES } from '../import/vcf/bed-filter'
@@ -45,13 +45,16 @@ export class GeneListRepository extends BaseRepository {
   }
 
   updateGeneList(id: number, updates: { name?: string; description?: string | null }): GeneList {
-    const now = Date.now()
-    const updateObj: Record<string, string | number | null> = { updated_at: now }
+    const updateObj: Record<string, string | null> = {}
     if (updates.name !== undefined) updateObj.name = updates.name
     if (updates.description !== undefined) updateObj.description = updates.description
 
     return this.execFirst<GeneList>(
-      this.kysely.updateTable('gene_lists').set(updateObj).where('id', '=', id).returningAll()
+      this.kysely
+        .updateTable('gene_lists')
+        .set({ ...updateObj, updated_at: laterStamp() })
+        .where('id', '=', id)
+        .returningAll()
     ) as GeneList
   }
 
@@ -86,7 +89,7 @@ export class GeneListRepository extends BaseRepository {
       this.execRun(
         this.kysely
           .updateTable('gene_lists')
-          .set({ updated_at: Date.now() })
+          .set({ updated_at: laterStamp() })
           .where('id', '=', listId)
       )
     })

@@ -51,6 +51,8 @@ export interface CaseDeleteJobRunnerOptions {
   pauseBetweenBatchesMs?: number
   /** Called with every job snapshot together with the user that started it. */
   onJobChanged?: (job: Job, ownerUserId: number | undefined) => void
+  /** From now on nobody can read the case; its rows are deleted after this. */
+  onCaseHidden?: (caseId: number) => void
 }
 
 export class CaseNotFoundError extends Error {
@@ -138,10 +140,15 @@ export class PostgresCaseDeleteJobs {
     return this.start({ mode: 'ids', ids })
   }
 
-  /** Abort between purge batches and wait for the running job to stop. */
+  /** Abort between purge batches; `resumePending()` finishes the job at the next boot. */
+  interrupt(): void {
+    this.shutdown.abort()
+  }
+
+  /** {@link interrupt} and wait for the running job to stop. */
   async close(): Promise<void> {
     this.unsubscribePrune?.()
-    this.shutdown.abort()
+    this.interrupt()
     await Promise.all([...this.running])
   }
 
@@ -163,6 +170,7 @@ export class PostgresCaseDeleteJobs {
       try {
         const hidden = await lifecycle.hideCase(caseId)
         if (hidden.state !== 'missing') {
+          this.options.onCaseHidden?.(caseId)
           await lifecycle.completeHiddenDeletion(caseId, hidden, {
             batchSize: this.options.batchSize,
             pauseBetweenBatchesMs: this.options.pauseBetweenBatchesMs,

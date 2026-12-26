@@ -3,6 +3,7 @@ import vue from '@vitejs/plugin-vue'
 import vuetify from 'vite-plugin-vuetify'
 import { resolve } from 'path'
 import pkg from './package.json'
+import { pdbeMolstarCycle } from './scripts/web/pdbe-molstar-cycle'
 
 export default defineConfig({
   main: {
@@ -28,6 +29,7 @@ export default defineConfig({
             __dirname,
             'src/main/workers/rebuild-summary-worker.ts'
           ),
+          'file-worker': resolve(__dirname, 'src/main/workers/file-worker.ts'),
           'db-worker': resolve(__dirname, 'src/main/workers/db-worker.ts'),
           'write-worker': resolve(__dirname, 'src/main/workers/write-worker.ts'),
           'zip-worker': resolve(__dirname, 'src/main/import/zip-worker.ts'),
@@ -62,14 +64,14 @@ export default defineConfig({
       ],
       dedupe: ['vue']
     },
-    plugins: [vue(), vuetify({ autoImport: true })],
+    plugins: [vue(), vuetify({ autoImport: true }), pdbeMolstarCycle()],
     define: {
       __APP_VERSION__: JSON.stringify(pkg.version)
     },
     build: {
       minify: 'esbuild',
       cssMinify: true,
-      // Inline small assets to avoid extra file-protocol round-trips in Electron
+      // Inline small assets to avoid extra protocol round-trips in Electron
       assetsInlineLimit: 8192,
       rollupOptions: {
         output: {

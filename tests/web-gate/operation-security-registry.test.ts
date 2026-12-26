@@ -17,6 +17,7 @@ import {
   DISPATCHER_SECURITY_MAP,
   HTTP_ROUTE_SECURITY_MAP
 } from '../../src/web/server/security/operation-security-map'
+import { AUDIT_TARGETS, auditTargets } from '../../src/web/server/security/audit-targets'
 import { READ_TASK_TYPES, WRITE_TASK_TYPES } from '../../src/web/server/task-types'
 import { isPublicApiPath } from '../../src/web/server/auth'
 import { makeDeps } from './helpers/dispatcher-adapters'
@@ -94,15 +95,73 @@ describe('operation security registry', () => {
       'auth:reactivateUser',
       'auth:resetPassword',
       'auth:setRole',
+      // The transaction that hides a case writes its row.
+      'cases:delete',
+      'cases:deleteAll',
+      'cases:deleteBatch',
+      'cases:startDelete',
+      // Audited when the analysis ends, with its outcome.
+      'cohort:runAssociation',
       // Outbound reference lookups write their own egress audit row (P-C).
       'gnomad:getClinVarVariants',
       'gnomad:getVariants',
+      // Audited when the import ends, with its outcome.
+      'import:start',
+      'import:startMultiFile',
       'myvariant:fetch',
       'panels:searchPanelApp',
       'reference-services:setPolicy',
       'spliceai:fetch'
     ])
   })
+
+  test('every write the wrapper audits says what it acted on, or why it does not', () => {
+    const audited = ENTRIES.filter(([, p]) => p.kind === 'write' && p.audit.mode === 'wrapper')
+    expect(
+      audited.map(([key]) => key).filter((key) => AUDIT_TARGETS[key] === undefined),
+      'add these methods to AUDIT_TARGETS'
+    ).toEqual([])
+    for (const [key, target] of Object.entries(AUDIT_TARGETS)) {
+      expect(DISPATCHER_SECURITY_MAP[key]?.audit.mode, key).toBe('wrapper')
+      if (typeof target === 'string') expect(target, key).toMatch(/^[A-Z].{19,}\.$/)
+    }
+  })
+
+  test.each<[string, unknown[], unknown, object[]]>([
+    ['case-metadata:upsert', [7, { notes: 'x' }], undefined, [{ case_id: 7 }]],
+    ['case-metadata:assignCohort', [7, 3], undefined, [{ case_id: 7, object_id: 3 }]],
+    ['case-metadata:createCohort', ['Trio', null], { id: 3 }, [{ object_id: 3 }]],
+    ['case-comments:create', [7, 'note', 'x'], { id: 4 }, [{ case_id: 7, object_id: 4 }]],
+    ['case-comments:update', [4, 'x'], { id: 4, case_id: 7 }, [{ case_id: 7, object_id: 4 }]],
+    ['case-comments:delete', [4], { case_id: 7 }, [{ case_id: 7, object_id: 4 }]],
+    ['case-metrics:delete', [7, 3], undefined, [{ case_id: 7, object_id: 3 }]],
+    ['tags:removeVariantTag', [7, 9, 2], 1, [{ case_id: 7, variant_id: 9, object_id: 2 }]],
+    ['tags:assignVariantTag', [7, 9, 2], 1, [{ case_id: 7, variant_id: 9, object_id: 2 }]],
+    ['analysis-groups:removeMember', [5, 7], undefined, [{ case_id: 7, object_id: 5 }]],
+    ['batch-import:start', [['ref'], 'skip'], { accepted: true, jobId: 'j' }, []],
+    ['cases:resolveBuildReviews', [[]], undefined, [{}]],
+    [
+      'cases:resolveBuildReviews',
+      [
+        [
+          { caseId: 1, build: 'GRCh37' },
+          { caseId: 2, build: 'GRCh38' }
+        ]
+      ],
+      undefined,
+      [{ case_id: 1 }, { case_id: 2 }]
+    ],
+    ['presets:reorder', [[1, 2]], undefined, [{}]]
+  ])('%s names its target by id', (key, args, result, expected) => {
+    expect(auditTargets(key, args, result)).toEqual(expected)
+  })
+
+  test.each(['constructor', 'toString', '__proto__'])(
+    'no inherited method is a target: %s',
+    (key) => {
+      expect(auditTargets(key, [1], { id: 2 })).toEqual([{}])
+    }
+  )
 
   test('viewers can only perform self-service writes', () => {
     const viewerWrites = ENTRIES.filter(
@@ -127,9 +186,7 @@ describe('operation security registry', () => {
       'auth:setRole',
       'cases:deleteAll',
       'hpo:clearCache',
-      'myvariant:clearCache',
       'reference-services:setPolicy',
-      'spliceai:clearCache',
       'vep:clearCache'
     ])
   })

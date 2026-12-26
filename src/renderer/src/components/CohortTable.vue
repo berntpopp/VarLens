@@ -3,37 +3,13 @@
     <!-- IPC Error Banner -->
     <QueryErrorAlert :error="error" :stale="variants.length > 0" @retry="handleRetry" />
 
-    <!-- Rebuild indicator — the cohort summary table is rebuilt in a worker
-         whenever cases are imported/deleted, and the cohort view can't show
-         meaningful data until it finishes.
-         -
-         Design notes (see research in git history):
-         - A plain styled div (not v-alert/v-banner) avoids Vuetify theme
-           min-heights that fight scoped :deep overrides.
-         - The whole notice has a shimmer gradient sweeping left-to-right
-           so the motion is where the user is looking, not tucked into a
-           corner spinner (NN/g + Material M3 skeleton pattern).
-         - Elapsed seconds tick live; a cached last duration gives a soft ETA.
-         - rebuild-summary-worker is opaque (one 'complete' event), so all
-           progress signals are derived on the renderer side. -->
-    <div v-if="summaryStale" class="cohort-rebuild-notice" role="status" aria-live="polite">
-      <v-icon :icon="mdiDatabaseSync" size="14" class="cohort-rebuild-notice__icon" />
-      <span class="cohort-rebuild-notice__text">
-        <template v-if="rebuildPhaseLabel !== null">
-          {{ rebuildPhaseLabel }} ({{ rebuildPhaseIndex }}/{{ rebuildPhaseTotal }}) —
-          {{ rebuildElapsedSec }}s elapsed<span v-if="rebuildEtaLabel !== null">
-            ({{ rebuildEtaLabel }})</span
-          >
-        </template>
-        <template v-else>
-          Rebuilding cohort index — {{ rebuildElapsedSec }}s elapsed<span
-            v-if="rebuildEtaLabel !== null"
-          >
-            ({{ rebuildEtaLabel }})</span
-          >
-        </template>
-      </span>
-    </div>
+    <!-- The summary is rebuilt whenever cases are imported or deleted -->
+    <CohortRebuildNotice
+      :stale="summaryStale"
+      :phase-label="rebuildPhaseLabel"
+      :phase-index="rebuildPhaseIndex"
+      :phase-total="rebuildPhaseTotal"
+    />
 
     <!-- Filter Bar -->
     <!--
@@ -45,10 +21,12 @@
     -->
     <CohortFilterBar
       ref="cohortFilterBarRef"
-      :total-count="totalCount"
+      :total-count="resultCount"
+      :count-state="countState"
       :columns="orderedColumns.map((h) => ({ key: h.key, title: h.title }))"
       :visible-columns="visibleHeaders.map((h) => h.key)"
       :exporting="exporting"
+      :column-meta="columnMeta"
       :has-sort="hasSort"
       :column-active-filters="cohortDataTableRef?.columnActiveFilters ?? []"
       @filter-change="handleFilterChange"
@@ -70,6 +48,7 @@
       v-model:sort-by="sortBy"
       :variants="variants"
       :total-count="totalCount"
+      :count-state="countState"
       :loading="loading"
       :headers="visibleHeaders"
       :column-meta="columnMeta"
@@ -80,7 +59,7 @@
       :has-acmg-evidence="hasAcmgEvidence"
       :active-filters="cohortFilterBarRef?.activeFilters"
       :load-failed="error !== null"
-      @update:options="loadPage"
+      @update:options="loadCachedPage"
       @row-click="handleRowClick"
       @star-toggle="handleStarToggle"
       @acmg-select="handleAcmgSelect"
@@ -96,7 +75,11 @@
       "
       @clear-filter="cohortFilterBarRef?.handleClearFilter($event)"
       @clear-filters="cohortFilterBarRef?.handleClearAll()"
-    />
+    >
+      <template #footer-notice>
+        <ChangedElsewhereNotice :out-of-date="isOutOfDate" @refresh="refetchCurrentPage" />
+      </template>
+    </CohortDataTable>
 
     <!-- Annotation Dialogs (Comment, ACMG Evidence) -->
     <AnnotationDialogs
@@ -104,7 +87,7 @@
       :case-id="null"
       annotation-scope="all"
       :annotation-actions="annotationActions"
-      @changed="handleAnnotationChanged"
+      @changed="annotationSaved"
     />
 
     <!-- Export Snackbar -->
@@ -127,7 +110,6 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted, onActivated, onDeactivated } from 'vue'
-// Composables
 import { useOffsetPagination } from '../composables/useOffsetPagination'
 import { useCohortData } from '../composables/useCohortData'
 import { useFilters } from '../composables/useFilters'
@@ -138,30 +120,33 @@ import { useAcmgUndo } from '../composables/useAcmgUndo'
 import { useColumnPreferences } from '../composables/useColumnPreferences'
 import { useApiService } from '../composables/useApiService'
 import { logService } from '../services/LogService'
+import { exportNotice } from '../utils/export-notice'
 import { formatError } from '../utils/ipc-result'
 import { traceStart, traceEnd } from '../services/PerfTrace'
 import type { PerfBudgetKey } from '../../../shared/config/perf-budgets'
 import { useDebounce } from '../composables/useDebounce'
 import { useDeferredReload } from '../composables/useDeferredReload'
+import { familyRevision, familyRevisionKey } from '../composables/useAnalysisGroups'
+import { panelRevision, panelRevisionKey } from '../composables/usePanelRevision'
+import { recheckPanelsAfterRows } from '../queries/panels'
 // Sub-components
 import CohortFilterBar from './cohort/CohortFilterBar.vue'
 import CohortDataTable from './cohort/CohortDataTable.vue'
+import CohortRebuildNotice from './cohort/CohortRebuildNotice.vue'
 import AnnotationDialogs from './AnnotationDialogs.vue'
+import ChangedElsewhereNotice from './table-state/ChangedElsewhereNotice.vue'
 import QueryErrorAlert from './table-state/QueryErrorAlert.vue'
-// Column composable
+import { useCohortAnnotationChanges } from './cohort/useCohortAnnotationChanges'
 import { useCohortColumns } from './cohort/useCohortColumns'
-// Types
 import type { CohortVariant } from '../../../shared/types/cohort'
 import type { CohortQueryParams } from '../composables/useCohortData'
 import type { ColumnFiltersParam } from '../../../shared/types/column-filters'
 import { canonicalCohortFilterKey } from '../../../shared/filters/cohort-column-filter-keys'
-import { mdiDatabaseSync } from '@mdi/js'
 import { isIpcError, unwrapIpcResult } from '../../../shared/types/errors'
-import type { AcmgClassification } from '../../../shared/config/domain.config'
+import { areSlowModes } from '../../../shared/types/inheritance'
+import type { AcmgPick } from './table-cells/acmg-quick-menu'
 import { getCurrentUnsupportedReason } from '../utils/backend-capabilities'
-import { isWebRuntime } from '../utils/runtime-mode'
 import { stripVueProxies } from '../utils/stripVueProxies'
-import { activeMaxCarriers } from '../utils/filters/maxCarriers'
 import { useCapabilityStore } from '../stores/capabilityStore'
 import type { CarrierTarget } from '../composables/useCarrierTarget'
 import { COHORT_CARRIER_LIMIT, type GeneCarriers } from '../config/proteinViewConfig'
@@ -185,22 +170,15 @@ const {
   selectedVariantType,
   fetchColumnMeta,
   queryPage,
+  dropPageCursors,
   cleanupListeners,
   isActive,
   activate,
   deactivate
 } = useCohortData()
-const { filters, searchTerm, selectedImpactPresets, clearAllFilters, clearFilter } = useFilters()
-const {
-  isGlobalStarred,
-  getGlobalAcmgClassification,
-  getGlobalAcmgEvidence,
-  getGlobalComment,
-  toggleGlobalStar,
-  upsertGlobalComment,
-  getAnnotations
-} = useAnnotations()
-const { setGlobalAcmgClassification, setGlobalAcmgClassificationWithEvidence } = useAcmgUndo()
+const { filters, getIpcParams, clearAllFilters, clearFilter } = useFilters()
+const annotationActions = { ...useAnnotations(), ...useAcmgUndo() }
+const { isGlobalStarred, getGlobalAcmgClassification, getGlobalComment } = annotationActions
 const { prefs, resetToDefaults, toggleColumnVisibility, setColumnOrder } =
   useColumnPreferences('cohort-table')
 const {
@@ -245,26 +223,7 @@ const buildCohortQueryParams = (): Omit<
   CohortQueryParams,
   'limit' | 'offset' | 'sort_by' | 'sort_order'
 > => ({
-  search_term: searchTerm.value || undefined,
-  gene_symbol: filters.value.geneSymbol || undefined,
-  consequences: selectedImpactPresets.value.length > 0 ? selectedImpactPresets.value : undefined,
-  funcs: filters.value.funcs.length > 0 ? filters.value.funcs : undefined,
-  clinvars: filters.value.clinvars.length > 0 ? filters.value.clinvars : undefined,
-  gnomad_af_max: filters.value.maxGnomadAf ?? undefined,
-  cadd_min: filters.value.minCadd ?? undefined,
-  max_internal_af: filters.value.maxInternalAf ?? undefined,
-  carrier_count_min:
-    filters.value.minCarriers !== null && filters.value.minCarriers > 0
-      ? filters.value.minCarriers
-      : undefined,
-  carrier_count_max: activeMaxCarriers(filters.value.maxCarriers) ?? undefined,
-  starred_only: filters.value.starredOnly || undefined,
-  has_comment: filters.value.hasCommentOnly || undefined,
-  unreviewed_hot: filters.value.unreviewedHotOnly === true ? true : undefined,
-  acmg_classifications:
-    filters.value.acmgClassifications.length > 0
-      ? [...filters.value.acmgClassifications]
-      : undefined,
+  ...getIpcParams(),
   column_filters:
     cohortColumnFilters.value != null ||
     Object.keys(cohortFilterBarRef.value?.dslColumnFilters ?? {}).length > 0 ||
@@ -280,20 +239,8 @@ const buildCohortQueryParams = (): Omit<
             ])
           )
         }
-      : undefined,
-  active_panel_ids:
-    filters.value.activePanelIds.length > 0 ? [...filters.value.activePanelIds] : undefined,
-  panel_padding_bp:
-    filters.value.activePanelIds.length > 0 ? filters.value.panelPaddingBp : undefined
+      : undefined
 })
-
-const hasAnnotationBackedFilters = computed(
-  () =>
-    filters.value.starredOnly === true ||
-    filters.value.hasCommentOnly === true ||
-    filters.value.unreviewedHotOnly === true ||
-    filters.value.acmgClassifications.length > 0
-)
 
 const {
   page,
@@ -301,20 +248,29 @@ const {
   sortBy,
   items: variants,
   totalCount,
+  resultCount,
+  countState,
   loading,
   error,
-  loadPage,
-  invalidateAndReload,
-  reloadCurrentPage,
+  loadCachedPage,
+  forgetOtherPages,
+  refetchCurrentPage,
+  refetchFromFirstPage,
   reloadIfFiltersChanged,
   resetSort
 } = useOffsetPagination<CohortVariant>({
   urlSortRoute: 'cohort',
-  fetchPage: async ({ offset, limit, sortBy: sortItems, skipCount }) => {
+  fetchPage: async ({ offset, limit, sortBy: sortItems }) => {
     if (!api || !isActive.value) {
-      return { data: [], total_count: 0 }
+      return { data: [] }
     }
 
+    // A copy, made before anything is awaited: the count must be that of these rows.
+    const filterParams = stripVueProxies({
+      ...buildCohortQueryParams(),
+      genome_build: genomeBuild.value,
+      variant_type: selectedVariantType.value
+    })
     const reason = await getCohortQueryBlockReason()
     if (reason !== null) {
       logService.warn(reason, 'backend-capabilities')
@@ -329,31 +285,54 @@ const {
       offset,
       sort_by: sortKey,
       sort_order: sortOrder,
-      ...buildCohortQueryParams(),
-      _count_needed: skipCount !== true
+      ...filterParams,
+      _count_needed: false // the total is a request of its own (`count`)
     }
 
     // Cursor-aware: keyset-pages the default sort instead of OFFSET.
-    return queryPage(params)
+    const result = await queryPage(params)
+    return {
+      data: result.data,
+      total: result.counted ? result.total_count : undefined,
+      // A page of no rows: only the count is read.
+      count: async () =>
+        (await queryPage({ ...filterParams, limit: 0, sort_order: 'desc', _count_needed: true }))
+          .total_count
+    }
   },
   onSortChange: (sorted) => {
     hasSort.value = sorted
   },
-  prefetchEnabled: isActive,
+  prefetchEnabled: computed(() => isActive.value && !areSlowModes(filters.value.inheritanceModes)),
   // Scopes the page cache and lets every filter-change source converge on one query
   filterKey: computed(() =>
-    JSON.stringify([buildCohortQueryParams(), genomeBuild.value, selectedVariantType.value])
-  )
+    JSON.stringify([
+      buildCohortQueryParams(),
+      genomeBuild.value,
+      selectedVariantType.value,
+      panelRevisionKey(filters.value.activePanelIds),
+      familyRevisionKey(filters.value.inheritanceModes)
+    ])
+  ),
+  onDataChanged: dropPageCursors,
+  onListReplaced: () => markUpToDate(),
+  onPageSettled: () => recheckPanelsAfterRows(filters.value.activePanelIds)
 })
 
 // Reloads requested while KeepAlive-deactivated are replayed on activation (P0-3 parity).
-const { requestReload } = useDeferredReload(isActive, invalidateAndReload)
+const { requestReload } = useDeferredReload(isActive, refetchFromFirstPage)
 
-// Cases were added while the table is on screen (batch import): refetch the
-// current page and the column metadata in one go, keeping
-// the page, sort and filters. Deferred like any reload while hidden.
+watch(panelRevision, () => {
+  if (filters.value.activePanelIds.length > 0) void requestReload()
+})
+watch(familyRevision, () => {
+  if (familyRevisionKey(filters.value.inheritanceModes) > 0) void requestReload()
+})
+
+// Cases were added while the table is on screen (batch import): refetch the current
+// page and the column metadata, keeping page, sort and filters.
 const { requestReload: softRefresh } = useDeferredReload(isActive, async () => {
-  await Promise.all([fetchSupportedCohortColumnMeta(), reloadCurrentPage()])
+  await Promise.all([fetchSupportedCohortColumnMeta(), refetchCurrentPage()])
 })
 
 // Local state
@@ -364,12 +343,24 @@ const hasAcmgEvidence = (item: CohortVariant): boolean =>
   annotationDialogsRef.value?.hasAcmgEvidence(item) === true
 const cohortDataTableRef = ref<InstanceType<typeof CohortDataTable> | null>(null)
 
+const { isOutOfDate, markUpToDate, annotationSaved } = useCohortAnnotationChanges({
+  request: buildCohortQueryParams,
+  queryPage,
+  sortBy,
+  rows: variants,
+  isActive,
+  isRowInUse: () => cohortDataTableRef.value?.isRowMenuOpen === true,
+  forgetOtherPages,
+  refetchCurrentPage,
+  requestReload
+})
+
 // Export state
 const exporting = ref(false)
 const snackbar = ref({
   visible: false,
   message: '',
-  color: 'success' as 'success' | 'error',
+  color: 'success' as 'success' | 'warning' | 'error',
   timeout: 3000,
   actionText: null as string | null,
   actionCallback: null as (() => void) | null
@@ -408,9 +399,7 @@ const exportToExcel = async (format?: 'csv' | 'xlsx'): Promise<void> => {
     if (result !== null && result !== undefined && result.success === true) {
       snackbar.value = {
         visible: true,
-        message: `Exported to ${result.filePath}`,
-        color: 'success',
-        timeout: 3000,
+        ...exportNotice(result),
         actionText: useCapabilityStore().canUse('revealInFolder') ? 'Open folder' : null,
         actionCallback: () => {
           if (result.filePath != null && result.filePath !== '')
@@ -440,26 +429,6 @@ const exportToExcel = async (format?: 'csv' | 'xlsx'): Promise<void> => {
   } finally {
     exporting.value = false
   }
-}
-
-// Annotation actions passed to AnnotationDialogs
-const annotationActions = {
-  // Per-case stubs (not used in cohort mode, but required by interface)
-  getAcmgEvidence: getGlobalAcmgEvidence,
-  toggleStar: async () => false,
-  setAcmgClassification: async () => false,
-  setAcmgClassificationWithEvidence: async () => false,
-  upsertPerCaseComment: async () => false,
-  // Shared
-  upsertGlobalComment,
-  getAnnotations,
-  getGlobalComment,
-  getPerCaseComment: () => null,
-  // Global methods
-  toggleGlobalStar,
-  setGlobalAcmgClassification,
-  setGlobalAcmgClassificationWithEvidence,
-  getGlobalAcmgEvidence
 }
 
 const handleFilterChange = () => {
@@ -511,12 +480,7 @@ const handleClearColumnFilters = (): void => {
 
 const handleRetry = async () => {
   error.value = null
-  await invalidateAndReload()
-}
-
-const handleAnnotationChanged = (): void => {
-  if (!isWebRuntime() || !hasAnnotationBackedFilters.value) return
-  void requestReload()
+  await refetchFromFirstPage()
 }
 
 // Delegate annotation events to AnnotationDialogs
@@ -524,11 +488,8 @@ const handleStarToggle = (item: CohortVariant) => {
   annotationDialogsRef.value?.handleStarToggle(item)
 }
 
-const handleAcmgSelect = (payload: {
-  item: CohortVariant
-  classification: AcmgClassification | null
-}) => {
-  annotationDialogsRef.value?.handleQuickAcmgSelect(payload.item, payload.classification)
+const handleAcmgSelect = (item: CohortVariant, ...pick: AcmgPick) => {
+  annotationDialogsRef.value?.handleQuickAcmgSelect(item, ...pick)
 }
 
 const handleAcmgEvidenceClick = (item: CohortVariant) => {
@@ -561,84 +522,13 @@ watch(variants, (newVariants) => {
   }
 })
 
-// ── Rebuild progress tracking ───────────────────────────────────────
-// Since the rebuild-summary-worker is opaque (sends exactly one 'complete'
-// event with no phase/progress data — see src/main/workers/rebuild-summary-
-// worker.ts), the renderer derives progress signals from a local timer plus
-// a cached duration from the previous successful rebuild. Per Apple HIG:
-// even an inaccurate estimate is better than no estimate. The elapsed count
-// keeps the user informed that work is happening (NN/g 2-10s threshold).
-const REBUILD_DURATION_STORAGE_KEY = 'varlens.cohort.lastRebuildDurationSec'
-const rebuildElapsedSec = ref(0)
-const rebuildEtaLabel = ref<string | null>(null)
-let rebuildStartMs: number | null = null
-let rebuildTimerId: ReturnType<typeof setInterval> | null = null
-
-function readCachedEtaLabel(): string | null {
-  try {
-    const cached = localStorage.getItem(REBUILD_DURATION_STORAGE_KEY)
-    if (cached === null) return null
-    const sec = Number(cached)
-    if (!Number.isFinite(sec) || sec <= 0) return null
-    return `~${Math.round(sec)}s last time`
-  } catch {
-    // localStorage can throw in sandboxed contexts; silently skip the ETA.
-    return null
-  }
-}
-
-function startRebuildTimer(): void {
-  rebuildStartMs = Date.now()
-  rebuildElapsedSec.value = 0
-  rebuildEtaLabel.value = readCachedEtaLabel()
-  if (rebuildTimerId !== null) clearInterval(rebuildTimerId)
-  rebuildTimerId = setInterval(() => {
-    if (rebuildStartMs !== null) {
-      rebuildElapsedSec.value = Math.floor((Date.now() - rebuildStartMs) / 1000)
-    }
-  }, 500)
-}
-
-function stopRebuildTimer(success: boolean): void {
-  if (rebuildTimerId !== null) {
-    clearInterval(rebuildTimerId)
-    rebuildTimerId = null
-  }
-  // Persist the observed duration on successful rebuilds so the next
-  // rebuild can show a better estimate. Skip on error/cancel.
-  if (success && rebuildStartMs !== null) {
-    const durationSec = Math.max(1, Math.round((Date.now() - rebuildStartMs) / 1000))
-    try {
-      localStorage.setItem(REBUILD_DURATION_STORAGE_KEY, String(durationSec))
-    } catch {
-      // Ignore localStorage failures — ETA is a nice-to-have, not required.
-    }
-  }
-  rebuildStartMs = null
-  rebuildElapsedSec.value = 0
-  rebuildEtaLabel.value = null
-}
-
-// Auto-refresh when summary rebuild completes + drive the progress timer.
-watch(
-  summaryStale,
-  (newVal, oldVal) => {
-    if (oldVal !== true && newVal === true) {
-      // Rebuild just started — kick off the elapsed-time counter.
-      startRebuildTimer()
-      return
-    }
-    if (oldVal === true && newVal === false) {
-      // Summary rebuilt — stop timer, cache duration, refresh current page
-      // and metadata.
-      stopRebuildTimer(true)
-      void requestReload()
-      invalidateCarriers()
-      void fetchSupportedCohortColumnMeta()
-    }
-  },
-  { immediate: true }
-)
+// The summary was rebuilt: refresh the table and the metadata.
+watch(summaryStale, (stale, wasStale) => {
+  if (stale !== false || wasStale !== true) return
+  void requestReload()
+  invalidateCarriers()
+  void fetchSupportedCohortColumnMeta()
+})
 
 // Fetch column metadata on mount. Table data itself loads via v-data-table-server's
 // immediate update:options event, so we only need the meta here.
@@ -648,10 +538,6 @@ onMounted(() => {
 
 onUnmounted(() => {
   cleanupListeners()
-  // Clean up the rebuild progress timer if the view is torn down mid-rebuild.
-  // stopRebuildTimer(false) skips persisting the duration since we don't know
-  // if the rebuild actually completed.
-  stopRebuildTimer(false)
 })
 
 onActivated(() => {
@@ -665,7 +551,7 @@ onDeactivated(() => {
 
 // Expose refresh method — single entry point for all data loading
 const refresh = async () => {
-  await Promise.all([fetchSupportedCohortColumnMeta(), invalidateAndReload()])
+  await Promise.all([fetchSupportedCohortColumnMeta(), refetchFromFirstPage()])
   // The case set may have changed: cached carrier lists can name deleted cases.
   invalidateCarriers()
 }
@@ -706,64 +592,5 @@ defineExpose({ refresh, softRefresh, filterBar: cohortFilterBarRef, queryGeneCar
 .cohort-table-container > .v-alert,
 .cohort-table-container > .cohort-rebuild-notice {
   flex: 0 0 auto;
-}
-
-/* Rebuild notice: plain styled div, total height ~26 px.
-   -
-   Motion: a linear-gradient shimmer sweeps left-to-right behind the text
-   so the whole notice visibly pulses. Uses `background-size: 200% 100%`
-   + animated `background-position` — the classic Material M3 skeleton
-   pattern. We keep the underlying fill tinted with the info theme color
-   so the tonal identity carries over from v-alert conventions. */
-@keyframes cohort-rebuild-shimmer {
-  from {
-    background-position: 200% 0;
-  }
-  to {
-    background-position: -200% 0;
-  }
-}
-
-.cohort-rebuild-notice {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 10px;
-  margin-bottom: 8px;
-  color: rgb(var(--v-theme-info));
-  border: 1px solid color-mix(in srgb, rgb(var(--v-theme-info)) 25%, transparent);
-  border-radius: 4px;
-  font-size: 0.75rem;
-  line-height: 1.4;
-  /* Base tint + shimmer highlight band. The middle stop at 0.18 alpha is
-     brighter than the 0.06 edges so the user sees a sweeping highlight. */
-  background-image: linear-gradient(
-    90deg,
-    rgba(var(--v-theme-info), 0.06) 0%,
-    rgba(var(--v-theme-info), 0.18) 50%,
-    rgba(var(--v-theme-info), 0.06) 100%
-  );
-  background-size: 200% 100%;
-  background-repeat: no-repeat;
-  animation: cohort-rebuild-shimmer 1.6s linear infinite;
-}
-
-/* Accessibility: honor prefers-reduced-motion by swapping the shimmer for
-   a static tinted background. The elapsed-time counter still updates every
-   500 ms so the user retains a sense of progress without motion. */
-@media (prefers-reduced-motion: reduce) {
-  .cohort-rebuild-notice {
-    animation: none;
-    background-image: none;
-    background-color: rgba(var(--v-theme-info), 0.1);
-  }
-}
-
-.cohort-rebuild-notice__text {
-  flex: 1 1 auto;
-}
-
-.cohort-rebuild-notice__icon {
-  flex-shrink: 0;
 }
 </style>

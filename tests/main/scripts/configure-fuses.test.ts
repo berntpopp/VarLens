@@ -48,6 +48,10 @@ describe('FUSE_BASELINE', () => {
     expect(FUSE_BASELINE[FuseV1Options.EnableNodeCliInspectArguments]).toBe(false)
   })
 
+  it('grants file:// pages no extra privileges (#745)', () => {
+    expect(FUSE_BASELINE[FuseV1Options.GrantFileProtocolExtraPrivileges]).toBe(false)
+  })
+
   it('enables EnableCookieEncryption', () => {
     expect(FUSE_BASELINE[FuseV1Options.EnableCookieEncryption]).toBe(true)
   })

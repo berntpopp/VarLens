@@ -1,5 +1,6 @@
 import type { ImportFieldProfile } from '../config/import-fields.config'
 import type { ClientConfig } from 'pg'
+import type { ImportDataReport } from './import'
 import type { MultiFileImportSpec } from './api'
 
 /**
@@ -117,7 +118,7 @@ export interface PostgresImportWorkerCompleteMessage {
   type: 'complete'
   // Discriminated by the start mode.
   mode: 'single-file' | 'multi-file'
-  result: {
+  result: ImportDataReport & {
     caseId: number
     variantCount: number
     /** Present and non-empty only when the matching start message had `mode === 'multi-file'`. */
@@ -126,15 +127,12 @@ export interface PostgresImportWorkerCompleteMessage {
       variantType: string
       variantCount: number
       error?: string
+      /** Set when `error` is written for the user; without it `error` is a raw message. */
+      errorCode?: string
     }>
     skipped: number
     errors: string[]
     elapsed: number
-    /** ClinVar values the severity configuration does not know (ranked as unknown). */
-    unrankedClinvar?: string[]
-    /** Variants whose gnomAD AF lies outside [0, 1] (stored as imported). */
-    afOutOfRange?: number
-    csqAmbiguousSites?: number
   }
 }
 

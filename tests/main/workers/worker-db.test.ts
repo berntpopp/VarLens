@@ -4,7 +4,7 @@ import Database from 'better-sqlite3-multiple-ciphers'
 import type { Database as DatabaseType } from 'better-sqlite3-multiple-ciphers'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { unlinkSync } from 'node:fs'
+import { unlinkSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { initializeSchema } from '../../../src/main/database/schema'
 import { runMigrations } from '../../../src/main/database/migrations'
@@ -117,6 +117,8 @@ describe('openWorkerDatabase', () => {
     expect(unencryptedDb.pragma('temp_store', { simple: true })).toBe(0)
 
     const encryptedPath = makeTempPath()
+    expect(() => openWorkerDatabase(encryptedPath)).toThrow('unable to open database file')
+    writeFileSync(encryptedPath, '')
     const encryptedDb = trackDb(openWorkerDatabase(encryptedPath, 'secret-key'))
     expect(encryptedDb.pragma('temp_store', { simple: true })).toBe(2)
   })

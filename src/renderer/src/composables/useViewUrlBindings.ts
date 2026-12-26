@@ -11,7 +11,7 @@ import { replaceAndRestore, useUrlParam, type ViewRoute } from './useUrlState'
 import { useApiService } from './useApiService'
 import { logService } from '../services/LogService'
 import { formatError } from '../utils/ipc-result'
-import { useDatabaseStore } from '../stores/databaseStore'
+import { openDatabaseCheck, useDatabaseStore } from '../stores/databaseStore'
 import {
   loadViewState,
   saveViewState,
@@ -19,7 +19,7 @@ import {
   type ViewStateSnapshot
 } from '../utils/url-state/view-state-memory'
 import { unwrapIpcResult } from '../../../shared/types/errors'
-import { createFilterState } from '../../../shared/filters/filterDefaults'
+import { createViewFilterState } from '../../../shared/filters/filterDefaults'
 import type { FilterState } from '../../../shared/types/filters'
 import {
   decodeFilterSnapshot,
@@ -53,8 +53,11 @@ export function useCaseUrlParam(appState: AppStateReturn): void {
         return
       }
       if (!api) return
+      const isSameDatabase = openDatabaseCheck()
       try {
-        const match = unwrapIpcResult(await api.cases.list()).find((c) => c.id === id)
+        const stored = unwrapIpcResult(await api.cases.list())
+        if (!isSameDatabase()) return // the id is another case there
+        const match = stored.find((c) => c.id === id)
         if (match === undefined) {
           appState.clearSelectedCase()
           appState.showSnack(`Case ${id} from the link was not found.`, 'warning')
@@ -138,11 +141,12 @@ export function useFilterUrlParam(
     key: 'f',
     priority: 2,
     history: 'replace',
-    read: () => encodeFilterSnapshot(filters.value, impactPresets.value),
+    read: () => encodeFilterSnapshot(filters.value, impactPresets.value, route),
     apply: (value) => {
       const { state, impact } = decodeFilterSnapshot(value)
       // Search text is owned by the `q` binding; keep it across filter restores.
-      filters.value = createFilterState({ ...state, searchQuery: filters.value.searchQuery })
+      const { searchQuery } = filters.value
+      filters.value = createViewFilterState(route, { ...state, searchQuery })
       impactPresets.value = impact
     }
   })

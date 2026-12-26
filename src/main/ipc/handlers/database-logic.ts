@@ -5,15 +5,12 @@
  * IPC/Electron APIs directly. Dialog operations and shell.showItemInFolder
  * remain in the handler layer.
  */
-import { existsSync } from 'fs'
-import { unlink } from 'fs/promises'
 import { extname, resolve } from 'path'
-import { Pool } from 'pg'
+import type { Pool } from 'pg'
 import { z } from 'zod'
 import { mainLogger } from '../../services/MainLogger'
 import { convertBigInts } from '../../utils/convertBigInts'
 import {
-  buildPostgresPoolConfig,
   buildPostgresStorageConfigFromProfile,
   redactPostgresConnectionUrl,
   type PostgresStorageConfig
@@ -23,13 +20,17 @@ import { PostgresStorageSession } from '../../storage/postgres/PostgresStorageSe
 import { createPostgresStorageSession } from '../../storage/postgres/createPostgresStorageSession'
 import { PostgresMigrationRunner } from '../../storage/postgres/migrations/PostgresMigrationRunner'
 import { POSTGRES_MIGRATIONS } from '../../storage/postgres/migrations/definitions'
+import { createPostgresPool } from '../../storage/postgres/postgres-pool'
 import { PostgresConnectionProfileInputSchema } from '../../storage/postgres/postgres-profile-validation'
 import type { DatabaseService } from '../../database/DatabaseService'
 import type { DatabaseManager } from '../../services/DatabaseManager'
 import type { DbPool } from '../../database/DbPool'
 import type { DbKeyStore } from '../../database/db-key-store'
-import { removeRecoverySidecar } from '../../database/recovery-sidecar'
+import { DRIVE_LIMIT_MS, dropRecoverySidecar, onDrive } from '../../services/drive/drive-files'
+import type { Leftover } from '../../services/drive/drive-file-tasks'
 import type { StorageSession } from '../../storage/session'
+import { ErrorCode } from '../../../shared/types/errors'
+import { AppError, ConflictError } from '../errors'
 import type { DatabaseOpenResult } from '../../../shared/ipc/domains/database'
 import type {
   PostgresConnectionProfileInput,
@@ -69,7 +70,7 @@ export interface PostgresProfileOpenDependencies {
 }
 
 export function createDefaultPostgresPool(config: PostgresStorageConfig): PostgresPoolLike {
-  return new Pool(buildPostgresPoolConfig(config))
+  return createPostgresPool(config)
 }
 
 export function createDefaultPostgresSession(
@@ -377,7 +378,7 @@ export function removeRecentDatabase(
 ): { success: boolean } {
   const manager = getDbManager()
   manager.removeRecentDatabase(path)
-  mainLogger.info(`Removed from recent databases: ${path}`, 'database')
+  mainLogger.info('Removed a database from the recent list', 'database')
   return { success: true }
 }
 
@@ -409,60 +410,53 @@ export async function deleteDbFile(
     throw new Error('Can only delete databases that appear in the recent databases list.')
   }
 
-  const currentPath = manager.getCurrentPath()
-  const keyId = keyStore.getKeyIdForPath(canonicalPath)
-
-  // Refuse to delete the currently active database
-  if (currentPath === canonicalPath) {
-    throw new Error(
-      'Cannot delete the currently active database. Switch to a different database first.'
+  if (manager.getCurrentPath() === canonicalPath) {
+    throw new ConflictError(
+      'The open database cannot be deleted',
+      'This database is open, so it cannot be deleted. Open another database first.'
     )
   }
 
-  if (!existsSync(canonicalPath)) {
-    removeManagedDatabaseArtifacts(canonicalPath, keyId, keyStore)
-    manager.removeRecentDatabase(canonicalPath)
-    return { success: true }
-  }
-
-  // Delete the main database file -- failure here is fatal (return error)
-  try {
-    await unlink(canonicalPath)
-  } catch (e) {
-    mainLogger.error(
-      `Failed to delete database file ${canonicalPath}: ${e instanceof Error ? e.message : String(e)}`,
-      'database'
-    )
-    throw e
-  }
-
-  // Best-effort cleanup of WAL/SHM companion files
-  for (const suffix of ['-wal', '-shm']) {
-    const filePath = canonicalPath + suffix
-    if (existsSync(filePath)) {
-      try {
-        await unlink(filePath)
-      } catch (e) {
-        mainLogger.warn(
-          `Failed to delete ${filePath}: ${e instanceof Error ? e.message : String(e)}`,
-          'database'
-        )
-      }
+  return manager.whileFileIsDeleted(canonicalPath, async () => {
+    const keyId = keyStore.getKeyIdForPath(canonicalPath)
+    // Failure here is fatal; the WAL/SHM companions are cleaned up best-effort.
+    const { existed, leftovers } = await removeDatabaseFile(canonicalPath)
+    for (const { suffix, reason } of leftovers) {
+      mainLogger.warn(`Failed to delete the ${suffix} file of a database: ${reason}`, 'database')
     }
-  }
-
-  removeManagedDatabaseArtifacts(canonicalPath, keyId, keyStore)
-
-  manager.removeRecentDatabase(canonicalPath)
-  mainLogger.info(`Deleted database file: ${canonicalPath}`, 'database')
-  return { success: true }
+    if (keyId !== null) keyStore.removeKey(keyId)
+    await dropRecoverySidecar(canonicalPath)
+    manager.removeRecentDatabase(canonicalPath)
+    if (existed) mainLogger.info('Deleted database file', 'database')
+    return { success: true }
+  })
 }
 
-function removeManagedDatabaseArtifacts(
-  dbPath: string,
-  keyId: string | null,
-  keyStore: Pick<DbKeyStore, 'removeKey'>
-): void {
-  if (keyId !== null) keyStore.removeKey(keyId)
-  removeRecoverySidecar(dbPath)
+async function removeDatabaseFile(
+  path: string
+): Promise<{ existed: boolean; leftovers: Leftover[] }> {
+  try {
+    return await onDrive({ task: 'deleteDatabase', limitMs: DRIVE_LIMIT_MS }, path)
+  } catch (error) {
+    mainLogger.error(
+      `Failed to delete database file: ${error instanceof Error ? error.message : String(error)}`,
+      'database'
+    )
+    const code = (error as NodeJS.ErrnoException).code ?? ''
+    if (code === 'ENOENT') {
+      throw new AppError(
+        ErrorCode.DB_ERROR,
+        'The folder of the database file was not found',
+        'The folder of this database was not found, so nothing was deleted. If it is on a network ' +
+          'or external drive, connect that and try again. "Remove from list" removes only the entry.'
+      )
+    }
+    if (!['EACCES', 'EBUSY', 'EPERM', 'EROFS'].includes(code)) throw error
+    throw new AppError(
+      ErrorCode.DB_ERROR,
+      'The database file could not be deleted',
+      'The file could not be deleted. Another program may have it open, or you are not allowed ' +
+        'to delete it.'
+    )
+  }
 }

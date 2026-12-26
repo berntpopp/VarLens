@@ -6,6 +6,7 @@ import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
 
 import VariantDetailsPanel from '../../../src/renderer/src/components/VariantDetailsPanel.vue'
+import TranscriptSection from '../../../src/renderer/src/components/TranscriptSection.vue'
 import ExtensionDetailsSection from '../../../src/renderer/src/components/variant-details/ExtensionDetailsSection.vue'
 import { installCapabilities } from '../helpers/capabilities'
 
@@ -80,5 +81,31 @@ describe('VariantDetailsPanel cohort mode (#503)', () => {
       }
     })
     expect(wrapper.findComponent(ExtensionDetailsSection).exists()).toBe(true)
+  })
+
+  it('does not offer VEP while the genome build of the variant is unknown', () => {
+    setActivePinia(createPinia())
+    installCapabilities({ runtime: 'desktop', role: 'user' })
+    const transcriptSection = (genomeBuild: string | null) =>
+      shallowMount(VariantDetailsPanel, {
+        props: {
+          open: true,
+          variant: {
+            chr: '17',
+            pos: 41276045,
+            ref: 'C',
+            alt: 'T',
+            genome_build: genomeBuild
+          } as never,
+          caseId: null,
+          mode: 'cohort'
+        },
+        global: { plugins: [vuetify], renderStubDefaultSlot: true, stubs: ASYNC_STUBS }
+      }).findComponent(TranscriptSection)
+
+    expect(transcriptSection('GRCh37').props('fetchVep')).toBeTypeOf('function')
+    const unknown = transcriptSection(null)
+    expect(unknown.props('fetchVep')).toBeUndefined()
+    expect(unknown.props('fetchVepUnavailableReason')).toContain('genome build')
   })
 })

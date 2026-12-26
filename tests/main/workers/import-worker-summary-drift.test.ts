@@ -292,7 +292,7 @@ describe('import worker: per-file cohort summary upkeep', () => {
       'BROKEN:failed',
       'S2:success',
       'S37:success',
-      'S9:skipped'
+      'S9:cancelled'
     ])
     const summary = snapshotSummary(db)
     expect(summary).toEqual(referenceSummary(db))
@@ -512,7 +512,7 @@ describe('import worker: per-file cohort summary upkeep', () => {
       { cancelAfterWrite: true }
     )
 
-    expect(statuses(messages)).toEqual(['S1:skipped', 'S2:skipped'])
+    expect(statuses(messages)).toEqual(['S1:cancelled', 'S2:cancelled'])
     expect(db.prepare("SELECT 1 FROM cases WHERE name = 'S1'").get()).toBeUndefined()
     expectSettledExact()
     expect(carriersAt(100)).toBe(2) // S0 and OLD; the rebuild had counted S1 too

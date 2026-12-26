@@ -60,6 +60,11 @@ const BASELINE_PATH = resolve(ROOT, 'scripts/parity-baseline.json')
  * Everything else must invoke, send or subscribe on a channel.
  */
 const RENDERER_LOCAL_PRELOAD_METHODS: Record<string, string> = {
+  'cohort.resumeAssociation': 'web only: desktop has one window, so it always answers null',
+  'database.finishWrites':
+    'answered by the gate in the preload, which knows the calls on their way',
+  'database.onQuit': 'the preload listens all the time, also while no page has registered',
+  'database.viewsReplaced': 'a signal for the gate in the preload',
   'perf.isEnabled': 'reads VARLENS_PERF_MODE in the preload process',
   'perf.resetSnapshot': 'resets the renderer perf trace through a window CustomEvent'
 }

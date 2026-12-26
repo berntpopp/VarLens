@@ -245,18 +245,57 @@ describe('classifyByRules (ACMG/AMP 2015)', () => {
     const b = [makeBenignCode('BP4', 'supporting')]
     expect(classifyByRules([], b)).toBe('Uncertain significance')
   })
+})
 
-  // --- Conflicting evidence: pathogenic should override weak benign ---
-  it('PVS1 + PS1 + 2 BP = Pathogenic (strong pathogenic overrides weak benign)', () => {
-    const p = [makeCode('PVS1', 'very_strong'), makeCode('PS1', 'strong')]
-    const b = [makeBenignCode('BP4', 'supporting'), makeBenignCode('BP7', 'supporting')]
-    expect(classifyByRules(p, b)).toBe('Pathogenic')
+// Richards 2015, Table 5: uncertain when "the criteria for benign and pathogenic are contradictory".
+describe('contradictory evidence', () => {
+  const P = {
+    pathogenic: [makeCode('PVS1', 'very_strong'), makeCode('PS1', 'strong')],
+    likely: [makeCode('PS1', 'strong'), makeCode('PM1', 'moderate')]
+  }
+  const B = {
+    benign: [makeCode('BS1', 'strong'), makeCode('BS2', 'strong')],
+    likely: [makeCode('BS1', 'strong'), makeCode('BP4', 'supporting')],
+    weak: [makeCode('BP4', 'supporting'), makeCode('BP7', 'supporting')]
+  }
+
+  it.each([
+    ['Pathogenic', 'Benign', P.pathogenic, B.benign],
+    ['Pathogenic', 'Likely benign', P.pathogenic, B.likely],
+    ['Pathogenic', 'Likely benign (2 BP)', P.pathogenic, B.weak],
+    ['Likely pathogenic', 'Benign', P.likely, B.benign],
+    ['Likely pathogenic', 'Likely benign', P.likely, B.likely],
+    ['Likely pathogenic', 'Likely benign (2 BP)', P.likely, B.weak]
+  ])('%s and %s rules both met = VUS', (_p, _b, pathogenic, benign) => {
+    expect(calculateClassification(pathogenic, benign)).toMatchObject({
+      classification: 'Uncertain significance',
+      contradictory: true
+    })
+  })
+
+  it.each([
+    ['one BS', [makeCode('BS1', 'strong')]],
+    ['one BP', [makeCode('BP4', 'supporting')]]
+  ])('%s meets no benign rule and does not contradict a pathogenic one', (_, benign) => {
+    expect(calculateClassification(P.pathogenic, benign).classification).toBe('Pathogenic')
+    expect(calculateClassification(P.likely, benign).classification).toBe('Likely pathogenic')
+    expect(calculateClassification(P.likely, benign).contradictory).toBeUndefined()
+  })
+
+  it('pathogenic criteria that meet no rule do not contradict a benign one', () => {
+    expect(classifyByRules([makeCode('PVS1', 'very_strong')], B.benign)).toBe('Benign')
+    expect(classifyByRules([makeCode('PS1', 'strong')], B.weak)).toBe('Likely benign')
+  })
+
+  it('unconfirmed suggestions do not contradict anything', () => {
+    const suggested = B.weak.map((c) => ({ ...c, confirmed: false }))
+    expect(classifyByRules(P.pathogenic, suggested)).toBe('Pathogenic')
   })
 
   it('BA1 + PVS1 + PS1 = Benign (BA1 stand-alone always wins)', () => {
-    const p = [makeCode('PVS1', 'very_strong'), makeCode('PS1', 'strong')]
-    const b = [makeBenignCode('BA1', 'stand_alone')]
-    expect(classifyByRules(p, b)).toBe('Benign')
+    const result = calculateClassification(P.pathogenic, [makeCode('BA1', 'stand_alone')])
+    expect(result.classification).toBe('Benign')
+    expect(result.contradictory).toBeUndefined()
   })
 })
 

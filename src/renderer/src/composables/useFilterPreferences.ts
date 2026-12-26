@@ -38,20 +38,6 @@ const DEFAULT_CASE_FILTER_GROUPS: FilterGroupPreference[] = [
 ]
 
 /**
- * Default filter groups for cohort analysis
- */
-export const DEFAULT_COHORT_FILTER_GROUPS: FilterGroupPreference[] = [
-  { id: 'search', order: 0, visible: true, expanded: true },
-  { id: 'gene', order: 1, visible: true, expanded: true },
-  { id: 'impact', order: 2, visible: true, expanded: true },
-  { id: 'function', order: 3, visible: true, expanded: true },
-  { id: 'clinvar', order: 4, visible: true, expanded: true },
-  { id: 'cohort-freq', order: 5, visible: true, expanded: true },
-  { id: 'frequency', order: 6, visible: true, expanded: true },
-  { id: 'cadd', order: 7, visible: true, expanded: true }
-]
-
-/**
  * Options for configuring filter preferences
  */
 export interface UseFilterPreferencesOptions {

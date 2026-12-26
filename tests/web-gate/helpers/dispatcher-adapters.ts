@@ -59,7 +59,9 @@ export function makeDeps(): {
     events: {
       publish,
       publishToUserAndAdmins: vi.fn(),
+      publishHint: vi.fn(),
       closeSession: vi.fn(),
+      reopenSession: vi.fn(),
       closeUser: vi.fn()
     }
   } as unknown as DispatcherDeps
@@ -92,10 +94,36 @@ export function withSession(
 }
 
 /**
- * `batch-import:start` answers with a job id as soon as the batch is accepted.
- * Start one and wait for its result through `batch-import:status`, as a client
- * that missed the completion event would.
+ * The import start calls answer as soon as the import is accepted. Start one
+ * and wait for its result through `<domain>:status`, as a client that missed
+ * the completion event would. A refusal is returned as the result.
  */
+export async function startImportAndAwaitResult(
+  key: 'import:start' | 'import:startMultiFile' | 'batch-import:start',
+  overrides: Record<string, { handle: (...args: never[]) => unknown }>,
+  args: unknown[],
+  request: unknown,
+  reply: unknown,
+  deps: DispatcherDeps
+): Promise<{ accepted: unknown; result?: unknown; error?: unknown }> {
+  const call = (callKey: string, callArgs: unknown[]): unknown =>
+    (overrides[callKey].handle as (...a: unknown[]) => unknown)(callArgs, request, reply, deps)
+  const accepted = (await call(key, args)) as { accepted?: boolean; runId?: string }
+  if (accepted?.accepted !== true) return { accepted, result: accepted }
+  // Not a timer: some callers fake them.
+  const deadline = performance.now() + 10_000
+  while (performance.now() < deadline) {
+    const { state, result, error } = (await call(`${key.split(':')[0]}:status`, [
+      accepted.runId
+    ])) as { state: string; result?: unknown; error?: unknown }
+    if (state === 'completed') return { accepted, result }
+    if (state === 'failed') return { accepted, error }
+    if (state !== 'running') throw new Error(`import run ${state}`)
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+  throw new Error('import run did not finish')
+}
+
 export async function startBatchAndAwaitResult(
   overrides: Record<string, { handle: (...args: never[]) => unknown }>,
   args: unknown[],
@@ -103,22 +131,14 @@ export async function startBatchAndAwaitResult(
   reply: unknown,
   deps: DispatcherDeps
 ): Promise<{ accepted: unknown; result: unknown }> {
-  const call = (key: string, callArgs: unknown[]): unknown =>
-    (overrides[key].handle as (...a: unknown[]) => unknown)(callArgs, request, reply, deps)
-  const accepted = (await call('batch-import:start', args)) as {
-    accepted?: boolean
-    runId?: string
-  }
-  if (accepted?.accepted !== true) return { accepted, result: accepted }
-  for (let attempt = 0; attempt < 2000; attempt++) {
-    const status = (await call('batch-import:status', [accepted.runId])) as {
-      state: string
-      result?: unknown
-      error?: unknown
-    }
-    if (status.state === 'completed') return { accepted, result: status.result }
-    if (status.state !== 'running') throw new Error(`batch run ${status.state}`)
-    await new Promise((resolve) => setTimeout(resolve, 5))
-  }
-  throw new Error('batch run did not finish')
+  const { accepted, result, error } = await startImportAndAwaitResult(
+    'batch-import:start',
+    overrides,
+    args,
+    request,
+    reply,
+    deps
+  )
+  if (error !== undefined) throw new Error('batch run failed')
+  return { accepted, result }
 }

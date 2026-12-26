@@ -3,39 +3,40 @@ import type { ColumnFilterMeta } from '../../shared/types/column-filters'
 import { withOfferedValues } from '../../shared/config'
 import { NUMERIC_COLUMN_FILTER_KEYS } from '../../shared/filters/column-filter-validation'
 import { BASE_SORTABLE_COLUMNS } from './VariantFilterBuilder'
+import { VARIANT_EDIT_STAMP_KEY } from '../../shared/sql/cohort-summary-rebuild'
 import { comparedColumnSql, UNSIGNED_COLUMN_KEYS } from '../../shared/sql/unsigned-columns'
 import { isExtensionColumnKey, resolveExtensionColumnKey } from './variant-extension-registry'
 
 export const COMPUTED_COLUMNS = new Set(['internal_af'])
 
 const REAL_COLUMN_KEYS = new Set(['gnomad_af', 'cadd', 'qual', 'hpo_sim_score'])
-const totalChangesStatements = new WeakMap<DatabaseType, Statement>()
+const caseStampStatements = new WeakMap<DatabaseType, Statement>()
 
-export function getCaseStamp(db: DatabaseType, mutationSeq: number): string {
-  let dataVersion = 0
-  try {
-    const dv = db.pragma('data_version', { simple: true })
-    if (typeof dv === 'number' || typeof dv === 'string' || typeof dv === 'bigint') {
-      dataVersion = Number(dv)
-    }
-  } catch {
-    // Ignore if pragma fails
+/**
+ * Token that moves whenever a case's variant rows may have changed.
+ *
+ * Other connections: rows are only ever added with a higher id (AUTOINCREMENT)
+ * or removed from the top (an undone append), so the case's highest variant id
+ * tells; an edit in place moves VARIANT_EDIT_STAMP_KEY. Not `PRAGMA
+ * data_version`: any commit moves it, and a star or an audit entry made every
+ * pool worker rescan the case (0.3 s at 70,000 variants, far more on a genome).
+ *
+ * This connection: `total_changes()`, which also catches direct SQL. The pool
+ * workers that serve reads are `query_only`, so it stands still there.
+ */
+export function getCaseStamp(db: DatabaseType, caseId: number, mutationSeq: number): string {
+  let statement = caseStampStatements.get(db)
+  if (statement === undefined) {
+    statement = db
+      .prepare(
+        `SELECT total_changes(),
+           (SELECT MAX(id) FROM variants WHERE case_id = ?),
+           (SELECT value FROM cohort_summary_meta WHERE key = '${VARIANT_EDIT_STAMP_KEY}')`
+      )
+      .raw(true)
+    caseStampStatements.set(db, statement)
   }
-
-  let totalChanges = 0
-  try {
-    let stmt = totalChangesStatements.get(db)
-    if (stmt === undefined) {
-      stmt = db.prepare('SELECT total_changes() AS total_changes')
-      totalChangesStatements.set(db, stmt)
-    }
-    const row = stmt.get() as { total_changes: number } | undefined
-    totalChanges = row?.total_changes ?? 0
-  } catch {
-    // Ignore
-  }
-
-  return `${dataVersion}:${totalChanges}:${mutationSeq}`
+  return [...(statement.get(caseId) as unknown[]), mutationSeq].join(':')
 }
 
 export function computeAllColumnMetas(db: DatabaseType, caseId: number): ColumnFilterMeta[] {
@@ -261,7 +262,7 @@ export class VariantColumnMetaCache {
   }
 
   getAllColumnMetas(caseId: number): ColumnFilterMeta[] {
-    const stamp = getCaseStamp(this.db, this.mutationSeq)
+    const stamp = getCaseStamp(this.db, caseId, this.mutationSeq)
     const cached = this.cache.get(caseId)
     if (cached !== undefined && cached.stamp === stamp) {
       this.cache.delete(caseId)

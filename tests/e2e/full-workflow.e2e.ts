@@ -67,7 +67,7 @@ test.describe('App Shell', () => {
     await expect(buttons).toHaveCount(2)
 
     // Settings gear button visible
-    const settingsBtn = window.locator('.v-app-bar .v-btn:has(.mdi-cog)')
+    const settingsBtn = window.locator('[data-testid="app-settings-menu"]')
     await expect(settingsBtn).toBeVisible()
 
     await window.screenshot({ path: testInfo.outputPath('app-bar.png') })
@@ -91,7 +91,7 @@ test.describe('App Shell', () => {
 
   // eslint-disable-next-line no-empty-pattern
   test('settings menu opens', async ({}, testInfo) => {
-    const settingsBtn = window.locator('.v-app-bar .v-btn:has(.mdi-cog)')
+    const settingsBtn = window.locator('[data-testid="app-settings-menu"]')
     await settingsBtn.click()
     await window.waitForTimeout(300)
 
@@ -116,12 +116,10 @@ test.describe('Case View', () => {
     await caseBtn.click()
     await window.waitForTimeout(300)
 
-    // Take screenshot of whatever state we're in
-    await window.screenshot({ path: testInfo.outputPath('empty-state.png') })
+    await expect(window.getByRole('heading', { name: 'VarLens — select a case' })).toBeAttached()
+    await expect(window.locator('.v-main .v-data-table')).toHaveCount(0)
 
-    // This test verifies the empty state renders when appropriate
-    // It may or may not show depending on whether a case was auto-selected
-    expect(true).toBe(true) // Always passes - screenshot is the verification
+    await window.screenshot({ path: testInfo.outputPath('empty-state.png') })
   })
 
   // eslint-disable-next-line no-empty-pattern

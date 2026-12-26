@@ -1,4 +1,6 @@
 import { wrapHandler } from '../errorHandler'
+import { expectedArgument } from '../expected-argument'
+import { readDb } from '../../database/read-db'
 import type { HandlerDependencies } from '../types'
 import {
   CaseMetricCaseIdSchema,
@@ -27,7 +29,7 @@ export function registerCaseMetricHandlers({
           .getReadExecutor()
           .execute({ type: 'case-metrics:listDefinitions', params: [] })
       }
-      return getDb().metadata.listMetricDefinitions()
+      return await readDb(getDb(), 'case-metrics:listDefinitions')
     })
   })
 
@@ -82,13 +84,13 @@ export function registerCaseMetricHandlers({
           .getReadExecutor()
           .execute({ type: 'case-metrics:listForCase', params: [validated.data] })
       }
-      return getDb().metadata.listCaseMetrics(validated.data)
+      return await readDb(getDb(), 'case-metrics:listForCase', validated.data)
     })
   })
 
   ipcMain.handle(
     'case-metrics:upsert',
-    async (_event, caseId: unknown, metricId: unknown, value: unknown) => {
+    async (_event, caseId: unknown, metricId: unknown, value: unknown, expected: unknown) => {
       return wrapHandler(async () => {
         // ANTI-07: Runtime validation at IPC boundary
         const validated = MetricUpsertSchema.safeParse({ caseId, metricId, value })
@@ -103,30 +105,35 @@ export function registerCaseMetricHandlers({
         const session = getDbManager().getCurrentSession()
         return await session.getWriteExecutor().execute({
           type: 'case-metrics:upsert',
-          params: [validated.data.caseId, validated.data.metricId, validated.data.value]
+          params: [validated.data.caseId, validated.data.metricId, validated.data.value],
+          expected: expectedArgument('case-metrics:upsert', expected)
         })
       })
     }
   )
 
-  ipcMain.handle('case-metrics:delete', async (_event, caseId: unknown, metricId: unknown) => {
-    return wrapHandler(async () => {
-      // ANTI-07: Runtime validation at IPC boundary
-      const validated = MetricDeleteSchema.safeParse({ caseId, metricId })
-      if (!validated.success) {
-        mainLogger.error(
-          `Invalid case-metrics:delete params: ${validated.error.message}`,
-          'case-metrics'
-        )
-        throw new Error('Invalid parameters')
-      }
+  ipcMain.handle(
+    'case-metrics:delete',
+    async (_event, caseId: unknown, metricId: unknown, expected: unknown) => {
+      return wrapHandler(async () => {
+        // ANTI-07: Runtime validation at IPC boundary
+        const validated = MetricDeleteSchema.safeParse({ caseId, metricId })
+        if (!validated.success) {
+          mainLogger.error(
+            `Invalid case-metrics:delete params: ${validated.error.message}`,
+            'case-metrics'
+          )
+          throw new Error('Invalid parameters')
+        }
 
-      const session = getDbManager().getCurrentSession()
-      await session.getWriteExecutor().execute({
-        type: 'case-metrics:delete',
-        params: [validated.data.caseId, validated.data.metricId]
+        const session = getDbManager().getCurrentSession()
+        await session.getWriteExecutor().execute({
+          type: 'case-metrics:delete',
+          params: [validated.data.caseId, validated.data.metricId],
+          expected: expectedArgument('case-metrics:delete', expected)
+        })
+        return undefined
       })
-      return undefined
-    })
-  })
+    }
+  )
 }

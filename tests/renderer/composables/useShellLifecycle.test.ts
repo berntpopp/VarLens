@@ -7,6 +7,10 @@ import {
   LIVE_REFRESH_INTERVAL_MS,
   useShellLifecycle
 } from '../../../src/renderer/src/composables/useShellLifecycle'
+import {
+  resetBackgroundJobsForTesting,
+  useBackgroundJobs
+} from '../../../src/renderer/src/composables/useBackgroundJobs'
 import { useLiveDataSignal } from '../../../src/renderer/src/composables/useLiveDataSignal'
 import { invalidateServerData } from '../../../src/renderer/src/queries/invalidation'
 
@@ -17,27 +21,89 @@ vi.mock('../../../src/renderer/src/queries/invalidation', () => ({
 describe('useShellLifecycle', () => {
   beforeEach(() => setActivePinia(createPinia()))
 
-  it('refreshes like a picker switch when the last database was reopened at startup (#575)', async () => {
-    const refreshCases = vi.fn().mockResolvedValue(undefined)
-    const clearMetadataCache = vi.fn()
-    useShellLifecycle({
+  function mountForSwitch(caseList = { refreshCases: vi.fn(), selectCase: vi.fn() }) {
+    const spies = {
+      resetForDatabaseSwitch: vi.fn(),
+      clearMetadataCache: vi.fn(),
+      resetImport: vi.fn(),
+      selectCase: vi.fn(),
+      showSnackbar: vi.fn()
+    }
+    const lifecycle = useShellLifecycle({
       api: undefined,
-      currentDatabasePath: ref(null),
       currentDatabaseName: ref('last.db'),
       incrementDataGeneration: vi.fn(),
-      resetForDatabaseSwitch: vi.fn(),
-      clearMetadataCache,
-      selectCase: vi.fn(),
-      caseListRef: ref({ refreshCases, selectCase: vi.fn() }),
-      dialogHostRef: ref(null),
-      importStore: {} as never
+      resetForDatabaseSwitch: spies.resetForDatabaseSwitch,
+      clearMetadataCache: spies.clearMetadataCache,
+      selectCase: spies.selectCase,
+      caseListRef: ref(caseList),
+      dialogHostRef: ref({ showSnackbar: spies.showSnackbar } as never),
+      importStore: { isActive: false, reset: spies.resetImport } as never
     })
+    return { ...spies, lifecycle }
+  }
 
+  it('announces the last database when it was reopened at startup (#575)', async () => {
+    const { showSnackbar } = mountForSwitch()
+    useDatabaseStore().$patch({ currentPath: '/default.db', revision: 1 })
+    useDatabaseStore().$patch({ currentPath: '/last.db', revision: 2 })
     useDatabaseStore().reopenedAtStartup = true
     await nextTick()
+    expect(showSnackbar).toHaveBeenCalledExactlyOnceWith('Switched to last.db', 'success')
+  })
 
-    expect(clearMetadataCache).toHaveBeenCalledOnce()
-    expect(refreshCases).toHaveBeenCalledOnce()
+  it('drops all state of a database before anything can read it under the next one', () => {
+    const spies = mountForSwitch()
+    const database = useDatabaseStore()
+
+    // Startup: the database that was open all along is reported.
+    database.$patch({ currentPath: '/a.db', revision: 1 })
+    expect(spies.resetForDatabaseSwitch).toHaveBeenLastCalledWith({ keepView: true })
+    expect(spies.clearMetadataCache).not.toHaveBeenCalled()
+
+    // Another one, also when it was recreated at the same path: at once, no tick later.
+    database.revision = 2
+    expect(spies.resetForDatabaseSwitch).toHaveBeenCalledTimes(2)
+    expect(spies.resetForDatabaseSwitch).toHaveBeenLastCalledWith({ keepView: false })
+    expect(spies.clearMetadataCache).toHaveBeenCalledOnce()
+    expect(spies.resetImport).toHaveBeenCalledOnce()
+  })
+
+  it('says nothing of a switch when the open database was encrypted: the views stay', () => {
+    const { lifecycle, showSnackbar, resetForDatabaseSwitch } = mountForSwitch()
+    useDatabaseStore().$patch({ currentPath: '/a.db', revision: 1 })
+    resetForDatabaseSwitch.mockClear()
+    lifecycle.handleDatabaseSwitched()
+    expect(showSnackbar).not.toHaveBeenCalled()
+    expect(resetForDatabaseSwitch).not.toHaveBeenCalled()
+  })
+
+  it('says what could not be done for a database that is open all the same', () => {
+    const { lifecycle, showSnackbar } = mountForSwitch()
+    const database = useDatabaseStore()
+    database.$patch({ currentPath: '/a.db', revision: 1 })
+    database.$patch({ currentPath: '/b.db', revision: 2, openWarning: 'No key was stored.' })
+    lifecycle.handleDatabaseSwitched()
+    expect(showSnackbar).toHaveBeenLastCalledWith(
+      'Switched to last.db. No key was stored.',
+      'error'
+    )
+    // The same after the open database was encrypted.
+    lifecycle.handleDatabaseSwitched()
+    expect(showSnackbar).toHaveBeenLastCalledWith('last.db is open. No key was stored.', 'error')
+  })
+
+  it('does not select an imported case after another database was opened', async () => {
+    let refreshed!: () => void
+    const refreshCases = vi.fn(() => new Promise<void>((resolve) => (refreshed = resolve)))
+    const { lifecycle, selectCase } = mountForSwitch({ refreshCases, selectCase: vi.fn() })
+    useDatabaseStore().$patch({ currentPath: '/a.db', revision: 1 })
+
+    const done = lifecycle.handleImportComplete({ caseId: 3, caseName: 'of A' })
+    useDatabaseStore().$patch({ currentPath: '/b.db', revision: 2 })
+    refreshed()
+    await done
+    expect(selectCase).not.toHaveBeenCalled()
   })
 
   it('bumps data generation and refreshes cases on batch import completion', async () => {
@@ -46,7 +112,6 @@ describe('useShellLifecycle', () => {
 
     const lifecycle = useShellLifecycle({
       api: undefined,
-      currentDatabasePath: ref(null),
       currentDatabaseName: ref('VarLens'),
       incrementDataGeneration,
       resetForDatabaseSwitch: vi.fn(),
@@ -72,7 +137,6 @@ describe('useShellLifecycle', () => {
   it('invalidates server data when a single import completes', async () => {
     const lifecycle = useShellLifecycle({
       api: undefined,
-      currentDatabasePath: ref(null),
       currentDatabaseName: ref('VarLens'),
       incrementDataGeneration: vi.fn(),
       resetForDatabaseSwitch: vi.fn(),
@@ -101,7 +165,6 @@ describe('useShellLifecycle', () => {
           onComplete
         }
       } as never,
-      currentDatabasePath: ref(null),
       currentDatabaseName: ref('VarLens'),
       incrementDataGeneration,
       resetForDatabaseSwitch: vi.fn(),
@@ -163,7 +226,6 @@ describe('useShellLifecycle', () => {
 
     const lifecycle = useShellLifecycle({
       api: { batchImport: { onComplete } } as never,
-      currentDatabasePath: ref(null),
       currentDatabaseName: ref('VarLens'),
       incrementDataGeneration,
       resetForDatabaseSwitch: vi.fn(),
@@ -207,7 +269,6 @@ describe('useShellLifecycle', () => {
 
     const lifecycle = useShellLifecycle({
       api: { batchImport: { onComplete } } as never,
-      currentDatabasePath: ref(null),
       currentDatabaseName: ref('VarLens'),
       incrementDataGeneration,
       resetForDatabaseSwitch: vi.fn(),
@@ -273,7 +334,6 @@ describe('useShellLifecycle', () => {
             }
           }
         } as never,
-        currentDatabasePath: ref(null),
         currentDatabaseName: ref('VarLens'),
         incrementDataGeneration,
         resetForDatabaseSwitch: vi.fn(),
@@ -373,7 +433,7 @@ describe('useShellLifecycle', () => {
       progress?: { current: number; total: number }
     }
 
-    function setup(ownRunId: string | null = null) {
+    function setup(ownRunId: string | null = null, isActive = false) {
       let emitJob: (job: JobEvent) => void = () => {}
       let emitComplete: (event: { runId: string } & Record<string, unknown>) => void = () => {}
       const incrementDataGeneration = vi.fn()
@@ -396,7 +456,6 @@ describe('useShellLifecycle', () => {
             }
           }
         } as never,
-        currentDatabasePath: ref(null),
         currentDatabaseName: ref('VarLens'),
         incrementDataGeneration,
         resetForDatabaseSwitch: vi.fn(),
@@ -405,6 +464,7 @@ describe('useShellLifecycle', () => {
         caseListRef: ref({ refreshCases, softRefreshCases, selectCase: vi.fn() }),
         dialogHostRef: ref(null),
         importStore: {
+          isActive,
           importComplete: vi.fn(),
           clearBatchRun: vi.fn(() => {
             currentRun = null
@@ -484,6 +544,66 @@ describe('useShellLifecycle', () => {
       ctx.emitComplete({ runId: 'run-1', succeeded: 8, failed: 0, skipped: 0, details: [] })
       ctx.emitJob(job({ params: { runId: 'run-1' }, status: 'completed' }))
       expect(ctx.refreshCases).toHaveBeenCalledTimes(1)
+    })
+
+    it('reloads once when an import of one case ends that this page does not wait for', () => {
+      const ctx = setup()
+      const single = { id: 'job-9', kind: 'import_single', params: {} }
+      ctx.emitJob(job(single))
+      expect(ctx.refreshCases).not.toHaveBeenCalled()
+      ctx.emitJob(job({ ...single, status: 'completed' }))
+      expect(ctx.refreshCases).toHaveBeenCalledTimes(1)
+      expect(ctx.incrementDataGeneration).toHaveBeenCalledTimes(1)
+    })
+
+    it('leaves the import of one case to the dialog or the batch it belongs to', () => {
+      const ended = job({ id: 'job-9', kind: 'import_single', params: {}, status: 'completed' })
+      const waiting = setup(null, true)
+      waiting.emitJob(ended)
+      expect(waiting.refreshCases).not.toHaveBeenCalled()
+
+      const following = setup()
+      following.emitJob(job())
+      following.emitJob(ended)
+      expect(following.refreshCases).not.toHaveBeenCalled()
+      following.emitJob(job({ status: 'completed' }))
+      expect(following.refreshCases).toHaveBeenCalledTimes(1)
+    })
+
+    describe('whose end event is lost', () => {
+      const single = job({ id: 'job-9', kind: 'import_single', params: {}, status: 'completed' })
+      let listed: JobEvent[] = []
+      beforeEach(() => {
+        resetBackgroundJobsForTesting()
+        const jobs = { list: async () => listed, onChanged: () => vi.fn() }
+        vi.stubGlobal('api', { jobs })
+      })
+      afterEach(() => {
+        resetBackgroundJobsForTesting()
+        vi.unstubAllGlobals()
+      })
+
+      it.each([
+        ['ended', [job({ status: 'completed' })]],
+        ['is no longer known, after a restart', []]
+      ])('is cleared by the poll of the job list: it %s', async (_name, after) => {
+        listed = [job()]
+        const ctx = setup()
+        ctx.emitJob(job())
+        await useBackgroundJobs().refresh()
+        await nextTick()
+        expect(ctx.refreshCases).not.toHaveBeenCalled()
+
+        listed = after
+        await vi.advanceTimersByTimeAsync(3000)
+        expect(ctx.refreshCases).toHaveBeenCalledTimes(1)
+        // The end event after all, and then an import that no batch waits for.
+        ctx.emitJob(job({ status: 'completed' }))
+        expect(ctx.refreshCases).toHaveBeenCalledTimes(1)
+        ctx.emitJob(single)
+        expect(ctx.refreshCases).toHaveBeenCalledTimes(2)
+        expect(useBackgroundJobs().jobs.value.filter((j) => j.status === 'running')).toEqual([])
+      })
     })
 
     it('ignores other kinds of jobs', () => {

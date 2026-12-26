@@ -13,6 +13,7 @@ import { z } from 'zod'
 import { mainLogger } from '../MainLogger'
 import { API_CONFIG } from '../../../shared/config'
 import { apiFetch } from './http-fetch'
+import { UpstreamError } from './upstream-error'
 
 // ---------------------------------------------------------------------------
 // Zod schemas for runtime validation of API responses
@@ -66,7 +67,11 @@ const PanelAppSearchResponseSchema = z
 // Types
 // ---------------------------------------------------------------------------
 
-import type { PanelAppSearchResult } from '../../../shared/types/panels'
+import type {
+  PanelAppRegion,
+  PanelAppSearchResponse,
+  PanelAppSearchResult
+} from '../../../shared/types/panels'
 export type { PanelAppSearchResult }
 
 export interface PanelAppGene {
@@ -98,6 +103,11 @@ const BASE_URLS: Record<'uk' | 'aus', string> = {
   aus: 'https://panelapp-aus.org/api/v1'
 }
 
+const SERVICE_NAMES: Record<PanelAppRegion, string> = {
+  uk: 'PanelApp UK',
+  aus: 'PanelApp Australia'
+}
+
 // ---------------------------------------------------------------------------
 // Client
 // ---------------------------------------------------------------------------
@@ -108,20 +118,40 @@ export class PanelAppClient {
    *
    * @param keyword - Search term for panel name
    * @param region  - 'uk', 'aus', or 'both' (parallel query)
-   * @returns Array of search results tagged with region
+   * @returns The panels found, plus the regions that could not be searched
+   * @throws UpstreamError when no requested region could be searched
    */
   async searchPanels(
     keyword: string,
     region: 'uk' | 'aus' | 'both'
-  ): Promise<PanelAppSearchResult[]> {
-    if (region === 'both') {
-      const [uk, aus] = await Promise.all([
-        this.searchSingleRegion(keyword, 'uk'),
-        this.searchSingleRegion(keyword, 'aus')
-      ])
-      return [...uk, ...aus]
+  ): Promise<PanelAppSearchResponse> {
+    const regions: PanelAppRegion[] = region === 'both' ? ['uk', 'aus'] : [region]
+    const response: PanelAppSearchResponse = { results: [], failures: [] }
+    const errors: UpstreamError[] = []
+
+    const searches = await Promise.allSettled(
+      regions.map((name) => this.searchSingleRegion(keyword, name))
+    )
+    searches.forEach((search, index) => {
+      if (search.status === 'fulfilled') {
+        response.results.push(...search.value)
+        return
+      }
+      const name = regions[index]
+      const error = UpstreamError.from(SERVICE_NAMES[name], search.reason)
+      mainLogger.warn(`PanelApp ${name} search failed: ${error.message}`, 'api')
+      errors.push(error)
+      response.failures.push({ region: name, message: error.userMessage })
+    })
+
+    if (errors.length === regions.length) {
+      throw new UpstreamError(
+        errors.map((error) => error.message).join('; '),
+        errors.map((error) => error.userMessage).join(' '),
+        { cause: errors[0] }
+      )
     }
-    return this.searchSingleRegion(keyword, region)
+    return response
   }
 
   /**
@@ -136,16 +166,13 @@ export class PanelAppClient {
 
     mainLogger.debug(`PanelApp getPanel: ${url}`, 'api')
 
-    const response = await this.fetchWithTimeout(url)
-
-    if (!response.ok) {
-      throw new Error(`PanelApp API error: ${response.status} ${response.statusText}`)
-    }
-
-    const rawData = await response.json()
+    const rawData = await this.fetchJson(url, region)
     const parseResult = PanelAppPanelResponseSchema.safeParse(rawData)
     if (!parseResult.success) {
-      throw new Error(`PanelApp panel response validation failed: ${parseResult.error.message}`)
+      throw UpstreamError.invalidResponse(
+        SERVICE_NAMES[region],
+        `PanelApp panel response validation failed: ${parseResult.error.message}`
+      )
     }
     return this.mapPanelResponse(parseResult.data as Record<string, unknown>, region)
   }
@@ -163,30 +190,12 @@ export class PanelAppClient {
 
     mainLogger.debug(`PanelApp search: ${url}`, 'api')
 
-    let rawBody: unknown
-    try {
-      const response = await this.fetchWithTimeout(url)
-      if (!response.ok) {
-        mainLogger.warn(`PanelApp ${region} search returned ${response.status}`, 'api')
-        return []
-      }
-      // Inside the try: a body that times out fails this region only, not the combined search.
-      rawBody = await response.json()
-    } catch (error) {
-      mainLogger.warn(
-        `PanelApp ${region} search failed: ${error instanceof Error ? error.message : String(error)}`,
-        'api'
-      )
-      return []
-    }
-
-    const parseResult = PanelAppSearchResponseSchema.safeParse(rawBody)
+    const parseResult = PanelAppSearchResponseSchema.safeParse(await this.fetchJson(url, region))
     if (!parseResult.success) {
-      mainLogger.warn(
-        `PanelApp ${region} search response validation failed: ${parseResult.error.message}`,
-        'api'
+      throw UpstreamError.invalidResponse(
+        SERVICE_NAMES[region],
+        `PanelApp search response validation failed: ${parseResult.error.message}`
       )
-      return []
     }
     const results = parseResult.data.results ?? []
 
@@ -251,11 +260,23 @@ export class PanelAppClient {
     }
   }
 
-  // The timeout signal stays attached to the response, so it also bounds the caller's body read.
-  private fetchWithTimeout(url: string): Promise<Response> {
-    return apiFetch(url, {
-      signal: AbortSignal.timeout(API_CONFIG.LOOKUP_TIMEOUT_MS),
-      headers: { Accept: 'application/json' }
-    })
+  // The timeout signal stays attached to the response, so it also bounds the body read.
+  private async fetchJson(url: string, region: PanelAppRegion): Promise<unknown> {
+    try {
+      const response = await apiFetch(url, {
+        signal: AbortSignal.timeout(API_CONFIG.LOOKUP_TIMEOUT_MS),
+        headers: { Accept: 'application/json' }
+      })
+      if (!response.ok) {
+        throw UpstreamError.http(
+          SERVICE_NAMES[region],
+          `PanelApp API error: ${response.status} ${response.statusText}`,
+          response.status
+        )
+      }
+      return await response.json()
+    } catch (error) {
+      throw UpstreamError.from(SERVICE_NAMES[region], error)
+    }
   }
 }

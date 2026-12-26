@@ -22,9 +22,13 @@ import type { ShortlistRow } from '../../../../src/shared/types/shortlist'
 import { clinvarDisplayText } from '../../../../src/shared/config/severity.config'
 import { AppStateKey, createAppState } from '../../../../src/renderer/src/composables/useAppState'
 import { installCapabilities } from '../../helpers/capabilities'
-import { annotationCache } from '../../../../src/renderer/src/composables/useAnnotations'
-import { variantKey } from '../../../../src/renderer/src/composables/annotation-cache'
-import { triggerRef, ref, defineComponent, KeepAlive } from 'vue'
+import {
+  caseRow,
+  globalRow,
+  resetAnnotationCache
+} from '../../../../src/renderer/src/composables/annotation-cache'
+import { cacheAnnotation } from '../../helpers/annotation-database'
+import { ref, defineComponent, KeepAlive } from 'vue'
 
 let pinia: ReturnType<typeof createPinia>
 beforeEach(() => {
@@ -64,22 +68,41 @@ function row(overrides: Partial<ShortlistRow> = {}): ShortlistRow {
   } as ShortlistRow
 }
 
-function mockPerCase(variantId = 1, starred = 1, overrides: Record<string, unknown> = {}) {
-  return {
+/** Caches the annotation of a row of case 1. */
+function cachePerCase(variantId = 1, starred = 1, extra: Record<string, unknown> = {}): void {
+  const at = { chr: '1', pos: 1000, ref: 'A', alt: 'T' }
+  cacheAnnotation(caseRow(1, variantId, at), {
     id: variantId,
     case_id: 1,
     variant_id: variantId,
     starred,
-    created_at: 0,
-    updated_at: 0,
-    per_case_comment: null,
-    acmg_classification: null,
-    acmg_evidence: null,
-    ...overrides
-  }
+    ...extra
+  })
 }
 
 describe('ShortlistTable', () => {
+  beforeEach(() => resetAnnotationCache())
+
+  it.each([
+    ['Impact', ['MODIFIER', 'LOW', 'MODERATE', 'HIGH']],
+    ['ClinVar', ['Benign', 'Uncertain_significance', 'Likely_pathogenic', 'Pathogenic']]
+  ])('sorts %s by severity, like the case and cohort tables', async (title, bySeverity) => {
+    const field = title === 'Impact' ? 'consequence' : 'clinvar'
+    const rows = [2, 0, 3, 1].map((rank, id) =>
+      row({ id, gene_symbol: `GENE${rank}`, [field]: bySeverity[rank] })
+    )
+    const wrapper = mount(ShortlistTable, {
+      props: { rows },
+      global: { plugins: [vuetify, pinia] }
+    })
+    const header = wrapper.findAll('th').find((th) => th.text().includes(title))!
+    const shown = () => wrapper.findAll('tbody tr').map((tr) => tr.text().match(/GENE(\d)/)![1])
+    await header.trigger('click')
+    expect(shown()).toEqual(['0', '1', '2', '3'])
+    await header.trigger('click')
+    expect(shown()).toEqual(['3', '2', '1', '0'])
+  })
+
   it('renders one row per input item', () => {
     const wrapper = mount(ShortlistTable, {
       props: { rows: [row({ id: 1 }), row({ id: 2, rank: 2 })] },
@@ -190,12 +213,10 @@ describe('ShortlistTable', () => {
     expect((emitted?.[0]?.[0] as ShortlistRow).id).toBe(1)
   })
 
-  it('reads star status from annotationCache only when variant_id and case_id match (#684)', async () => {
+  it('reads a cached star only when variant_id and case_id match (#684)', async () => {
     const r = row({ id: 1, case_id: 1, is_starred: false })
-    const key = variantKey(r)
     // Sibling variant with different variant_id at same coordinates
-    annotationCache.value.set(key, { global: null, perCase: mockPerCase(999, 1) })
-    triggerRef(annotationCache)
+    cachePerCase(999, 1)
     let wrapper = mount(ShortlistTable, {
       props: { rows: [r] },
       global: { plugins: [vuetify, pinia] }
@@ -205,8 +226,7 @@ describe('ShortlistTable', () => {
     expect(star.attributes('aria-pressed')).toBe('false')
 
     // Matching variant_id
-    annotationCache.value.set(key, { global: null, perCase: mockPerCase(1, 1) })
-    triggerRef(annotationCache)
+    cachePerCase(1, 1)
     wrapper = mount(ShortlistTable, {
       props: { rows: [r] },
       global: { plugins: [vuetify, pinia] }
@@ -216,8 +236,6 @@ describe('ShortlistTable', () => {
     expect(star.attributes('aria-pressed')).toBe('true')
     await star.trigger('click')
     expect(wrapper.emitted('toggle-star')?.[0]?.[0]).toMatchObject({ is_starred: true })
-    annotationCache.value.delete(key)
-    triggerRef(annotationCache)
   })
 
   it('variant_notation for SNV is chr:pos ref>alt', () => {
@@ -475,15 +493,10 @@ describe('ShortlistTable', () => {
 
     it('renders ACMG and comment badges when present in annotation cache', async () => {
       const item = row({ chr: '1', pos: 5555, ref: 'C', alt: 'A' })
-      const key = variantKey({ chr: '1', pos: 5555, ref: 'C', alt: 'A' })
-      annotationCache.value.set(key, {
-        global: null,
-        perCase: mockPerCase(1, 0, {
-          acmg_classification: 'Pathogenic',
-          per_case_comment: 'Important variant'
-        })
+      cachePerCase(1, 0, {
+        acmg_classification: 'Pathogenic',
+        per_case_comment: 'Important variant'
       })
-      triggerRef(annotationCache)
 
       const wrapper = mount(ShortlistTable, {
         props: { rows: [item] },
@@ -498,14 +511,11 @@ describe('ShortlistTable', () => {
       wrapper.unmount()
 
       // Sibling variant with different variant_id at same coordinates
-      annotationCache.value.set(key, {
-        global: null,
-        perCase: mockPerCase(999, 0, {
-          acmg_classification: 'Pathogenic',
-          per_case_comment: 'Sibling variant'
-        })
+      resetAnnotationCache()
+      cachePerCase(999, 0, {
+        acmg_classification: 'Pathogenic',
+        per_case_comment: 'Sibling variant'
       })
-      triggerRef(annotationCache)
       const siblingWrapper = mount(ShortlistTable, {
         props: { rows: [item] },
         global: { plugins: [vuetify, pinia] }
@@ -520,18 +530,12 @@ describe('ShortlistTable', () => {
         siblingWrapper.find(`[data-testid="shortlist-comment-${item.id}"]`).attributes('aria-label')
       ).toBe('Add comment')
       siblingWrapper.unmount()
-      annotationCache.value.delete(key)
-      triggerRef(annotationCache)
     })
 
     it("does not show the global ACMG class as this case's class", async () => {
       const item = row({ chr: '1', pos: 6666, ref: 'C', alt: 'A' })
-      const key = variantKey(item)
-      annotationCache.value.set(key, {
-        global: { acmg_classification: 'Pathogenic' } as never,
-        perCase: mockPerCase(1, 0)
-      })
-      triggerRef(annotationCache)
+      cachePerCase(1, 0)
+      cacheAnnotation(globalRow('GRCh38', item)!, { acmg_classification: 'Pathogenic' })
       const wrapper = mount(ShortlistTable, {
         props: { rows: [item] },
         global: { plugins: [vuetify, pinia] }
@@ -540,8 +544,6 @@ describe('ShortlistTable', () => {
         wrapper.find(`[data-testid="shortlist-acmg-${item.id}"]`).attributes('aria-label')
       ).toBe('Set ACMG classification')
       wrapper.unmount()
-      annotationCache.value.delete(key)
-      triggerRef(annotationCache)
     })
 
     it('lets viewers open comments by key but not set ACMG, and hides bulk selection', async () => {

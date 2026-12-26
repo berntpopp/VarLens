@@ -3,6 +3,10 @@
  * (next to its message-driven flag). It must be honoured while a file is
  * being streamed, not only in the bookkeeping that follows.
  */
+import { execFileSync } from 'node:child_process'
+import { closeSync, mkdtempSync, openSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -21,6 +25,8 @@ vi.mock('../../../src/main/storage/postgres/PostgresCohortSummaryRepository', ()
 }))
 
 import { runImportBehindHealthyFence as runImport } from './support/healthy-import-fence'
+import { abandonSources, resetSources } from '../../../src/main/import/source-file'
+import { defaultDeps } from '../../../src/main/workers/postgres-import-worker'
 import { POSTGRES_IMPORT_CANCELLATION_MESSAGE } from '../../../src/shared/types/postgres-import-worker'
 
 const TOTAL_ROWS = 5_000
@@ -97,4 +103,38 @@ describe('postgres-import-worker — injected cancellation while streaming', () 
       })
     )
   })
+
+  it.skipIf(process.platform === 'win32')(
+    'ends while its file does not answer, as a cancelled import and not as a failed one',
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'varlens-pg-cancel-'))
+      const filePath = join(dir, 'a.vcf')
+      // Nobody writes to it, so that opening it hangs.
+      execFileSync('mkfifo', [filePath])
+      const messages: unknown[] = []
+      setTimeout(abandonSources, 20)
+      try {
+        await runImport(
+          { ...defaultDeps, createClient: () => makeClient([]) as never },
+          {
+            type: 'start',
+            client: { connectionString: 'postgres://x' },
+            schema: 'public',
+            mode: 'single-file',
+            caseName: 'cancelled case',
+            filePath
+          } as never,
+          (message) => messages.push(message)
+        )
+        expect(messages.at(-1)).toMatchObject({
+          type: 'complete',
+          result: { caseId: 0, errors: [POSTGRES_IMPORT_CANCELLATION_MESSAGE] }
+        })
+      } finally {
+        closeSync(openSync(filePath, 'r+'))
+        resetSources()
+        rmSync(dir, { recursive: true, force: true })
+      }
+    }
+  )
 })

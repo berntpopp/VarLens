@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** Candidate gate of an evidence ranking: which variants are scored, and how many are shown. */
 import { computed } from 'vue'
+import DecimalField from '../filters/DecimalField.vue'
 import { useRankingEditor } from '../../composables/useShortlistRankingEditor'
 import { SHORTLIST_RANKING_EDITOR as COPY } from '../../config/shortlistRankingEditor'
 import { SHORTLIST_EVIDENCE_CONFIG } from '../../../../shared/config/shortlist-evidence.config'
@@ -16,8 +17,8 @@ const typeItems: readonly VariantTypeKey[] = SHORTLIST_EVIDENCE_CONFIG.variantTy
 
 const maxAf = computed({
   get: () => filters.value.maxGnomadAf ?? null,
-  set: (v: string | number | null) => {
-    filters.value.maxGnomadAf = v === '' || v === null ? null : Number(v)
+  set: (v: number | null | undefined) => {
+    filters.value.maxGnomadAf = v ?? null
   }
 })
 const consequences = computed({
@@ -40,9 +41,10 @@ const types = computed({
   }
 })
 const topN = computed({
-  get: () => config.value.topN,
-  set: (v: string | number) => {
-    config.value.topN = Number(v)
+  get: () => (Number.isNaN(config.value.topN) ? null : config.value.topN),
+  // An empty field is NaN; the schema then reports it at the field.
+  set: (v: number | null | undefined) => {
+    config.value.topN = v ?? NaN
   }
 })
 // Filters a duplicated or imported preset carries beyond the gate edited here.
@@ -63,28 +65,27 @@ const otherMessages = computed(() =>
     </h3>
     <p class="ranking-section__help">{{ COPY.sections.candidatesHelp }}</p>
     <div class="gate">
-      <v-text-field
+      <DecimalField
         v-model="maxAf"
-        type="number"
-        min="0"
-        max="1"
+        percent
+        :min="0"
+        :max="100"
         :step="COPY.afStep"
         :label="COPY.fields.maxGnomadAf"
         :readonly="readOnly"
         :error-messages="editor.messagesAt('baseFilters.maxGnomadAf')"
         data-problem-key="baseFilters.maxGnomadAf"
-        hide-details="auto"
         class="gate__af"
       />
-      <v-text-field
+      <DecimalField
         v-model="topN"
-        type="number"
-        min="1"
+        integer
+        :min="1"
+        :max="500"
         :label="COPY.fields.topN"
         :readonly="readOnly"
         :error-messages="editor.messagesAt('topN')"
         data-problem-key="topN"
-        hide-details="auto"
         class="gate__top"
       />
       <div class="gate__chips" data-problem-key="baseFilters.consequences">

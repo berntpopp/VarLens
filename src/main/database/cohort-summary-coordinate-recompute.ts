@@ -23,8 +23,13 @@
 import type { Database as DatabaseType } from 'better-sqlite3-multiple-ciphers'
 import {
   CHECK_TABLE_EXISTS_SQL,
+  KEEP_SUMMARY_IDS_SQL,
+  KEPT_SUMMARY_IDS_TABLE_SQL,
   MARK_STALE_SQL,
+  SUMMARY_IDS_BACK_SQL,
+  SUMMARY_IDS_KEPT_SQL,
   TOUCH_SUMMARY_CONTENT_SQL,
+  TOUCH_VARIANT_EDIT_SQL,
   geneBurdenInsertSql,
   perCaseAnnotationFlagsSql,
   variantSummaryInsertSql
@@ -42,25 +47,22 @@ export interface SummaryCoordinate {
 const AT_COORDINATE = `
       WHERE v.chr = @chr AND v.pos = @pos AND v.ref = @ref AND v.alt = @alt`
 
-const DELETE_COORDINATE_SQL = `
-  DELETE FROM cohort_variant_summary
-  WHERE chr = @chr AND pos = @pos AND ref = @ref AND alt = @alt`
+const COORDINATE = 'chr = @chr AND pos = @pos AND ref = @ref AND alt = @alt'
 
 const DELETE_GENE_SQL = 'DELETE FROM gene_burden_summary WHERE gene_symbol = @gene'
 
 const isCounted = (gene: string | null): gene is string => gene !== null && gene !== ''
 
-/** True when the summary tables exist and are current, i.e. worth maintaining. */
-export function isCohortSummaryMaintained(db: DatabaseType): boolean {
-  const tables = db.prepare(CHECK_TABLE_EXISTS_SQL).get() as { c: number }
-  return tables.c > 0 && !isCohortSummaryStale(db)
-}
-
 /** Recompute every summary row (all types and builds) of one coordinate. */
 export function recomputeSummaryCoordinate(db: DatabaseType, coordinate: SummaryCoordinate): void {
   const at = { chr: coordinate.chr, pos: coordinate.pos, ref: coordinate.ref, alt: coordinate.alt }
-  db.prepare(DELETE_COORDINATE_SQL).run(at)
-  db.prepare(variantSummaryInsertSql(AT_COORDINATE)).run(at)
+  db.exec(
+    `${KEPT_SUMMARY_IDS_TABLE_SQL} DELETE FROM temp.kept_summary_ids; ${SUMMARY_IDS_KEPT_SQL}`
+  )
+  db.prepare(`${KEEP_SUMMARY_IDS_SQL}${COORDINATE}`).run(at)
+  db.prepare(`DELETE FROM cohort_variant_summary WHERE ${COORDINATE}`).run(at)
+  db.prepare(variantSummaryInsertSql(AT_COORDINATE, true)).run(at)
+  db.exec(SUMMARY_IDS_BACK_SQL)
   db.prepare(perCaseAnnotationFlagsSql(AT_COORDINATE)).run(at)
   db.exec(TOUCH_SUMMARY_CONTENT_SQL)
 }
@@ -88,7 +90,10 @@ export function applyVariantAnnotationChange(
   geneBefore: string | null,
   geneAfter: string | null
 ): boolean {
-  if (!isCohortSummaryMaintained(db)) return false
+  const tables = db.prepare(CHECK_TABLE_EXISTS_SQL).get() as { c: number }
+  if (tables.c === 0) return false
+  db.exec(TOUCH_VARIANT_EDIT_SQL)
+  if (isCohortSummaryStale(db)) return false
   if (isImportSessionOpen(db)) {
     // An import session is writing (or died writing). Recomputing here would
     // (a) count the carriers of a half-inserted case, which the session then

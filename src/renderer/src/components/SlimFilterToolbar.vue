@@ -1,5 +1,5 @@
 <template>
-  <div ref="rootRef" class="filter-toolbar-container">
+  <div class="filter-toolbar-container">
     <v-defaults-provider
       :defaults="{ VBtn: { size: 'small' }, VTextField: { density: 'compact' } }"
     >
@@ -25,14 +25,18 @@
           :class="{ 'count-updated': countPulsing }"
           aria-live="polite"
           :aria-label="
-            totalCount === null
+            countText ??
+            (totalCount === null
               ? `${filteredCount} variants shown`
-              : `${filteredCount} of ${totalCount} variants shown`
+              : `${filteredCount} of ${totalCount} variants shown`)
           "
         >
           <v-icon start size="small" :icon="mdiFilterVariant" />
-          <strong>{{ filteredCount.toLocaleString() }}</strong>
-          <template v-if="totalCount !== null && !compactActions">
+          <span v-if="countText !== null">{{
+            compactActions ? (countState === 'counting' ? '…' : 'n/a') : countText
+          }}</span>
+          <strong v-else>{{ filteredCount.toLocaleString() }}</strong>
+          <template v-if="countText === null && totalCount !== null && !compactActions">
             <span class="mx-1" style="opacity: 0.7">/</span>
             <span style="opacity: 0.7">{{ totalCount.toLocaleString() }}</span>
           </template>
@@ -95,7 +99,7 @@
               <v-btn
                 v-bind="exportMenuProps"
                 :loading="exporting"
-                :disabled="filteredCount === 0"
+                :disabled="nothingToExport"
                 color="success"
                 variant="tonal"
                 data-testid="export-menu"
@@ -109,7 +113,7 @@
                 v-for="option in EXPORT_FORMAT_OPTIONS"
                 :key="option.format"
                 :title="option.title"
-                :subtitle="`${filteredCount.toLocaleString()} variants`"
+                :subtitle="exportSubject"
                 :data-testid="`export-${option.format}`"
                 @click="emit('export', option.format)"
               />
@@ -118,7 +122,7 @@
           <v-btn
             v-else
             :loading="exporting"
-            :disabled="filteredCount === 0 || exportBlockedReason != null"
+            :disabled="nothingToExport || exportBlockedReason != null"
             color="success"
             variant="tonal"
             @click="emit('export')"
@@ -126,9 +130,7 @@
             <v-icon start size="small" :icon="mdiMicrosoftExcel" />
             Export
             <v-tooltip activator="parent" location="bottom">
-              {{
-                exportBlockedReason ?? `Export ${filteredCount.toLocaleString()} variants to Excel`
-              }}
+              {{ exportBlockedReason ?? `Export ${exportSubject} to Excel` }}
             </v-tooltip>
           </v-btn>
 
@@ -189,7 +191,7 @@
                 :key="option.format"
                 :prepend-icon="mdiMicrosoftExcel"
                 :title="option.title"
-                :disabled="filteredCount === 0"
+                :disabled="nothingToExport"
                 @click="emit('export', option.format)"
               />
             </template>
@@ -198,7 +200,7 @@
               :prepend-icon="mdiMicrosoftExcel"
               title="Export"
               :subtitle="exportBlockedReason ?? undefined"
-              :disabled="filteredCount === 0 || exportBlockedReason != null"
+              :disabled="nothingToExport || exportBlockedReason != null"
               @click="emit('export')"
             />
             <template v-if="showSignOut">
@@ -277,6 +279,9 @@
 import { ref, computed, watch, nextTick } from 'vue'
 import { SHORTCUTS, withShortcut } from '../config/keyboardShortcuts'
 import { FILTER_TOOLBAR_COPY } from '../config/uiCopyConfig'
+import type { CountState } from '../composables/useOffsetPagination'
+import { useDelayedFlag } from '../composables/useDelayedFlag'
+import { COUNT_UNAVAILABLE } from '../composables/useTableLoadingState'
 import { useResponsiveLayout } from '../composables/useResponsiveLayout'
 import PanelUnmappedGenesWarning from './panels/PanelUnmappedGenesWarning.vue'
 import {
@@ -301,8 +306,10 @@ interface ColumnDef {
 }
 
 interface Props {
+  /** Rows the filters keep, as last known; see `countState`. */
   filteredCount: number
   totalCount: number | null
+  countState?: CountState
   hasActiveFilters: boolean
   activeFilterCount: number
   activeFiltersList: ActiveFilter[]
@@ -326,6 +333,20 @@ const EXPORT_FORMAT_OPTIONS = [
 
 const props = defineProps<Props>()
 
+// A count that is on its way replaces the old one, unless it arrives at once.
+const showCounting = useDelayedFlag(computed(() => props.countState === 'counting'))
+/** What the chip says in place of a count; null when there is one. */
+const countText = computed(() => {
+  if (props.countState === 'unavailable') return COUNT_UNAVAILABLE
+  return props.countState === 'counting' && showCounting.value ? 'Counting…' : null
+})
+// Rows without a known count are on screen: there is something to export.
+const countKnown = computed(() => (props.countState ?? 'known') === 'known')
+const nothingToExport = computed(() => countKnown.value && props.filteredCount === 0)
+const exportSubject = computed(() =>
+  countKnown.value ? `${props.filteredCount.toLocaleString()} variants` : 'all matching variants'
+)
+
 // Pulse animation on count change
 const countPulsing = ref(false)
 
@@ -347,6 +368,7 @@ const compactActions = computed(() => tier.value === 'narrow')
 
 const emit = defineEmits<{
   'clear-all': []
+  'focus-lost': []
   'clear-filter': [filterId: string]
   'open-filter-drawer': []
   'open-columns-drawer': []
@@ -354,12 +376,10 @@ const emit = defineEmits<{
   'copy-sign-out': [format: 'markdown' | 'tsv']
 }>()
 
-const rootRef = ref<HTMLElement | null>(null)
-
 /**
  * Clear, then keep keyboard focus inside the toolbar: the Clear buttons
  * disable/unmount once nothing is left to clear, which would otherwise drop
- * focus to <body>. Falls back to the first input (the search field).
+ * focus to <body>. The parent then moves it to the search field.
  */
 function clearAll(): void {
   emit('clear-all')
@@ -370,7 +390,7 @@ function clearAll(): void {
       active === document.body ||
       !active.isConnected ||
       active.hasAttribute('disabled')
-    if (lost) rootRef.value?.querySelector<HTMLInputElement>('input')?.focus()
+    if (lost) emit('focus-lost')
   })
 }
 </script>

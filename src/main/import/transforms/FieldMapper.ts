@@ -1,4 +1,5 @@
 import { Transform, TransformCallback } from 'node:stream'
+import { ImportFileError } from '../../ipc/errors'
 import type { Variant } from '../../database/types'
 import {
   COLUMN_INDICES,
@@ -11,6 +12,13 @@ import type { RawVariantRow } from '../types'
 import type { TranscriptInsertRow } from '../../../shared/types/transcript'
 import { canonicalizeTranscriptSemantics } from '../../../shared/types/transcript'
 import { setRecordBytes } from '../bounded-batcher'
+import { noteLostNumber, noteReferenceMismatch } from '../import-outcome'
+import {
+  parseFiniteFloat,
+  readSourceNumber,
+  type NumberKind,
+  type SourceNumber
+} from '../numeric-value'
 import { COLUMNAR_TRANSCRIPT_FIELDS } from '../../../shared/config/import-fields.config'
 import {
   canonicalFieldFor,
@@ -19,6 +27,8 @@ import {
 } from '../../../shared/utils/import-field-profile'
 import { IMPORT_MESSAGES } from '../../../shared/config/import.config'
 import { hpoMatchText } from './hpo-match'
+import { CONTIG_NAME_TOO_LONG, MAX_CONTIG_NAME_CHARS } from '../../../shared/utils/contig'
+import { sequenceEnd } from '../../../shared/genome/sequence-end'
 import { leftAlignAlleles } from '../../../shared/utils/trim-alleles'
 import type { ContigReferenceLookup } from '../vcf/FastaIndexedReader'
 
@@ -66,6 +76,15 @@ interface FieldMapperOptions {
   referenceLookup?: ContigReferenceLookup | null
 }
 
+/** Slots read as a plain number (the HPO score comes from its own dictionary). */
+const NUMBER_SLOTS = ['GNOMAD_AF', 'CADD', 'QUAL'] as const
+type SlotNumbers = Record<(typeof NUMBER_SLOTS)[number], SourceNumber>
+
+/** What a column can store: SQLite refuses to bind an object or a boolean. */
+function plainCell(value: unknown): string | number | null {
+  return typeof value === 'string' || typeof value === 'number' ? value : jsonValueText(value)
+}
+
 export class FieldMapper extends Transform {
   private dictionaries: DataDictionaries
   private cols: ColumnIndices
@@ -76,6 +95,7 @@ export class FieldMapper extends Transform {
   private readonly columnCount?: number
   private readonly hpoMatchLabel: (code: unknown) => unknown
   private readonly referenceLookup: ContigReferenceLookup | null
+  private readonly columnNames: string[]
 
   constructor(options: FieldMapperOptions) {
     super({ objectMode: true })
@@ -90,6 +110,7 @@ export class FieldMapper extends Transform {
       options.header?.[this.cols.HPO_MATCH]?.dataDictionary ?? null
     )
     this.referenceLookup = options.referenceLookup ?? null
+    this.columnNames = (options.header ?? []).map((item) => item.id)
     this.fields.seed(
       'JSON',
       this.profileColumns.filter((c) => !c.deriveOnly).map((c) => c.name)
@@ -104,8 +125,11 @@ export class FieldMapper extends Transform {
     try {
       const recordBytes = this.takeRecordBytes?.()
       const row = chunk.value
+      if (!Array.isArray(row)) {
+        throw new ImportFileError(IMPORT_MESSAGES.rowNotAList(chunk.key + 1))
+      }
       if (this.columnCount !== undefined && row.length !== this.columnCount) {
-        throw new Error(
+        throw new ImportFileError(
           IMPORT_MESSAGES.rowWidthMismatch(chunk.key + 1, row.length, this.columnCount)
         )
       }
@@ -126,13 +150,18 @@ export class FieldMapper extends Transform {
             ? Number(rawPos.trim())
             : null
 
+      const numbers: SlotNumbers = {
+        GNOMAD_AF: readNumberCell(row[this.cols.GNOMAD_AF], selectedTranscript, 'frequency'),
+        CADD: readNumberCell(row[this.cols.CADD], selectedTranscript, 'score'),
+        QUAL: readNumberCell(row[this.cols.QUAL], selectedTranscript, 'score')
+      }
       const mapped: MappedVariant = {
         chr: this.extractValue(row, this.cols.CHR, selectedTranscript, false) as string,
         pos: (parsedPos !== null && Number.isSafeInteger(parsedPos) && parsedPos > 0
           ? parsedPos
           : null) as unknown as number,
-        ref: row[this.cols.REF] as string,
-        alt: row[this.cols.ALT] as string,
+        ref: jsonValueText(row[this.cols.REF]) ?? '',
+        alt: jsonValueText(row[this.cols.ALT]) ?? '',
         gene_symbol: this.extractValue(
           row,
           this.cols.GENE,
@@ -148,15 +177,14 @@ export class FieldMapper extends Transform {
           undefined
         ) as string | null,
         consequence: semantics.consequence,
-        gnomad_af: this.extractValue(row, this.cols.GNOMAD_AF, selectedTranscript, false) as
-          number | null,
-        cadd: this.extractValue(row, this.cols.CADD, selectedTranscript, false) as number | null,
+        gnomad_af: numbers.GNOMAD_AF.value,
+        cadd: numbers.CADD.value,
         clinvar: this.extractValue(row, this.cols.CLINVAR, selectedTranscript, false) as
           string | null,
         gt_num: this.extractValue(row, this.cols.GT_NUM, selectedTranscript, false) as
           string | null,
         func: semantics.func,
-        qual: this.extractValue(row, this.cols.QUAL, selectedTranscript, false) as number | null,
+        qual: numbers.QUAL.value,
         hpo_sim_score: this.extractNumericFromDict(
           row,
           this.cols.HPO_SIM_SCORE,
@@ -187,7 +215,7 @@ export class FieldMapper extends Transform {
         ad_alt: null,
         ab: null,
         filter: null,
-        info_json: this.infoJson(row, selectedTranscript),
+        info_json: this.infoJson(row, selectedTranscript, numbers),
         source_format: null
       }
 
@@ -202,24 +230,34 @@ export class FieldMapper extends Transform {
         typeof mapped.pos !== 'number' ||
         !Number.isSafeInteger(mapped.pos) ||
         mapped.pos <= 0 ||
-        mapped.ref === undefined ||
-        mapped.ref === null ||
         mapped.ref === '' ||
-        mapped.alt === undefined ||
-        mapped.alt === null ||
         mapped.alt === ''
       ) {
         this.onSkip?.('JSON variant without chr, pos, ref or alt')
         callback(null)
         return
       }
+      if (mapped.chr.length > MAX_CONTIG_NAME_CHARS) {
+        this.onSkip?.(CONTIG_NAME_TOO_LONG)
+        callback(null)
+        return
+      }
+
+      for (const slot of NUMBER_SLOTS) noteLostNumber(numbers[slot].lost)
 
       // Minimal alleles (#587), the same as the object-format and VCF imports.
       Object.assign(
         mapped,
-        leftAlignAlleles(mapped.pos, mapped.ref, mapped.alt, this.referenceLookup?.(mapped.chr))
+        leftAlignAlleles(
+          mapped.pos,
+          mapped.ref,
+          mapped.alt,
+          this.referenceLookup?.(mapped.chr),
+          noteReferenceMismatch
+        )
       )
       mapped.variant_type ??= mapped.ref.length === 1 && mapped.alt.length === 1 ? 'snv' : 'indel'
+      mapped.end_pos ??= sequenceEnd(mapped.pos, mapped.ref, mapped.alt)
       const output: MappedVariantWithTranscripts = mapped
       if (transcripts.length > 0) {
         output._transcripts = transcripts
@@ -240,9 +278,12 @@ export class FieldMapper extends Transform {
     )
   }
 
-  /** The row's unmapped columns as `info_json`, per the field profile. */
-  private infoJson(row: RawVariantRow, selectedTranscript: number): string | null {
-    if (this.profileColumns.length === 0) return null
+  /** The row's unmapped columns, and its unread numbers, as `info_json`, per the field profile. */
+  private infoJson(
+    row: RawVariantRow,
+    selectedTranscript: number,
+    numbers: SlotNumbers
+  ): string | null {
     const record = this.fields.record()
     for (const column of this.profileColumns) {
       const text = columnarCellText(
@@ -253,6 +294,12 @@ export class FieldMapper extends Transform {
       if (text === null) continue
       if (column.deriveOnly) record.deriveOnly('JSON', column.name, text)
       else record.set('JSON', column.name, text)
+    }
+    for (const slot of NUMBER_SLOTS) {
+      if (numbers[slot].lost === undefined) continue
+      const index = this.cols[slot]
+      const text = columnarCellText(row[index], selectedTranscript, null)
+      if (text !== null) record.keep('JSON', this.columnNames[index] ?? slot, text)
     }
     return record.toJson()
   }
@@ -279,17 +326,17 @@ export class FieldMapper extends Transform {
         selected = (selected as unknown as (string | number | null)[])[0] ?? null
       }
       if (useDictionary && dictionary !== undefined) {
-        return resolveDictionaryValue(selected, dictionary)
+        return plainCell(resolveDictionaryValue(selected, dictionary))
       }
-      return selected
+      return plainCell(selected)
     }
 
     // Handle single values
     if (useDictionary && dictionary !== undefined) {
-      return resolveDictionaryValue(value as string | number | null, dictionary)
+      return plainCell(resolveDictionaryValue(value as string | number | null, dictionary))
     }
 
-    return value as string | number | null
+    return plainCell(value)
   }
 
   /**
@@ -321,9 +368,7 @@ export class FieldMapper extends Transform {
     }
 
     // Look up in dictionary
-    const key = String(selected)
-    const result = dictionary[key]
-    return result !== undefined ? result : null
+    return parseFiniteFloat(dictionary[String(selected)])
   }
 
   /**
@@ -388,6 +433,15 @@ export class FieldMapper extends Transform {
 
     return transcripts
   }
+}
+
+/** One number cell: the selected transcript's value, or all of a cell without one per transcript. */
+function readNumberCell(
+  cell: RawVariantRow[number],
+  selectedTranscript: number,
+  kind: NumberKind
+): SourceNumber {
+  return readSourceNumber(Array.isArray(cell) ? (cell[selectedTranscript] ?? cell[0]) : cell, kind)
 }
 
 /** Header columns no slot reads, plus slot columns that also feed a canonical key. */

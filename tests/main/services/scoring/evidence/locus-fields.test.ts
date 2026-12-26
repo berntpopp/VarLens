@@ -190,6 +190,41 @@ describe('CNV locus fields', () => {
   })
 })
 
+describe('SV locus fields', () => {
+  const sv = (id: number, o: Partial<LightRow> = {}): LightRow =>
+    row(id, { variant_type: 'sv', sv_type: 'DEL', end_pos: 2_500, gene_symbol: 'GR', ...o })
+
+  it('scores the genes the interval overlaps, not the annotated symbol', () => {
+    const r = sv(30, { pos: 900 })
+    expect(context([r], { hpo: scorer() }).ctx.derived(r)).toMatchObject({
+      hpo_resnik: 0.9,
+      hpo_best_locus: 'GA'
+    })
+  })
+
+  it('falls back to the annotated symbol when no gene overlaps, even without gene_reference.db', () => {
+    const r = sv(31, { pos: 10_000, end_pos: 10_100 })
+    for (const genes of [GENES, null]) {
+      const { ctx } = context([r], { hpo: scorer() }, inputs({ genes }))
+      expect(ctx.derived(r)).toMatchObject({ hpo_resnik: 0.7, hpo_best_locus: 'GR' })
+    }
+  })
+
+  it.each([null, ''])('stays unscored with neither an overlap nor a symbol (%j)', (gene_symbol) => {
+    const r = sv(32, { pos: 10_000, end_pos: 10_100, gene_symbol })
+    expect(context([r], { hpo: scorer() }).ctx.derived(r)).toMatchObject({
+      hpo_resnik: null,
+      hpo_best_locus: null
+    })
+  })
+
+  it('a CNV never borrows its annotated symbol: no overlapping gene means no score', () => {
+    const r = cnv(33, { pos: 10_000, end_pos: 10_100, gene_symbol: 'GR' })
+    const locus = inputs({ cnvGenes: new Map() })
+    expect(context([r], { hpo: scorer() }, locus).ctx.derived(r).hpo_resnik).toBeNull()
+  })
+})
+
 describe('STR locus fields', () => {
   it('scores the catalogue locus diseases and sets the band', () => {
     const r = str(10)
@@ -220,6 +255,25 @@ describe('STR locus fields', () => {
         str(12, { str_repeat_id: null, chr: '1', gene_symbol: null })
       )
     ).toMatchObject({ str_band: null })
+  })
+
+  it.each([
+    [null, null],
+    ['', null],
+    ['pre_mutation, normal', 'premutation'],
+    ['full_mutation,some_future_status', 'full'],
+    ['some_future_status', 'normal']
+  ])('without the catalogue, Stranger status %j gives band %j', (str_status, band) => {
+    const r = str(18, { str_status })
+    expect(context([r], {}, inputs({ reference: null })).ctx.derived(r).str_band).toBe(band)
+  })
+
+  it('keeps the score of a disease the HPO data cannot explain, without conflicts or tooltip', () => {
+    const r = str(19)
+    const { ctx } = context([r], { hpo: { ...scorer(), explainDisease: () => null } })
+    expect(ctx.derived(r)).toMatchObject({ hpo_resnik: 0.75, hpo_conflicts: null })
+    const [kept] = withHpoExplanations([r as unknown as ScoredCandidate], ctx)
+    expect(kept.rank_hpo ?? null).toBeNull()
   })
 
   it('a normal-length STR never counts as an allele of its gene', () => {

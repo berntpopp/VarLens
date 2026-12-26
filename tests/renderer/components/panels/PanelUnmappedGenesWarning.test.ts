@@ -84,6 +84,9 @@ function statusOf(symbols: string[], build = 'GRCh38'): PanelResolutionStatus {
   }
 }
 
+const EMPTY_PANEL: PanelResolutionStatus = { ...statusOf([]), totalGenes: 0 }
+const NOT_FILTERED = 'Not filtered by gene panel: the active panel has no genes'
+
 describe('PanelUnmappedGenesWarning', () => {
   let resolutionStatus: ReturnType<typeof vi.fn>
   let wrapper: VueWrapper | undefined
@@ -208,12 +211,25 @@ describe('PanelUnmappedGenesWarning', () => {
     expect(wrapper.find(WARNING).text()).toContain(
       '2 of 120 panel genes have no coordinates for GRCh37 and are not applied: GENE1, GENE2'
     )
+    // Another panel, without genes: the table is not panel-filtered at all.
+    resolutionStatus.mockResolvedValue(EMPTY_PANEL)
+    wrapper
+      .findComponent({ name: 'FilterToolbar' })
+      .vm.$emit('update:filters', { active_panel_ids: [5], panel_padding_bp: 5000 })
+    await flushPromises()
+    expect(wrapper.find(WARNING).text()).toContain(NOT_FILTERED)
   })
 
   it('cohort view: warns for the active panel and the selected genome build', async () => {
     resolutionStatus.mockResolvedValue(statusOf(['GENE1', 'GENE2'], 'GRCh37'))
     Object.assign(window.api.cases, {
       availableBuilds: vi.fn().mockResolvedValue([{ build: 'GRCh37', caseCount: 3 }])
+    })
+    Object.assign(window.api.panels, {
+      list: vi.fn().mockResolvedValue([
+        { id: 4, name: 'Panel', gene_count: 120, source: 'manual' },
+        { id: 5, name: 'Empty', gene_count: 0, source: 'manual' }
+      ])
     })
     wrapper = mount(CohortView, {
       attachTo: document.body,
@@ -234,5 +250,10 @@ describe('PanelUnmappedGenesWarning', () => {
     expect(wrapper.find(WARNING).text()).toContain(
       '2 of 120 panel genes have no coordinates for GRCh37 and are not applied: GENE1, GENE2'
     )
+    // Another panel, without genes: the table is not panel-filtered at all.
+    resolutionStatus.mockResolvedValue(EMPTY_PANEL)
+    if (cohortFilters !== undefined) cohortFilters.filters.value.activePanelIds = [5]
+    await flushPromises()
+    expect(wrapper.find(WARNING).text()).toContain(NOT_FILTERED)
   })
 })

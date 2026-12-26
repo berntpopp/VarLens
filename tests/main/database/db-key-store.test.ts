@@ -97,11 +97,11 @@ describe('DbKeyStore', () => {
     expect(raw.keys[pending.keyId].state).toBe('active')
   })
 
-  it('creates passphrase-only migration keys as pending without changing their recovery semantics', () => {
+  it('creates passphrase-only migration keys as pending without changing their recovery semantics', async () => {
     const store = new DbKeyStore({ registryPath, safeStorage: fakeSafeStorage(false) })
     const dbPath = join(tmpDir, 'migrating-passphrase.db')
 
-    const pending = store.wrapNewPendingDekWithPassphrase(dbPath, 'portable secret')
+    const pending = await store.wrapNewPendingDekWithPassphrase(dbPath, 'portable secret')
     expect(pending.ok).toBe(true)
     if (!pending.ok) throw new Error('expected ok result')
 
@@ -143,7 +143,7 @@ describe('DbKeyStore', () => {
     expect(existsSync(registryPath)).toBe(false)
   })
 
-  it('4a. setPassphrase + resolveKeyWithPassphrase returns the SAME DEK', () => {
+  it('4a. setPassphrase + resolveKeyWithPassphrase returns the SAME DEK', async () => {
     const store = new DbKeyStore({ registryPath, safeStorage: fakeSafeStorage(true) })
     const dbPath = join(tmpDir, 'case.db')
 
@@ -151,7 +151,7 @@ describe('DbKeyStore', () => {
     expect(created.ok).toBe(true)
     if (!created.ok) throw new Error('expected ok result')
 
-    const setResult = store.setPassphrase(created.keyId, 'hunter2')
+    const setResult = await store.setPassphrase(created.keyId, 'hunter2')
     expect(setResult.ok).toBe(true)
 
     const resolved = store.resolveKeyWithPassphrase(dbPath, 'hunter2')
@@ -160,14 +160,14 @@ describe('DbKeyStore', () => {
     expect(resolved.dek).toBe(created.dek)
   })
 
-  it('4b. resolveKeyWithPassphrase with a wrong passphrase returns a typed wrong-passphrase result, NOT the wrong key', () => {
+  it('4b. resolveKeyWithPassphrase with a wrong passphrase returns a typed wrong-passphrase result, NOT the wrong key', async () => {
     const store = new DbKeyStore({ registryPath, safeStorage: fakeSafeStorage(true) })
     const dbPath = join(tmpDir, 'case.db')
 
     const created = store.createManagedKey(dbPath)
     expect(created.ok).toBe(true)
     if (!created.ok) throw new Error('expected ok result')
-    store.setPassphrase(created.keyId, 'hunter2')
+    await store.setPassphrase(created.keyId, 'hunter2')
 
     const resolved = store.resolveKeyWithPassphrase(dbPath, 'wrong-passphrase')
 
@@ -223,12 +223,12 @@ describe('DbKeyStore', () => {
     expect(resolved.reason).toBe('not-found')
   })
 
-  it('6. Portability: a passphrase-wrapped DEK resolves with the passphrase even when safeStorage is unavailable on another "machine"', () => {
+  it('6. Portability: a passphrase-wrapped DEK resolves with the passphrase even when safeStorage is unavailable on another "machine"', async () => {
     const dbPath = join(tmpDir, 'case.db')
 
     // "Machine A": no keyring available, so the no-keyring create path is used.
     const storeA = new DbKeyStore({ registryPath, safeStorage: fakeSafeStorage(false) })
-    const created = storeA.wrapNewDekWithPassphrase(dbPath, 'correct horse battery staple')
+    const created = await storeA.wrapNewDekWithPassphrase(dbPath, 'correct horse battery staple')
     expect(created.ok).toBe(true)
     if (!created.ok) throw new Error('expected ok result')
 
@@ -241,11 +241,11 @@ describe('DbKeyStore', () => {
     expect(resolved.dek).toBe(created.dek)
   })
 
-  it('wrapNewDekWithPassphrase stores ONLY a passphrase wrap (no safeWrap)', () => {
+  it('wrapNewDekWithPassphrase stores ONLY a passphrase wrap (no safeWrap)', async () => {
     const store = new DbKeyStore({ registryPath, safeStorage: fakeSafeStorage(true) })
     const dbPath = join(tmpDir, 'case.db')
 
-    const created = store.wrapNewDekWithPassphrase(dbPath, 'hunter2')
+    const created = await store.wrapNewDekWithPassphrase(dbPath, 'hunter2')
     expect(created.ok).toBe(true)
     if (!created.ok) throw new Error('expected ok result')
 
@@ -277,15 +277,15 @@ describe('DbKeyStore', () => {
     expect(Object.keys(raw.keys)).toHaveLength(1)
   })
 
-  it('wrapNewDekWithPassphrase on an already-keyed path returns path-already-keyed and does not orphan the existing key', () => {
+  it('wrapNewDekWithPassphrase on an already-keyed path returns path-already-keyed and does not orphan the existing key', async () => {
     const store = new DbKeyStore({ registryPath, safeStorage: fakeSafeStorage(false) })
     const dbPath = join(tmpDir, 'case.db')
 
-    const original = store.wrapNewDekWithPassphrase(dbPath, 'hunter2')
+    const original = await store.wrapNewDekWithPassphrase(dbPath, 'hunter2')
     expect(original.ok).toBe(true)
     if (!original.ok) throw new Error('expected ok result')
 
-    const second = store.wrapNewDekWithPassphrase(dbPath, 'different-passphrase')
+    const second = await store.wrapNewDekWithPassphrase(dbPath, 'different-passphrase')
     expect(second.ok).toBe(false)
     if (second.ok) throw new Error('expected failure result')
     expect(second.reason).toBe('path-already-keyed')
@@ -373,11 +373,11 @@ describe('DbKeyStore', () => {
   })
 
   describe('recovery sidecar portability', () => {
-    it('wrapNewDekWithPassphrase writes a sidecar at <dbPath>.varlens-recovery.json matching the registry passWrap', () => {
+    it('wrapNewDekWithPassphrase writes a sidecar at <dbPath>.varlens-recovery.json matching the registry passWrap', async () => {
       const store = new DbKeyStore({ registryPath, safeStorage: fakeSafeStorage(false) })
       const dbPath = join(tmpDir, 'case.db')
 
-      const result = store.wrapNewDekWithPassphrase(dbPath, 'hunter2')
+      const result = await store.wrapNewDekWithPassphrase(dbPath, 'hunter2')
       expect(result.ok).toBe(true)
       if (!result.ok) throw new Error('expected ok result')
       expect(result.sidecarWritten).toBe(true)
@@ -393,7 +393,7 @@ describe('DbKeyStore', () => {
       expect(sidecar.passWrap).toEqual(registryPassWrap)
     })
 
-    it('setPassphrase on an existing managed-key entry also writes/overwrites the sidecar at the entry stored path', () => {
+    it('setPassphrase on an existing managed-key entry also writes/overwrites the sidecar at the entry stored path', async () => {
       const store = new DbKeyStore({ registryPath, safeStorage: fakeSafeStorage(true) })
       const dbPath = join(tmpDir, 'case.db')
 
@@ -404,7 +404,7 @@ describe('DbKeyStore', () => {
       const sidecarPath = recoverySidecarPathFor(dbPath)
       expect(existsSync(sidecarPath)).toBe(false)
 
-      const setResult = store.setPassphrase(created.keyId, 'hunter2')
+      const setResult = await store.setPassphrase(created.keyId, 'hunter2')
       expect(setResult.ok).toBe(true)
       if (!setResult.ok) throw new Error('expected ok result')
       expect(setResult.sidecarWritten).toBe(true)
@@ -415,7 +415,7 @@ describe('DbKeyStore', () => {
       expect(sidecar.passWrap).toEqual(raw.keys[created.keyId].passWrap)
 
       // A second setPassphrase call overwrites the sidecar with the new wrap.
-      const secondSet = store.setPassphrase(created.keyId, 'different-passphrase')
+      const secondSet = await store.setPassphrase(created.keyId, 'different-passphrase')
       expect(secondSet.ok).toBe(true)
       const sidecarAfter = JSON.parse(readFileSync(sidecarPath, 'utf-8'))
       const rawAfter = JSON.parse(readFileSync(registryPath, 'utf-8'))
@@ -423,11 +423,11 @@ describe('DbKeyStore', () => {
       expect(sidecarAfter.passWrap).not.toEqual(sidecar.passWrap)
     })
 
-    it('resolveKeyWithPassphraseFromSidecar: correct passphrase resolves the DEK; wrong passphrase returns a typed wrong-passphrase result, never a wrong key', () => {
+    it('resolveKeyWithPassphraseFromSidecar: correct passphrase resolves the DEK; wrong passphrase returns a typed wrong-passphrase result, never a wrong key', async () => {
       const store = new DbKeyStore({ registryPath, safeStorage: fakeSafeStorage(false) })
       const dbPath = join(tmpDir, 'case.db')
 
-      const created = store.wrapNewDekWithPassphrase(dbPath, 'correct horse battery staple')
+      const created = await store.wrapNewDekWithPassphrase(dbPath, 'correct horse battery staple')
       expect(created.ok).toBe(true)
       if (!created.ok) throw new Error('expected ok result')
 
@@ -512,10 +512,10 @@ describe('DbKeyStore', () => {
       expect(store.findManagedKeyIdForDek('nonexistent-dek')).toBeNull()
     })
 
-    it('findManagedKeyIdForDek: returns null when safeStorage is unavailable, even with matching local entries', () => {
+    it('findManagedKeyIdForDek: returns null when safeStorage is unavailable, even with matching local entries', async () => {
       const store = new DbKeyStore({ registryPath, safeStorage: fakeSafeStorage(false) })
       const dbPath = join(tmpDir, 'case.db')
-      const created = store.wrapNewDekWithPassphrase(dbPath, 'hunter2')
+      const created = await store.wrapNewDekWithPassphrase(dbPath, 'hunter2')
       expect(created.ok).toBe(true)
       if (!created.ok) throw new Error('expected ok result')
 

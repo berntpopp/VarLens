@@ -204,8 +204,7 @@ export function createMockApi(): MockApi {
     },
 
     system: {
-      getVersion: vi.fn().mockResolvedValue('0.0.0-test'),
-      getUserDataPath: vi.fn().mockResolvedValue('/tmp/test')
+      getVersion: vi.fn().mockResolvedValue('0.0.0-test')
     },
 
     export: {
@@ -225,6 +224,11 @@ export function createMockApi(): MockApi {
       selectSaveLocation: vi.fn().mockResolvedValue(null),
       open: vi.fn().mockResolvedValue({ success: true }),
       create: vi.fn().mockResolvedValue({ success: true }),
+      finishWrites: vi.fn().mockResolvedValue(true),
+      viewsReplaced: vi.fn().mockResolvedValue(undefined),
+      cancelSwitch: vi.fn().mockResolvedValue(undefined),
+      onDriveState: vi.fn(() => vi.fn()),
+      onQuit: vi.fn(() => vi.fn()),
       rekey: vi.fn().mockResolvedValue({ success: true }),
       migrateToEncrypted: vi.fn().mockResolvedValue({ success: true }),
       deletePlaintextBackup: vi.fn().mockResolvedValue({ success: true }),
@@ -265,6 +269,7 @@ export function createMockApi(): MockApi {
       cleanupZipTemp: vi.fn().mockResolvedValue(undefined),
       onProgress: vi.fn(() => vi.fn()), // Returns cleanup function
       onComplete: vi.fn(() => vi.fn()), // Returns cleanup function
+      onFileComplete: vi.fn(() => vi.fn()),
       onFileComplete: vi.fn(() => vi.fn()) // Returns cleanup function
     },
 
@@ -276,6 +281,7 @@ export function createMockApi(): MockApi {
       runAssociation: vi.fn().mockResolvedValue({ results: [], warnings: [] }),
       cancelAssociation: vi.fn().mockResolvedValue(undefined),
       onAssociationProgress: vi.fn(() => vi.fn()), // Returns cleanup function
+      resumeAssociation: vi.fn().mockResolvedValue(null),
       onSummaryRebuilt: vi.fn(() => vi.fn()),
       getSummaryStatus: vi.fn().mockResolvedValue({ is_stale: false })
     },
@@ -283,10 +289,8 @@ export function createMockApi(): MockApi {
     annotations: {
       getGlobal: vi.fn().mockResolvedValue(null),
       upsertGlobal: vi.fn().mockResolvedValue(undefined),
-      deleteGlobal: vi.fn().mockResolvedValue(undefined),
       getPerCase: vi.fn().mockResolvedValue(null),
       upsertPerCase: vi.fn().mockResolvedValue(undefined),
-      deletePerCase: vi.fn().mockResolvedValue(undefined),
       getForVariant: vi.fn().mockResolvedValue({ global: null, perCase: null }),
       batchGet: vi.fn().mockResolvedValue({})
     },
@@ -304,13 +308,11 @@ export function createMockApi(): MockApi {
     },
 
     myvariant: {
-      fetch: vi.fn().mockResolvedValue(null),
-      clearCache: vi.fn().mockResolvedValue(undefined)
+      fetch: vi.fn().mockResolvedValue(null)
     },
 
     spliceai: {
-      fetch: vi.fn().mockResolvedValue(null),
-      clearCache: vi.fn().mockResolvedValue(undefined)
+      fetch: vi.fn().mockResolvedValue(null)
     },
 
     caseMetadata: {
@@ -320,12 +322,9 @@ export function createMockApi(): MockApi {
       listCohorts: vi.fn().mockResolvedValue([]),
       createCohort: vi.fn().mockResolvedValue({ id: 1 }),
       deleteCohort: vi.fn().mockResolvedValue(undefined),
-      getCohortByName: vi.fn().mockResolvedValue(null),
-      getCaseCohorts: vi.fn().mockResolvedValue([]),
       assignCohort: vi.fn().mockResolvedValue(undefined),
       removeCohort: vi.fn().mockResolvedValue(undefined),
       setCohorts: vi.fn().mockResolvedValue(undefined),
-      getHpoTerms: vi.fn().mockResolvedValue([]),
       assignHpoTerm: vi.fn().mockResolvedValue(undefined),
       removeHpoTerm: vi.fn().mockResolvedValue(undefined)
     },
@@ -364,12 +363,15 @@ export function createMockApi(): MockApi {
       activeForCase: vi.fn().mockResolvedValue([]),
       resolutionStatus: vi.fn().mockResolvedValue({
         genomeBuild: 'GRCh38',
-        totalGenes: 0,
+        totalGenes: 1,
         unmappedCount: 0,
         unmappedGenes: []
       }),
       validateSymbols: vi.fn().mockResolvedValue([]),
       autocomplete: vi.fn().mockResolvedValue([]),
+      searchPanelApp: vi.fn().mockResolvedValue({ results: [], failures: [] }),
+      importPanelApp: vi.fn().mockResolvedValue({ id: 1 }),
+      generateStringDb: vi.fn().mockResolvedValue({ id: 1 }),
       exportBed: vi.fn().mockResolvedValue({ success: true })
     },
 
@@ -382,9 +384,6 @@ export function createMockApi(): MockApi {
         builtAt: Math.floor(Date.now() / 1000)
       }),
       assemblies: vi.fn().mockResolvedValue([]),
-      checkUpdates: vi
-        .fn()
-        .mockResolvedValue({ currentBuiltAt: 0, daysSinceBuilt: 0, needsUpdate: false }),
       update: vi.fn().mockResolvedValue({ success: true, message: 'Updated' })
     },
 

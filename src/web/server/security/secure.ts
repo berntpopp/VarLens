@@ -15,6 +15,7 @@ import { ErrorCode, type SerializableError } from '../../../shared/types/errors'
 import { runWithRequestContext, type RequestActor } from '../../../main/security/request-context'
 import { recordApiReadAudit, recordApiWriteAudit } from '../audit'
 import type { DispatcherDeps } from '../routes/types'
+import { auditTargets, type AuditTarget } from './audit-targets'
 import type { OperationPolicy } from './operation-policy'
 import { operationPolicy } from './operation-security-map'
 
@@ -93,11 +94,12 @@ async function applyAuditRule(
   key: string,
   policy: OperationPolicy,
   deps: DispatcherDeps,
-  username: string | null
+  username: string | null,
+  targets: () => AuditTarget[]
 ): Promise<void> {
   if (policy.audit.mode !== 'wrapper') return
-  if (policy.kind === 'write') await recordApiWriteAudit(deps, { key, username })
-  else await recordApiReadAudit(deps, { key, username })
+  const record = policy.kind === 'write' ? recordApiWriteAudit : recordApiReadAudit
+  for (const target of targets()) await record(deps, { key, username, target })
 }
 
 /**
@@ -112,6 +114,7 @@ export async function secure(
   request: FastifyRequest,
   reply: FastifyReply,
   deps: DispatcherDeps,
+  args: readonly unknown[],
   invoke: () => Promise<unknown>,
   toError: (reply: FastifyReply, run: () => Promise<unknown>) => Promise<unknown>
 ): Promise<unknown> {
@@ -131,7 +134,9 @@ export async function secure(
   if (reply.statusCode >= 400) return result
 
   const audit = await toError(reply, () =>
-    applyAuditRule(key, policy, deps, actor?.username ?? null)
+    applyAuditRule(key, policy, deps, actor?.username ?? null, () =>
+      auditTargets(key, args, result)
+    )
   )
   return reply.statusCode >= 400 ? audit : result
 }

@@ -162,7 +162,7 @@ describe('useTranscripts', () => {
     list.mockResolvedValue([transcript(10, 'ENST-NEW')])
 
     await expect(switchTranscript('ENST-NEW')).resolves.toBe(true)
-    expect(switchApi).toHaveBeenCalledWith(10, 'ENST-NEW')
+    expect(switchApi).toHaveBeenCalledWith(10, 'ENST-NEW', { transcript: ['ENST10'] })
     expect(transcripts.value).toEqual([transcript(10, 'ENST-NEW')])
   })
 
@@ -173,7 +173,7 @@ describe('useTranscripts', () => {
     list.mockResolvedValue([transcript(10), transcript(10, 'ENST-VEP')])
 
     await expect(insertAndSwitch(row)).resolves.toBe(true)
-    expect(insertAndSwitchApi).toHaveBeenCalledWith(10, row)
+    expect(insertAndSwitchApi).toHaveBeenCalledWith(10, row, { transcript: ['ENST10'] })
     expect(transcripts.value).toHaveLength(2)
   })
 

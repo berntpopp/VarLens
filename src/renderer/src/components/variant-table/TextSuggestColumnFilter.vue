@@ -5,17 +5,19 @@
     </v-card-title>
     <v-divider />
     <v-card-text class="pa-2">
-      <v-autocomplete
+      <v-combobox
         v-model="filterValue"
+        v-model:search="typedText"
         :items="suggestions"
         :placeholder="`Filter ${columnTitle}...`"
         :aria-label="`Filter ${columnTitle}`"
         density="compact"
         variant="outlined"
         clearable
-        hide-details
-        auto-select-first
+        hint="Matches any part of the value, upper or lower case."
+        persistent-hint
         :prepend-inner-icon="mdiMagnify"
+        @keydown.enter="onApply"
       />
     </v-card-text>
     <v-divider />
@@ -29,10 +31,12 @@
 
 <script setup lang="ts">
 /**
- * TextSuggestColumnFilter - Per-column text filter with autocomplete suggestions.
+ * TextSuggestColumnFilter - Per-column text filter.
  *
- * Shows a v-autocomplete with suggestions from distinct column values.
- * Emits a 'like' operator filter with the entered text.
+ * Free text, with the distinct column values as suggestions when the backend
+ * lists them (it does not for a column with many values, such as cDNA).
+ * Emits a 'like' operator filter: a case-insensitive "contains" on SQLite and
+ * PostgreSQL, so a typed part of a value finds it.
  */
 import { ref } from 'vue'
 import type { ColumnFilterOperator } from '../../../../shared/types/column-filters'
@@ -56,11 +60,15 @@ const emit = defineEmits<{
   clear: []
 }>()
 
-const filterValue = ref<string>(props.initialValue)
+const filterValue = ref<string | null>(props.initialValue)
+/** The text in the field, also before Enter or a suggestion commits it to the value. */
+const typedText = ref<string>(props.initialValue)
 
 function onApply() {
-  if (!filterValue.value) return
-  emit('apply', { operator: 'like', value: filterValue.value })
+  const value = typedText.value.trim()
+  // Applying an emptied field removes the filter.
+  if (value === '') emit('clear')
+  else emit('apply', { operator: 'like', value })
 }
 
 function onClear() {

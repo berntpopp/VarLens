@@ -9,8 +9,12 @@
  *
  * Resolution contract — the single definition, enforced for both backends by
  * {@link resolvePanelGeneRegions}:
+ * - A requested panel does not exist (deleted since it was activated) →
+ *   {@link PanelNotFoundError}. It has no genes either, but it is not an empty
+ *   panel: the user still sees it as an active restriction.
  * - The active panel(s) contain NO genes → no regions, and the query runs
- *   without a panel restriction (there is nothing to restrict on).
+ *   without a panel restriction (there is nothing to restrict on). The views
+ *   say so (`panels:resolutionStatus` with `totalGenes: 0`).
  * - The active panel(s) contain genes but NONE has coordinates in the genome
  *   build being queried → {@link PanelRegionsUnavailableError}. Returning "no
  *   regions" here would show every variant while the user believes a panel is
@@ -92,26 +96,57 @@ export function buildPaddedPanelIntervals(
 }
 
 /**
- * A gene panel is active and has genes, but none of them has coordinates in
- * the genome build being queried, so the panel cannot restrict anything.
+ * An active gene panel cannot restrict the query, which is then refused.
  *
  * Carries its own envelope `code` / `userMessage` so the IPC and web error
  * mappers report it to the user verbatim instead of as an unexpected failure.
  */
-export class PanelRegionsUnavailableError extends Error {
+export abstract class PanelFilterError extends Error {
   readonly code = ErrorCode.VALIDATION
-  readonly userMessage: string
 
+  constructor(
+    message: string,
+    readonly userMessage: string
+  ) {
+    super(message)
+  }
+}
+
+/**
+ * A gene panel is active and has genes, but none of them has coordinates in
+ * the genome build being queried, so the panel cannot restrict anything.
+ */
+export class PanelRegionsUnavailableError extends PanelFilterError {
   constructor(
     readonly geneCount: number,
     readonly genomeBuild: string
   ) {
     super(
-      `Active gene panel resolves to no genomic regions: none of its ${geneCount} gene(s) has coordinates for genome build ${genomeBuild}`
+      `Active gene panel resolves to no genomic regions: none of its ${geneCount} gene(s) has coordinates for genome build ${genomeBuild}`,
+      `The active gene panel cannot be applied: none of its ${geneCount} gene(s) has coordinates for genome build ${genomeBuild}. Deactivate the panel or use one that covers this build.`
     )
     this.name = 'PanelRegionsUnavailableError'
-    this.userMessage = `The active gene panel cannot be applied: none of its ${geneCount} gene(s) has coordinates for genome build ${genomeBuild}. Deactivate the panel or use one that covers this build.`
   }
+}
+
+/** The filter names a gene panel that is not in the database (any more). */
+export class PanelNotFoundError extends PanelFilterError {
+  constructor(readonly panelIds: readonly number[]) {
+    super(
+      `Active gene panel(s) not found: ${panelIds.join(', ')}`,
+      `${panelIds.length === 1 ? 'An active gene panel no longer exists' : `${panelIds.length} active gene panels no longer exist`} and cannot be applied. Clear the panel filter and select a panel again.`
+    )
+    this.name = 'PanelNotFoundError'
+  }
+}
+
+/** @throws {PanelNotFoundError} unless every requested panel exists. */
+export function assertPanelsExist(
+  requestedIds: readonly number[],
+  existingIds: ReadonlySet<number>
+): void {
+  const missing = [...new Set(requestedIds)].filter((id) => !existingIds.has(id))
+  if (missing.length > 0) throw new PanelNotFoundError(missing)
 }
 
 /** Looks up gene coordinates for ONE genome build, keyed by HGNC id. */

@@ -2,6 +2,23 @@ import { emitBooleanSql, type AstNode } from '../../../shared/utils/boolean-sear
 import { escapeLikePattern } from './search-clause-emitter'
 import { contigQueryNames } from '../../../shared/utils/contig'
 
+/** The summary columns the cohort search box reads, on both backends. */
+export const COHORT_SEARCH_COLUMNS = [
+  'gene_symbol',
+  'consequence',
+  'omim_mim_number',
+  'func',
+  'transcript'
+] as const
+
+/**
+ * LIKE pattern of a term anywhere in a column. A space in a phrase stands for
+ * any one character, so that `"missense variant"` finds `missense_variant`.
+ */
+export function cohortTermPattern(term: string): string {
+  return `%${escapeLikePattern(term).replace(/\s+/g, '_')}%`
+}
+
 /**
  * Emit LIKE-based SQL from a boolean search AST.
  * Used by cohort search which queries cohort_variant_summary table columns.
@@ -34,9 +51,10 @@ export function emitTerm(term: string, params: (string | number)[]): string {
     return "(cvs.cdna LIKE ? ESCAPE '\\' OR cvs.aa_change LIKE ? ESCAPE '\\')"
   }
 
-  // Default: LIKE-based search on gene_symbol, consequence, omim_mim_number
-  const searchPattern = `%${escapeLikePattern(term)}%`
-  params.push(searchPattern, searchPattern, searchPattern)
-  const like = "LIKE ? COLLATE NOCASE ESCAPE '\\'"
-  return `(cvs.gene_symbol ${like} OR cvs.consequence ${like} OR cvs.omim_mim_number ${like})`
+  const pattern = cohortTermPattern(term)
+  const like = COHORT_SEARCH_COLUMNS.map((column) => {
+    params.push(pattern)
+    return `cvs.${column} LIKE ? COLLATE NOCASE ESCAPE '\\'`
+  })
+  return `(${like.join(' OR ')})`
 }

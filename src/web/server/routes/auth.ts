@@ -178,6 +178,9 @@ export function buildAuthOverrides(): Record<string, OverrideHandler> {
             }
           }
           session.mustChangePassword = false
+          // Its open streams still carry the old password's timestamp and would
+          // be revoked as if this session were gone.
+          deps.events.reopenSession(session.sid)
           await recordAuthAudit(deps, {
             action_type: 'auth_password_change',
             username: sessionUser.username,

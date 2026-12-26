@@ -181,7 +181,7 @@ describe('UniProtApiClient', () => {
   })
 
   describe('clearCache', () => {
-    it('should clear all UniProt cache entries', () => {
+    it('should clear all UniProt cache entries', async () => {
       // Add UniProt cache entries
       cache.set('uniprot:BRCA1', JSON.stringify(mockUniProtResponse), 90)
       cache.set('uniprot:TP53', JSON.stringify(mockUniProtResponse), 90)
@@ -189,7 +189,7 @@ describe('UniProtApiClient', () => {
       // Add a VEP cache entry (should not be cleared)
       cache.set('vep:1:100:A:T', JSON.stringify([]), 30)
 
-      client.clearCache()
+      await client.clearCache()
 
       // UniProt entries should be gone
       expect(cache.get('uniprot:BRCA1')).toBe(null)

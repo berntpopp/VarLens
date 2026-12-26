@@ -1,34 +1,16 @@
-import type { Pool, QueryResult } from 'pg'
+import type { Pool } from 'pg'
 
 import { NotFoundError } from '../../database/errors'
 import type { CommentCategory, MetricDefinition } from '../../../shared/types/database'
 import type { MetricValue } from '../../../shared/types/api'
 import { quoteIdentifier } from './identifiers'
+import { rowReaders, type Row } from './row-values'
 
 type Queryable = Pick<Pool, 'query'>
-type Row = Record<string, unknown>
 
 const integerFields = new Set(['id', 'case_id', 'metric_id', 'created_at', 'updated_at'])
 
-function normalizeRow<T extends Row>(row: T): Row {
-  const normalized: Row = { ...row }
-  for (const field of integerFields) {
-    const value = normalized[field]
-    if (typeof value === 'string') {
-      normalized[field] = Number(value)
-    }
-  }
-  return normalized
-}
-
-function firstNormalized<T extends Row>(result: QueryResult<T>): Row | null {
-  const row = result.rows[0]
-  return row === undefined ? null : normalizeRow(row)
-}
-
-function allNormalized<T extends Row>(result: QueryResult<T>): Row[] {
-  return result.rows.map((row) => normalizeRow(row))
-}
+const { firstNormalized, allNormalized } = rowReaders(integerFields)
 
 export class PostgresCommentsMetricsRepository {
   constructor(
@@ -82,18 +64,19 @@ export class PostgresCommentsMetricsRepository {
     return comment
   }
 
-  async deleteCaseComment(commentId: number): Promise<void> {
+  /** Returns the comment's case, which its audit row names. */
+  async deleteCaseComment(commentId: number): Promise<{ case_id: number }> {
     const result = await this.pool.query<Row>(
       `
         DELETE FROM ${this.table('case_comments')}
         WHERE id = $1
-        RETURNING id
+        RETURNING case_id
       `,
       [commentId]
     )
-    if (result.rows[0] === undefined) {
-      throw new NotFoundError('CaseComment', commentId)
-    }
+    const row = result.rows[0]
+    if (row === undefined) throw new NotFoundError('CaseComment', commentId)
+    return { case_id: Number(row.case_id) }
   }
 
   async listMetricDefinitions(): Promise<unknown[]> {
@@ -101,7 +84,7 @@ export class PostgresCommentsMetricsRepository {
       `
         SELECT *
         FROM ${this.table('metric_definitions')}
-        ORDER BY category, name
+        ORDER BY category COLLATE "C", name COLLATE "C"
       `,
       []
     )
@@ -144,7 +127,7 @@ export class PostgresCommentsMetricsRepository {
         FROM ${this.table('case_metrics')} cm
         INNER JOIN ${this.table('metric_definitions')} md ON md.id = cm.metric_id
         WHERE cm.case_id = $1
-        ORDER BY md.category, md.name
+        ORDER BY md.category COLLATE "C", md.name COLLATE "C"
       `,
       [caseId]
     )

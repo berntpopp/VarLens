@@ -38,7 +38,10 @@ export const ExportInvokeBodySchemas = {
 
 export const PrepareDownloadResponseSchema = z.object({
   downloadPath: z.string(),
-  expiresAt: z.number().int()
+  expiresAt: z.number().int(),
+  truncated: z.boolean().optional(),
+  rowCount: z.number().int().optional(),
+  totalCount: z.number().int().optional()
 })
 
 export const ExportUnknownResponseSchema = z.unknown()

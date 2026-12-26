@@ -27,6 +27,7 @@ let workerLeavesSummaryStale = false
 const appendFilesInWorker = vi.hoisted(() => vi.fn())
 vi.mock('../../../src/main/ipc/handlers/import-logic-append', () => ({
   detectGenomeBuildFromFile: vi.fn(async (path: string) => builds.get(path) ?? null),
+  resolveCaseSample: vi.fn(async () => undefined),
   appendFilesInWorker
 }))
 
@@ -192,6 +193,48 @@ describe('SQLite multi-file import (main process)', () => {
     expect(result.files.map((f) => f.error)).toEqual([undefined, 'boom', undefined])
     expect(result.totalVariants).toBe(5)
     expect(result.totalSkipped).toBe(1)
+  })
+
+  it('a cancel leaves out the files that were not appended', async () => {
+    appendFilesInWorker.mockImplementation(async (p: AppendFilesParams) =>
+      p.filePaths.map((_, i) =>
+        i === 0
+          ? { variantCount: 4, skipped: 0 }
+          : { variantCount: 0, skipped: 0, error: 'Not imported', cancelled: true }
+      )
+    )
+    const files = [file('a.vcf', []), file('b.vcf', []), file('c.vcf', [])]
+
+    const result = await runImport(files)
+
+    expect(result.caseId).toBeGreaterThan(0)
+    expect(result.files.map((f) => [f.filePath, f.error])).toEqual([
+      [files[0], undefined],
+      [files[1], undefined]
+    ])
+  })
+
+  it('a cancel during the first file is a result without a case, not an error', async () => {
+    const executor = workerExecutor([])
+    executor.importSingleFile.mockResolvedValue({
+      caseId: 0,
+      variantCount: 0,
+      skipped: 0,
+      errors: [],
+      elapsed: 0
+    })
+    const session = { capabilities: { backend: 'sqlite' }, getImportExecutor: () => executor }
+    const result = await startMultiFileImport(
+      'merged',
+      [spec(file('a.vcf', [])), spec(file('b.vcf', []))],
+      undefined,
+      () => session as never,
+      () => db,
+      {}
+    )
+
+    expect(result).toMatchObject({ caseId: 0, files: [] })
+    expect(appendFilesInWorker).not.toHaveBeenCalled()
   })
 
   it('does not start a worker session for a single file', async () => {

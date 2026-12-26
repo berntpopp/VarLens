@@ -21,7 +21,7 @@ vi.mock('../../../../src/renderer/src/composables/useApiService', () => ({
 vi.mock('../../../../src/renderer/src/composables/useAnnotations', () => ({
   useAnnotations: () => ({
     loadAnnotationsBatch: vi.fn(),
-    invalidateAnnotationGeneration: vi.fn(),
+    build: () => null,
     clearCache: vi.fn()
   })
 }))
@@ -67,7 +67,7 @@ describe('useVariantData query errors (#530)', () => {
   it('exposes an initial-load failure with no rows', async () => {
     queryMock.mockResolvedValueOnce(ipcFailure)
     const { data } = setup()
-    await data.loadVariants()
+    await data.loadCachedPage()
 
     expect(data.loadError.value?.message).toBe('The variant query failed.')
     expect(data.variants.value).toEqual([])
@@ -77,7 +77,7 @@ describe('useVariantData query errors (#530)', () => {
   it('keeps previous rows but exposes the error when a filter refresh fails', async () => {
     queryMock.mockResolvedValueOnce({ data: rows, total_count: 1, unfiltered_count: 1 })
     const { filters, data } = setup()
-    await data.loadVariants()
+    await data.loadCachedPage()
     expect(data.loadError.value).toBeNull()
 
     queryMock.mockResolvedValueOnce(ipcFailure)
@@ -91,13 +91,13 @@ describe('useVariantData query errors (#530)', () => {
   it('retries with the current filters and clears the error on success', async () => {
     queryMock.mockResolvedValueOnce({ data: rows, total_count: 1, unfiltered_count: 1 })
     const { filters, data } = setup()
-    await data.loadVariants()
+    await data.loadCachedPage()
     queryMock.mockResolvedValueOnce(ipcFailure)
     filters.value = { variant_type: 'snv', search_query: 'BRCA2' }
     await flushPromises()
 
     queryMock.mockResolvedValueOnce({ data: [], total_count: 0 })
-    await data.loadVariants() // the alert's Retry
+    await data.loadCachedPage() // the alert's Retry
 
     expect(queryMock.mock.calls.at(-1)?.[1]).toMatchObject({ search_query: 'BRCA2' })
     expect(data.loadError.value).toBeNull()
@@ -107,7 +107,7 @@ describe('useVariantData query errors (#530)', () => {
   it('treats a successful empty response as no matches, not an error', async () => {
     queryMock.mockResolvedValueOnce({ data: [], total_count: 0, unfiltered_count: 5 })
     const { data } = setup()
-    await data.loadVariants()
+    await data.loadCachedPage()
 
     expect(data.loadError.value).toBeNull()
     expect(data.variants.value).toEqual([])
@@ -121,7 +121,7 @@ describe('useVariantData query errors (#530)', () => {
     )
     queryMock.mockResolvedValueOnce({ data: rows, total_count: 1, unfiltered_count: 1 })
     const { filters, data } = setup()
-    const slow = data.loadVariants()
+    const slow = data.loadCachedPage()
     filters.value = { variant_type: 'snv', search_query: 'BRCA2' }
     await flushPromises()
 

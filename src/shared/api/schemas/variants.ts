@@ -28,7 +28,8 @@ export const VariantSearchQuerySchema = z.string().min(1).max(100)
 export const VariantSearchArgsSchema = z.tuple([
   CaseIdSchema,
   VariantSearchQuerySchema,
-  LimitSchema.optional()
+  // Null: left out by the caller, after JSON.
+  LimitSchema.nullish()
 ])
 
 export const VariantColumnMetaPayloadSchema = ColumnMetaPayloadSchema

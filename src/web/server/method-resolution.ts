@@ -22,6 +22,21 @@ export type WebMethodResolution = 'override' | 'read-task' | 'write-task'
  */
 export const SERVER_ONLY_DISPATCHER_KEYS: Readonly<Record<string, string>> = {
   'database:health': 'operator health probe for the hosted workspace',
+  'cases:delete': 'web half of cases.delete (adapter): accepts it and answers with a run id',
+  'cases:deleteBatch':
+    'web half of cases.deleteBatch (adapter): accepts it and answers with a run id',
+  'cases:deleteAll': 'web half of cases.deleteAll (adapter): accepts it and answers with a run id',
+  'cases:statusOfDelete': 'web half of cases.delete* (adapter): the outcome of a run',
+  'cohort:runAssociation':
+    'web half of cohort.runAssociation (adapter): accepts it and answers with a run id',
+  'cohort:associationStatus':
+    'web half of cohort.runAssociation (adapter): the outcome of a run, with its result',
+  'import:start':
+    'web half of import.start (adapter): accepts the import and answers with its run id',
+  'import:startMultiFile':
+    'web half of import.startMultiFile (adapter): accepts the import and answers with its run id',
+  'import:status':
+    'web half of import.start (adapter): result of a run for a client that reconnected',
   'batch-import:start':
     'web half of batchImport.start (adapter): accepts the batch and answers with its job id',
   'batch-import:status':

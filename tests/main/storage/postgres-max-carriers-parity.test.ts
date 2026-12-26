@@ -75,8 +75,7 @@ describe.skipIf(!RUN)('carrier cap (#455): PostgreSQL case view and cohort view'
         await summaryRepo.incrementalAdd({
           schema,
           client: client as never,
-          caseId,
-          genomeBuild: 'GRCh38'
+          caseId
         })
         await client.query('COMMIT')
       } finally {

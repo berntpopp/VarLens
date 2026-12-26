@@ -1,11 +1,14 @@
 import type {
-  AssociationBuildResult,
+  AssociationBatch,
   AssociationConfig,
   AssociationResults,
-  GeneAssociationResult
+  GeneAssociationResult,
+  AssociationRunInfo
 } from './types'
 import { AssociationDataBuilder } from '../database/AssociationDataBuilder'
 import { emptyAssociationResults, finalizeAssociationResults } from './finalize'
+import { receiveBatches } from './batch-port'
+import { readAhead } from './gene-batches'
 import { WorkerPool } from './WorkerPool'
 import type Database from 'better-sqlite3-multiple-ciphers'
 import type { DbPool } from '../database/DbPool'
@@ -16,17 +19,19 @@ import type { DbPool } from '../database/DbPool'
  * using WorkerPool for parallel computation.
  *
  * When a DbPool is provided, the data-building step (heavy SQL + JS grouping)
- * runs off the main Electron thread via the Piscina worker pool.
+ * runs off the main Electron thread via the Piscina worker pool, and the genes
+ * come back in batches.
  */
 export class AssociationEngine {
-  private db: Database.Database
+  private db: Database.Database | null
   private onProgress?: (completed: number, total: number) => void
   private pool: WorkerPool | null = null
   private dbPool: DbPool | null
   private aborted = false
 
   constructor(
-    db: Database.Database,
+    /** Only read without a pool. */
+    db: Database.Database | null,
     onProgress?: (completed: number, total: number) => void,
     dbPool?: DbPool | null
   ) {
@@ -39,39 +44,53 @@ export class AssociationEngine {
     const start = Date.now()
     this.aborted = false
 
-    // 1. Build per-gene contingency data (off main thread when pool available)
-    let built: AssociationBuildResult
-    if (this.dbPool) {
-      built = await this.dbPool.run<AssociationBuildResult>({
-        type: 'association:build',
-        params: [config.groupA_ids, config.groupB_ids, config.filters, config.covariates]
-      })
-    } else {
-      const builder = new AssociationDataBuilder(this.db)
-      built = builder.build(config.groupA_ids, config.groupB_ids, config.filters, config.covariates)
-    }
-    const { genes, non_autosomal_variants: skipped } = built
-
-    if (genes.length === 0) {
-      return emptyAssociationResults(config, 'No genes with qualifying variants', start, skipped)
-    }
-
-    // Check abort after the (potentially async) build step completes
-    if (this.aborted) return emptyAssociationResults(config, 'Analysis cancelled', start, skipped)
-
-    // 2. Run tests in parallel across worker threads
+    // Per-gene contingency data (off main thread when pool available), tested in parallel
+    // across worker threads
     this.pool = new WorkerPool(config.max_threads > 0 ? config.max_threads : undefined)
-    let rawResults: GeneAssociationResult[]
+    let tested: { info: AssociationRunInfo; results: GeneAssociationResult[] }
     try {
-      rawResults = await this.pool.run(genes, config.weight_scheme, this.onProgress)
+      tested = await this.pool.run(
+        readAhead(this.readGenes(config), () => this.aborted),
+        config.weight_scheme,
+        this.onProgress
+      )
     } finally {
       this.pool = null
     }
+    const { info, results } = tested
 
-    if (this.aborted) return emptyAssociationResults(config, 'Analysis cancelled', start, skipped)
+    if (info.total_genes === 0) {
+      return emptyAssociationResults(config, 'No genes with qualifying variants', start, info.notes)
+    }
+    if (this.aborted) {
+      return emptyAssociationResults(config, 'Analysis cancelled', start, info.notes)
+    }
 
-    // 3. Warnings, FDR correction and sorting (shared with the web runner)
-    return finalizeAssociationResults(rawResults, config, start, skipped)
+    // Warnings, FDR correction and sorting (shared with the web runner)
+    return finalizeAssociationResults(results, config, start, info.notes)
+  }
+
+  private async *readGenes(config: AssociationConfig): AsyncGenerator<AssociationBatch> {
+    const { groupA_ids, groupB_ids, filters, covariates } = config
+    if (this.dbPool !== null) {
+      const dbPool = this.dbPool
+      yield* receiveBatches((port) =>
+        dbPool.run(
+          {
+            type: 'association:build',
+            params: [groupA_ids, groupB_ids, filters, covariates, port]
+          },
+          [port]
+        )
+      )
+      return
+    }
+    if (this.db === null) throw new Error('No connection to read the variants from')
+    // Read to the end in one go: this is the connection of the main thread, and its writes must
+    // not meet the open transaction of the builder.
+    yield* [
+      ...new AssociationDataBuilder(this.db).batches(groupA_ids, groupB_ids, filters, covariates)
+    ]
   }
 
   abort(): void {

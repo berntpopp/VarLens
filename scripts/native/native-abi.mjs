@@ -105,26 +105,16 @@ export function sha256(file) {
   return createHash('sha256').update(readFileSync(file)).digest('hex')
 }
 
-export function lockfileHash() {
-  return sha256(join(REPO_ROOT, 'package-lock.json'))
-}
-
 export function buildManifest(target) {
   return {
-    target,
-    abi: abiFor(target),
-    platform: process.platform,
-    arch: process.arch,
-    electronVersion: target === 'electron' ? electronVersion() : null,
+    ...expectedIdentity(target),
     moduleName: MODULE_NAME,
-    moduleVersion: moduleVersion(),
-    lockfileHash: lockfileHash(),
     sha256: sha256(MODULE_BINARY)
   }
 }
 
-export function readManifest(target) {
-  const file = cachedManifest(target)
+export function readManifest(target, directory = cacheDir(target)) {
+  const file = join(directory, 'manifest.json')
   if (!existsSync(file)) return null
   try {
     return JSON.parse(readFileSync(file, 'utf8'))
@@ -133,24 +123,54 @@ export function readManifest(target) {
   }
 }
 
+// Everything that decides whether a cached binary is the one a compile would
+// produce now. Deliberately not the lockfile: a release bump or an unrelated
+// dependency update changes that without changing this binary, and the Actions
+// cache key cannot follow it (an exact key hit is never re-saved, so a
+// lockfile-bound manifest stayed stale and recompiled on every later run).
+//
+// `target` is redundant with the ABI today, since node and electron never share
+// a NODE_MODULE_VERSION on any platform this repo supports. Kept explicit: if a
+// future Node and Electron release ever converge on one ABI number, the two
+// targets would collide in a single cache dir (cacheDir() keys only on
+// platform-arch-abi) and a manifest built for one could pass for the other.
+function expectedIdentity(target) {
+  return {
+    target,
+    abi: abiFor(target),
+    platform: process.platform,
+    arch: process.arch,
+    electronVersion: target === 'electron' ? electronVersion() : null,
+    moduleVersion: moduleVersion()
+  }
+}
+
+export function manifestMismatches(target, manifest) {
+  return Object.entries(expectedIdentity(target))
+    .filter(([field, expected]) => manifest[field] !== expected)
+    .map(([field, expected]) => `${field} ${manifest[field]} != ${expected}`)
+}
+
 export function manifestIsFresh(target, manifest) {
-  if (!manifest) return false
-  return (
-    // Redundant with the ABI/platform/arch checks below today, since node
-    // and electron never share a NODE_MODULE_VERSION on any platform this
-    // repo supports right now. Kept explicit anyway: if a future Node and
-    // Electron release ever do converge on one ABI number, the two targets
-    // would otherwise collide in a single cache dir (cacheDir() keys only on
-    // platform-arch-abi) and a manifest built for one target could pass as
-    // fresh for the other — restoring, say, a Node build under the Electron
-    // target. `buildManifest` already writes `target`; this just reads it.
-    manifest.target === target &&
-    manifest.abi === abiFor(target) &&
-    manifest.platform === process.platform &&
-    manifest.arch === process.arch &&
-    manifest.moduleVersion === moduleVersion() &&
-    manifest.lockfileHash === lockfileHash()
-  )
+  return manifest !== null && manifestMismatches(target, manifest).length === 0
+}
+
+// Read-only verdict on a cache entry. "stale" and "missing" are reported apart
+// because they have different causes: a stale entry behind an exact Actions
+// cache hit means the key and the manifest disagree, which no amount of
+// re-running fixes.
+export function inspectCacheEntry(target, directory = cacheDir(target)) {
+  const binary = join(directory, 'better_sqlite3.node')
+  const manifest = readManifest(target, directory)
+  if (!manifest || !existsSync(binary)) return { status: 'missing', reason: 'no cache entry' }
+  const mismatches = manifestMismatches(target, manifest)
+  if (mismatches.length > 0) {
+    return { status: 'stale', reason: `stale cache entry (${mismatches.join(', ')})` }
+  }
+  if (sha256(binary) !== manifest.sha256) {
+    return { status: 'corrupt', reason: 'corrupt cache entry (sha256 differs from its manifest)' }
+  }
+  return { status: 'fresh', reason: null }
 }
 
 export function store(target) {
@@ -162,13 +182,11 @@ export function store(target) {
 }
 
 export function restore(target) {
-  const manifest = readManifest(target)
-  if (!manifestIsFresh(target, manifest)) return false
-  if (!existsSync(cachedBinary(target))) return false
-  if (sha256(cachedBinary(target)) !== manifest.sha256) return false
+  const entry = inspectCacheEntry(target)
+  if (entry.status !== 'fresh') return entry
   mkdirSync(dirname(MODULE_BINARY), { recursive: true })
   copyFileSync(cachedBinary(target), MODULE_BINARY)
-  return true
+  return entry
 }
 
 // Removes a cached artifact entirely (binary + manifest) so a poisoned entry

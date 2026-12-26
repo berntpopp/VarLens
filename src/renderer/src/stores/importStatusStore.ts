@@ -1,22 +1,22 @@
 import { ref, computed } from 'vue'
 import { defineStore } from 'pinia'
+import type { BatchFileStatus } from '../../../shared/types/api'
 import type { ImportDataReport } from '../../../shared/types/import'
+import type { WebUploadReport } from '../../../shared/types/web-upload'
+import { webUploadLink } from '../../../shared/utils/web-upload-link'
+import { isFromOtherDatabase } from '../utils/ipc-result'
 import { importDataNotices, logImportDataWarnings } from '../utils/unranked-clinvar'
 
 export type ImportPhase =
   'idle' | 'uploading' | 'importing' | 'finalizing' | 'complete' | 'error' | 'cancelled'
 
-export interface ImportFileDetail {
+export interface ImportFileDetail extends ImportDataReport {
   filePath: string
   fileName: string
   caseName: string
-  status: 'pending' | 'importing' | 'success' | 'failed' | 'skipped'
+  status: BatchFileStatus
   variantCount?: number
   error?: string
-  unrankedClinvar?: string[]
-  /** Variants whose gnomAD AF lies outside [0, 1] (stored as imported). */
-  afOutOfRange?: number
-  csqAmbiguousSites?: number
 }
 
 export const useImportStatusStore = defineStore('importStatus', () => {
@@ -35,6 +35,8 @@ export const useImportStatusStore = defineStore('importStatus', () => {
   const uploadLoadedBytes = ref(0)
   const uploadTotalBytes = ref<number | null>(null)
   const activeBatchRunId = ref<string | null>(null)
+  /** The last report on the selection being uploaded (web only; any picker). */
+  const webUpload = ref<WebUploadReport | null>(null)
   // The dialog and the shell's completion event both report a finished
   // batch: its unrecognised ClinVar values go into the log once per import.
   let unrankedLogged = false
@@ -84,6 +86,39 @@ export const useImportStatusStore = defineStore('importStatus', () => {
   function endUpload(): void {
     if (phase.value === 'uploading') reset()
   }
+
+  /** Web: what the upload client reports about the selection it is uploading. */
+  function applyWebUpload(report: WebUploadReport): void {
+    webUpload.value = report
+    const { status } = report
+    if (status === 'started') startUpload(report.totalFiles)
+    if (status === 'started' || status === 'progress' || status === 'complete') {
+      updateUploadProgress(report)
+    }
+    // The selection is uploaded (from any picker: import, VCF dialog, BED); the next step owns the status.
+    const lastFile = report.fileIndex === report.totalFiles - 1
+    if ((status === 'complete' && lastFile) || status === 'skipped') endUpload()
+    if (status === 'aborted') {
+      importComplete({ succeeded: 0, failed: 0, skipped: 0, cancelled: true, details: [] })
+    }
+    if (status === 'error') importError(report.message ?? 'Upload failed')
+  }
+
+  function clearWebUpload(): void {
+    webUpload.value = null
+  }
+
+  /** Web: abort the running upload. */
+  function cancelUpload(): void {
+    webUploadLink.cancel()
+  }
+
+  /** Web: give back staged uploads that no import used. Paths of desktop files are ignored. */
+  function discardUploads(refs: readonly string[]): void {
+    webUploadLink.discard(refs)
+  }
+
+  webUploadLink.listen(applyWebUpload)
 
   function isCurrentBatchRun(runId: string): boolean {
     return activeBatchRunId.value === runId
@@ -160,6 +195,7 @@ export const useImportStatusStore = defineStore('importStatus', () => {
   }
 
   function importError(error: string): void {
+    if (isFromOtherDatabase(error)) return // of a dialog that is gone
     phase.value = 'error'
     errorMessage.value = error
   }
@@ -198,11 +234,16 @@ export const useImportStatusStore = defineStore('importStatus', () => {
     uploadLoadedBytes,
     uploadTotalBytes,
     activeBatchRunId,
+    webUpload,
     isActive,
     fileProgress,
     startUpload,
     updateUploadProgress,
     endUpload,
+    applyWebUpload,
+    clearWebUpload,
+    cancelUpload,
+    discardUploads,
     startImport,
     isCurrentBatchRun,
     clearBatchRun,

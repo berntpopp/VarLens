@@ -478,6 +478,44 @@ describe('ZipExtractor.extract', () => {
     expect(thirdRead).not.toHaveBeenCalled()
   })
 
+  it('extracts every importable type and reports the entries it leaves out', async () => {
+    const dir = makeTempDir()
+    const zipPath = join(dir, 'mixed.zip')
+    const zip = new AdmZip()
+    // An unknown inner type stays importable: the pipeline decides by content.
+    const importable = ['a.vcf', 'B.VCF', 'c.vcf.gz', 'd.json', 'e.json.gz', 'f.gz']
+    for (const name of importable) zip.addFile(`run/${name}`, Buffer.from('{}'))
+    const others = ['c.vcf.gz.tbi', 'report.pdf', 'inner.zip', 'vcf']
+    for (const name of others) zip.addFile(`run/${name}`, Buffer.from('x'))
+    // Added by macOS, not by the user: neither imported nor reported.
+    for (const name of ['__MACOSX/run/._a.vcf', 'run/._d.json', 'run/.DS_Store']) {
+      zip.addFile(name, Buffer.from('x'))
+    }
+    zip.writeZip(zipPath)
+
+    const result = await new ZipExtractor().extract(zipPath, makeTempDir())
+
+    expect(result.errors).toEqual([])
+    expect(result.extractedFiles.map((path) => basename(path)).sort()).toEqual(
+      [...importable].sort()
+    )
+    expect(result.ignored.count).toBe(others.length)
+    expect([...result.ignored.names].sort()).toEqual([...others].sort())
+  })
+
+  it('holds a VCF entry to the entry size limit', async () => {
+    const getData = vi.fn(() => Buffer.alloc(5))
+    const { zipPath, openArchive } = makeStubArchive([
+      { entryName: 'large.vcf', encrypted: false, declaredSize: 5, getData }
+    ])
+    const result = await new ZipExtractor(
+      { maxEntryUncompressedBytes: 4, maxTotalUncompressedBytes: 10 },
+      openArchive
+    ).extract(zipPath, makeTempDir())
+    expect(result.errors).toEqual([expect.stringMatching(/limit exceeded for entry "large\.vcf"/)])
+    expect(result.extractedFiles).toEqual([])
+  })
+
   it('isolates Unicode caseless-equivalent basenames without changing their basenames', async () => {
     const dir = makeTempDir()
     const zipPath = join(dir, 'unicode-basename.zip')

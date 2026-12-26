@@ -19,7 +19,7 @@ features:
   - title: Filtering & Search
     details: Filter by consequence, gnomAD allele frequency, CADD score, ClinVar significance, gene symbol, and more
   - title: ACMG Classification
-    details: Classify variants using the ACMG/AMP evidence framework with Bayesian point-based scoring
+    details: Classify variants with the ACMG/AMP 2015 combination rules, with Bayesian points shown alongside
   - title: Cohort Analysis
     details: Aggregate variants across cases for carrier frequency analysis and gene burden testing
   - title: Private & Secure

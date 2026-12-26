@@ -22,6 +22,10 @@ const EMPTY_RENDER: RowViewModel = Object.freeze({
  */
 type VariantRenderRowCache = Map<number, VariantRenderRow>
 
+/** The table does not notice a changed row object, so a row with other tags needs a new one. */
+const hasSameTags = (a: Variant, b: Variant): boolean =>
+  (a.tag_ids ?? []).join() === (b.tag_ids ?? []).join()
+
 export function buildVariantRenderRows(
   variants: Variant[],
   rowViewModels: Map<number, RowViewModel>,
@@ -36,7 +40,8 @@ export function buildVariantRenderRows(
     if (
       cached &&
       cached.phenotype_score === variant.phenotype_score &&
-      cached.phenotype_disease === variant.phenotype_disease
+      cached.phenotype_disease === variant.phenotype_disease &&
+      hasSameTags(cached, variant)
     ) {
       cached.comphet_phase = undefined
       cached.family_calls = undefined

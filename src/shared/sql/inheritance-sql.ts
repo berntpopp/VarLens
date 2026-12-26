@@ -1,9 +1,10 @@
 /**
  * SQL of the inheritance predicates that both backends must read the same
- * way. Table names and parameter placeholders come from the caller; the
+ * way. None of them judges a family while a member it reads is not completely
+ * imported ({@link membersReadySql}). Table names and parameter placeholders come from the caller; the
  * genotype classes come from ./genotype-dosage.ts.
  */
-import { chrRankSql, chromosomeRank } from './chromosome-order'
+import { chrRankSql, chromosomeRank, type SqlDialect } from './chromosome-order'
 import {
   ALT_GT_SQL,
   gtCallRankSql,
@@ -13,6 +14,7 @@ import {
   HOM_GT_SQL,
   notReferenceGtSql
 } from './genotype-dosage'
+import { INDEXED_PREFIX_CHARS, indexedPrefixSql } from './indexed-text'
 import { PAR_REGIONS } from '../utils/par-regions'
 
 /** One variant, however many rows (transcripts, duplicates) a case stores for it. */
@@ -39,13 +41,60 @@ export const QUALIFYING_ROW_COLUMNS = [
  * instead let two common SNPs qualify any gene. Same idea as the evidence
  * shortlist, which counts het alleles among the gated candidates only.
  */
-export function candidateCompoundHetSql(row: string, qualifyingRows: string): string {
-  return `(${row}.gt_num IN ${HET_GT_SQL} AND ${row}.gene_symbol IN (
-            SELECT qv.gene_symbol FROM ${qualifyingRows} qv
-            WHERE qv.gt_num IN ${HET_GT_SQL} AND qv.gene_symbol IS NOT NULL
+export function candidateCompoundHetSql(
+  row: string,
+  qualifyingRows: string,
+  dialect: SqlDialect = 'sqlite'
+): string {
+  const identity = variantIdentitySql('qv')
+  const isHet = `${row}.gt_num IN ${HET_GT_SQL}`
+  const hetRows = `${qualifyingRows} qv
+            WHERE qv.gt_num IN ${HET_GT_SQL} AND qv.gene_symbol IS NOT NULL`
+  if (dialect === 'sqlite') {
+    return `(${isHet} AND ${row}.gene_symbol IN (
+            SELECT qv.gene_symbol FROM ${hetRows}
             GROUP BY qv.gene_symbol
-            HAVING COUNT(DISTINCT ${variantIdentitySql('qv')}) >= 2
+            HAVING COUNT(DISTINCT ${identity}) >= 2
           ))`
+  }
+  // PostgreSQL indexes a gene's prefix and has statistics for it, so the rows are
+  // grouped and joined by that alone. Genes that fill the prefix may share it:
+  // those are counted again by their whole text.
+  const prefix = (alias: string): string => indexedPrefixSql(`${alias}.gene_symbol COLLATE "C"`)
+  // "At least two distinct" as "the least differs from the greatest": unlike
+  // COUNT(DISTINCT), that needs no sort of every het row (measured: 72k rows 195 -> 109 ms).
+  const isPair = (text: string): string =>
+    `MIN((${text}) COLLATE "C") <> MAX((${text}) COLLATE "C")`
+  const fills = `FILTER (WHERE length(qv.gene_symbol) >= ${INDEXED_PREFIX_CHARS})`
+  return `(${isHet} AND EXISTS (
+            SELECT 1 FROM (
+              SELECT ${prefix('qv')} AS prefix,
+                CASE WHEN length(${prefix('qv')}) >= ${INDEXED_PREFIX_CHARS} THEN ARRAY(
+                  SELECT l.gene FROM unnest(
+                    array_agg(qv.gene_symbol) ${fills}, array_agg(${identity}) ${fills}
+                  ) AS l(gene, identity)
+                  GROUP BY l.gene HAVING ${isPair('l.identity')}
+                ) END AS long_genes
+              FROM ${hetRows}
+              GROUP BY ${prefix('qv')}
+              HAVING ${isPair(identity)}
+            ) hit
+            WHERE hit.prefix = ${prefix(row)}
+              AND (length(${row}.gene_symbol) < ${INDEXED_PREFIX_CHARS}
+                OR ${row}.gene_symbol = ANY (hit.long_genes))
+          ))`
+}
+
+/**
+ * The cases and genes with a candidate compound het, for the rows of many cases:
+ * {@link candidateCompoundHetSql} asked of each case alone. `hetRows` are het rows
+ * with a gene. MIN and MAX tell two variants apart without the sort of a DISTINCT.
+ */
+export function candidateCompoundHetGenesSql(hetRows: string): string {
+  const differs = ['pos', 'chr', 'ref', 'alt'].map((c) => `MIN(qv.${c}) <> MAX(qv.${c})`)
+  return `SELECT qv.case_id, qv.gene_symbol FROM ${hetRows} qv
+            GROUP BY qv.case_id, qv.gene_symbol
+            HAVING ${differs.join(' OR ')}`
 }
 
 export interface TrioSqlContext {
@@ -66,15 +115,51 @@ export interface DeNovoQualityThresholds {
   maxParentAb?: string
 }
 
-/** A row of the group's `role` parent at the variant of row `p` whose genotype meets `condition`. */
-function parentRowSql(ctx: TrioSqlContext, role: 'father' | 'mother', condition: string): string {
-  return `EXISTS (
-          SELECT 1 FROM ${ctx.members} agm
-          INNER JOIN ${ctx.variants} par
-            ON par.case_id = agm.case_id
-           AND par.chr = p.chr AND par.pos = p.pos AND par.ref = p.ref AND par.alt = p.alt
-          WHERE agm.group_id = ${ctx.groupParam} AND agm.role = '${role}' AND ${condition}
-        )`
+const PARENTS = "agm.role IN ('father', 'mother')"
+const othersOfKnownStatus = (row: string): string =>
+  `agm.case_id <> ${row}.case_id AND agm.affected_status IN ('affected', 'unaffected')`
+
+/**
+ * Every member `agm` of the group that a mode reads (`read`) has a case whose import
+ * is complete. While one is imported, or after its import has failed, its rows are
+ * missing or only some of them are there: a variant it carries would pass as absent.
+ */
+export function membersReadySql(
+  ctx: Pick<TrioSqlContext, 'members' | 'cases' | 'groupParam'>,
+  read: string = PARENTS
+): string {
+  return `NOT EXISTS (
+            SELECT 1 FROM ${ctx.members} agm
+            WHERE agm.group_id = ${ctx.groupParam} AND ${read}
+              AND NOT EXISTS (
+                SELECT 1 FROM ${ctx.cases} rc
+                WHERE rc.id = agm.case_id AND rc.import_status = 'ready'
+              )
+          )`
+}
+
+/** The members of all groups that {@link membersReadySql} withholds some mode for. */
+export function unfinishedMembersSql(members: string, allCases: string): string {
+  return `SELECT agm.group_id, agm.role, c.name AS case_name
+    FROM ${members} agm JOIN ${allCases} c ON c.id = agm.case_id
+    WHERE c.import_status <> 'ready'
+      AND (${PARENTS} OR agm.affected_status IN ('affected', 'unaffected'))
+    ORDER BY agm.group_id, agm.role, agm.case_id`
+}
+
+export type UnfinishedMemberRow = { group_id: unknown; role: string; case_name: string }
+
+/** Adds `unfinished_members` to the groups that have any. */
+export function withUnfinishedMembers<T extends { id: number }>(
+  groups: T[],
+  rows: readonly UnfinishedMemberRow[]
+): Array<T & { unfinished_members?: Array<{ role: string; case_name: string }> }> {
+  return groups.map((group) => {
+    const unfinished = rows
+      .filter((row) => Number(row.group_id) === group.id)
+      .map(({ role, case_name }) => ({ role, case_name }))
+    return unfinished.length > 0 ? { ...group, unfinished_members: unfinished } : group
+  })
 }
 
 /** Ranks of X, Y and MT in {@link chrRankSql}: every spelling, with or without `chr`. */
@@ -100,14 +185,31 @@ export function nonParXSql(row: string, cases: string): string {
   return `(${row}.chr IN ('X', 'chrX') AND CASE WHEN ${buildSql} = 'GRCh37' THEN ${parXExclusionSql(row, PAR_REGIONS.GRCh37.X)} WHEN ${buildSql} = 'T2T-CHM13' THEN ${parXExclusionSql(row, PAR_REGIONS['T2T-CHM13'].X)} ELSE ${parXExclusionSql(row, PAR_REGIONS.GRCh38.X)} END)`
 }
 
+/** The group has a member with the `role` of a parent. */
+function hasParentSql(ctx: TrioSqlContext, role: 'father' | 'mother'): string {
+  return `EXISTS (
+              SELECT 1 FROM ${ctx.members} agm
+              WHERE agm.group_id = ${ctx.groupParam} AND agm.role = '${role}'
+            )`
+}
+
 /**
  * One copy in the proband; neither parent has a row there other than an
  * explicit reference call (or a row that fails quality thresholds, #626).
+ * Matches no row unless the group has a father and a mother: without one of
+ * them an inherited variant cannot be told from a de novo one.
+ *
+ * The parents' rows are read once for the whole case. With `perRow` they are
+ * looked up for each row instead: for rows of many cases, whose case and group
+ * are columns of an outer query. It names the join: SQLite keeps the order of a
+ * CROSS JOIN, so it finds the parent first and then its one row. PostgreSQL can
+ * join the parents' rows at once, as long as no `ON` names a column of `row`.
  */
 export function deNovoSql(
   ctx: TrioSqlContext,
   row: string,
-  thresholds?: DeNovoQualityThresholds
+  thresholds?: DeNovoQualityThresholds,
+  perRow?: 'JOIN' | 'CROSS JOIN'
 ): string {
   const probandQuality: string[] = []
   if (thresholds?.minGq !== undefined) {
@@ -137,29 +239,36 @@ export function deNovoSql(
       ? `(${notReferenceGtSql('f.gt_num')}${parentQualityFail.join('')})`
       : notReferenceGtSql('f.gt_num')
 
+  const notInParent = (role: 'father' | 'mother', agm: string): string => `AND ${row}.id NOT IN (
+              SELECT p.id FROM ${ctx.variants} p
+              INNER JOIN ${ctx.members} ${agm}
+                ON ${agm}.group_id = ${ctx.groupParam} AND ${agm}.role = '${role}'
+              INNER JOIN ${ctx.variants} f
+                ON f.case_id = ${agm}.case_id
+                AND f.chr = p.chr AND f.pos = p.pos AND f.ref = p.ref AND f.alt = p.alt
+                AND ${parentWithholdSql}
+              WHERE p.case_id = ${ctx.caseParam}
+            )`
+  const withheldByParentSql =
+    perRow !== undefined
+      ? `AND NOT EXISTS (
+              SELECT 1 FROM ${ctx.members} agm
+              ${perRow} ${ctx.variants} f ON f.case_id = agm.case_id
+              WHERE agm.group_id = ${ctx.groupParam} AND agm.role IN ('father', 'mother')
+                AND f.chr = ${row}.chr AND f.pos = ${row}.pos
+                AND f.ref = ${row}.ref AND f.alt = ${row}.alt
+                AND ${parentWithholdSql}
+            )`
+      : `${notInParent('father', 'agm_f')}
+            ${notInParent('mother', 'agm_m')}`
+
   // A male chrX call written diploid (1/1) is one copy too.
   return `(
             (${row}.gt_num IN ${HET_OR_HEMI_GT_SQL} OR ${xHemizygousSql(row, ctx.caseMetadata, true)})${probandQualitySql}
-            AND ${row}.id NOT IN (
-              SELECT p.id FROM ${ctx.variants} p
-              INNER JOIN ${ctx.members} agm_f
-                ON agm_f.group_id = ${ctx.groupParam} AND agm_f.role = 'father'
-              INNER JOIN ${ctx.variants} f
-                ON f.case_id = agm_f.case_id
-                AND f.chr = p.chr AND f.pos = p.pos AND f.ref = p.ref AND f.alt = p.alt
-                AND ${parentWithholdSql}
-              WHERE p.case_id = ${ctx.caseParam}
-            )
-            AND ${row}.id NOT IN (
-              SELECT p.id FROM ${ctx.variants} p
-              INNER JOIN ${ctx.members} agm_m
-                ON agm_m.group_id = ${ctx.groupParam} AND agm_m.role = 'mother'
-              INNER JOIN ${ctx.variants} f
-                ON f.case_id = agm_m.case_id
-                AND f.chr = p.chr AND f.pos = p.pos AND f.ref = p.ref AND f.alt = p.alt
-                AND ${parentWithholdSql}
-              WHERE p.case_id = ${ctx.caseParam}
-            )
+            AND ${hasParentSql(ctx, 'father')}
+            AND ${hasParentSql(ctx, 'mother')}
+            AND ${membersReadySql(ctx)}
+            ${withheldByParentSql}
           )`
 }
 
@@ -184,6 +293,7 @@ export function autosomalRecessiveSql(ctx: TrioSqlContext, row: string): string 
           ${row}.gt_num IN ${HOM_GT_SQL}
           AND ${row}.case_id = ${ctx.caseParam}
           AND ${autosomalOrParXSql(row, ctx.cases ?? 'cases')}
+          AND ${membersReadySql(ctx)}
           AND NOT EXISTS (
             SELECT 1 FROM ${ctx.members} agm
             WHERE agm.group_id = ${ctx.groupParam} AND agm.role IN ('father', 'mother')
@@ -204,6 +314,7 @@ export function autosomalDominantSql(ctx: TrioSqlContext, row: string): string {
           ${row}.gt_num IN ${HET_GT_SQL}
           AND ${row}.case_id = ${ctx.caseParam}
           AND ${autosomalOrParXSql(row, ctx.cases ?? 'cases')}
+          AND ${membersReadySql(ctx, othersOfKnownStatus(row))}
           AND EXISTS (
             SELECT 1 FROM ${ctx.members} agm
             WHERE agm.group_id = ${ctx.groupParam}
@@ -238,6 +349,7 @@ export function xRecessiveSql(ctx: TrioSqlContext, row: string): string {
           ${nonParXSql(row, ctx.cases)}
           AND ${row}.case_id = ${ctx.caseParam}
           AND (${row}.gt_num IN ${HEMI_GT_SQL} OR ${row}.gt_num IN ${HOM_GT_SQL})
+          AND ${membersReadySql(ctx, "(agm.role = 'mother' OR (agm.role = 'father' AND agm.affected_status = 'unaffected'))")}
           AND NOT EXISTS (
             SELECT 1 FROM ${ctx.members} agm
             WHERE agm.group_id = ${ctx.groupParam} AND agm.role = 'mother'
@@ -264,6 +376,7 @@ export function xDominantSql(ctx: TrioSqlContext, row: string): string {
           ${nonParXSql(row, ctx.cases)}
           AND ${row}.case_id = ${ctx.caseParam}
           AND (${row}.gt_num IN ${HET_GT_SQL} OR ${xHemizygousSql(row, ctx.caseMetadata, true)})
+          AND ${membersReadySql(ctx, othersOfKnownStatus(row))}
           AND EXISTS (
             SELECT 1 FROM ${ctx.members} agm
             WHERE agm.group_id = ${ctx.groupParam}
@@ -319,27 +432,94 @@ export function xHemizygousSql(row: string, caseMetadata: string, maleOnly = fal
  * and uncovered sites are not stored), and a de novo variant in trans with an
  * inherited one is not found.
  */
-export function compoundHetPairIdsSql(ctx: TrioSqlContext, qualifyingRows?: string): string {
-  const carries = (role: 'father' | 'mother'): string =>
-    parentRowSql(ctx, role, `par.gt_num IN ${ALT_GT_SQL}`)
-  const notReference = (role: 'father' | 'mother'): string =>
-    parentRowSql(ctx, role, notReferenceGtSql('par.gt_num'))
-  const source = qualifyingRows ?? ctx.variants
+export function compoundHetPairIdsSql(
+  ctx: TrioSqlContext,
+  qualifyingRows: string,
+  dialect: SqlDialect
+): string {
+  const sqlite = dialect === 'sqlite'
+  const parents = `agm.group_id = ${ctx.groupParam} AND agm.role IN ('father', 'mother')`
+  const hetRows = `SELECT p.* FROM ${qualifyingRows} p${
+    sqlite ? '' : ' CROSS JOIN unnest((SELECT ARRAY[1])) several'
+  }
+          WHERE p.case_id = ${ctx.caseParam}
+            AND p.gt_num IN ${HET_GT_SQL}
+            AND p.gene_symbol IS NOT NULL
+            AND ${membersReadySql(ctx)}`
+  // SQLite looks up the rows of each parent. PostgreSQL reads them once, each query on its
+  // own (OFFSET 0). Expecting a single variant of the proband, it would do so for each of
+  // them, however many there are; from `unnest` it expects ten.
+  const join = sqlite
+    ? `(${hetRows}) p
+        CROSS JOIN ${ctx.members} agm ON ${parents}
+        CROSS JOIN ${ctx.variants} par ON par.case_id = agm.case_id AND ${sameLocusSql('par', 'p')}`
+    : `(${hetRows} OFFSET 0) p
+        JOIN (
+          SELECT agm.role, v.* FROM ${ctx.members} agm CROSS JOIN LATERAL (
+            SELECT v.chr, v.pos, v.ref, v.alt, v.gt_num FROM ${ctx.variants} v
+            WHERE v.case_id = agm.case_id OFFSET 0
+          ) v WHERE ${parents} OFFSET 0
+        ) agm ON ${sameLocusSql('agm', 'p')}`
   return `SELECT o.id FROM (
       SELECT t.id, t.origin,
         MIN(t.origin) OVER (PARTITION BY t.gene_symbol) AS first_origin,
         MAX(t.origin) OVER (PARTITION BY t.gene_symbol) AS last_origin
       FROM (
-        SELECT p.id, p.gene_symbol,
-          CASE
-            WHEN ${carries('father')} AND NOT ${notReference('mother')} THEN 'father'
-            WHEN ${carries('mother')} AND NOT ${notReference('father')} THEN 'mother'
-          END AS origin
-        FROM ${source} p
-        WHERE p.case_id = ${ctx.caseParam}
-          AND p.gt_num IN ${HET_GT_SQL}
-          AND p.gene_symbol IS NOT NULL
+        SELECT p.id, p.gene_symbol, ${originSql(sqlite ? 'par' : 'agm')} AS origin
+        FROM ${join}
+        GROUP BY p.id, p.gene_symbol
       ) t
+      WHERE t.origin IS NOT NULL
     ) o
-    WHERE o.origin IS NOT NULL AND o.first_origin <> o.last_origin`
+    WHERE o.first_origin <> o.last_origin`
+}
+
+const sameLocusSql = (a: string, b: string): string =>
+  `${a}.chr = ${b}.chr AND ${a}.pos = ${b}.pos AND ${a}.ref = ${b}.ref AND ${a}.alt = ${b}.alt`
+
+/** From which parent a variant is, over the rows `par` that the parents `agm` have there. */
+function originSql(par = 'par'): string {
+  const any = (role: 'father' | 'mother', condition: string): string =>
+    `MAX(CASE WHEN agm.role = '${role}' AND ${condition} THEN 1 ELSE 0 END)`
+  const from = (role: 'father' | 'mother', other: 'father' | 'mother'): string =>
+    `WHEN ${any(role, `${par}.gt_num IN ${ALT_GT_SQL}`)} = 1
+              AND ${any(other, notReferenceGtSql(`${par}.gt_num`))} = 0 THEN '${role}'`
+  return `CASE ${from('father', 'mother')}
+            ${from('mother', 'father')} END`
+}
+
+/**
+ * {@link compoundHetPairIdsSql} for the rows of many cases. `hetRows` has them
+ * with a gene, for families whose parents are ready ({@link membersReadySql}), once for each family (`group_id`) of their case, and a pair is
+ * looked for within one case and one family. The parents' rows are joined, not
+ * looked up one by one: there may be a million rows. `columns` are those of
+ * `hetRows` to return.
+ */
+export function compoundHetPairIdsOfFamiliesSql(
+  tables: Pick<TrioSqlContext, 'variants' | 'members'>,
+  hetRows: string,
+  join: 'JOIN' | 'CROSS JOIN',
+  columns: readonly string[] = ['id']
+): string {
+  const of = (alias: string): string => columns.map((column) => `${alias}.${column}`).join(', ')
+  const grouped = [...new Set(['id', 'case_id', 'group_id', 'gene_symbol', ...columns])]
+    .map((column) => `p.${column}`)
+    .join(', ')
+  return `SELECT ${of('o')} FROM (
+      SELECT ${of('t')},
+        MIN(t.origin) OVER (PARTITION BY t.case_id, t.group_id, t.gene_symbol) AS first_origin,
+        MAX(t.origin) OVER (PARTITION BY t.case_id, t.group_id, t.gene_symbol) AS last_origin
+      FROM (
+        SELECT ${grouped}, ${originSql()} AS origin
+        FROM ${hetRows} p
+        ${join} ${tables.members} agm
+          ON agm.group_id = p.group_id AND agm.role IN ('father', 'mother')
+        ${join} ${tables.variants} par
+          ON par.case_id = agm.case_id
+         AND ${sameLocusSql('par', 'p')}
+        GROUP BY ${grouped}
+      ) t
+      WHERE t.origin IS NOT NULL
+    ) o
+    WHERE o.first_origin <> o.last_origin`
 }

@@ -11,7 +11,7 @@
         :key="section.typeKey"
         :title="section.label"
       >
-        <v-expansion-panel-text>
+        <v-expansion-panel-text :eager="hasInvalidNumber(section.typeKey)">
           <ExtensionColumnControl
             v-for="col in section.columns"
             :key="col.dottedKey"
@@ -49,13 +49,14 @@
  * parent (FilterToolbar / CohortFilterBar) receives the updated map via
  * `v-model` and pipes it through FilterState + useFilters.buildIpcParams.
  */
-import { computed } from 'vue'
+import { computed, inject } from 'vue'
 import { useQuery } from '@pinia/colada'
 import type { ColumnFilter, ColumnFiltersParam } from '../../../../shared/types/column-filters'
 import {
   VARIANT_EXTENSION_REGISTRY,
   type FilterKind
 } from '../../../../shared/types/variant-extension-registry-data'
+import { NumberFormKey } from '../../composables/useNumberForm'
 import { typesPresentQuery } from '../../queries/column-meta'
 import type { QueryScope } from '../../queries/keys'
 import ExtensionColumnControl from './ExtensionColumnControl.vue'
@@ -107,6 +108,11 @@ const typeSections = computed<TypeSection[]>(() => {
   }
   return sections
 })
+
+// In a form, closing a section must not drop unusable text that blocks the commit.
+const form = inject(NumberFormKey, null)
+const hasInvalidNumber = (typeKey: string): boolean =>
+  form?.invalid.value.some((field) => field.key?.startsWith(`${typeKey}.`) === true) === true
 
 function updateFilter(dottedKey: string, filter: ColumnFilter | undefined): void {
   const next: ColumnFiltersParam = { ...props.modelValue }

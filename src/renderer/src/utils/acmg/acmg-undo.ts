@@ -7,7 +7,7 @@
  * and, where the change carried evidence, the previous evidence JSON.
  */
 import type { AcmgClassification } from '../../../../shared/config/domain.config'
-import { overrideReasonMissing } from '../../../../shared/acmg/acmg-evidence'
+import { evidenceKeepingClass } from './kept-class'
 
 export interface AcmgState {
   classification: AcmgClassification | null
@@ -19,10 +19,11 @@ export interface AcmgUndoPlan {
   /** Snackbar text describing what was just saved. */
   message: string
   /**
-   * The state to restore when the user clicks Undo; null when the server would
-   * refuse it (a legacy override saved without a reason, #567).
+   * The state to restore when the user clicks Undo: the previous one as it was.
+   * Only where the write rule (#567) would refuse it (saved by older rules) it
+   * also carries an automatic reason that says so.
    */
-  restore: AcmgState | null
+  restore: AcmgState
 }
 
 function sameEvidence(a: string | null | undefined, b: string | null | undefined): boolean {
@@ -46,15 +47,25 @@ export function planAcmgUndo(previous: AcmgState, next: AcmgState): AcmgUndoPlan
 
   const restore: AcmgState = {
     classification: previous.classification,
-    ...(touchesEvidence ? { evidenceJson: previous.evidenceJson ?? '' } : {})
+    ...(touchesEvidence
+      ? {
+          evidenceJson: evidenceKeepingClass(previous.classification, previous.evidenceJson ?? null)
+        }
+      : {})
   }
-  const refused =
-    touchesEvidence &&
-    overrideReasonMissing({
-      acmg_classification: restore.classification,
-      acmg_evidence: restore.evidenceJson
-    })
-  return { message, restore: refused ? null : restore }
+  return { message, restore }
+}
+
+/**
+ * Names the saved and the new class when applying a draft would change it;
+ * null when the saved class stays.
+ */
+export function describeClassChange(
+  stored: AcmgClassification | null,
+  next: AcmgClassification | null
+): string | null {
+  if (stored === next) return null
+  return `Saved: ${stored ?? 'No classification'}. Applying sets: ${next ?? 'No classification'}.`
 }
 
 /** One-line description of an unsaved evidence draft for the confirm bar. */
@@ -67,6 +78,48 @@ export function summarizeAcmgDraft(draft: {
   const points = `${draft.netPoints} ${Math.abs(draft.netPoints) === 1 ? 'pt' : 'pts'}`
   const codes = draft.codes.length > 0 ? draft.codes.join(', ') : 'no criteria'
   return `${verdict} · ${points} · ${codes}`
+}
+
+type StoredCriterion = string | { code?: string; strength?: string; confirmed?: boolean }
+
+/** The confirmed criteria of stored evidence, each with its strength. */
+function confirmedCriteria(json: string | null): string[] {
+  const parsed = parseEvidence(json)
+  return [parsed?.pathogenic, parsed?.benign].flatMap((list) =>
+    (Array.isArray(list) ? (list as StoredCriterion[]) : []).flatMap((c) => {
+      if (typeof c === 'string') return [c]
+      if (c.confirmed !== true || c.code === undefined) return []
+      return [c.strength === undefined ? c.code : `${c.code} (${c.strength.replace(/_/g, ' ')})`]
+    })
+  )
+}
+
+/** For an open draft: what was stored by someone else since it was begun. */
+export function describeStoredMeanwhile(
+  classification: AcmgClassification | null,
+  evidenceJson: string | null
+): string {
+  const criteria = confirmedCriteria(evidenceJson)
+  const evidence = criteria.length > 0 ? `, with ${criteria.join(', ')}` : ''
+  return `This variant was changed meanwhile. Stored now: ${classification ?? 'no classification'}${evidence}.`
+}
+
+/** A draft that cannot be saved any more, as text the user can copy. */
+export function draftAsText(
+  variant: string | undefined,
+  summary: string,
+  evidenceJson: string
+): string {
+  const parsed = parseEvidence(evidenceJson)
+  const line = (label: string, value: unknown): string[] =>
+    typeof value === 'string' && value.trim() !== '' ? [`${label}: ${value}`] : []
+  return [
+    ['ACMG classification', variant].filter(Boolean).join(' of '),
+    summary,
+    ...line('Criteria', confirmedCriteria(evidenceJson).join(', ')),
+    ...line('Override reason', parsed?.override_reason),
+    ...line('Notes', parsed?.notes)
+  ].join('\n')
 }
 
 function parseEvidence(json: string | null | undefined): Record<string, unknown> | null {

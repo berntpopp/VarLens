@@ -88,9 +88,10 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import type { FilterPreset } from '../../../shared/types/filter-presets'
+import { asRead, notEmpty, useReadValue } from '../composables/read-values'
 import { mdiAccount, mdiClose, mdiDelete, mdiEye, mdiEyeOff, mdiLock } from '@mdi/js'
 
-defineProps<{
+const props = defineProps<{
   modelValue: boolean
   presets: FilterPreset[]
 }>()
@@ -98,20 +99,22 @@ defineProps<{
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
   'toggle-visibility': [id: number, visible: boolean]
-  delete: [id: number]
+  /** As it was when the user was asked. */
+  delete: [shown: FilterPreset]
 }>()
 
+const shownPresets = useReadValue(() => notEmpty(props.presets))
 const showDeleteConfirm = ref(false)
 const presetToDelete = ref<FilterPreset | null>(null)
 
 function confirmDelete(preset: FilterPreset): void {
-  presetToDelete.value = preset
+  presetToDelete.value = asRead(shownPresets.read(), preset)
   showDeleteConfirm.value = true
 }
 
 function doDelete(): void {
   if (presetToDelete.value) {
-    emit('delete', presetToDelete.value.id)
+    emit('delete', presetToDelete.value)
   }
   showDeleteConfirm.value = false
   presetToDelete.value = null

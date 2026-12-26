@@ -1,3 +1,4 @@
+import { aliasDesktopModulesToWebStubs } from './vite.web.config'
 import { defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
 import vuetify from 'vite-plugin-vuetify'
@@ -73,7 +74,6 @@ export default defineConfig({
     // (workers × 2 GB) and turns a runaway test file into a single-fork
     // OOM rather than a workstation-wide one.
     maxWorkers: process.env.CI ? 4 : 8,
-    minWorkers: 1,
     // Vitest 4 flattened the former `poolOptions.forks.execArgv` to a
     // top-level `execArgv` (see migration guide). Applies to whichever
     // pool is active.
@@ -155,10 +155,15 @@ export default defineConfig({
         // so desktop-only contributors never pay the Electron-boot cost.
         // Run via `make web-gate-parity`.
         extends: true,
+        plugins: [aliasDesktopModulesToWebStubs()],
         test: {
           name: 'web-gate-parity',
           environment: 'node',
           include: ['tests/web-gate/parity/**/*.test.ts'],
+          setupFiles: [
+            'tests/web-gate/parity/node-abi-setup.ts',
+            'tests/web-gate/parity/no-network-setup.ts'
+          ],
           testTimeout: 120_000,
           hookTimeout: 60_000
         }
@@ -229,71 +234,71 @@ export default defineConfig({
         'src/renderer/src/plugins/**'
       ],
       thresholds: {
-        // Global floor — calibrated ~0.5 pp BELOW the CI-observed values to
-        // absorb platform variance and flaky/skipped test delta between
-        // local and CI. The 0.55.0 release failed because `autoUpdate: true`
-        // ratcheted the thresholds up to the exact PR-branch local values
-        // (lines 35.52 / statements 34.74 / branches 31.42), and the
-        // post-merge CI build on main ran with 6 more tests skipped and
-        // landed 0.06-0.09 pp below — enough to trip the gate.
-        //
-        // `autoUpdate` is intentionally disabled so the floor stays where
-        // the engineer set it. When coverage genuinely improves, bump
-        // these by hand with a margin rather than letting automation chase
-        // the exact observed value.
+        // Global floor — about 1.5 pp below the coverage artifact of the green
+        // main run 47668672352 (2026-12: lines 73.71, statements 72.80,
+        // functions 66.99, branches 64.22). The margin absorbs platform variance
+        // and the tests CI skips; 0.09 pp once blocked a release. Raise these by
+        // hand when coverage improves. `autoUpdate` stays off because it would
+        // ratchet to one machine's exact values.
         autoUpdate: false,
-        lines: 35.0,
-        functions: 21.5,
-        branches: 30.8,
-        statements: 34.1,
+        lines: 72,
+        functions: 65.5,
+        branches: 62.5,
+        statements: 71,
 
         // Per-file thresholds for the unified-shortlist modules (spec §8).
-        // Vitest 4.x supports glob keys under `coverage.thresholds` —
-        // each glob gets its own lines/branches/functions/statements
-        // floor applied per-file (not averaged), so any single file
-        // in the glob dropping below the threshold fails the run.
+        // `perFile` is what makes a glob's floor hold for every file in it;
+        // without it Vitest checks the glob's aggregate, and it is not
+        // inherited, so every entry sets it.
         //
         // These only fire when coverage is enabled (COVERAGE=1 or
         // `npm run test:coverage`). `make ci` runs without coverage,
         // so the thresholds are latent in PR runs and gate only the
         // explicit coverage job.
         'src/main/services/scoring/**': {
+          perFile: true,
           lines: 95,
           branches: 90,
           functions: 95,
           statements: 95
         },
         'src/main/database/ShortlistService.ts': {
+          perFile: true,
           lines: 85,
           branches: 80,
           functions: 85,
           statements: 85
         },
         'src/main/database/shortlist-query.ts': {
+          perFile: true,
           lines: 90,
           branches: 85,
           functions: 90,
           statements: 90
         },
         'src/main/ipc/handlers/shortlist.ts': {
+          perFile: true,
           lines: 85,
           branches: 80,
           functions: 85,
           statements: 85
         },
         'src/renderer/src/composables/useShortlistQuery.ts': {
+          perFile: true,
           lines: 80,
           branches: 70,
           functions: 80,
           statements: 80
         },
         'src/renderer/src/components/shortlist/**': {
+          perFile: true,
           lines: 75,
           branches: 65,
           functions: 75,
           statements: 75
         },
         'src/main/storage/postgres/copy-text-encoder.ts': {
+          perFile: true,
           lines: 100,
           branches: 100,
           functions: 100,

@@ -1,3 +1,4 @@
+import type { WorkerErrorFields } from '../storage/import-worker-errors'
 import type { ZipExtractionResult } from './ZipExtractor'
 
 /** Main → ZIP worker. One request per worker; the worker is terminated after replying. */
@@ -9,4 +10,4 @@ export type ZipWorkerRequest =
 /** ZIP worker → main. */
 export type ZipWorkerResponse =
   | { ok: true; result: boolean | ZipExtractionResult }
-  | { ok: false; error: { name: string; message: string } }
+  | { ok: false; error: { name: string } & WorkerErrorFields }

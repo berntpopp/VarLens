@@ -2,6 +2,7 @@
   <SlimFilterToolbar
     :filtered-count="filteredCount"
     :total-count="totalCount"
+    :count-state="countState"
     :has-active-filters="mergedHasActiveFilters"
     :has-clearable-state="props.hasSort"
     :active-filter-count="mergedActiveFilterCount"
@@ -13,6 +14,7 @@
     :copying-sign-out="copyingSignOut"
     show-sign-out
     @clear-all="handleClearAll"
+    @focus-lost="searchFieldRef?.focus({ openList: false })"
     @clear-filter="handleClearFilter"
     @open-filter-drawer="filterDrawerOpen = true"
     @open-columns-drawer="columnsDrawerOpen = true"
@@ -105,19 +107,7 @@
 
     <template #hints>
       <v-expand-transition>
-        <div
-          v-if="(filters.starredOnly || filters.hasCommentOnly) && filteredCount === 0"
-          class="annotation-hint-bar"
-        >
-          <v-icon size="small" class="mr-1" :icon="mdiInformationOutline" />
-          <span class="text-body-small">
-            {{
-              filters.annotationScope === 'all'
-                ? 'No variants match the annotation filter. This includes global annotations from other cases.'
-                : 'No variants match the annotation filter. Star or comment on variants first, then filter.'
-            }}
-          </span>
-        </div>
+        <NoAnnotationMatchHint v-if="noAnnotationMatch" :scope="filters.annotationScope" />
       </v-expand-transition>
     </template>
 
@@ -150,12 +140,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, provide, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, provide } from 'vue'
 import { logService } from '../services/LogService'
-import { formatError } from '../utils/ipc-result'
+import type { CountState } from '../composables/useOffsetPagination'
 import { useFilterState } from '../composables/useFilterState'
 import { useColumnPreferences } from '../composables/useColumnPreferences'
-import { useFilterPresetStore } from '../composables/useFilterPresetStore'
+import { useFilterPresetActions } from '../composables/useFilterPresetActions'
 import { useDslFilterIntegration } from '../composables/useDslFilterIntegration'
 import { useCaseInfoFields } from '../composables/useCaseInfoFields'
 import SlimFilterToolbar from './SlimFilterToolbar.vue'
@@ -165,15 +155,16 @@ import ColumnsDrawer from './ColumnsDrawer.vue'
 import FilterDrawer from './FilterDrawer.vue'
 import PresetBar from './PresetBar.vue'
 import PresetSaveDialog from './PresetSaveDialog.vue'
+import NoAnnotationMatchHint from './NoAnnotationMatchHint.vue'
 import PresetManageDialog from './PresetManageDialog.vue'
 import FilterTypeNarrowingChip from './filters/FilterTypeNarrowingChip.vue'
 import type { VariantFilter } from '../../../shared/types/api'
 import type { ColumnFilter, ColumnFiltersParam } from '../../../shared/types/column-filters'
 import type { ActiveFilter } from '../../../shared/types/filters'
 import type { FilterDrawerState } from './filterDrawerTypes'
-import { ACMG_FILTER_OPTIONS, applyPresetStateToFilters, isPresetDiverged } from '../utils/filters'
-import { buildPresetFilterJson } from '../utils/filters/presetApplication'
+import { ACMG_FILTER_OPTIONS } from '../utils/filters'
 import { buildColumnFilterChips } from '../utils/filters/activeFilters'
+import type { ExportedFile } from '../utils/export-notice'
 import { isWebRuntime } from '../utils/runtime-mode'
 import { usePermissions } from '../composables/usePermissions'
 import type { ExportFormat } from '../../../shared/ipc/domains/export'
@@ -186,13 +177,7 @@ import {
   getCurrentUnsupportedReason,
   type CapabilityPath
 } from '../utils/backend-capabilities'
-import {
-  mdiCommentText,
-  mdiCommentTextOutline,
-  mdiInformationOutline,
-  mdiStar,
-  mdiStarOutline
-} from '@mdi/js'
+import { mdiCommentText, mdiCommentTextOutline, mdiStar, mdiStarOutline } from '@mdi/js'
 
 interface ColumnDef {
   key: string
@@ -205,6 +190,7 @@ interface Props {
   caseName: string
   filteredCount: number
   totalCount: number
+  countState?: CountState
   hasSort?: boolean
   columns?: ColumnDef[]
   /** Additional active filter chips from column filters (appended to drawer filter chips) */
@@ -222,7 +208,7 @@ interface Emits {
   (e: 'clear-column-filter', columnKey: string): void
   (
     e: 'export-success',
-    data: { filePath: string; action?: { text: string; callback: () => void } }
+    data: ExportedFile & { action?: { text: string; callback: () => void } }
   ): void
   (e: 'export-error', error: string): void
 }
@@ -279,12 +265,7 @@ const {
   geneSymbolSuggestions,
   loadingSuggestions,
   selectedImpactPresets,
-  selectedAfPreset,
-  selectedCaddPreset,
   exporting,
-  afPresets,
-  caddPresets,
-  impactPresets,
   availableTags,
   hasActiveFilters,
   activeFilterCount,
@@ -293,7 +274,6 @@ const {
   clearFilter,
   removeTagFilter,
   clearAllFilters,
-  handleGeneClear,
   searchGeneSymbols,
   loadFilterOptions,
   emitFilters,
@@ -340,20 +320,27 @@ const {
   }
 )
 
-// Preset store
 const {
-  presets: allPresets,
+  allPresets,
   visiblePresets,
-  activePresetIds,
-  loadPresets,
-  togglePreset,
   isPresetActive,
+  loadPresets,
   clearActivePresets,
-  getActiveFilterState,
-  savePreset,
-  updatePreset: updatePresetStore,
-  deletePreset: deletePresetStore
-} = useFilterPresetStore()
+  showSavePresetDialog,
+  showManagePresetsDialog,
+  savingPreset,
+  savePresetError,
+  handlePresetToggle,
+  handleSavePreset,
+  handleToggleVisibility,
+  handleDeletePreset
+} = useFilterPresetActions({
+  view: 'case',
+  filters,
+  impactPresets: selectedImpactPresets,
+  canUsePresets: () => canUseOrWarn('workflow.filterPresets'),
+  caseId: () => props.caseId
+})
 
 // DSL search integration — shared composable for all filter toolbars
 const {
@@ -389,84 +376,6 @@ const {
   }
 })
 
-// Dialog state
-const showSavePresetDialog = ref(false)
-const showManagePresetsDialog = ref(false)
-const savingPreset = ref(false)
-const savePresetError = ref<string | null>(null)
-let applyingPresets = false // guard to skip divergence check during applyActivePresets
-
-// Preset toggle handler — applies merged preset filters
-async function handlePresetToggle(presetId: number): Promise<void> {
-  if (!(await canUseOrWarn('workflow.filterPresets'))) return
-  togglePreset(presetId)
-  applyActivePresets()
-}
-
-/**
- * Reset preset-managed filter fields to defaults, then re-apply
- * all currently active presets. This ensures toggling OFF a preset
- * properly clears its contributed values.
- */
-function applyActivePresets(): void {
-  applyingPresets = true
-  applyPresetStateToFilters({
-    filters,
-    presetState: getActiveFilterState()
-  })
-  // Reset guard after Vue reactivity settles
-  void nextTick(() => {
-    applyingPresets = false
-  })
-}
-
-// Auto-deactivate presets when user manually changes filter values
-const presetDivergenceKey = computed(() =>
-  JSON.stringify([filters.value, selectedImpactPresets.value])
-)
-watch(presetDivergenceKey, () => {
-  if (applyingPresets || activePresetIds.value.size === 0) return
-  for (const id of activePresetIds.value) {
-    const preset = allPresets.value.find((p) => p.id === id)
-    if (
-      preset !== undefined &&
-      isPresetDiverged({
-        filters: filters.value,
-        presetFilterJson: preset.filterJson,
-        consequencesValue: selectedImpactPresets.value
-      })
-    ) {
-      togglePreset(id)
-    }
-  }
-})
-
-async function handleSavePreset(data: { name: string; description: string | null }): Promise<void> {
-  if (!(await canUseOrWarn('workflow.filterPresets'))) return
-  savingPreset.value = true
-  savePresetError.value = null
-  try {
-    const filterJson = buildPresetFilterJson(filters.value, selectedImpactPresets.value)
-    await savePreset({ name: data.name, description: data.description, filterJson })
-    showSavePresetDialog.value = false
-  } catch (e) {
-    savePresetError.value = formatError(e, 'The preset could not be saved.')
-    logService.warn('Failed to save filter preset: ' + savePresetError.value, 'filters')
-  } finally {
-    savingPreset.value = false
-  }
-}
-
-async function handleToggleVisibility(id: number, visible: boolean): Promise<void> {
-  if (!(await canUseOrWarn('workflow.filterPresets'))) return
-  await updatePresetStore(id, { isVisible: visible })
-}
-
-async function handleDeletePreset(id: number): Promise<void> {
-  if (!(await canUseOrWarn('workflow.filterPresets'))) return
-  await deletePresetStore(id)
-}
-
 // Toggle methods for star/comment
 const toggleStarred = async () => {
   if (!(await canUseOrWarn('variants.annotationFilters'))) return
@@ -500,15 +409,11 @@ watch(columnsDrawerOpen, (isOpen) => {
 // Provide shared filter state for FilterDrawer (via provide/inject)
 provide<FilterDrawerState>('filterDrawerState', {
   filters,
-  filterOptions,
+  searchText: computed(() => filters.value.searchQuery),
+  columnMeta: computed(() => filterOptions.value.columnMeta),
   geneSymbolSuggestions,
   loadingSuggestions,
   selectedImpactPresets,
-  selectedAfPreset,
-  selectedCaddPreset,
-  afPresets,
-  caddPresets,
-  impactPresets,
   availableTags,
   hasActiveFilters,
   activeFilterCount,
@@ -517,7 +422,6 @@ provide<FilterDrawerState>('filterDrawerState', {
   clearFilter,
   removeTagFilter,
   clearAllFilters,
-  handleGeneClear,
   searchGeneSymbols,
 
   // Preset store integration for FilterDrawer
@@ -568,7 +472,7 @@ const exportToExcel = async (format?: ExportFormat) => {
     const action = canUse('revealInFolder')
       ? { text: 'Open folder', callback: () => api?.export.revealInFolder(filePath) }
       : undefined
-    emit('export-success', { filePath, action })
+    emit('export-success', { ...result, action })
   }
 }
 
@@ -631,9 +535,12 @@ const toggleColumnsDrawer = () => {
 // Search field ref and focus method
 const searchFieldRef = ref<InstanceType<typeof DslSearchBar> | null>(null)
 
-function focusSearch(): void {
-  searchFieldRef.value?.focus()
-}
+const noAnnotationMatch = computed(
+  () =>
+    (filters.value.starredOnly || filters.value.hasCommentOnly) &&
+    props.filteredCount === 0 &&
+    (props.countState ?? 'known') === 'known'
+)
 
 // Merge badge counts to include column filters + DSL filters
 const mergedHasActiveFilters = computed(
@@ -693,7 +600,7 @@ function handleClearTypeFilter(typeKey: string): void {
 defineExpose({
   toggleFilterDrawer,
   toggleColumnsDrawer,
-  focusSearch,
+  focusSearch: () => searchFieldRef.value?.focus(),
   handleClearAll,
   handleClearFilter,
   activeFilters: mergedActiveFiltersList,
@@ -724,12 +631,4 @@ onMounted(async () => {
 }
 
 /* Annotation hint bar */
-.annotation-hint-bar {
-  display: flex;
-  align-items: center;
-  padding: 6px 16px;
-  background: color-mix(in srgb, rgb(var(--v-theme-warning)) 8%, transparent);
-  border-top: 1px solid rgba(var(--v-border-color), 0.08);
-  color: color-mix(in srgb, rgb(var(--v-theme-on-surface)) 70%, transparent);
-}
 </style>

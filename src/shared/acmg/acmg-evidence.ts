@@ -42,11 +42,27 @@ export function parseAcmgEvidence(json: string | null | undefined): StoredAcmgEv
   }
 }
 
+const AUTOMATIC_REASON = /^Automatic: earlier class (.+) kept, not reassessed\./
+const nameOfClass = (classification: string | null): string => classification ?? 'no class'
+
+/** The reason stored with a class that was kept or restored as it was, not judged again. */
+export function keptClassReason(kept: string | null, derived: string | null): string {
+  return `Automatic: earlier class ${nameOfClass(kept)} kept, not reassessed. By the current rules the criteria give: ${nameOfClass(derived)}.`
+}
+
+export const isKeptClassReason = (reason: string): boolean => AUTOMATIC_REASON.test(reason.trim())
+
+/** An automatic reason speaks for the class it names only; any other class was judged by someone. */
+const isReasonFor = (reason: string, classification: string | null): boolean => {
+  const kept = AUTOMATIC_REASON.exec(reason)?.[1]
+  return kept === undefined || kept === nameOfClass(classification)
+}
+
 /**
  * #567: a class that overrides its evidence needs a reason. True when an
  * update (as sent, before validation) stores evidence that is flagged an
  * override, or whose own class differs from the class stored with it, and
- * gives no reason.
+ * gives no reason for that class.
  */
 export function overrideReasonMissing(update: {
   acmg_classification?: unknown
@@ -54,29 +70,38 @@ export function overrideReasonMissing(update: {
 }): boolean {
   if (typeof update.acmg_evidence !== 'string') return false
   const evidence = parseAcmgEvidence(update.acmg_evidence)
-  if (evidence === null || evidence.overrideReason !== null) return false
-  if (evidence.isOverride) return true
-  if (!('acmg_classification' in update)) return false
-  const derived = calculateClassification(evidence.pathogenic, evidence.benign).classification
+  if (evidence === null) return false
   const cls = update.acmg_classification
   const stored = typeof cls === 'string' ? normalizeAcmgClassification(cls) : null
+  const hasClass = 'acmg_classification' in update
+  if (evidence.overrideReason !== null) {
+    // Without a class the merged row is judged below.
+    if (!hasClass || isReasonFor(evidence.overrideReason, stored)) return false
+  }
+  if (evidence.isOverride) return true
+  if (!hasClass) return false
+  const derived = calculateClassification(evidence.pathogenic, evidence.benign).classification
   return derived !== null && stored !== derived
 }
 
-/** Net evidence points and the override reason of a stored classification (exports). */
-export function acmgEvidenceFields(json: string | null | undefined): {
+/** Net evidence points of a stored classification and the reason given for it (exports). */
+export function acmgEvidenceFields(
+  json: string | null | undefined,
+  classification: string | null
+): {
   points: number | null
   overrideReason: string | null
 } {
   const evidence = parseAcmgEvidence(json)
   if (evidence === null) return { points: null, overrideReason: null }
-  const { netPoints, classification } = calculateClassification(
+  const { netPoints, classification: derived } = calculateClassification(
     evidence.pathogenic,
     evidence.benign
   )
+  const reason = evidence.overrideReason
   return {
-    points: classification === null ? null : netPoints,
-    overrideReason: evidence.overrideReason
+    points: derived === null ? null : netPoints,
+    overrideReason: reason !== null && isReasonFor(reason, classification) ? reason : null
   }
 }
 

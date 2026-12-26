@@ -1,3 +1,4 @@
+import type { AnnotationChangeEvent } from './annotation-events'
 import type { IpcResult } from './errors'
 
 // Auto-update types
@@ -27,7 +28,14 @@ export interface UpdaterAPI {
   onStatusChange: (callback: (status: UpdateStatus) => void) => () => void
 }
 
-import type { ImportFieldProfile } from '../config/import-fields.config'
+import type { ImportDataReport, ZipExtraction } from './import'
+import type {
+  BatchFileStatus,
+  BatchImportStartOptions,
+  BatchResult,
+  DuplicateCheckResult,
+  DuplicateChoice
+} from './batch-import'
 import type { CapabilityDocument } from '../ipc/capability-document'
 
 // Import database and import types for reuse
@@ -62,8 +70,8 @@ import type {
   RegionFile
 } from './database'
 import type { ProgressUpdate, ImportResult } from './import'
-import type { BuildConfidence } from '../genome/genome-build'
 import type {
+  CohortPaginatedResult,
   CohortVariant,
   CohortVariantIdentity,
   CohortSummary,
@@ -81,11 +89,11 @@ import type {
 } from './api-enrichment'
 import type { ColumnFilterMeta } from './column-filters'
 import type { VariantPageResult } from './variant-paging'
-import type { FilterPreset, FilterPresetCreate, FilterPresetUpdate } from './filter-presets'
 import type { ShortlistResult } from './shortlist'
+import type { AssociationAPI } from './association-api'
 import type { ValidatedGetShortlistParams } from './ipc-schemas'
 import type { LogMessage } from './log'
-import type { TranscriptAnnotation, TranscriptInsertRow } from './transcript'
+import type { TranscriptInsertRow } from './transcript'
 import type {
   GeneValidationResult,
   GeneAutocompleteResult,
@@ -97,6 +105,7 @@ import type {
   PanelWithCount,
   PanelGeneRow,
   ActivePanelRow,
+  PanelAppSearchResponse,
   PanelAppSearchResult
 } from './panels'
 import type {
@@ -113,6 +122,12 @@ import type { CasesDomainContract } from '../ipc/domains/cases'
 import type { AnnotationsDomainContract } from '../ipc/domains/annotations'
 import type { DatabaseDomainContract } from '../ipc/domains/database'
 import type { DebugApi } from '../ipc/domains/debug'
+import type { CaseCommentsDomainContract } from '../ipc/domains/case-comments'
+import type { CaseMetricsDomainContract } from '../ipc/domains/case-metrics'
+import type { TagsDomainContract } from '../ipc/domains/tags'
+import type { TranscriptsDomainContract } from '../ipc/domains/transcripts'
+import type { GeneListsDomainContract } from '../ipc/domains/gene-lists'
+import type { FilterPresetsDomainContract } from '../ipc/domains/filter-presets'
 import type { PanelsDomainContract } from '../ipc/domains/panels'
 import type { JobsApi } from '../ipc/domains/jobs'
 import type { ReferenceServicesApi } from '../ipc/domains/reference-services'
@@ -120,7 +135,10 @@ import type { HpoDataApi } from '../ipc/domains/hpo-data'
 import type { CaseMetadataDomainContract } from '../ipc/domains/case-metadata'
 import type { ImportDomainContract } from '../ipc/domains/import'
 import type { AuthDomainContract } from '../ipc/domains/auth'
-import type { ExportOptions, ExportProgress } from '../ipc/domains/export'
+import type { AnalysisGroupsDomainContract } from '../ipc/domains/analysis-groups'
+import type { AuditLogDomainContract } from '../ipc/domains/audit-log'
+import type { RegionFilesDomainContract } from '../ipc/domains/region-files'
+import type { ExportOptions, ExportProgress, ExportResult } from '../ipc/domains/export'
 export type { DatabaseInfo, DatabaseOpenResult, RecentDatabase } from '../ipc/domains/database'
 
 // Re-export for convenience
@@ -168,6 +186,7 @@ export type {
   GeneAutocompleteResult,
   GeneRefInfo,
   AssemblyInfo,
+  PanelAppSearchResponse,
   PanelAppSearchResult
 }
 
@@ -217,11 +236,10 @@ export interface VariantsAPI {
    */
   shortlist: (params: ValidatedGetShortlistParams) => Promise<ShortlistResult>
   /**
-   * Subscribe to `variants:annotationChanged` broadcasts. Returns an
-   * unsubscribe function. Emitted only on per-case annotation upserts in
-   * Phase 1 (global upserts do NOT fire this event). Consumers (e.g. Wave 4
-   * `useShortlistQuery`) use this to refetch dependent views when the
-   * same-case star / ACMG state changes.
+   * Subscribe to `variants:annotationChanged`. Returns an unsubscribe
+   * function. The desktop app emits it for its own per-case upserts; the web
+   * server announces every change of annotations and tags to every signed-in
+   * user, and `elsewhere` tells those of other tabs, browsers and users apart.
    */
   onAnnotationChanged: (callback: (ev: AnnotationChangeEvent) => void) => () => void
 }
@@ -252,17 +270,12 @@ export interface MultiFileImportFileResult {
   error?: string
 }
 
-export interface MultiFileImportResult {
+export interface MultiFileImportResult extends ImportDataReport {
   caseId: number
   totalVariants: number
   totalSkipped: number
   files: MultiFileImportFileResult[]
   elapsed: number
-  /** ClinVar values of this import that the severity configuration does not know (ranked as unknown). */
-  unrankedClinvar?: string[]
-  /** Variants whose gnomAD AF lies outside [0, 1] (stored as imported). */
-  afOutOfRange?: number
-  csqAmbiguousSites?: number
 }
 
 export interface ImportAPI extends ImportDomainContract {
@@ -271,11 +284,8 @@ export interface ImportAPI extends ImportDomainContract {
 
 export interface SystemAPI {
   getVersion: () => Promise<IpcResult<{ app: string; electron: string }>>
-  getUserDataPath: () => Promise<IpcResult<string>>
   getCpuCount: () => Promise<IpcResult<number>>
   setWorkerThreads: (count: number) => Promise<IpcResult<void>>
-  getWorkerThreads: () => Promise<IpcResult<number>>
-  getLogFilePath: () => Promise<IpcResult<string>>
   /** Per-session capability document (src/shared/ipc/capability-document.ts). */
   getCapabilities: () => Promise<IpcResult<CapabilityDocument>>
 }
@@ -288,14 +298,6 @@ export interface ShellOpenExternalResult {
 export interface ShellAPI {
   openExternal: (url: string) => Promise<IpcResult<ShellOpenExternalResult>>
   updateDomains: (domains: string[]) => Promise<IpcResult<void>>
-}
-
-/** Successful export result */
-export interface ExportResult {
-  success: boolean
-  filePath?: string
-  error?: string
-  cancelled?: boolean
 }
 
 export interface ExportAPI {
@@ -315,22 +317,6 @@ export interface ExportAPI {
 export type DatabaseAPI = DatabaseDomainContract
 
 // Batch import types
-export type BatchFileStatus = 'pending' | 'importing' | 'success' | 'failed' | 'skipped'
-
-export interface BatchFileDetail {
-  filePath: string
-  fileName: string
-  status: BatchFileStatus
-  caseName?: string
-  variantCount?: number
-  error?: string
-  /** ClinVar values of this file that the severity configuration does not know (ranked as unknown). */
-  unrankedClinvar?: string[]
-  /** Variants whose gnomAD AF lies outside [0, 1] (stored as imported). */
-  afOutOfRange?: number
-  csqAmbiguousSites?: number
-}
-
 export interface BatchProgress {
   currentIndex: number // 0-based index of current file
   totalFiles: number // Total files in batch
@@ -353,7 +339,7 @@ export interface BatchFileInFlight {
 }
 
 /** Outcome of one file of a batch, reported as soon as that file is done. */
-export interface BatchFileComplete {
+export interface BatchFileComplete extends ImportDataReport {
   index: number
   totalFiles: number
   fileName: string
@@ -363,19 +349,6 @@ export interface BatchFileComplete {
   caseId?: number
   variantCount?: number
   error?: string
-  /** ClinVar values of this import that the severity configuration does not know (ranked as unknown). */
-  unrankedClinvar?: string[]
-  /** Variants whose gnomAD AF lies outside [0, 1] (stored as imported). */
-  afOutOfRange?: number
-  csqAmbiguousSites?: number
-}
-
-export interface BatchResult {
-  succeeded: number
-  failed: number
-  skipped: number
-  cancelled: boolean
-  details: BatchFileDetail[]
 }
 
 export interface BatchProgressEvent extends BatchProgress {
@@ -390,26 +363,12 @@ export interface BatchFileCompleteEvent extends BatchFileComplete {
   runId: string
 }
 
-export type DuplicateChoice = 'skip' | 'overwrite'
-
-export interface DuplicateCheckItem {
-  filePath: string
-  fileName: string
-  caseName: string
-  isDuplicate: boolean
-  /** The header's genome build (when requested): `none` for JSON and unreadable files. */
-  build?: { suggested: string | null; confidence: BuildConfidence }
-}
-
-export interface DuplicateCheckResult {
-  files: DuplicateCheckItem[]
-  duplicateCount: number
-}
+export type * from './batch-import'
 
 export interface BatchImportAPI {
   selectFiles: () => Promise<IpcResult<string[]>>
   selectFolder: () => Promise<IpcResult<string[]>>
-  /** `detectBuilds` also reads each VCF header for its genome build (first call only). */
+  /** `detectBuilds` also reads VCF headers for the build, JSON files for their samples. */
   checkDuplicates: (
     filePaths: string[],
     stripText?: string,
@@ -422,7 +381,7 @@ export interface BatchImportAPI {
     stripText: string | undefined,
     runId: string,
     fallbackGenomeBuild?: string,
-    options?: { fieldProfile?: ImportFieldProfile }
+    options?: BatchImportStartOptions
   ) => Promise<IpcResult<BatchResult>>
   cancel: () => Promise<IpcResult<void>>
   onProgress: (callback: (progress: BatchProgressEvent) => void) => () => void
@@ -431,31 +390,17 @@ export interface BatchImportAPI {
   onFileComplete: (callback: (event: BatchFileCompleteEvent) => void) => () => void
   selectZip: () => Promise<IpcResult<{ filePath: string; isEncrypted: boolean } | null>>
   testZipPassword: (zipPath: string, password: string) => Promise<IpcResult<{ success: boolean }>>
-  extractZip: (
-    zipPath: string,
-    password?: string
-  ) => Promise<IpcResult<{ files: string[]; errors: string[]; extractionId: string }>>
+  extractZip: (zipPath: string, password?: string) => Promise<IpcResult<ZipExtraction>>
   cleanupZipTemp: (extractionId: string) => Promise<IpcResult<void>>
 }
 
-export interface CohortAPI {
-  getVariants: (params: CohortSearchParams) => Promise<
-    IpcResult<{
-      data: CohortVariant[]
-      total_count: number
-      /** Optional same-load read warnings (Sprint A PR-3 C5). */
-      warnings?: { staleSummary?: boolean }
-      /** Keyset cursor for the directly following page (default sort). */
-      next_cursor?: string
-      paging?: 'keyset'
-    }>
-  >
+export interface CohortAPI extends AssociationAPI {
+  getVariants: (params: CohortSearchParams) => Promise<IpcResult<CohortPaginatedResult>>
   getSummary: () => Promise<IpcResult<CohortSummary>>
   getCarriers: (variant: CohortVariantIdentity) => Promise<IpcResult<CohortCarrier[]>>
   getGeneBurden: () => Promise<IpcResult<GeneBurden[]>>
   getColumnMeta: () => Promise<IpcResult<ColumnFilterMeta[]>>
   getSummaryStatus: () => Promise<IpcResult<{ is_stale: boolean; last_rebuilt_at: number }>>
-  rebuildSummary: () => Promise<void>
   /**
    * Subscribe to cohort summary rebuild events.
    *
@@ -478,11 +423,6 @@ export interface CohortAPI {
       phase_total?: number
       label?: string
     }) => void
-  ) => () => void
-  runAssociation: (config: unknown) => Promise<IpcResult<unknown>>
-  cancelAssociation: () => Promise<void>
-  onAssociationProgress: (
-    callback: (progress: { completed: number; total: number }) => void
   ) => () => void
 }
 
@@ -557,7 +497,6 @@ export interface MyVariantAPI {
     alt: string,
     genomeBuild?: string
   ) => Promise<IpcResult<MyVariantFetchResult>>
-  clearCache: () => Promise<IpcResult<{ success: boolean }>>
 }
 
 export interface SpliceAIAPI {
@@ -568,7 +507,6 @@ export interface SpliceAIAPI {
     alt: string,
     genomeBuild?: string
   ) => Promise<IpcResult<SpliceAIFetchResult>>
-  clearCache: () => Promise<IpcResult<{ success: boolean }>>
 }
 
 // Case metadata types
@@ -606,16 +544,7 @@ export interface FullCaseMetadata {
  */
 export type CaseMetadataAPI = CaseMetadataDomainContract
 
-export interface CaseCommentsAPI {
-  list: (caseId: number) => Promise<IpcResult<CaseComment[]>>
-  create: (
-    caseId: number,
-    category: CommentCategory,
-    content: string
-  ) => Promise<IpcResult<CaseComment>>
-  update: (commentId: number, content: string) => Promise<IpcResult<CaseComment>>
-  delete: (commentId: number) => Promise<IpcResult<void>>
-}
+export type CaseCommentsAPI = CaseCommentsDomainContract
 
 export interface MetricValue {
   numeric_value?: number | null
@@ -623,138 +552,23 @@ export interface MetricValue {
   date_value?: string | null
 }
 
-export interface CaseMetricsAPI {
-  listDefinitions: () => Promise<IpcResult<MetricDefinition[]>>
-  createDefinition: (
-    name: string,
-    valueType: 'numeric' | 'text' | 'date',
-    unit: string,
-    category: string
-  ) => Promise<IpcResult<MetricDefinition>>
-  listForCase: (caseId: number) => Promise<IpcResult<CaseMetricWithDefinition[]>>
-  upsert: (caseId: number, metricId: number, value: MetricValue) => Promise<IpcResult<CaseMetric>>
-  delete: (caseId: number, metricId: number) => Promise<IpcResult<void>>
-}
+export type CaseMetricsAPI = CaseMetricsDomainContract
 
-export interface TagsAPI {
-  // Tag CRUD
-  list: () => Promise<IpcResult<Tag[]>>
-  create: (name: string, color: string) => Promise<IpcResult<Tag>>
-  update: (id: number, updates: { name?: string; color?: string }) => Promise<IpcResult<Tag>>
-  delete: (id: number) => Promise<IpcResult<void>>
-  getUsageCount: (tagId: number) => Promise<IpcResult<number>>
+export type TagsAPI = TagsDomainContract
 
-  // Variant tag assignments
-  getVariantTags: (caseId: number, variantId: number) => Promise<IpcResult<Tag[]>>
-  assignVariantTag: (caseId: number, variantId: number, tagId: number) => Promise<IpcResult<void>>
-  removeVariantTag: (caseId: number, variantId: number, tagId: number) => Promise<IpcResult<void>>
-  setVariantTags: (caseId: number, variantId: number, tagIds: number[]) => Promise<IpcResult<void>>
-}
-
-export interface TranscriptsAPI {
-  list: (variantId: number) => Promise<IpcResult<TranscriptAnnotation[]>>
-  switch: (variantId: number, transcriptId: string) => Promise<IpcResult<{ success: boolean }>>
-  insertAndSwitch: (
-    variantId: number,
-    transcript: TranscriptInsertRow
-  ) => Promise<IpcResult<{ success: boolean }>>
-}
+export type TranscriptsAPI = TranscriptsDomainContract
 
 export interface LogsAPI {
   onMessage: (callback: (log: LogMessage) => void) => () => void
 }
 
-export interface AuditLogAPI {
-  getByEntity: (entityKey: string) => Promise<IpcResult<AuditLogEntry[]>>
-  query: (params: {
-    action_type?: string
-    entity_type?: string
-    entity_key?: string
-    from_timestamp?: number
-    to_timestamp?: number
-    limit?: number
-    offset?: number
-  }) => Promise<{ data: AuditLogEntry[]; total_count: number }>
-}
+export type AuditLogAPI = AuditLogDomainContract
 
-export interface GeneListsAPI {
-  list: () => Promise<IpcResult<GeneListWithCount[]>>
-  create: (name: string, description?: string | null) => Promise<IpcResult<GeneList>>
-  delete: (id: number) => Promise<IpcResult<void>>
-  getGenes: (listId: number) => Promise<IpcResult<string[]>>
-  setGenes: (listId: number, genes: string[]) => Promise<IpcResult<string[]>>
-}
+export type GeneListsAPI = GeneListsDomainContract
 
-export interface RegionFilesAPI {
-  list: () => Promise<RegionFile[]>
-  create: (name: string, description: string | null) => Promise<RegionFile>
-  delete: (id: number) => Promise<void>
-  importBed: (fileId: number, filePath: string) => Promise<RegionFile>
-}
+export type RegionFilesAPI = RegionFilesDomainContract
 
-export interface PanelsAPI {
-  list: () => Promise<IpcResult<PanelWithCount[]>>
-  get: (id: number) => Promise<IpcResult<(PanelRow & { genes: PanelGeneRow[] }) | null>>
-  create: (params: {
-    name: string
-    description?: string | null
-    version?: string | null
-    source?: string
-    sourceId?: string | null
-    sourceMetadata?: Record<string, unknown> | null
-  }) => Promise<IpcResult<PanelRow>>
-  update: (params: {
-    id: number
-    name?: string
-    description?: string | null
-    version?: string | null
-  }) => Promise<IpcResult<PanelRow>>
-  delete: (id: number) => Promise<IpcResult<{ success: boolean }>>
-  duplicate: (id: number, newName: string) => Promise<IpcResult<PanelRow>>
-  setGenes: (
-    panelId: number,
-    genes: Array<{ hgncId: string; symbol: string }>
-  ) => Promise<IpcResult<{ success: boolean }>>
-  getGenes: (panelId: number) => Promise<IpcResult<PanelGeneRow[]>>
-  activate: (
-    caseId: number,
-    panelId: number,
-    paddingBp?: number
-  ) => Promise<IpcResult<{ success: boolean }>>
-  deactivate: (caseId: number, panelId: number) => Promise<IpcResult<{ success: boolean }>>
-  activeForCase: (caseId: number) => Promise<IpcResult<ActivePanelRow[]>>
-  resolutionStatus: PanelsDomainContract['resolutionStatus']
-  validateSymbols: (symbols: string[]) => Promise<IpcResult<GeneValidationResult[]>>
-  autocomplete: (query: string, limit?: number) => Promise<IpcResult<GeneAutocompleteResult[]>>
-  searchPanelApp: (
-    keyword: string,
-    region: 'uk' | 'aus' | 'both'
-  ) => Promise<IpcResult<PanelAppSearchResult[]>>
-  importPanelApp: (params: {
-    panelId: number
-    region: 'uk' | 'aus'
-    confidenceThreshold: 'green' | 'green_amber' | 'all'
-    name?: string
-  }) => Promise<IpcResult<PanelRow>>
-  generateStringDb: (params: {
-    seedGenes: string[]
-    requiredScore: number
-    networkType: 'physical' | 'functional'
-    name?: string
-  }) => Promise<IpcResult<PanelRow>>
-  exportBed: (
-    panelId: number,
-    assembly: string,
-    paddingBp: number
-  ) => Promise<IpcResult<{ success: boolean; path?: string; cancelled?: boolean }>>
-}
-
-export interface GeneRefCheckUpdatesResult {
-  currentBuiltAt: number
-  daysSinceBuilt: number
-  needsUpdate: boolean
-  canUpdate?: boolean
-}
+export type PanelsAPI = PanelsDomainContract
 
 export interface GeneRefUpdateResult {
   success: boolean
@@ -764,7 +578,6 @@ export interface GeneRefUpdateResult {
 export interface GeneRefAPI {
   info: () => Promise<IpcResult<GeneRefInfo>>
   assemblies: () => Promise<IpcResult<AssemblyInfo[]>>
-  checkUpdates: () => Promise<IpcResult<GeneRefCheckUpdatesResult>>
   update: () => Promise<IpcResult<GeneRefUpdateResult>>
 }
 
@@ -786,26 +599,7 @@ export interface AnalysisGroupMember {
   individual_id: string | null
 }
 
-export interface AnalysisGroupsAPI {
-  list: () => Promise<IpcResult<AnalysisGroup[]>>
-  get: (id: number) => Promise<AnalysisGroup & { members: AnalysisGroupMember[] }>
-  create: (params: {
-    name: string
-    groupType?: string
-    description?: string
-  }) => Promise<AnalysisGroup>
-  update: (id: number, params: { name?: string; description?: string }) => Promise<AnalysisGroup>
-  delete: (id: number) => Promise<void>
-  addMember: (params: {
-    groupId: number
-    caseId: number
-    role: string
-    affectedStatus?: string
-    individualId?: string
-  }) => Promise<AnalysisGroupMember>
-  removeMember: (groupId: number, caseId: number) => Promise<void>
-  getForCase: (caseId: number) => Promise<AnalysisGroup | null>
-}
+export type AnalysisGroupsAPI = AnalysisGroupsDomainContract
 
 export interface ProteinAPI {
   getMapping: (geneSymbol: string) => Promise<IpcResult<ProteinMappingResult | ProteinApiError>>
@@ -885,26 +679,8 @@ export type ReferenceServicesAPI = ReferenceServicesApi
 
 export type HpoDataAPI = HpoDataApi
 
-export interface PresetsAPI {
-  list: () => Promise<IpcResult<FilterPreset[]>>
-  create: (params: FilterPresetCreate) => Promise<IpcResult<FilterPreset>>
-  update: (id: number, updates: FilterPresetUpdate) => Promise<IpcResult<FilterPreset>>
-  delete: (id: number) => Promise<IpcResult<void>>
-  reorder: (items: { id: number; sortOrder: number }[]) => Promise<IpcResult<void>>
-}
+export type PresetsAPI = FilterPresetsDomainContract
 
 export type AuthAPI = AuthDomainContract
 
-/**
- * Broadcast payload for the `variants:annotationChanged` event.
- *
- * Emitted by the main process whenever an annotation mutation (star,
- * comment, ACMG classification, evidence update) is persisted so that
- * the renderer can refetch dependent views (e.g. the Shortlist tab,
- * which needs to re-score when star or ACMG state changes).
- */
-export interface AnnotationChangeEvent {
-  caseId: number
-  variantId: number
-  kind: 'star' | 'comment' | 'acmg' | 'evidence'
-}
+export type { AnnotationChangeEvent }

@@ -148,13 +148,13 @@ describe('PostgresPanelsRepository', () => {
       [1, ['HGNC:1100', 'HGNC:1101'], ['BRCA1', 'BRCA2']]
     )
     expect(client.query).toHaveBeenCalledWith(
-      'UPDATE "public"."panels" SET updated_at = $1 WHERE id = $2',
+      'UPDATE "public"."panels" SET updated_at = GREATEST($1::bigint, updated_at + 1) WHERE id = $2',
       [now, 1]
     )
     expect(client.query).toHaveBeenLastCalledWith('COMMIT')
     expect(client.release).toHaveBeenCalledTimes(1)
     expect(pool.query).toHaveBeenCalledWith(
-      'SELECT * FROM "public"."panel_genes" WHERE panel_id = $1 ORDER BY symbol',
+      'SELECT * FROM "public"."panel_genes" WHERE panel_id = $1 ORDER BY symbol COLLATE "C"',
       [1]
     )
   })

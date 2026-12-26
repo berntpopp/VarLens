@@ -1,4 +1,4 @@
-import type { Pool, QueryResult } from 'pg'
+import type { Pool } from 'pg'
 
 import type {
   CohortUpdateParams,
@@ -8,7 +8,10 @@ import type {
 } from '../case-metadata-types'
 import type { HpoTermFlags } from '../../../shared/types/hpo-profile'
 import { resolveHpoTermFlags } from '../../../shared/utils/hpo-term-flags'
+import { NotFoundError } from '../../database/errors'
 import { quoteIdentifier } from './identifiers'
+import { PostgresAuditLogRepository } from './PostgresAuditLogRepository'
+import { rowReaders, type Row } from './row-values'
 import { withTransaction } from './transaction'
 import {
   readPostgresPhenotypeProfiles,
@@ -25,7 +28,6 @@ import {
 } from '../../../shared/filters/case-filter-snapshot'
 
 type Queryable = Pick<Pool, 'query' | 'connect'>
-type Row = Record<string, unknown>
 
 const integerFields = new Set([
   'id',
@@ -39,25 +41,7 @@ const integerFields = new Set([
   'region_file_id'
 ])
 
-function normalizeRow<T extends Row>(row: T): Row {
-  const normalized: Row = { ...row }
-  for (const field of integerFields) {
-    const value = normalized[field]
-    if (typeof value === 'string') {
-      normalized[field] = Number(value)
-    }
-  }
-  return normalized
-}
-
-function firstNormalized(result: QueryResult<Row>): Row | null {
-  const row = result.rows[0]
-  return row === undefined ? null : normalizeRow(row)
-}
-
-function allNormalized(result: QueryResult<Row>): Row[] {
-  return result.rows.map((row) => normalizeRow(row))
-}
+const { firstNormalized, allNormalized } = rowReaders(integerFields)
 
 export class PostgresCaseMetadataRepository {
   constructor(
@@ -117,7 +101,7 @@ export class PostgresCaseMetadataRepository {
 
   async listCohortGroups(): Promise<unknown[]> {
     const result = await this.pool.query<Row>(
-      `SELECT * FROM ${this.table('cohort_groups')} ORDER BY name`,
+      `SELECT * FROM ${this.table('cohort_groups')} ORDER BY name COLLATE "C"`,
       []
     )
     return allNormalized(result)
@@ -140,9 +124,7 @@ export class PostgresCaseMetadataRepository {
       `SELECT * FROM ${this.table('cohort_groups')} WHERE id = $1`,
       [cohortId]
     )
-    if (existing.rows[0] === undefined) {
-      return null
-    }
+    if (existing.rows[0] === undefined) throw new NotFoundError('CohortGroup', cohortId)
 
     const result = await this.pool.query<Row>(
       `
@@ -183,7 +165,7 @@ export class PostgresCaseMetadataRepository {
         FROM ${this.table('cohort_groups')} cg
         INNER JOIN ${this.table('case_cohort_links')} ccl ON ccl.cohort_id = cg.id
         WHERE ccl.case_id = $1
-        ORDER BY cg.name
+        ORDER BY cg.name COLLATE "C"
       `,
       [caseId]
     )
@@ -210,9 +192,12 @@ export class PostgresCaseMetadataRepository {
 
   async setCaseCohorts(caseId: number, cohortIds: number[]): Promise<void> {
     await withTransaction(this.pool, async (client) => {
-      await client.query(`DELETE FROM ${this.table('case_cohort_links')} WHERE case_id = $1`, [
-        caseId
-      ])
+      // Not all links: a group that another session is adding right now stays.
+      await client.query(
+        `DELETE FROM ${this.table('case_cohort_links')}
+          WHERE case_id = $1 AND cohort_id <> ALL ($2::bigint[])`,
+        [caseId, cohortIds]
+      )
       await client.query(
         `
           INSERT INTO ${this.table('case_cohort_links')} (case_id, cohort_id)
@@ -354,7 +339,7 @@ export class PostgresCaseMetadataRepository {
 
   async listCaseExternalIds(caseId: number): Promise<unknown[]> {
     const result = await this.pool.query<Row>(
-      `SELECT * FROM ${this.table('case_external_ids')} WHERE case_id = $1 ORDER BY id_type`,
+      `SELECT * FROM ${this.table('case_external_ids')} WHERE case_id = $1 ORDER BY id_type COLLATE "C"`,
       [caseId]
     )
     return allNormalized(result)
@@ -372,8 +357,7 @@ export class PostgresCaseMetadataRepository {
         await this.appendFilterSnapshotAudit(
           client,
           caseId,
-          formatCaseFilterAuditPayload('filter_snapshot_restore', stamp),
-          now
+          formatCaseFilterAuditPayload('filter_snapshot_restore', stamp)
         )
         return { id: 0, case_id: caseId, id_type: idType, id_value: idValue, created_at: now }
       }
@@ -391,8 +375,7 @@ export class PostgresCaseMetadataRepository {
         await this.appendFilterSnapshotAudit(
           client,
           caseId,
-          formatCaseFilterAuditPayload('filter_snapshot_save', stamp),
-          now
+          formatCaseFilterAuditPayload('filter_snapshot_save', stamp)
         )
       }
       return firstNormalized(result)
@@ -409,8 +392,7 @@ export class PostgresCaseMetadataRepository {
         await this.appendFilterSnapshotAudit(
           client,
           caseId,
-          formatCaseFilterAuditPayload('filter_snapshot_clear', null, 'snapshot_cleared'),
-          Date.now()
+          formatCaseFilterAuditPayload('filter_snapshot_clear', null, 'snapshot_cleared')
         )
       }
     })
@@ -419,23 +401,15 @@ export class PostgresCaseMetadataRepository {
   private async appendFilterSnapshotAudit(
     client: Pick<Pool, 'query'>,
     caseId: number,
-    newValue: string,
-    timestamp: number
+    newValue: string
   ): Promise<void> {
-    await client.query(
-      `
-        INSERT INTO ${this.table('audit_log')} (
-          timestamp,
-          action_type,
-          entity_type,
-          entity_key,
-          old_value,
-          new_value
-        )
-        VALUES ($1, 'api_write', 'case_variant_annotation', $2, NULL, $3)
-      `,
-      [timestamp, `case:${caseId}:filter_snapshot`, newValue]
-    )
+    await new PostgresAuditLogRepository(client, this.schema).append({
+      action_type: 'api_write',
+      entity_type: 'case_variant_annotation',
+      entity_key: `case:${caseId}:filter_snapshot`,
+      old_value: null,
+      new_value: newValue
+    })
   }
 
   async listCaseComments(caseId: number): Promise<unknown[]> {
@@ -463,7 +437,7 @@ export class PostgresCaseMetadataRepository {
         FROM ${this.table('case_metrics')} cm
         INNER JOIN ${this.table('metric_definitions')} md ON md.id = cm.metric_id
         WHERE cm.case_id = $1
-        ORDER BY md.category, md.name
+        ORDER BY md.category COLLATE "C", md.name COLLATE "C"
       `,
       [caseId]
     )
@@ -477,7 +451,7 @@ export class PostgresCaseMetadataRepository {
         FROM ${this.table('case_hpo_terms')}
         WHERE NOT excluded
         GROUP BY hpo_id
-        ORDER BY hpo_label
+        ORDER BY MIN(hpo_label) COLLATE "C"
       `,
       []
     )
@@ -487,10 +461,10 @@ export class PostgresCaseMetadataRepository {
   async getDistinctPlatforms(): Promise<string[]> {
     const result = await this.pool.query<{ platform: string }>(
       `
-        SELECT DISTINCT platform
+        SELECT DISTINCT platform COLLATE "C" AS platform
         FROM ${this.table('case_data_info')}
         WHERE platform IS NOT NULL
-        ORDER BY platform
+        ORDER BY 1
       `,
       []
     )
@@ -500,9 +474,9 @@ export class PostgresCaseMetadataRepository {
   async getDistinctExternalIdTypes(): Promise<string[]> {
     const result = await this.pool.query<{ id_type: string }>(
       `
-        SELECT DISTINCT id_type
+        SELECT DISTINCT id_type COLLATE "C" AS id_type
         FROM ${this.table('case_external_ids')}
-        ORDER BY id_type
+        ORDER BY 1
       `,
       []
     )

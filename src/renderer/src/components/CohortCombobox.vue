@@ -42,7 +42,7 @@ import { getCohortColor } from '../composables/useCaseMetadata'
 import type { CohortGroup } from '../../../shared/types/api'
 import { mdiTag } from '@mdi/js'
 
-defineProps<{
+const props = defineProps<{
   modelValue: CohortGroup[]
   availableCohorts: CohortGroup[]
   disabled?: boolean
@@ -53,28 +53,29 @@ const emit = defineEmits<{
   'create:cohort': [name: string]
 }>()
 
+/**
+ * Typed names arrive as strings next to the chosen cohorts. The parent stores
+ * `update:modelValue` as the case's complete cohort list, so a new name must
+ * not trigger one: it would replace the links without the cohort being created.
+ */
 function handleSelectionChange(newValue: (CohortGroup | string)[]): void {
-  // Separate existing cohorts from new names (strings)
-  const existingCohorts: CohortGroup[] = []
-  const newNames: string[] = []
+  const selected = new Map<number, CohortGroup>()
+  const newNames = new Set<string>()
 
   for (const item of newValue) {
-    if (typeof item === 'string') {
-      // User typed a new name
-      newNames.push(item.trim())
-    } else {
-      existingCohorts.push(item)
+    if (typeof item !== 'string') {
+      selected.set(item.id, item)
+      continue
     }
+    const name = item.trim()
+    const known = props.availableCohorts.find((cohort) => cohort.name === name)
+    if (known) selected.set(known.id, known)
+    else if (name !== '') newNames.add(name)
   }
 
-  // Emit create event for each new name
-  for (const name of newNames) {
-    if (name.length > 0) {
-      emit('create:cohort', name)
-    }
-  }
-
-  // Emit update with existing cohorts (parent handles adding newly created ones)
-  emit('update:modelValue', existingCohorts)
+  const unchanged =
+    selected.size === props.modelValue.length && props.modelValue.every((c) => selected.has(c.id))
+  if (!unchanged) emit('update:modelValue', [...selected.values()])
+  for (const name of newNames) emit('create:cohort', name)
 }
 </script>

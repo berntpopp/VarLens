@@ -10,11 +10,11 @@
 import {
   test,
   expect,
-  _electron as electron,
   type ElectronApplication,
   type Page
 } from '@playwright/test'
 import { resolve } from 'path'
+import { launchSeededApp } from './helpers/seeded-app'
 
 const VCF_DIR = resolve(__dirname, '../test-data/vcf')
 
@@ -22,13 +22,7 @@ let app: ElectronApplication
 let window: Page
 
 test.beforeAll(async () => {
-  app = await electron.launch({
-    args: ['./out/main/index.js'],
-    env: {
-      ...process.env,
-      NODE_ENV: 'production'
-    }
-  })
+  app = await launchSeededApp('database')
   window = await app.firstWindow()
   await window.waitForSelector('.v-application', { timeout: 15000 })
 

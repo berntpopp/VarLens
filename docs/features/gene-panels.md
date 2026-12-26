@@ -16,6 +16,8 @@ Select panels from the **Gene Panels** section in the filter drawer. Active pane
 
 Multiple panels can be active simultaneously — their regions are merged (union).
 
+If an active panel is deleted, VarLens removes it from the filter of the case and cohort views and tells you, because the results are no longer restricted to it.
+
 ## Panel Manager
 
 Access via **Settings > Gene Panels** or **Manage Panels** in the filter drawer.
@@ -66,7 +68,9 @@ Click **Import PanelApp** to search and import expert-curated disease gene panel
 4. Set confidence level filter: **Green only** (diagnostic grade), **Green + Amber**, or **All**
 5. Click **Import**
 
-Imported panels track their source, version, and confidence threshold.
+Imported panels track their source, version, and confidence threshold. When no gene of the panel matches the confidence level, or none is a known HGNC gene, the dialog says so and no panel is created.
+
+When PanelApp cannot be reached, the dialog says so. If only one of the two regions answers, its panels are listed together with a note on the region that failed.
 
 ## Generating from StringDB
 
@@ -92,7 +96,13 @@ When a panel is active, VarLens:
 3. Merges overlapping intervals
 4. Filters variants to only those within the resulting genomic regions
 
+A variant counts as within a region when any of its reference bases is: a deletion that starts before a region and reaches into it is kept.
+
 The coordinates are matched to the case's genome build (GRCh37 or GRCh38). Panel filtering works in both **case view** and **cohort view**.
+
+If an active panel has been deleted in the meantime, VarLens reports this instead of showing unfiltered variants: clear the panel filter and select a panel again.
+
+A panel without genes restricts nothing. While one is active on its own, a warning above the case and cohort table says that the list is not filtered by a gene panel.
 
 ## Gene Reference Database
 

@@ -11,10 +11,11 @@ import { DATABASE_CONFIG } from '../../shared/config'
 import { createFTSTriggers } from '../database/schema'
 import {
   anyFtsTrigger,
-  ensureExtensionFtsTriggers,
+  ensureSecondaryFtsTriggers,
   indexFtsRowsAbove,
   rebuildAllFtsIndexes
 } from '../database/fts-trigger-management'
+import { applyMmapSize } from '../database/mmap-size'
 import { assertNotHexLiteralKey } from '../database/sqlcipher-key-guard'
 import {
   REBUILD_VARIANT_SUMMARY_SQL,
@@ -42,7 +43,7 @@ export function openWorkerDatabase(dbPath: string, encryptionKey?: string): Data
     assertNotHexLiteralKey(encryptionKey)
   }
 
-  const db = new Database(dbPath)
+  const db = new Database(dbPath, { fileMustExist: true })
 
   if (encryptionKey !== undefined && encryptionKey !== '') {
     const safeKey = encryptionKey.replace(/'/g, "''")
@@ -57,7 +58,7 @@ export function openWorkerDatabase(dbPath: string, encryptionKey?: string): Data
   // shortcut: SQLite3MC < 2.6.0 does not encrypt disk temp files; keep MEMORY when encrypted (#614).
   const isEncrypted = encryptionKey !== undefined && encryptionKey !== ''
   db.pragma(isEncrypted ? 'temp_store = MEMORY' : 'temp_store = DEFAULT')
-  db.pragma(`mmap_size = ${DATABASE_CONFIG.MMAP_SIZE_BYTES}`)
+  applyMmapSize(db)
   db.pragma('wal_autocheckpoint = 0')
   // Bounds the ANALYZE / PRAGMA optimize at session end, as on the main connection.
   db.pragma(`analysis_limit = ${DATABASE_CONFIG.ANALYSIS_LIMIT}`)
@@ -114,7 +115,7 @@ export function openWorkerDatabaseReadOnly(dbPath: string, encryptionKey?: strin
  *
  * The rebuild step delegates to `rebuildAllFtsIndexes` from the shared
  * `fts-trigger-management` module so every present FTS table (variants_fts
- * plus any v26 extension FTS tables) is rebuilt. The trigger creation step
+ * plus the v26 and v64 FTS tables) is rebuilt. The trigger creation step
  * uses `createFTSTriggers` directly — this function is called from paths
  * (delete-worker) that did not first tear down triggers via a capture, so
  * there is no snapshot to restore from and we fall back to the
@@ -124,7 +125,7 @@ export function rebuildFts(db: DatabaseType): boolean {
   try {
     rebuildAllFtsIndexes(db)
     db.exec(createFTSTriggers)
-    ensureExtensionFtsTriggers(db)
+    ensureSecondaryFtsTriggers(db)
     try {
       db.exec('ANALYZE')
     } catch (e) {
@@ -157,7 +158,7 @@ export function restoreFts(db: DatabaseType, watermark: number | null): boolean 
   try {
     indexFtsRowsAbove(db, watermark)
     db.exec(createFTSTriggers)
-    ensureExtensionFtsTriggers(db)
+    ensureSecondaryFtsTriggers(db)
     db.pragma('optimize')
     return true
   } catch (e) {

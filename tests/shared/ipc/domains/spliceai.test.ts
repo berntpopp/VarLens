@@ -12,25 +12,22 @@ describe('spliceai preload domain behavior', () => {
   })
 
   it('forwards all spliceai domain channels without unwrapping in createSpliceaiApi', async () => {
-    const invoke = vi
-      .fn()
-      .mockResolvedValueOnce({
-        success: true,
-        scores: {
-          max_delta: 0.5,
-          ds_ag: 0.1,
-          ds_al: 0.2,
-          ds_dg: 0.5,
-          ds_dl: 0.3,
-          gene: 'BRCA1',
-          transcript: 'ENST00000007392'
-        },
-        cacheInfo: {
-          cached: false,
-          cachedAt: null
-        }
-      })
-      .mockResolvedValueOnce({ success: true })
+    const invoke = vi.fn().mockResolvedValueOnce({
+      success: true,
+      scores: {
+        max_delta: 0.5,
+        ds_ag: 0.1,
+        ds_al: 0.2,
+        ds_dg: 0.5,
+        ds_dl: 0.3,
+        gene: 'BRCA1',
+        transcript: 'ENST00000007392'
+      },
+      cacheInfo: {
+        cached: false,
+        cachedAt: null
+      }
+    })
 
     vi.doMock('electron', () => ({
       ipcRenderer: { invoke }
@@ -47,10 +44,7 @@ describe('spliceai preload domain behavior', () => {
       }
     })
 
-    await expect(api.clearCache()).resolves.toMatchObject({ success: true })
-
     expect(invoke).toHaveBeenNthCalledWith(1, 'spliceai:fetch', 'chr17', 41197313, 'T', 'G')
-    expect(invoke).toHaveBeenNthCalledWith(2, 'spliceai:clearCache')
   })
 
   it('preload index preserves spliceai transport results when exposing window.api', async () => {
@@ -73,9 +67,6 @@ describe('spliceai preload domain behavior', () => {
           }
         }
       }
-      if (channel === 'spliceai:clearCache') {
-        return { success: true }
-      }
       throw new Error(`Unknown channel: ${channel}`)
     })
     const exposeInMainWorld = vi.fn()
@@ -96,7 +87,6 @@ describe('spliceai preload domain behavior', () => {
     const api = exposeInMainWorld.mock.calls[0]?.[1] as {
       spliceai: {
         fetch: (chr: string, pos: number, ref: string, alt: string) => Promise<unknown>
-        clearCache: () => Promise<unknown>
       }
     }
 
@@ -107,9 +97,7 @@ describe('spliceai preload domain behavior', () => {
         gene: 'BRCA1'
       }
     })
-    await expect(api.spliceai.clearCache()).resolves.toMatchObject({ success: true })
 
     expect(invoke).toHaveBeenCalledWith('spliceai:fetch', 'chr17', 41197313, 'T', 'G')
-    expect(invoke).toHaveBeenCalledWith('spliceai:clearCache')
   })
 })

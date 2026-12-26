@@ -8,10 +8,7 @@ import { escapeLikePattern } from '../../database/search/search-clause-emitter'
 import { isSeverityKey } from '../../../shared/config/severity.config'
 import { severityFilterOperands, severityFilterSql } from '../../../shared/filters/severity-filter'
 import { infoFieldFilterSql, infoFieldKey } from '../../../shared/filters/info-field-filter'
-import {
-  translateBareColumnFilter,
-  coerceColumnFilterComparisonValue
-} from '../../database/variant-filter/column-filters'
+import { translateBareColumnFilter } from '../../database/variant-filter/column-filters'
 import type { CarrierRanks } from '../../../shared/sql/cohort-representative'
 import type { VariantFilter } from '../../../shared/types/database'
 import { POSTGRES_VARIANT_COLUMN_DEFINITIONS } from './postgres-variant-columns'
@@ -90,6 +87,3 @@ export function addPostgresColumnFilters(
 export function hasPostgresColumnFilterPrefix(filter: VariantFilter, prefix: string): boolean {
   return Object.keys(filter.column_filters ?? {}).some((column) => column.startsWith(prefix))
 }
-
-/** Only numeric columns coerce: on a text column "007" must stay "007" (#510). */
-export const normalizePostgresColumnFilterValue = coerceColumnFilterComparisonValue

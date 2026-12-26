@@ -48,10 +48,15 @@ describe('case view order (buildVariantOrderTerms)', () => {
     ])
   })
 
-  it('keeps a text sort for other columns', () => {
-    expect(
-      buildVariantOrderTerms([{ key: 'func', column: 'v.func', order: 'asc' }], 'v', 'postgres')
-    ).toEqual(['v.func ASC NULLS LAST'])
+  it('keeps a text sort for other columns, led by the prefix where the index holds one', () => {
+    const sortBy = (key: string, dialect: 'sqlite' | 'postgres'): string[] =>
+      buildVariantOrderTerms([{ key, column: `v.${key}`, order: 'asc' }], 'v', dialect)
+    expect(sortBy('func', 'sqlite')).toEqual(['v.func ASC NULLS LAST'])
+    expect(sortBy('func', 'postgres')).toEqual([
+      'left(v.func, 200) ASC NULLS LAST',
+      'v.func ASC NULLS LAST'
+    ])
+    expect(sortBy('transcript', 'postgres')).toEqual(['v.transcript ASC NULLS LAST'])
   })
 })
 
@@ -61,7 +66,9 @@ describe('cohort view order (cohortOrderByClause)', () => {
     expect(clause).toMatch(
       /^ORDER BY NULLIF\(cvs\.clinvar_rank, 0\) DESC NULLS LAST, cvs\.clinvar DESC NULLS LAST, \(CASE /
     )
-    expect(clause).toMatch(/cvs\.pos ASC, cvs\.ref ASC, cvs\.alt ASC$/)
+    expect(clause).toMatch(
+      /cvs\.pos ASC, cvs\.ref ASC, cvs\.alt ASC, cvs\.variant_type ASC, cvs\.genome_build ASC$/
+    )
   })
 
   it('sorts impact by rank without an alias', () => {

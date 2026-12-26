@@ -1,6 +1,6 @@
 import type { ElectronApplication, Page } from '@playwright/test'
 import { join } from 'path'
-import { resolveAppPath } from './electron-app'
+import { resolveAppPath, showOpenDatabase } from './electron-app'
 
 export const PERF_CASE_NAMES = ['perf-case-a', 'perf-case-b', 'perf-case-c'] as const
 export const PERF_FIXTURE_PATH = resolveAppPath('tests/fixtures/import/columnar-format.json.gz')
@@ -57,7 +57,9 @@ export async function createPerfDatabase(
     async (args: { path: string; passphrase: string }) => {
       const { path, passphrase } = args
       const picked = await window.api.database.selectSaveLocation('perf-e2e.db')
-      if (picked === null) return { code: 'E2E', message: 'save dialog stub returned null' }
+      if (typeof picked !== 'string') {
+        return { code: 'E2E', message: 'save dialog stub returned no path' }
+      }
       const created = await window.api.database.create(path)
       const needsSetup =
         typeof created === 'object' && created !== null && 'needsPassphraseSetup' in created &&
@@ -68,6 +70,7 @@ export async function createPerfDatabase(
     { path: dbPath, passphrase: E2E_DB_PASSPHRASE }
   )
   assertIpcOk('database:create', result)
+  await showOpenDatabase(window)
 }
 
 export async function importFrozenPerfFixture(

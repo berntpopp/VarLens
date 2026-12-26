@@ -11,6 +11,8 @@
     @case-imported="handleVcfCaseImported"
   />
   <AppSnackbar ref="snackbarRef" />
+  <CaseDeletedDialog />
+  <SessionEndedDialog />
   <LogViewer v-if="logViewerMounted" v-model:open="logViewerOpen" />
   <DisclaimerDialog ref="disclaimerRef" @acknowledged="handleDisclaimerAcknowledged" />
   <FaqDialog v-if="faqMounted" ref="faqDialogRef" />
@@ -19,7 +21,11 @@
   <TagManagementDialog v-if="tagsMounted" ref="tagManagementDialogRef" />
   <DatabaseOverviewDialog v-if="dbOverviewMounted" ref="databaseOverviewDialogRef" />
   <DeleteAllCasesDialog v-if="deleteAllMounted" ref="deleteAllCasesDialogRef" />
-  <PanelManagerDialog v-if="panelManagerMounted" v-model="panelManagerOpen" />
+  <PanelManagerDialog
+    v-if="panelManagerMounted"
+    v-model="panelManagerOpen"
+    @panels-changed="bumpPanelRevision"
+  />
   <ShortlistRankingDialog
     v-if="shortlistRankingMounted"
     v-model:open="shortlistRanking.state.open"
@@ -40,6 +46,8 @@
 import { ref, defineAsyncComponent, onMounted, nextTick, watch } from 'vue'
 import ImportWizard from './import/ImportWizard.vue'
 import AppSnackbar from './AppSnackbar.vue'
+import CaseDeletedDialog from './CaseDeletedDialog.vue'
+import SessionEndedDialog from './SessionEndedDialog.vue'
 import DisclaimerDialog from './DisclaimerDialog.vue'
 
 // Lazy-load rarely-used dialogs to reduce initial render cost
@@ -59,8 +67,10 @@ const VcfImportDialog = defineAsyncComponent(() => import('./import/VcfImportDia
 // while mounted, so it mounts on first open only.
 const LogViewer = defineAsyncComponent(() => import('./LogViewer.vue'))
 const CaseMetadataModal = defineAsyncComponent(() => import('./CaseMetadataModal.vue'))
+import type { BatchImportOutcome } from '../../../shared/types/batch-import'
 import { useAppState } from '../composables/useAppState'
 import { useMountOnFirstOpen } from '../composables/useMountOnFirstOpen'
+import { bumpPanelRevision } from '../composables/usePanelRevision'
 import { useShortlistRankingDialog } from '../composables/useShortlistRankingDialog'
 import { useVersionGating } from '../composables/useVersionGating'
 import { logService } from '../services/LogService'
@@ -75,7 +85,7 @@ const {
 
 const emit = defineEmits<{
   'import-complete': [result: { caseId: number; variantCount: number; caseName: string }]
-  'batch-import-complete': [result: { totalImported: number }]
+  'batch-import-complete': [result: BatchImportOutcome]
   'metadata-changed': []
 }>()
 
@@ -159,8 +169,22 @@ const handleImportComplete = (result: {
   )
 }
 
-const handleBatchImportComplete = (result: { totalImported: number }): void => {
+const handleBatchImportComplete = (result: BatchImportOutcome): void => {
   emit('batch-import-complete', result)
+  if (result.notImported !== undefined) {
+    const { totalImported, notImported, unseen } = result
+    snackbarRef.value?.show(
+      `Import cancelled. Imported: ${totalImported}, not imported: ${notImported}`,
+      'success',
+      unseen === true
+        ? {
+            timeout: -1,
+            action: { text: 'Details', callback: () => importWizardRef.value?.show() }
+          }
+        : undefined
+    )
+    return
+  }
   const message =
     result.totalImported === 1
       ? 'Batch import complete: 1 case imported'

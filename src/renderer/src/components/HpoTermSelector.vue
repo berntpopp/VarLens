@@ -17,6 +17,7 @@
           :key="term.hpo_id"
           location="bottom start"
           :disabled="disabled"
+          @update:model-value="(isOpen) => onTermMenu(term, isOpen)"
         >
           <template #activator="{ props: menuProps }">
             <v-chip
@@ -41,23 +42,23 @@
           </template>
           <v-list density="compact" :aria-label="COPY.menuLabel(term.hpo_label)">
             <v-list-item
-              :active="!term.excluded"
+              :active="!inMenu(term).excluded"
               :prepend-icon="mdiPlusCircleOutline"
               :title="COPY.present"
-              @click="update(term, { excluded: false, key: term.key })"
+              @click="update(term, { excluded: false, key: inMenu(term).key })"
             />
             <v-list-item
-              :active="term.excluded"
+              :active="inMenu(term).excluded"
               :prepend-icon="mdiMinusCircleOutline"
               :title="COPY.excludedMenu"
               @click="update(term, { excluded: true, key: false })"
             />
             <v-list-item
-              :active="term.key"
-              :disabled="term.excluded"
-              :prepend-icon="term.key ? mdiStar : mdiStarOutline"
+              :active="inMenu(term).key"
+              :disabled="inMenu(term).excluded"
+              :prepend-icon="inMenu(term).key ? mdiStar : mdiStarOutline"
               :title="COPY.key"
-              @click="update(term, { excluded: false, key: !term.key })"
+              @click="update(term, { excluded: false, key: !inMenu(term).key })"
             />
             <v-list-item :prepend-icon="mdiClose" :title="COPY.remove" @click="remove(term)" />
           </v-list>
@@ -128,7 +129,7 @@
 
 <script setup lang="ts">
 import HpoTermText from './HpoTermText.vue'
-import { computed, nextTick, ref, watch, onMounted } from 'vue'
+import { computed, nextTick, ref, shallowRef, watch, onMounted } from 'vue'
 import {
   mdiClose,
   mdiMinusCircleOutline,
@@ -139,6 +140,7 @@ import {
 import { useDebounce } from '../composables/useDebounce'
 import { useHpoBundled } from '../composables/useHpoBundled'
 import type { CaseHpoTerm } from '../../../shared/types/api'
+import type { HpoTermFlags } from '../../../shared/types/hpo-profile'
 import { runtimeFeatureUnavailableReason } from '../utils/runtime-features'
 import { hpoTermAriaLabel, hpoTermIcon, type HpoTermChange } from '../utils/hpo-term-status'
 import { HPO_TERM_COPY as COPY } from '../config/hpoTermCopy'
@@ -154,12 +156,14 @@ type HpoSuggestion = HpoSearchResult & { assigned: boolean }
 const props = defineProps<{
   modelValue: CaseHpoTerm[]
   disabled?: boolean
+  /** The term without what another user changed just now. */
+  asRead?: (term: CaseHpoTerm) => CaseHpoTerm
 }>()
 
 const emit = defineEmits<{
   'add:term': [term: HpoTermChange]
   'update:term': [term: HpoTermChange]
-  'remove:term': [hpoId: string]
+  'remove:term': [hpoId: string, shown?: HpoTermFlags]
 }>()
 
 const groups = computed(() =>
@@ -185,14 +189,34 @@ function refocusInput(): void {
   void nextTick(() => searchField.value?.focus())
 }
 
+/**
+ * The term whose menu is open, as it was then. The menu keeps showing it, and a
+ * choice replaces only that: another user may change the term meanwhile.
+ */
+const opened = shallowRef<CaseHpoTerm | null>(null)
+const inMenu = (term: CaseHpoTerm): CaseHpoTerm => shownInMenu(term) ?? term
+const shownInMenu = (term: CaseHpoTerm): CaseHpoTerm | undefined =>
+  opened.value?.hpo_id === term.hpo_id ? opened.value : undefined
+
+/** One menu may close after the next one has opened: only its own term is dropped then. */
+function onTermMenu(term: CaseHpoTerm, isOpen: boolean): void {
+  if (isOpen) opened.value = { ...(props.asRead?.(term) ?? term) }
+  else if (shownInMenu(term) !== undefined) opened.value = null
+}
+
 function update(term: CaseHpoTerm, flags: { excluded: boolean; key: boolean }): void {
   if (flags.excluded !== term.excluded || flags.key !== term.key)
-    emit('update:term', { hpoId: term.hpo_id, hpoLabel: term.hpo_label, ...flags })
+    emit('update:term', {
+      hpoId: term.hpo_id,
+      hpoLabel: term.hpo_label,
+      ...flags,
+      shown: shownInMenu(term)
+    })
   refocusInput()
 }
 
 function remove(term: CaseHpoTerm): void {
-  emit('remove:term', term.hpo_id)
+  emit('remove:term', term.hpo_id, shownInMenu(term))
   refocusInput()
 }
 

@@ -12,6 +12,14 @@ export const FILTER_TOOLBAR_COPY = {
   filters: 'Filters'
 } as const
 
+/** Annotations a list is filtered or ordered by were changed by another user or tab. */
+export const CHANGED_ELSEWHERE_COPY = {
+  list: 'Data was changed elsewhere. This list may be out of date.',
+  ranking: 'This ranking may be out of date.',
+  rankingReason: 'Data was changed elsewhere. Refresh to rank again.',
+  refresh: 'Refresh'
+} as const
+
 /** Table empty state (case + cohort, #568): names each active filter so it can be removed. */
 export const FILTER_EMPTY_STATE_COPY = {
   title: 'No variants match your filters',
@@ -49,7 +57,8 @@ export const CARRIER_FREQUENCY_COPY = {
   panel: 'Cohort carrier freq.',
   chip: 'Carrier freq.',
   column: 'Cohort carrier freq.',
-  placeholder: 'Max carrier freq. % (e.g. 5)',
+  field: 'Max carrier frequency',
+  zero: '0 % would hide every variant: each one has at least one carrier here.',
   hint: 'Patients in this database (relatives included), not a population. Not for BA1, BS1 or PM2.',
   stale:
     'Cohort counts are being rebuilt: carrier frequency and carrier filters may be out of date.',
@@ -97,3 +106,27 @@ export const HPO_DATA_SOURCE_ATTRIBUTION: Readonly<Record<string, string>> = {
   strchive: 'STRchive (MIT)',
   mondo: 'Mondo (CC BY 4.0)'
 }
+
+/** Annotation scope toggle of the filter drawers: what the star, comment and ACMG filters read. */
+export const ANNOTATION_SCOPE_COPY = {
+  case: {
+    own: 'Case',
+    ownHelp: 'Case mode: filter and annotate for this case only',
+    allHelp: 'All mode: filter includes global annotations, actions target global'
+  },
+  cohort: {
+    own: 'Carrier',
+    ownHelp: "Only annotations made in a carrier's own case",
+    allHelp: "Annotations made in a carrier's own case, and global ones"
+  }
+} as const
+
+/** Inheritance panel of the cohort drawer, where a row stands for all its carriers. */
+export const COHORT_INHERITANCE_COPY = {
+  rule: 'Shows a variant when one carrier meets this and all tag and annotation filters. Counts and frequencies stay those of all carriers.',
+  noFamilies: 'No families are defined, so the segregation filters match no variants.'
+} as const
+
+/** Why a family is not judged, in both drawers. */
+export const UNFINISHED_FAMILY_COPY =
+  'Segregation filters that read an incomplete member match no variants in its family. A member is incomplete while it is imported or deleted, or when its import has failed.'

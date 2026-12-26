@@ -29,6 +29,7 @@ import {
   splitBounded,
   VcfResourceLimitError
 } from './vcf-resource-limits'
+import { selectBestTranscript } from './csq-transcript-selection'
 import { csqAlleleSpellings, isVepMinimal, noteAmbiguousCsqSite } from './vcf-csq-allele'
 
 const MAX_VCF_TOTAL_ANNOTATION_MATCHES = 100_000
@@ -278,7 +279,9 @@ function buildCsqResult(
     cdna: selectedFields?.get('HGVSc') ?? null,
     aaChange: selectedFields?.get('HGVSp') ?? null,
     gnomadAf: extracted.gnomadAf,
+    gnomadAfLost: extracted.gnomadAfLost,
     cadd: extracted.cadd,
+    caddLost: extracted.caddLost,
     clinvar: extracted.clinvar,
     vepClinSig: extracted.vepClinSig,
     selectedFields,
@@ -507,48 +510,6 @@ function addTarget(targets: Map<string, number[]>, allele: string, targetIndex: 
     return
   }
   if (existing[existing.length - 1] !== targetIndex) existing.push(targetIndex)
-}
-
-/**
- * Select the best CSQ transcript using priority:
- * MANE Select > Canonical > highest IMPACT > first protein_coding,
- * or highest IMPACT > named gene > MANE ... when `impactFirst` (SV/CNV rows).
- */
-function selectBestTranscript(
-  transcripts: CsqTranscript[],
-  indices: CsqFieldIndices,
-  impactFirst: boolean
-): number {
-  if (transcripts.length === 0) return -1
-
-  let bestIdx = 0
-  let bestScore = -1
-
-  for (let i = 0; i < transcripts.length; i++) {
-    const parts = transcripts[i].parts
-    let score = 0
-
-    const mane = getCsqField(parts, indices.maneSelect)
-    if (mane != null && mane !== '') score += 1000
-
-    const canonical = getCsqField(parts, indices.canonical)
-    if (canonical === 'YES') score += 100
-
-    const impact = getCsqField(parts, indices.impact) ?? 'MODIFIER'
-    score += (IMPACT_RANK_BY_LEVEL[impact] ?? 0) * (impactFirst ? 10_000 : 10)
-    // VEP leaves SYMBOL empty on unnamed transcripts; an SV/CNV row needs a gene.
-    if (impactFirst && (getCsqField(parts, indices.symbol) ?? '') !== '') score += 5_000
-
-    const biotype = getCsqField(parts, indices.biotype)
-    if (biotype === 'protein_coding') score += 5
-
-    if (score > bestScore) {
-      bestScore = score
-      bestIdx = i
-    }
-  }
-
-  return bestIdx
 }
 
 /**

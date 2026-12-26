@@ -28,12 +28,6 @@ export function buildMyVariantOverrides(): Record<string, OverrideHandler> {
           run: (clients) => clients.myvariant().fetchVariantScores(chr, pos, ref, alt, assembly)
         })
       }
-    },
-
-    'myvariant:clearCache': {
-      handle() {
-        return { success: true }
-      }
     }
   }
 }

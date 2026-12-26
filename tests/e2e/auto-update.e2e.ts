@@ -4,16 +4,11 @@
  *
  * Run with: npx playwright test tests/e2e/auto-update.e2e.ts
  */
-import { test, expect, _electron as electron, type ElectronApplication } from '@playwright/test'
+import { test, expect, type ElectronApplication } from '@playwright/test'
+import { launchSeededApp } from './helpers/seeded-app'
 
 function launchApp(): Promise<ElectronApplication> {
-  return electron.launch({
-    args: ['./out/main/index.js'],
-    env: {
-      ...process.env,
-      NODE_ENV: 'production'
-    }
-  })
+  return launchSeededApp('none')
 }
 
 // eslint-disable-next-line no-empty-pattern
@@ -57,7 +52,7 @@ test('app footer does not show update indicator in idle state', async () => {
 
     // In idle state (no real update server), no update indicator buttons should be visible
     // The update indicator only shows for checking/available/downloading/downloaded/error states
-    const updateIcons = footer.locator('.mdi-arrow-up-circle, .mdi-restart, .mdi-download')
+    const updateIcons = footer.locator('button[aria-label*="update" i]')
     await expect(updateIcons).toHaveCount(0)
   } finally {
     if (app) await app.close()

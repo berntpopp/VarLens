@@ -40,7 +40,9 @@ describe('postgres variant ORDER BY terms', () => {
       ],
       SORT_COLUMNS
     )
-    expect(orderTermsToSql(terms)).toBe('ORDER BY v.gene_symbol DESC NULLS LAST, v.id ASC')
+    expect(orderTermsToSql(terms)).toBe(
+      'ORDER BY left(v.gene_symbol, 200) DESC NULLS LAST, v.gene_symbol DESC NULLS LAST, v.id ASC'
+    )
   })
 })
 

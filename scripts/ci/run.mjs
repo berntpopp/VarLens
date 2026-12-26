@@ -213,6 +213,8 @@ async function executeGate(stage, context) {
       return
     case 'startup':
       return playwright('tests/e2e/startup-smoke.e2e.ts', context)
+    case 'core-flows':
+      return playwright('tests/e2e/core-flows.e2e.ts', context)
     case 'interactions':
       return playwright('tests/e2e/renderer-perf-phase1.e2e.ts', context, {}, [
         '--grep',

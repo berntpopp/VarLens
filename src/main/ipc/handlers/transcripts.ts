@@ -1,3 +1,4 @@
+import type { ExpectedValues } from '../../../shared/types/expected-values'
 import type { TranscriptInsertRow } from '../../../shared/types/transcript'
 import { wrapHandler } from '../errorHandler'
 import { safeEmit } from '../utils/safeEmit'
@@ -30,16 +31,26 @@ export function registerTranscriptHandlers({
 
   ipcMain.handle(
     'transcripts:switch',
-    async (_event, variantId: unknown, transcriptId: unknown) => {
-      return wrapHandler(() => getHandlers().switch(variantId as number, transcriptId as string))
+    async (_event, variantId: unknown, transcriptId: unknown, expected: unknown) => {
+      return wrapHandler(() =>
+        getHandlers().switch(
+          variantId as number,
+          transcriptId as string,
+          expected as ExpectedValues
+        )
+      )
     }
   )
 
   ipcMain.handle(
     'transcripts:insertAndSwitch',
-    async (_event, variantId: unknown, transcript: unknown) => {
+    async (_event, variantId: unknown, transcript: unknown, expected: unknown) => {
       return wrapHandler(() =>
-        getHandlers().insertAndSwitch(variantId as number, transcript as TranscriptInsertRow)
+        getHandlers().insertAndSwitch(
+          variantId as number,
+          transcript as TranscriptInsertRow,
+          expected as ExpectedValues
+        )
       )
     }
   )

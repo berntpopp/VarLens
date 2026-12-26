@@ -14,7 +14,7 @@
     },
     {
       "file": "src/main/statistics/AssociationEngine.ts",
-      "callerFunction": "run",
+      "callerFunction": "<anonymous>",
       "type": "association:build"
     },
     {

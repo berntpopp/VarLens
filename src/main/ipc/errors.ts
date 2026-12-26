@@ -42,6 +42,18 @@ export class ForbiddenError extends AppError {
   }
 }
 
+/**
+ * A file or archive cannot be imported as it is, and the user can fix that.
+ * The message is written for the user: it may name the file (never its
+ * directory) and the samples in it, so it stays out of the logs (errorForLog).
+ */
+export class ImportFileError extends AppError {
+  constructor(message: string) {
+    super(ErrorCode.VALIDATION, message)
+    this.name = 'ImportFileError'
+  }
+}
+
 /** The request clashes with existing state (duplicate name, job already running). */
 export class ConflictError extends AppError {
   constructor(message: string, userMessage: string = message) {

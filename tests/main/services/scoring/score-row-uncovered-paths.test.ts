@@ -38,6 +38,8 @@ const FLAT_CONFIG: RankConfig = {
   }
 }
 
+const CASE = { build: 'GRCh38', sex: null }
+
 describe('scoreRow() — uncovered paths (lines 112-120)', () => {
   // -----------------------------------------------------------------------
   // Line 112: default branch — unknown variant_type falls back to
@@ -49,19 +51,19 @@ describe('scoreRow() — uncovered paths (lines 112-120)', () => {
       // Cast required to force the default branch with a non-standard type
       variant_type: 'unknown_type' as never
     })
-    const result = scoreRow(row, FLAT_CONFIG)
+    const result = scoreRow(row, FLAT_CONFIG, CASE)
     expect(result.rank_components).toEqual(ZERO_COMPONENTS)
   })
 
   it('rank_score is 0 for the unknown-type default path (all components are 0)', () => {
     const row = buildShortlistCandidate({ variant_type: 'unknown_type' as never })
-    const result = scoreRow(row, FLAT_CONFIG)
+    const result = scoreRow(row, FLAT_CONFIG, CASE)
     expect(result.rank_score).toBe(0)
   })
 
   it('pin flags are false for an unknown variant_type row by default', () => {
     const row = buildShortlistCandidate({ variant_type: 'unknown_type' as never })
-    const result = scoreRow(row, FLAT_CONFIG)
+    const result = scoreRow(row, FLAT_CONFIG, CASE)
     expect(result.rank_starred_pinned).toBe(false)
     expect(result.rank_clinvar_pinned).toBe(false)
   })

@@ -1,7 +1,14 @@
 #!/usr/bin/env node
 
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { posix, relative, resolve, sep } from 'node:path'
+
+import {
+  bootstrapPostgresBaseline,
+  checkPostgresBaseline,
+  checkRunNamedVersionSuffix,
+  TIGHTEN_COMMAND
+} from './check-agent-health-postgres.mjs'
 
 const VERSION = 1
 const SOURCE_THRESHOLD = 600
@@ -33,6 +40,7 @@ Options:
   --baseline <path>             Baseline JSON path (default: scripts/agent-health-baseline.json)
   --source-threshold <number>   Maximum source file lines before reporting (default: 600)
   --test-threshold <number>     Maximum test file lines before reporting (default: 800)
+  --tighten-baseline            Lower the baselines to the current state and exit (never raises)
   --print-current-json          Print the current oversized-file inventory and exit
   --help, -h                    Show this help
 `)
@@ -57,7 +65,8 @@ function parseArgs(argv) {
     baseline: DEFAULT_BASELINE,
     sourceThreshold: SOURCE_THRESHOLD,
     testThreshold: TEST_THRESHOLD,
-    printCurrentJson: false
+    printCurrentJson: false,
+    tightenBaseline: false
   }
 
   for (let index = 0; index < argv.length; index += 1) {
@@ -70,6 +79,11 @@ function parseArgs(argv) {
 
     if (arg === '--print-current-json') {
       options.printCurrentJson = true
+      continue
+    }
+
+    if (arg === '--tighten-baseline') {
+      options.tightenBaseline = true
       continue
     }
 
@@ -316,7 +330,10 @@ function compareInventory(current, baseline, root) {
   const currentByPath = new Map(current.map((entry) => [entry.path, entry]))
   const newSourceFiles = []
   const grownSourceFiles = []
-  const unchangedOrImproved = []
+  const unchangedSourceFiles = []
+  // Shrunk below its entry, below the threshold, or gone: until the entry is
+  // lowered, the file could silently grow back to the old size.
+  const slackEntries = []
   const oversizedTests = current.filter((entry) => entry.category === 'test')
 
   for (const entry of current) {
@@ -330,15 +347,17 @@ function compareInventory(current, baseline, root) {
 
     if (entry.lines > baselineEntry.lines) {
       grownSourceFiles.push({ baseline: baselineEntry, current: entry })
+    } else if (entry.lines < baselineEntry.lines) {
+      slackEntries.push({ baseline: baselineEntry, current: entry })
     } else {
-      unchangedOrImproved.push({ baseline: baselineEntry, current: entry })
+      unchangedSourceFiles.push({ baseline: baselineEntry, current: entry })
     }
   }
 
   for (const baselineEntry of baseline.files) {
     if (baselineEntry.category !== 'source') continue
     if (currentByPath.has(baselineEntry.path)) continue
-    unchangedOrImproved.push({
+    slackEntries.push({
       baseline: baselineEntry,
       current: null,
       resolvedCurrent: readExistingBaselineFile(root, baselineEntry)
@@ -354,7 +373,8 @@ function compareInventory(current, baseline, root) {
   return {
     newSourceFiles: newSourceFiles.sort(byPath),
     grownSourceFiles: grownSourceFiles.sort(byPath),
-    unchangedOrImproved: unchangedOrImproved.sort(byPath),
+    unchangedSourceFiles: unchangedSourceFiles.sort(byPath),
+    slackEntries: slackEntries.sort(byPath),
     oversizedTests: oversizedTests.sort(byPath)
   }
 }
@@ -384,163 +404,55 @@ function printReport(options, comparison) {
     return `${entry.current.path}: ${entry.baseline.lines} -> ${entry.current.lines} lines`
   })
 
-  printSection(
-    'Existing oversized files unchanged or improved',
-    comparison.unchangedOrImproved,
-    (entry) => {
-      if (entry.resolvedCurrent?.status === 'missing') {
-        return `${entry.baseline.path}: ${entry.baseline.lines} -> missing (remove from baseline)`
-      }
+  printSection('Oversized files at their baseline', comparison.unchangedSourceFiles, (entry) => {
+    return `${entry.baseline.path}: ${entry.baseline.lines} -> ${entry.current.lines} lines`
+  })
 
-      if (entry.resolvedCurrent?.status === 'below-threshold') {
-        return [
-          `${entry.baseline.path}: ${entry.baseline.lines} -> ${entry.resolvedCurrent.lines} lines`,
-          '(below threshold; remove from baseline)'
-        ].join(' ')
-      }
-
-      const currentLines = entry.current?.lines ?? entry.resolvedCurrent?.lines ?? 0
-      return `${entry.baseline.path}: ${entry.baseline.lines} -> ${currentLines} lines`
+  printSection('Baseline entries above the current size', comparison.slackEntries, (entry) => {
+    if (entry.resolvedCurrent?.status === 'missing') {
+      return `${entry.baseline.path}: ${entry.baseline.lines} -> missing (remove from baseline)`
     }
-  )
+
+    if (entry.resolvedCurrent?.status === 'below-threshold') {
+      return [
+        `${entry.baseline.path}: ${entry.baseline.lines} -> ${entry.resolvedCurrent.lines} lines`,
+        '(below threshold; remove from baseline)'
+      ].join(' ')
+    }
+
+    return `${entry.baseline.path}: ${entry.baseline.lines} -> ${entry.current.lines} lines`
+  })
+  if (comparison.slackEntries.length > 0) console.log(`  Fix: ${TIGHTEN_COMMAND}`)
 
   printSection('Oversized test files reported only', comparison.oversizedTests, (entry) => {
     return `${entry.path}: ${entry.lines} lines (threshold ${entry.threshold})`
   })
 
-  const failed = comparison.newSourceFiles.length > 0 || comparison.grownSourceFiles.length > 0
+  const failed = [
+    comparison.newSourceFiles,
+    comparison.grownSourceFiles,
+    comparison.slackEntries
+  ].some((entries) => entries.length > 0)
   console.log(`\nAgent health check ${failed ? 'failed' : 'passed'}`)
   return failed ? 1 : 0
 }
 
+/** Lowers or drops entries with slack. Growth stays a hand edit, explained in the PR. */
+function tightenSourceBaseline(path, baseline, comparison) {
+  const slack = new Map(
+    comparison.slackEntries.map((entry) => [entry.baseline.path, entry.current])
+  )
+  const files = baseline.files
+    .filter((entry) => slack.get(entry.path) !== null)
+    .map((entry) => ({ ...entry, lines: slack.get(entry.path)?.lines ?? entry.lines }))
+  writeFileSync(path, `${JSON.stringify({ ...baseline, files }, null, 2)}\n`)
+  console.log(`Tightened ${slack.size} of ${baseline.files.length} entries in ${path}`)
+}
+
 const args = process.argv.slice(2)
 if (args.includes('--bootstrap-postgres-baseline')) {
-  await bootstrapPostgresBaseline()
+  bootstrapPostgresBaseline()
   process.exit(0)
-}
-
-async function collectPostgresViolations() {
-  const { readdirSync, readFileSync } = await import('node:fs')
-  const { join } = await import('node:path')
-  const repoDir = 'src/main/storage/postgres'
-  const violations = []
-  for (const f of readdirSync(repoDir)) {
-    if (!f.endsWith('Repository.ts')) continue
-    const text = readFileSync(join(repoDir, f), 'utf-8')
-    const lines = text.split('\n')
-    lines.forEach((line, idx) => {
-      // Match pool.query('...') OR pool.query(`...`) OR client.query('...')
-      // that is NOT inside a runNamed / runNamedDynamic call. Heuristic: the
-      // call begins with pool.query or client.query, followed immediately by
-      // a string literal opener.
-      const m = line.match(/\b(pool|client)\.query\(\s*['"`]/)
-      if (!m) return
-      // Exclude bare transaction-control statements (BEGIN/COMMIT/ROLLBACK/
-      // SAVEPOINT). These are correct, parameterless usage that will never be
-      // converted to runNamed, so counting them inflates the baseline and lets
-      // a real anti-pattern regression hide behind an unrelated txn-control
-      // refactor. Only the parameterized / dynamic-SQL literal pattern the gate
-      // is meant to drive down should be tracked.
-      if (/\b(pool|client)\.query\(\s*['"`](BEGIN|COMMIT|ROLLBACK|SAVEPOINT)\b/i.test(line)) {
-        return
-      }
-      violations.push({ file: f, line: idx + 1, snippet: line.trim().slice(0, 120) })
-    })
-  }
-  return violations.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line)
-}
-
-async function bootstrapPostgresBaseline() {
-  const { writeFileSync } = await import('node:fs')
-  const violations = await collectPostgresViolations()
-  const baseline = {
-    generatedAt: new Date().toISOString(),
-    count: violations.length,
-    violations
-  }
-  writeFileSync(
-    'scripts/agent-health-postgres-baseline.json',
-    JSON.stringify(baseline, null, 2) + '\n'
-  )
-  console.log(
-    `Bootstrap baseline: ${baseline.count} violations across ${new Set(violations.map((v) => v.file)).size} files`
-  )
-  console.log(`Wrote scripts/agent-health-postgres-baseline.json`)
-}
-
-async function checkRunNamedVersionSuffix(root) {
-  // B4 (Pass-2 verdict #2): every `runNamed(... { name: '...' })` logical name
-  // must carry a `:vN` suffix. The version suffix is the only protection
-  // against node-postgres's client-side "Prepared statements must be unique"
-  // error — a same-name/different-text collision on one connection cannot be
-  // recovered by the wrapper's 26000/42704 retry. `runNamedDynamic` keys via a
-  // text hash on `baseName`, so its calls are exempt from the suffix rule.
-  const { readdirSync, readFileSync, existsSync } = await import('node:fs')
-  const { join } = await import('node:path')
-  const repoDir = join(root, 'src/main/storage/postgres')
-  if (!existsSync(repoDir)) {
-    return []
-  }
-
-  const violations = []
-  // A `name:` property only matters when it sits inside a runNamed / runNamedDynamic
-  // call object. We track call context so unrelated `name:` literals (e.g. a
-  // `table(name: 'tags' | 'variant_tags')` type annotation) never trip the guard.
-  for (const file of readdirSync(repoDir)) {
-    if (!file.endsWith('.ts')) continue
-    const lines = readFileSync(join(repoDir, file), 'utf-8').split('\n')
-    let inRunNamedCall = false
-    lines.forEach((line, idx) => {
-      if (/\brunNamed(Dynamic)?\s*[<(]/.test(line)) {
-        inRunNamedCall = true
-      }
-      if (!inRunNamedCall) return
-      // Close the call context once the call object's closing `})` is reached.
-      if (/\}\s*\)/.test(line)) {
-        inRunNamedCall = false
-        // Still inspect this line: the `name:` may share the line, though in
-        // practice it is on its own line above the closer.
-      }
-      const m = line.match(/(?<![A-Za-z0-9_])name:\s*['"`]([^'"`@]+)['"`]/)
-      if (!m) return
-      const logicalName = m[1]
-      if (!/:v\d+$/.test(logicalName)) {
-        violations.push({
-          file,
-          line: idx + 1,
-          name: logicalName,
-          snippet: line.trim().slice(0, 120)
-        })
-      }
-    })
-  }
-  return violations.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line)
-}
-
-async function checkPostgresBaseline() {
-  const { readFileSync, existsSync } = await import('node:fs')
-  const baselinePath = 'scripts/agent-health-postgres-baseline.json'
-  if (!existsSync(baselinePath)) {
-    console.log(`(skip) ${baselinePath} not found — run --bootstrap-postgres-baseline to seed`)
-    return
-  }
-  const baseline = JSON.parse(readFileSync(baselinePath, 'utf-8'))
-
-  // Re-run the same grep as bootstrapPostgresBaseline to get the current set.
-  const current = await collectPostgresViolations()
-
-  if (current.length > baseline.count) {
-    console.error(
-      `::error::pool.query(<literal>) violations increased from ${baseline.count} to ${current.length}`
-    )
-    const baselineSet = new Set(baseline.violations.map((v) => `${v.file}:${v.line}`))
-    const newOnes = current.filter((v) => !baselineSet.has(`${v.file}:${v.line}`))
-    for (const v of newOnes) {
-      console.error(`  + ${v.file}:${v.line}  ${v.snippet}`)
-    }
-    process.exit(1)
-  }
-  console.log(`postgres baseline: ${current.length}/${baseline.count} violations remain`)
 }
 
 const options = parseArgs(process.argv.slice(2))
@@ -554,14 +466,21 @@ if (options.printCurrentJson) {
 
 const baseline = readBaseline(options.baseline)
 const comparison = compareInventory(current, baseline, options.root)
+
+if (options.tightenBaseline) {
+  tightenSourceBaseline(options.baseline, baseline, comparison)
+  checkPostgresBaseline({ tighten: true })
+  process.exit(0)
+}
+
 const reportExit = printReport(options, comparison)
 
 // Postgres pool.query(<literal>) monotonic-decrease gate (Sprint A PR-2 B4).
-// checkPostgresBaseline() exits the process directly when violations increase.
-await checkPostgresBaseline()
+// checkPostgresBaseline() exits the process directly when the count changed.
+checkPostgresBaseline({ tighten: false })
 
 // runNamed :vN version-suffix grep guard (Sprint A PR-2 B4, Pass-2 verdict #2).
-const versionSuffixViolations = await checkRunNamedVersionSuffix(options.root)
+const versionSuffixViolations = checkRunNamedVersionSuffix(options.root)
 if (versionSuffixViolations.length > 0) {
   console.error(
     `::error::runNamed logical names must carry a ":vN" version suffix (${versionSuffixViolations.length} violation(s))`

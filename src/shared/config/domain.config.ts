@@ -134,6 +134,9 @@ export const DOMAIN_CONFIG = {
   MAX_CADD_SCORE: 60
 } as const
 
+/** Warning code of a gene whose tests threw (`failedGeneAssociation` in src/main/statistics). */
+export const ASSOCIATION_GENE_FAILED = 'GENE_FAILED'
+
 /**
  * Reader-facing text for the per-gene logistic burden warning codes
  * (`src/main/statistics/burden.ts`), shown in the gene burden warning list.
@@ -141,16 +144,25 @@ export const DOMAIN_CONFIG = {
 export const ASSOCIATION_WARNING_TEXT: Readonly<Record<string, string>> = {
   NO_SAMPLES: 'no samples to test; logistic test skipped',
   ZERO_BURDEN: 'no qualifying variants in either group; logistic test skipped',
-  PERFECT_SEPARATION:
-    'carriers occur in only one group (perfect separation); Firth-corrected logistic fit used',
-  QUASI_SEPARATION:
-    'carriers are nearly confined to one group (quasi-separation); Firth-corrected logistic fit used',
-  FIRTH_CONVERGE_FAIL: 'logistic (Firth) fit did not converge; no logistic p-value'
+  FIRTH_CONVERGE_FAIL: 'logistic fit did not converge; no logistic p-value',
+  SINGLE_GROUP: 'all samples with complete covariates are in one group; logistic test skipped',
+  COLLINEAR_BURDEN:
+    'every sample has the same burden score, or the covariates determine it; logistic test skipped',
+  [ASSOCIATION_GENE_FAILED]:
+    'the tests failed with an internal error; no p-values, not counted in the FDR correction'
 }
 
 /** Run-level warning, prefixed with the number of excluded samples. */
 export const ASSOCIATION_MISSING_COVARIATE_TEXT =
   'sample(s) lack a selected covariate (age or metric) and were excluded from the logistic burden test'
+
+/** Run-level warning, prefixed with the names of the covariates. */
+export const ASSOCIATION_DROPPED_COVARIATE_TEXT =
+  'left out of the logistic burden test: the same in every tested sample, or determined by the other covariates'
+
+/** Run-level warning, prefixed with the number of listed genes and followed by their symbols. */
+export const ASSOCIATION_UNMATCHED_GENES_TEXT =
+  'listed gene(s) have no stored variant in the selected cases (check the symbols)'
 
 /** Status of a tested gene in the burden export. */
 export const ASSOCIATION_TESTED_TEXT = 'tested'

@@ -26,7 +26,8 @@
       @update:model-value="onInput"
       @click:clear="onClear"
       @keydown="onKeydown"
-      @focus="showMenu = true"
+      @focus="showMenu = opensOnFocus"
+      @click:control="showMenu = true"
       @blur="onBlur"
       @paste="onPaste"
     >
@@ -348,9 +349,13 @@ function inputEl(): HTMLInputElement | null {
 // combobox must be the input alone, so set it there directly.
 onMounted(() => inputEl()?.setAttribute('role', 'combobox'))
 
-/** Expose focus method for keyboard shortcut */
-function focus(): void {
+let opensOnFocus = true
+
+/** For the keyboard shortcut, or (`openList: false`) for focus that has lost its control. */
+function focus({ openList = true } = {}): void {
+  opensOnFocus = openList
   inputEl()?.focus()
+  opensOnFocus = true
 }
 
 defineExpose({ focus })

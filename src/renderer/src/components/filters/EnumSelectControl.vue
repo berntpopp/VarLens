@@ -30,6 +30,7 @@ import type { ColumnFilter, ColumnFilterMeta } from '../../../../shared/types/co
 const props = defineProps<{
   modelValue?: ColumnFilter
   meta?: ColumnFilterMeta
+  columnKey?: string
 }>()
 
 const emit = defineEmits<{

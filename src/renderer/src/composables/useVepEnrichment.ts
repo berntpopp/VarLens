@@ -9,10 +9,11 @@
  * Used by VariantDetailsPanel to fetch and display enrichment data.
  */
 
-import { computed, nextTick, shallowRef } from 'vue'
+import { computed, nextTick, shallowRef, toValue, type MaybeRefOrGetter } from 'vue'
 import { useQuery } from '@pinia/colada'
 import type { MyVariantScores, SpliceAIScores } from '../../../shared/types/api-enrichment'
 import type { VepTranscriptConsequence, VepColocatedVariant } from '../../../shared/types/vep'
+import { selectPreferredVepTranscript } from '../../../shared/utils/vep-transcript'
 import {
   myvariantQuery,
   spliceaiQuery,
@@ -23,7 +24,12 @@ import { canQueryFeature } from '../queries/gate'
 import { useCapabilityStore } from '../stores/capabilityStore'
 import { formatError } from '../utils/ipc-result'
 
-export function useVepEnrichment() {
+export interface VepEnrichmentOptions {
+  /** The variant's own gene, so that a neighbour's transcript is not preferred. */
+  geneSymbol?: MaybeRefOrGetter<string | null | undefined>
+}
+
+export function useVepEnrichment(options: VepEnrichmentOptions = {}) {
   // VEP / MyVariant / SpliceAI are external lookups, `pending` in web until the
   // admin egress policy lands (parity manifest): a disabled provider is skipped.
   const capabilities = useCapabilityStore()
@@ -75,7 +81,7 @@ export function useVepEnrichment() {
   // Get preferred transcript with scores
   const preferredTranscript = computed<VepTranscriptConsequence | null>(() => {
     if (vepData.value === null || !vepData.value.success) return null
-    return vepData.value.preferredTranscript
+    return selectPreferredVepTranscript(vepData.value.allTranscripts, toValue(options.geneSymbol))
   })
 
   // Get all transcript consequences from VEP response

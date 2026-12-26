@@ -11,14 +11,16 @@
  *  - the 404 body only echoes route params that are plain identifiers.
  */
 import { afterEach, describe, expect, test } from 'vitest'
-import fastify, { type FastifyInstance } from 'fastify'
+import fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify'
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod'
 
 import { buildDispatcher, registerDispatcher } from '../../src/web/server/dispatcher'
 import {
+  registerErrorHandler,
   sanitizeErrorDetails,
   toSerializableWebError
 } from '../../src/web/server/dispatcher-errors'
+import { serializeErrorForTechnicalLog } from '../../src/web/server/request-logging'
 import { makeDeps } from './helpers/dispatcher-adapters'
 
 const STACK_FRAME = /\n\s+at\s/
@@ -30,8 +32,11 @@ afterEach(async () => {
   app = undefined
 })
 
-function buildApp(deps: ReturnType<typeof makeDeps>['deps']): FastifyInstance {
-  const instance = fastify()
+function buildApp(
+  deps: ReturnType<typeof makeDeps>['deps'],
+  logger: FastifyServerOptions['logger'] = false
+): FastifyInstance {
+  const instance: FastifyInstance = fastify({ logger })
   instance.setValidatorCompiler(validatorCompiler)
   instance.setSerializerCompiler(serializerCompiler)
   instance.addHook('preHandler', async (request) => {
@@ -71,7 +76,7 @@ describe('web dispatcher: error responses never expose stack traces', () => {
     expectNoStack(res.body)
     expect(res.json()).toEqual({
       code: 'UNKNOWN',
-      message: 'boom <img src=x onerror=alert(1)>',
+      message: 'internal server error',
       userMessage: 'An unexpected error occurred. Please try again.'
     })
   })
@@ -106,7 +111,9 @@ describe('web dispatcher: error responses never expose stack traces', () => {
     })
   })
 
-  test('a thrown plain object is reduced to JSON-safe details with nested errors flattened', async () => {
+  // A 500 used to carry the raw message (table, constraint and path names) and
+  // the details to every signed-in user.
+  test('a thrown plain object says no more than an Error', async () => {
     const { deps, execute } = makeDeps()
     const inner = new Error('inner failure')
     execute.mockRejectedValueOnce({
@@ -128,14 +135,112 @@ describe('web dispatcher: error responses never expose stack traces', () => {
     expectNoStack(res.body)
     expect(res.json()).toEqual({
       code: 'UNKNOWN',
-      message: 'outer failure',
-      userMessage: 'outer failure',
-      details: {
-        message: 'outer failure',
-        cause: { name: 'Error', message: 'inner failure' },
-        nested: { ok: 1 }
-      }
+      message: 'internal server error',
+      userMessage: 'An unexpected error occurred. Please try again.'
     })
+  })
+
+  test.each([
+    [
+      '23503',
+      'insert or update on table "case_metadata" violates foreign key constraint "x_fkey"',
+      'Key (case_id)=(99) is not present in table "cases_all".',
+      404,
+      'NOT_FOUND'
+    ],
+    [
+      '23505',
+      'duplicate key value violates unique constraint "case_metadata_pkey"',
+      'Key (id)=(1) already exists.',
+      409,
+      'CONFLICT'
+    ],
+    [
+      '22021',
+      'invalid byte sequence for encoding "UTF8": 0x00',
+      undefined,
+      400,
+      'INVALID_PARAMETERS'
+    ],
+    ['42P01', 'relation "case_metadata" does not exist', undefined, 500, 'UNKNOWN']
+  ])('Postgres %s (%s) keeps its text out of the response', async (...row) => {
+    const [code, message, detail, status, errorCode] = row
+    const { deps, writeExecute } = makeDeps()
+    writeExecute.mockRejectedValueOnce(
+      Object.assign(new Error(message), { code, detail, table: 'case_metadata', severity: 'ERROR' })
+    )
+    app = buildApp(deps)
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/caseMetadata/upsert',
+      payload: { args: [99, {}] }
+    })
+
+    expect(res.statusCode, res.body).toBe(status)
+    expect(res.json()).toMatchObject({ code: errorCode })
+    expect(res.body).not.toMatch(/constraint "|relation "|encoding|_fkey|_pkey|cases_all/)
+  })
+
+  test.each([
+    [
+      Object.assign(new Error('violates foreign key constraint "x_fkey"'), {
+        code: '23503',
+        table: 'case_metadata',
+        constraint: 'x_fkey',
+        detail: 'Key (name)=(Mustermann) is not present'
+      }),
+      { code: 'NOT_FOUND', err: { code: '23503', table: 'case_metadata', constraint: 'x_fkey' } }
+    ],
+    [
+      Object.assign(new Error("ENOENT: no such file, open '/srv/Mustermann.vcf'"), {
+        code: 'ENOENT',
+        path: '/srv/Mustermann.vcf'
+      }),
+      { code: 'FILE_NOT_FOUND', err: { message: "ENOENT: no such file, open '[REDACTED:PATH]'" } }
+    ]
+  ])('a mapped driver error is a 404 without its text, which is logged', async (error, line) => {
+    const { deps, writeExecute } = makeDeps()
+    writeExecute.mockRejectedValueOnce(error)
+    const lines: string[] = []
+    app = buildApp(deps, {
+      stream: { write: (text: string) => lines.push(text) },
+      serializers: { err: (err: unknown) => serializeErrorForTechnicalLog(err) }
+    })
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/caseMetadata/upsert',
+      payload: { args: [99, {}] }
+    })
+
+    expect(res.statusCode).toBe(404)
+    expect(res.body).not.toMatch(/srv|Mustermann|x_fkey/)
+    const logged = lines.map((text) => JSON.parse(text)).find((entry) => entry.err !== undefined)
+    expect(logged).toMatchObject(line)
+    expect(lines.join('')).not.toContain('Mustermann')
+  })
+
+  test('routes outside the dispatcher follow the same rule', async () => {
+    app = fastify()
+    registerErrorHandler(app)
+    app.get('/fault', async () => {
+      throw new Error('ENOSPC: /srv/varlens/uploads/x')
+    })
+    app.get('/refused', async () => {
+      throw Object.assign(new Error('Rate limit exceeded'), { statusCode: 429 })
+    })
+
+    const fault = await app.inject({ method: 'GET', url: '/fault' })
+    expect(fault.statusCode).toBe(500)
+    expect(fault.json()).toEqual({
+      code: 'UNKNOWN',
+      message: 'internal server error',
+      userMessage: 'An unexpected error occurred. Please try again.'
+    })
+    const refused = await app.inject({ method: 'GET', url: '/refused' })
+    expect(refused.statusCode).toBe(429)
+    expect(refused.json()).toMatchObject({ message: 'Rate limit exceeded' })
   })
 
   test('a successful response is served as JSON with nosniff', async () => {
@@ -144,14 +249,14 @@ describe('web dispatcher: error responses never expose stack traces', () => {
 
     const res = await app.inject({
       method: 'POST',
-      url: '/api/caseMetadata/getCohortByName',
-      payload: { args: ['<script>alert(1)</script>'] }
+      url: '/api/tags/create',
+      payload: { args: ['<script>alert(1)</script>', '#00ff00'] }
     })
 
     expect(res.statusCode).toBe(200)
     expectJsonHeaders(res.headers)
     expect(res.json()).toEqual({
-      task: { type: 'case-metadata:getCohortByName', params: ['<script>alert(1)</script>'] }
+      task: { type: 'tags:create', params: ['<script>alert(1)</script>', '#00ff00'] }
     })
   })
 

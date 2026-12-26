@@ -26,6 +26,7 @@ import type { FormatInfo } from '../import/types'
 import { loadImportFilters, type ImportFilters } from '../import/vcf/import-filters'
 import { parseVcfHeader } from '../import/vcf/vcf-header-parser'
 import { streamInsertJson, streamInsertVcf, type prepareStatements } from './import-pipeline'
+import { beginWrite } from './write-lock'
 
 type ImportStatements = ReturnType<typeof prepareStatements>
 
@@ -109,7 +110,7 @@ export async function appendFileToCase(a: AppendArgs): Promise<number | null> {
     .get(caseId) as { field_dictionary: string | null } | undefined
   if (stored?.field_dictionary != null) fields.adopt(JSON.parse(stored.field_dictionary))
 
-  db.exec('BEGIN IMMEDIATE')
+  if (!(await beginWrite(db, { isCancelled: a.isCancelled }))) return null
   try {
     const added = await streamFileIntoCase({
       ...a,

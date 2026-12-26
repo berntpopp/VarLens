@@ -6,9 +6,13 @@ import {
   planAcmgUndo,
   summarizeAcmgDraft
 } from '../../../../src/renderer/src/utils/acmg/acmg-undo'
+import { overrideReasonMissing } from '../../../../src/shared/acmg/acmg-evidence'
+
+const REASON =
+  'Automatic: earlier class Benign kept, not reassessed. By the current rules the criteria give: Uncertain significance.'
 
 describe('planAcmgUndo', () => {
-  it('offers no undo that would restore a reasonless override (#567)', () => {
+  it('restores a legacy override without a reason, and says that it was not reassessed (#567)', () => {
     const legacy = JSON.stringify({
       pathogenic: [{ code: 'PM2', strength: 'supporting', confirmed: true }],
       benign: [],
@@ -19,7 +23,15 @@ describe('planAcmgUndo', () => {
       { classification: 'Uncertain significance', evidenceJson: '{"pathogenic":[],"benign":[]}' }
     )
     expect(plan?.message).toBe('Classified as Uncertain significance')
-    expect(plan?.restore).toBeNull()
+    const evidence = JSON.parse(plan?.restore.evidenceJson ?? '') as Record<string, unknown>
+    expect(plan?.restore.classification).toBe('Benign')
+    expect(evidence).toMatchObject({ ...JSON.parse(legacy), override_reason: REASON })
+    expect(
+      overrideReasonMissing({
+        acmg_classification: 'Benign',
+        acmg_evidence: plan?.restore.evidenceJson
+      })
+    ).toBe(false)
   })
 
   it('returns null when nothing changed (no snackbar, nothing to undo)', () => {
@@ -51,7 +63,7 @@ describe('planAcmgUndo', () => {
       { classification: 'Uncertain significance', evidenceJson: null },
       { classification: 'Likely pathogenic', evidenceJson: '{"pathogenic":["PVS1"]}' }
     )
-    expect(plan?.restore).toEqual({ classification: 'Uncertain significance', evidenceJson: '' })
+    expect(plan?.restore).toEqual({ classification: 'Uncertain significance', evidenceJson: null })
   })
 
   it('reports evidence-only edits', () => {

@@ -3,7 +3,8 @@
  * SQLite filter path (spec §3.1): for every translator-accepted expression the
  * matched IDs are equal once the filter bar's `includeEmpty` is switched off;
  * the one documented difference (numeric ranges keep empty values in the
- * filter bar) is asserted explicitly.
+ * filter bar) is asserted explicitly. The fixture has single-term `func` values:
+ * a rule also matches the most severe term of a compound one (evaluate.test.ts).
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import Database from 'better-sqlite3-multiple-ciphers'
@@ -33,6 +34,7 @@ const INFO = [
   JSON.stringify({ REVEL: 'abc' }),
   null
 ]
+const CHR = ['chr1', 'chrX', 'X', 'chrM', 'chrUn_KI270302v1']
 const ROWS = 36
 
 const EXPRESSIONS = [
@@ -64,7 +66,12 @@ const EXPRESSIONS = [
   'gnomad_af:is:null',
   'gene_symbol:is:notnull',
   'clinvar:is:null',
-  'cadd:>=:20 AND gnomad_af:<:0.001'
+  'cadd:>=:20 AND gnomad_af:<:0.001',
+  'chr:=:X',
+  'chr:!=:X',
+  'chr:!=:chrX',
+  'chr:!=:MT',
+  'chr:!=:chrUn_KI270302v1'
 ]
 
 describe('DSL evaluator ↔ SQLite filter parity', () => {
@@ -84,7 +91,7 @@ describe('DSL evaluator ↔ SQLite filter parity', () => {
     const insert = db.prepare(
       `INSERT INTO variants (id, case_id, variant_type, chr, pos, ref, alt, gene_symbol,
          consequence, func, cadd, gnomad_af, clinvar, moi, info_json, impact_rank, clinvar_rank)
-       VALUES (?, ?, 'snv', '1', ?, 'A', 'G', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       VALUES (?, ?, 'snv', ?, ?, 'A', 'G', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     const pick = <T>(list: readonly T[], i: number, step: number): T =>
       list[Math.floor(i / step) % list.length]
@@ -95,6 +102,7 @@ describe('DSL evaluator ↔ SQLite filter parity', () => {
       insert.run(
         i + 1,
         CASE_ID,
+        pick(CHR, i, 1),
         1000 + i,
         pick(GENES, i, 1),
         consequence,

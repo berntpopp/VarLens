@@ -3,9 +3,13 @@ import type { Variant } from '../../database/types'
 import type { TranscriptInsertRow } from '../../../shared/types/transcript'
 import { canonicalizeTranscriptSemantics } from '../../../shared/types/transcript'
 import { setRecordBytes } from '../bounded-batcher'
+import { noteLostNumber, noteReferenceMismatch } from '../import-outcome'
+import { parseFiniteFloat, readSourceNumber, type SourceNumber } from '../numeric-value'
 import { OBJECT_FORMAT_COLUMNS } from '../../../shared/config/import-fields.config'
 import { FieldProfileResolver, jsonValueText } from '../../../shared/utils/import-field-profile'
 import { hpoMatchText } from './hpo-match'
+import { CONTIG_NAME_TOO_LONG, MAX_CONTIG_NAME_CHARS } from '../../../shared/utils/contig'
+import { sequenceEnd } from '../../../shared/genome/sequence-end'
 import { leftAlignAlleles } from '../../../shared/utils/trim-alleles'
 import type { ContigReferenceLookup } from '../vcf/FastaIndexedReader'
 
@@ -69,23 +73,6 @@ function normalizeString(value: unknown): string | null {
 }
 
 /**
- * Normalize a value that should be a number or null.
- * Handles edge cases like empty arrays, strings, etc.
- */
-function normalizeNumber(value: unknown): number | null {
-  if (value === null || value === undefined) return null
-  if (Array.isArray(value)) return value.length > 0 ? normalizeNumber(value[0]) : null
-  if (typeof value === 'number') return Number.isFinite(value) ? value : null
-  if (typeof value === 'string') {
-    const trimmed = value.trim()
-    if (trimmed === '') return null
-    const num = Number(trimmed)
-    return Number.isFinite(num) ? num : null
-  }
-  return null
-}
-
-/**
  * ObjectFormatMapper - Transform stream that maps object-based variants to database format.
  *
  * This handles the "new" export format where variants are full objects with named properties,
@@ -107,11 +94,16 @@ export class ObjectFormatMapper extends Transform {
     super({ objectMode: true })
   }
 
-  /** Properties without a column as `info_json`, per the field profile. */
-  private infoJson(variant: ObjectFormatVariant): string | null {
+  /** Properties without a column, and unread numbers, as `info_json`, per the field profile. */
+  private infoJson(
+    variant: ObjectFormatVariant,
+    numbers: Readonly<Record<string, SourceNumber>>
+  ): string | null {
     const record = this.fields.record()
     for (const [name, value] of Object.entries(variant)) {
-      if (Object.prototype.hasOwnProperty.call(OBJECT_FORMAT_COLUMNS, name)) continue
+      // A column's own text is only kept when the column does not show it.
+      const isColumn = Object.prototype.hasOwnProperty.call(OBJECT_FORMAT_COLUMNS, name)
+      if (isColumn && numbers[name]?.lost === undefined) continue
       const text = jsonValueText(value)
       if (text !== null) record.set('JSON', name, text)
     }
@@ -125,7 +117,8 @@ export class ObjectFormatMapper extends Transform {
   ): void {
     try {
       const recordBytes = this.takeRecordBytes?.()
-      const variant = chunk.value
+      // A `null` in the list is an entry without fields: skipped below like one.
+      const variant = chunk.value ?? ({} as ObjectFormatVariant)
 
       // Convert moi array to string format (using abbreviations)
       let moiString: string | null = null
@@ -134,7 +127,7 @@ export class ObjectFormatMapper extends Transform {
         if (isArray && variant.moi.length > 0) {
           // Extract abbreviations, filter out nulls, join with comma
           const abbrevs = variant.moi
-            .map((item) => item.abbreviation)
+            .map((item) => item?.abbreviation)
             .filter((abbr): abbr is string => abbr !== null && abbr !== undefined)
           if (abbrevs.length > 0) {
             moiString = abbrevs.join(', ')
@@ -146,22 +139,28 @@ export class ObjectFormatMapper extends Transform {
         normalizeString(variant.consequence),
         normalizeString(variant.func)
       )
+      const numbers = {
+        gnomad_af: readSourceNumber(variant.gnomad_af, 'frequency'),
+        cadd: readSourceNumber(variant.cadd, 'score'),
+        qual: readSourceNumber(variant.qual, 'score'),
+        hpo_sim_score: readSourceNumber(variant.hpo_sim_score, 'score')
+      }
       const mapped: MappedVariant = {
         chr: normalizeString(variant.chr) ?? '',
         // A missing position stays null and is rejected below, not stored as 0.
-        pos: normalizeNumber(variant.pos) as number,
+        pos: parseFiniteFloat(variant.pos) as number,
         ref: normalizeString(variant.ref) ?? '',
         alt: normalizeString(variant.alt) ?? '',
         gene_symbol: normalizeString(variant.gene_symbol),
         omim_mim_number: normalizeString(variant.omim_mim_number),
         consequence: semantics.consequence,
-        gnomad_af: normalizeNumber(variant.gnomad_af),
-        cadd: normalizeNumber(variant.cadd),
+        gnomad_af: numbers.gnomad_af.value,
+        cadd: numbers.cadd.value,
         clinvar: normalizeString(variant.clinvar),
         gt_num: normalizeString(variant.gt_num),
         func: semantics.func,
-        qual: normalizeNumber(variant.qual),
-        hpo_sim_score: normalizeNumber(variant.hpo_sim_score),
+        qual: numbers.qual.value,
+        hpo_sim_score: numbers.hpo_sim_score.value,
         transcript: normalizeString(variant.transcript),
         cdna: normalizeString(variant.cdna),
         aa_change: normalizeString(variant.aa_change),
@@ -173,7 +172,7 @@ export class ObjectFormatMapper extends Transform {
         ad_alt: null,
         ab: null,
         filter: null,
-        info_json: this.infoJson(variant),
+        info_json: this.infoJson(variant, numbers),
         source_format: null
       }
 
@@ -213,13 +212,27 @@ export class ObjectFormatMapper extends Transform {
         callback(null)
         return
       }
+      if (mapped.chr.length > MAX_CONTIG_NAME_CHARS) {
+        this.onSkip?.(CONTIG_NAME_TOO_LONG)
+        callback(null)
+        return
+      }
+
+      for (const { lost } of Object.values(numbers)) noteLostNumber(lost)
 
       // Minimal alleles (#587), so a padded spelling matches the VCF import's.
       Object.assign(
         mapped,
-        leftAlignAlleles(mapped.pos, mapped.ref, mapped.alt, this.referenceLookup?.(mapped.chr))
+        leftAlignAlleles(
+          mapped.pos,
+          mapped.ref,
+          mapped.alt,
+          this.referenceLookup?.(mapped.chr),
+          noteReferenceMismatch
+        )
       )
       mapped.variant_type ??= mapped.ref.length === 1 && mapped.alt.length === 1 ? 'snv' : 'indel'
+      mapped.end_pos ??= sequenceEnd(mapped.pos, mapped.ref, mapped.alt)
       if (recordBytes !== undefined) setRecordBytes(mapped, recordBytes)
       this.push(mapped as MappedVariantWithTranscripts)
       callback()

@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { uploadImportFiles } from '../../src/web/client/uploads'
-import { WEB_UPLOAD_EVENT, type WebUploadEventDetail } from '../../src/shared/types/web-upload'
+import type { WebUploadReport } from '../../src/shared/types/web-upload'
+import { webUploadLink } from '../../src/shared/utils/web-upload-link'
 import { UPLOAD_CONFIG } from '../../src/shared/config/upload.config'
 
 type Reply = { status: number; body: unknown }
@@ -20,6 +21,9 @@ function stubXhr(replies: Reply[], sent: string[] = []): void {
     open(): void {}
     setRequestHeader(name: string, value: string): void {
       if (name === 'x-varlens-file-name') sent.push(value)
+    }
+    getResponseHeader(): string | null {
+      return null
     }
     abort(): void {}
     send(): void {
@@ -49,11 +53,9 @@ const refused: Reply = {
 }
 const files = (...names: string[]): File[] => names.map((name) => new File(['x'], name))
 
-function captureEvents(): WebUploadEventDetail[] {
-  const events: WebUploadEventDetail[] = []
-  window.addEventListener(WEB_UPLOAD_EVENT, (event) =>
-    events.push((event as CustomEvent<WebUploadEventDetail>).detail)
-  )
+function captureEvents(): WebUploadReport[] {
+  const events: WebUploadReport[] = []
+  webUploadLink.listen((report) => events.push(report))
   return events
 }
 

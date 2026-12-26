@@ -16,14 +16,17 @@ const DB_FILES_UX = 'Hidden: the web version has one server-configured workspace
 const ENCRYPTION_UX = 'Hidden: encryption at rest is the server operator concern (disk / PG TDE).'
 const PG_PROFILE_UX = 'Hidden: the server owns its PostgreSQL connection (VARLENS_PG_URL).'
 
+const CASE_DELETE_AUDIT = 'the transaction that hides a case writes its api_write audit row'
+
 export const casesManifest = {
   list: sharedRead(),
   query: sharedRead(),
-  delete: sharedWrite(),
+  // delete*: accepted with a run id; the outcome arrives by SSE (web client web-run.ts).
+  delete: adapter('sse', { authz: 'analyst' }),
   // Web: deleting every case is admin-only (startDelete mode 'all' is checked server-side).
-  deleteAll: sharedWrite({ authz: 'admin' }),
-  deleteBatch: sharedWrite(),
-  startDelete: sharedWrite(),
+  deleteAll: adapter('sse', { authz: 'admin' }),
+  deleteBatch: adapter('sse', { authz: 'analyst' }),
+  startDelete: sharedExempt(CASE_DELETE_AUDIT, { authz: 'analyst' }),
   availableBuilds: sharedRead(),
   buildReviews: sharedRead(),
   resolveBuildReviews: sharedWrite()
@@ -47,8 +50,9 @@ export const importManifest = {
   selectFiles: adapter('upload', { authz: 'analyst' }),
   selectBedFile: adapter('upload', { authz: 'analyst' }),
   enrollDroppedFiles: adapter('upload', { authz: 'analyst' }),
-  start: sharedWrite(),
-  startMultiFile: sharedWrite({ capability: 'multiFileImport' }),
+  // Accepted with a run id; the result arrives by SSE (web client web-run.ts).
+  start: adapter('sse', { authz: 'analyst' }),
+  startMultiFile: adapter('sse', { authz: 'analyst', capability: 'multiFileImport' }),
   vcfPreview: sharedRead({ authz: 'analyst' }),
   jsonPreview: sharedRead({ authz: 'analyst' }),
   vcfMultiPreview: sharedRead({
@@ -62,14 +66,11 @@ export const importManifest = {
 
 export const systemManifest = {
   getVersion: adapter('client'),
-  getUserDataPath: desktopOnly('desktopDiagnostics', 'Hidden: no user data folder in web.'),
   getCpuCount: desktopOnly(
     'workerThreads',
     'Hidden: browser CPU count is irrelevant to the server.'
   ),
   setWorkerThreads: desktopOnly('workerThreads', 'Hidden: import concurrency is operator config.'),
-  getWorkerThreads: desktopOnly('workerThreads', 'Hidden: import concurrency is operator config.'),
-  getLogFilePath: desktopOnly('desktopDiagnostics', 'Hidden: server logs go to the operator.'),
   getCapabilities: sharedExempt('capability document is read on every page load')
 } satisfies DomainManifest<'system'>
 
@@ -91,6 +92,11 @@ export const databaseManifest = {
   selectSaveLocation: desktopOnly('localDatabaseFiles', DB_FILES_UX),
   open: desktopOnly('localDatabaseFiles', DB_FILES_UX),
   create: desktopOnly('localDatabaseFiles', DB_FILES_UX),
+  finishWrites: desktopOnly('localDatabaseFiles', DB_FILES_UX),
+  viewsReplaced: desktopOnly('localDatabaseFiles', DB_FILES_UX),
+  cancelSwitch: desktopOnly('localDatabaseFiles', DB_FILES_UX),
+  onDriveState: desktopOnly('localDatabaseFiles', DB_FILES_UX),
+  onQuit: desktopOnly('localDatabaseFiles', DB_FILES_UX),
   rekey: desktopOnly('databaseEncryption', ENCRYPTION_UX),
   migrateToEncrypted: desktopOnly('databaseEncryption', ENCRYPTION_UX),
   deletePlaintextBackup: desktopOnly('databaseEncryption', ENCRYPTION_UX),
@@ -114,7 +120,7 @@ export const batchImportManifest = {
   selectFiles: adapter('upload', { authz: 'analyst' }),
   selectFolder: adapter('upload', { authz: 'analyst' }),
   checkDuplicates: sharedRead({ authz: 'analyst' }),
-  // Accepted with a job id; the result arrives by SSE (web client batch-import-run.ts).
+  // Accepted with a job id; the result arrives by SSE (web client web-run.ts).
   start: adapter('sse', { authz: 'analyst' }),
   // Role >= analyst AND owner-checked, like import.cancel.
   cancel: sharedWrite(),
@@ -134,25 +140,21 @@ export const cohortManifest = {
   getGeneBurden: sharedRead(),
   getColumnMeta: sharedRead(),
   getSummaryStatus: sharedRead(),
-  rebuildSummary: desktopOnly(
-    'cohortSummaryRebuild',
-    'Hidden: the Postgres cohort summary is computed live.'
-  ),
   onSummaryRebuilt: adapter('sse'),
   // Postgres association runs per user on the web server (PR-W13).
-  runAssociation: sharedWrite({ capability: 'cohortAssociation' }),
+  // Accepted with a run id; the client is told by SSE and then reads the result.
+  runAssociation: adapter('sse', { authz: 'analyst', capability: 'cohortAssociation' }),
   cancelAssociation: sharedWrite({ capability: 'cohortAssociation' }),
-  onAssociationProgress: adapter('sse', { capability: 'cohortAssociation' })
+  onAssociationProgress: adapter('sse', { capability: 'cohortAssociation' }),
+  resumeAssociation: adapter('sse', { authz: 'analyst', capability: 'cohortAssociation' })
 } satisfies DomainManifest<'cohort'>
 
 export const annotationsManifest = {
   getGlobal: sharedRead(),
   upsertGlobal: sharedWrite(),
-  deleteGlobal: sharedWrite(),
   getPerCase: sharedRead(),
   upsertPerCase: sharedWrite(),
   batchUpsertPerCase: sharedWrite(),
-  deletePerCase: sharedWrite(),
   getForVariant: sharedRead(),
   batchGet: sharedRead()
 } satisfies DomainManifest<'annotations'>

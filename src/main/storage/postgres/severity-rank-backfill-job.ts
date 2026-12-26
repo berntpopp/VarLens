@@ -15,12 +15,13 @@
  * same batch. Like the background summary rebuild it is single-flight per
  * schema and backs off after a failure.
  */
-import type { Pool, PoolClient } from 'pg'
+import type { Pool } from 'pg'
 
 import { impactRankCaseSql } from '../../../shared/config/severity.config'
 import { mainLogger } from '../../services/MainLogger'
 import { clinvarLookupRankSql } from './cohort-summary-representative-sql'
 import { quoteIdentifier } from './identifiers'
+import { withTransaction } from './transaction'
 
 interface ScopedPool {
   pool: Pick<Pool, 'query' | 'connect'>
@@ -50,15 +51,12 @@ export async function runSeverityRankBackfillBatch(
 ): Promise<SeverityBackfillProgress | null> {
   const schemaName = quoteIdentifier(schema)
   const tbl = (table: string): string => `${schemaName}."${table}"`
-  const client = (await pool.connect()) as PoolClient
-  try {
-    await client.query('BEGIN')
+  return withTransaction(pool, async (client) => {
     const lock = await client.query<{ locked: boolean }>(
       'SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS locked',
       [`${schema}:severity_rank_backfill`]
     )
     if (lock.rows[0]?.locked !== true) {
-      await client.query('ROLLBACK')
       return null
     }
     const state = await client.query<{ next_id: string; max_id: string; done: boolean }>(
@@ -67,7 +65,6 @@ export async function runSeverityRankBackfillBatch(
     )
     const row = state.rows[0]
     if (row === undefined || row.done) {
-      await client.query('COMMIT')
       return { nextId: Number(row?.next_id ?? 0), maxId: Number(row?.max_id ?? 0), done: true }
     }
     const from = Number(row.next_id)
@@ -89,18 +86,8 @@ export async function runSeverityRankBackfillBatch(
         WHERE id = 1`,
       [upTo, done]
     )
-    await client.query('COMMIT')
     return { nextId: upTo, maxId, done }
-  } catch (error) {
-    try {
-      await client.query('ROLLBACK')
-    } catch {
-      // ignore rollback failure; surface the original error below
-    }
-    throw error
-  } finally {
-    client.release()
-  }
+  })
 }
 
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))

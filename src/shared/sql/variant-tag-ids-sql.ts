@@ -6,6 +6,7 @@
  */
 import type { CohortVariantIdentity } from '../types/cohort'
 import type { SqlDialect } from './chromosome-order'
+import { carrierRowSql } from './genotype-dosage'
 
 type Table = (name: string) => string
 const plain: Table = (name) => name
@@ -21,7 +22,8 @@ export function caseTagIdsSql(dialect: SqlDialect, table: Table = plain): string
 
 /**
  * Params: the page's positions (a JSON array on SQLite). The rows are matched
- * on their full identity by {@link attachCohortTagIds}. `variant_tags` holds
+ * on their full identity by {@link attachCohortTagIds}. A tag on a row that is
+ * no carrier (`./.`) is not the cohort row's, as for its tag filter. `variant_tags` holds
  * only what users tagged, so the join stays small.
  */
 export function cohortTagIdsSql(dialect: SqlDialect, table: Table = plain): string {
@@ -33,7 +35,7 @@ export function cohortTagIdsSql(dialect: SqlDialect, table: Table = plain): stri
             FROM ${table('variant_tags')} vt
             JOIN ${table('variants')} v ON v.id = vt.variant_id
             JOIN ${table('cases')} c ON c.id = vt.case_id
-           WHERE ${ready}v.pos ${positions}
+           WHERE ${ready}${carrierRowSql('v')} AND v.pos ${positions}
            ORDER BY vt.tag_id`
 }
 

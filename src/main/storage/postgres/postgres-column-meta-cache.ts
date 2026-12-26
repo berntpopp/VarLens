@@ -1,7 +1,11 @@
 import { offeredFilterValues } from '../../../shared/config/severity.config'
+import type { PoolClient } from 'pg'
 import type { FilterOptions } from '../../../shared/types/api'
-import type { ColumnFilterMeta } from '../../../shared/types/column-filters'
-import { toNumber } from './identifiers'
+import {
+  COHORT_DISTINCT_VALUES_LIMIT,
+  type ColumnFilterMeta
+} from '../../../shared/types/column-filters'
+import { toNumber } from './row-values'
 
 /**
  * Sprint A PR-3 C4 — read-side helpers for the per-case `cohort_column_meta`
@@ -145,4 +149,32 @@ export function reshapeFilterOptions(rows: ColumnMetaRow[]): FilterOptions {
     maxGnomadAf: gnomadAfMeta?.max ?? null,
     columnMeta
   }
+}
+
+/**
+ * Add the values a changed variant now has to its case's stored value lists, so
+ * the filters offer them. A value no variant has any more stays listed until the
+ * next import: finding that out would scan the case.
+ */
+export async function offerColumnValues(
+  client: Pick<PoolClient, 'query'>,
+  schemaName: string,
+  variantId: number,
+  values: Readonly<Record<string, unknown>>
+): Promise<void> {
+  await client.query(
+    `UPDATE ${schemaName}.cohort_column_meta m
+        SET distinct_count = m.distinct_count + 1,
+            distinct_values = CASE WHEN m.distinct_count < ${COHORT_DISTINCT_VALUES_LIMIT} THEN
+              (SELECT jsonb_agg(v ORDER BY v)
+                 FROM jsonb_array_elements_text(
+                   COALESCE(m.distinct_values, '[]') || to_jsonb(now_has.value)) v)
+            END
+       FROM unnest($2::text[], $3::text[]) AS now_has(column_name, value)
+      WHERE m.case_id = (SELECT case_id FROM ${schemaName}.variants WHERE id = $1)
+        AND m.column_name = now_has.column_name
+        AND now_has.value IS NOT NULL
+        AND (m.distinct_count = 0 OR NOT m.distinct_values ? now_has.value)`,
+    [variantId, Object.keys(values), Object.values(values)]
+  )
 }

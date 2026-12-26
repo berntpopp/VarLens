@@ -62,6 +62,44 @@ describe.skipIf(!isWebBuilt || !HAS_PG)('audit trail end-to-end', () => {
       const read = (await driver.api('tags', 'list')) as InjectResult
       expect(read.statusCode, read.body).toBe(200)
 
+      // Mutations name what they acted on by id, never by content.
+      const seeded = await pool.query<{ id: string }>(
+        `INSERT INTO "${driver.schema}".cases (name, file_path, file_size, created_at, variant_count)
+           VALUES ('Mustermann', '/tmp/x.vcf', 0, 0, 0) RETURNING id`
+      )
+      const caseId = Number(seeded.rows[0].id)
+      const comment = (await driver.api(
+        'caseComments',
+        'create',
+        caseId,
+        'Clinical Note',
+        'Mustermann seen today'
+      )) as InjectResult
+      expect(comment.statusCode, comment.body).toBe(200)
+      expect(comment.headers['cache-control']).toBe('no-store')
+      const commentId = Number((comment.json() as { id: number }).id)
+      const metadata = (await driver.api('caseMetadata', 'upsert', caseId, {
+        sex: 'female'
+      })) as InjectResult
+      expect(metadata.statusCode, metadata.body).toBe(200)
+      const deleted = (await driver.api('caseComments', 'delete', commentId)) as InjectResult
+      expect(deleted.statusCode, deleted.body).toBe(200)
+      const targets = await pool.query<{ entity_key: string; new_value: string }>(
+        `SELECT entity_key, new_value FROM varlens_audit.audit_log
+          WHERE project_schema = $1 AND entity_key LIKE 'case-%' ORDER BY id`,
+        [driver.schema]
+      )
+      expect(targets.rows.map((row) => JSON.parse(row.new_value) as unknown)).toEqual([
+        {
+          success: true,
+          method: 'case-comments:create',
+          case_id: caseId,
+          object_id: commentId
+        },
+        { success: true, method: 'case-metadata:upsert', case_id: caseId },
+        { success: true, method: 'case-comments:delete', case_id: caseId, object_id: commentId }
+      ])
+
       // 3: a failed login attempt (public route, no session).
       const failedLogin = (await driver.app.inject({
         method: 'POST',

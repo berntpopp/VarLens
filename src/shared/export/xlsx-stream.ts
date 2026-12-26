@@ -9,7 +9,8 @@
  * it can report the final row count.
  *
  * Excel caps a sheet at 1 048 576 rows; rows beyond `MAX_XLSX_DATA_ROWS` are
- * not written and the info sheet says the export was truncated.
+ * not written and the info sheet says the export was truncated. A text over
+ * Excel's cell limit is shortened, says so at its start, and is counted.
  */
 import { zipStream, type ZipEntrySource } from './zip-stream'
 
@@ -25,11 +26,16 @@ export interface XlsxStreamResult {
   /** Rows written to the data sheet (excluding the header). */
   rowCount: number
   truncated: boolean
+  /** Data cells holding only the beginning of their text; unset when none does. */
+  shortenedCells?: number
 }
 
 /** Header row + data rows must fit Excel's 1 048 576-row sheet. */
 export const MAX_XLSX_DATA_ROWS = 1_048_575
-const MAX_CELL_CHARS = 32_767
+/** Longest text Excel accepts in a cell. */
+export const MAX_CELL_CHARS = 32_767
+/** Start of a shortened cell: a cut allele must not look like a real one. */
+export const SHORTENED_CELL_MARK = '[Shortened'
 const FLUSH_CHARS = 64 * 1024
 // XML 1.0 forbids most C0 control characters even when escaped.
 // eslint-disable-next-line no-control-regex
@@ -55,15 +61,20 @@ function columnName(index: number): string {
   return name
 }
 
+function fitCell(text: string): string {
+  if (text.length <= MAX_CELL_CHARS) return text
+  const mark = `${SHORTENED_CELL_MARK} from ${text.length.toLocaleString('en-US')} characters] `
+  // No half of a surrogate pair at the cut.
+  return mark + text.slice(0, MAX_CELL_CHARS - mark.length).replace(/[\uD800-\uDBFF]$/, '')
+}
+
 function cellXml(ref: string, value: XlsxCell, style: number): string {
   const s = style > 0 ? ` s="${style}"` : ''
   if (value === null || value === undefined || value === '') return ''
   if (typeof value === 'number' && Number.isFinite(value)) {
     return `<c r="${ref}"${s}><v>${value}</v></c>`
   }
-  const text = String(value)
-  const clipped = text.length > MAX_CELL_CHARS ? text.slice(0, MAX_CELL_CHARS) : text
-  return `<c r="${ref}"${s} t="inlineStr"><is><t xml:space="preserve">${escapeXml(clipped)}</t></is></c>`
+  return `<c r="${ref}"${s} t="inlineStr"><is><t xml:space="preserve">${escapeXml(fitCell(String(value)))}</t></is></c>`
 }
 
 function rowXml(
@@ -95,6 +106,11 @@ async function* sheetXml(sheet: XlsxSheetSpec, result: XlsxStreamResult): AsyncG
       break
     }
     result.rowCount += 1
+    for (const cell of cells) {
+      if (typeof cell === 'string' && cell.length > MAX_CELL_CHARS) {
+        result.shortenedCells = (result.shortenedCells ?? 0) + 1
+      }
+    }
     buffer += rowXml(columns, result.rowCount + 1, cells)
     if (buffer.length >= FLUSH_CHARS) {
       yield buffer

@@ -1,4 +1,8 @@
-import { test, expect } from '@playwright/test'
+import { type Browser, chromium, expect, type Page, test } from '@playwright/test'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { gunzipSync } from 'zlib'
 import {
   type LaunchPackagedAppResult,
   launchPackagedLinuxApp
@@ -43,5 +47,107 @@ test('packaged Linux binary boots with fuses flipped', async ({}, testInfo) => {
     if (launched !== undefined) {
       await launched.cleanup()
     }
+  }
+})
+
+const APP_URL = 'app://varlens/index.html'
+
+/** Launches the package and attaches to its page. The fuses block Node's inspector, not Chromium's. */
+async function openPackagedPage(
+  isolationRoot?: string
+): Promise<{ launched: LaunchPackagedAppResult; browser: Browser; window: Page }> {
+  const launched = await launchPackagedLinuxApp(
+    /DevTools listening on/,
+    30_000,
+    ['--remote-debugging-port=0'],
+    isolationRoot
+  )
+  try {
+    const port = launched.collectedLines.join('\n').match(/ws:\/\/127\.0\.0\.1:(\d+)/)![1]
+    const endpoint = `http://127.0.0.1:${port}`
+    const pages = async (): Promise<string[]> => {
+      const targets = (await (await fetch(`${endpoint}/json/list`)).json()) as { url: string }[]
+      return targets.map((target) => target.url)
+    }
+    // Attaching fails while the page that moves old settings is closing.
+    await expect.poll(pages, { timeout: 30_000 }).toEqual([APP_URL])
+    const browser = await chromium.connectOverCDP(endpoint)
+    const window = browser.contexts()[0].pages()[0]
+    await window.waitForSelector('.v-application')
+    return { launched, browser, window }
+  } catch (error) {
+    await launched.cleanup()
+    throw error
+  }
+}
+
+test('packaged renderer cannot read local files', async () => {
+  test.setTimeout(60_000)
+  const { launched, browser, window } = await openPackagedPage()
+
+  try {
+    const read = (url: string) =>
+      window.evaluate(
+        (target) =>
+          fetch(target).then(
+            (response) => response.text(),
+            (error: unknown) => String(error)
+          ),
+        url
+      )
+    expect(await read(APP_URL)).toContain('<!doctype html>')
+    expect(await read('file:///etc/hosts')).toBe('TypeError: Failed to fetch')
+
+    // Not only the CSP stands in the way.
+    const session = await window.context().newCDPSession(window)
+    await session.send('Page.setBypassCSP', { enabled: true })
+    await window.reload()
+    await window.waitForSelector('.v-application')
+    expect(await read('file:///etc/hosts')).toBe('TypeError: Failed to fetch')
+  } finally {
+    await browser.close()
+    await launched.cleanup()
+  }
+})
+
+// Against the package: only there do file:// pages lose their localStorage.
+test('packaged app keeps the settings stored under the file:// origin (#745)', async () => {
+  test.setTimeout(120_000)
+  const isolationRoot = mkdtempSync(join(tmpdir(), 'varlens-packaged-storage-'))
+  const fixture = 'tests/fixtures/file-origin-storage'
+  const leveldb = join(isolationRoot, 'user-data', 'Local Storage', 'leveldb')
+  mkdirSync(leveldb, { recursive: true })
+  for (const name of readdirSync(fixture)) {
+    writeFileSync(join(leveldb, name.slice(0, -3)), gunzipSync(readFileSync(join(fixture, name))))
+  }
+
+  /** Starts the app, answers with what `inPage` returns, and quits, which saves the changes. */
+  const start = async (inPage: () => string[]): Promise<string[]> => {
+    const { launched, browser, window } = await openPackagedPage(isolationRoot)
+    try {
+      await expect(window.locator('.v-application')).toHaveClass(/v-theme--warmDark/)
+      return await window.evaluate(inPage)
+    } finally {
+      await browser.close()
+      await launched.cleanup()
+    }
+  }
+
+  try {
+    const marker = join(isolationRoot, 'user-data', 'renderer-storage-migrated')
+    const first = await start(() => {
+      localStorage.removeItem('latin')
+      return Object.keys(localStorage)
+    })
+    expect(first).toContain('filler')
+    expect(existsSync(marker)).toBe(false)
+
+    // The next start finds the move on disk; what was removed stays removed.
+    const second = await start(() => Object.keys(localStorage))
+    expect(second).toContain('filler')
+    expect(second).not.toContain('latin')
+    expect(existsSync(marker)).toBe(true)
+  } finally {
+    rmSync(isolationRoot, { recursive: true, force: true })
   }
 })

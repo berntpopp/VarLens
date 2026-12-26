@@ -8,8 +8,12 @@ import { parentPort } from 'worker_threads'
 import Database from 'better-sqlite3-multiple-ciphers'
 import type { Database as DatabaseType } from 'better-sqlite3-multiple-ciphers'
 import { DATABASE_CONFIG } from '../../shared/config'
+import { fillCompoundHetIndexStep, registerBitAggregates } from '../database/compound-het-index'
+import { applyMmapSize } from '../database/mmap-size'
 import { assertNotHexLiteralKey } from '../database/sqlcipher-key-guard'
 import { repairInterruptedImportSession } from './import-finalization'
+import { runWithWriteLock } from './write-lock'
+import { runCompoundHetSteps } from '../../shared/sql/compound-het-fill-sql'
 import {
   REBUILD_VARIANT_SUMMARY_SQL,
   UPDATE_PER_CASE_ANNOTATION_FLAGS_SQL,
@@ -20,6 +24,8 @@ import {
 export interface RebuildWorkerRequest {
   dbPath: string
   encryptionKey?: string
+  /** Fill the compound-het index (compound-het-index.ts) instead; the summary stays as it is. */
+  task?: 'compound_het_index'
 }
 
 /**
@@ -80,14 +86,24 @@ function emitPhase(phase: RebuildPhase): void {
   port.postMessage(response)
 }
 
-port.on('message', (msg: RebuildWorkerRequest) => {
+/** In short steps: other writers get the lock in between (SQLite asks for it every 100 ms). */
+async function fillIndex(db: DatabaseType): Promise<void> {
+  registerBitAggregates(db)
+  const isFilled = await runCompoundHetSteps(
+    (size) => fillCompoundHetIndexStep(db, size, (work) => runWithWriteLock(db, work)),
+    150
+  )
+  if (isFilled) db.exec('ANALYZE compound_het_carriers')
+}
+
+port.on('message', async (msg: RebuildWorkerRequest) => {
   let db: DatabaseType | null = null
   try {
     if (msg.encryptionKey !== undefined && msg.encryptionKey !== '') {
       assertNotHexLiteralKey(msg.encryptionKey)
     }
 
-    db = new Database(msg.dbPath)
+    db = new Database(msg.dbPath, { fileMustExist: true })
 
     if (msg.encryptionKey !== undefined && msg.encryptionKey !== '') {
       const safeKey = msg.encryptionKey.split("'").join("''")
@@ -101,30 +117,37 @@ port.on('message', (msg: RebuildWorkerRequest) => {
     db.pragma(`cache_size = ${DATABASE_CONFIG.CACHE_SIZE_KB}`)
     const isEncrypted = msg.encryptionKey !== undefined && msg.encryptionKey !== ''
     db.pragma(isEncrypted ? 'temp_store = MEMORY' : 'temp_store = DEFAULT')
-    db.pragma(`mmap_size = ${DATABASE_CONFIG.MMAP_SIZE_BYTES}`)
+    applyMmapSize(db)
     db.pragma(`analysis_limit = ${DATABASE_CONFIG.ANALYSIS_LIMIT}`)
 
-    // Before the rebuild: it clears the marker this keys off.
-    repairInterruptedImportSession(db)
+    if (msg.task === 'compound_het_index') {
+      await fillIndex(db)
+      port.postMessage({ type: 'complete' } satisfies RebuildWorkerResponse)
+      return
+    }
 
-    db.transaction(() => {
+    // Before the rebuild: it clears the marker this keys off.
+    const workerDb = db
+    await runWithWriteLock(workerDb, () => repairInterruptedImportSession(workerDb))
+
+    await runWithWriteLock(workerDb, () => {
       // Phase 1/3 — largest phase, the big INSERT-SELECT rebuilding the
       // per-variant cohort summary table. Typically 60-80 % of rebuild time.
       emitPhase('variant_summary')
-      db!.exec(REBUILD_VARIANT_SUMMARY_SQL)
+      workerDb.exec(REBUILD_VARIANT_SUMMARY_SQL)
       // Part of the same phase: fold per-case stars/comments/ACMG calls into
       // the flags, as CohortSummaryService.rebuild() does.
-      db!.exec(UPDATE_PER_CASE_ANNOTATION_FLAGS_SQL)
+      workerDb.exec(UPDATE_PER_CASE_ANNOTATION_FLAGS_SQL)
 
       // Phase 2/3 — smaller INSERT-SELECT rebuilding the gene-level burden
       // summary table. Typically ~20 % of rebuild time.
       emitPhase('gene_burden')
-      db!.exec(REBUILD_GENE_BURDEN_SQL)
+      workerDb.exec(REBUILD_GENE_BURDEN_SQL)
 
       // UPDATE_META_SQL is a handful of UPDATEs and runs in single-digit
       // milliseconds — not worth a phase entry.
-      db!.exec(UPDATE_META_SQL)
-    })()
+      workerDb.exec(UPDATE_META_SQL)
+    })
 
     // Phase 3/3 — ANALYZE on both summary tables. Runs outside the
     // transaction so it can release locks sooner. Combined into one phase

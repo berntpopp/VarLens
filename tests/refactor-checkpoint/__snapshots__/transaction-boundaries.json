@@ -15,7 +15,7 @@
     {
       "file": "src/main/database/BaseRepository.ts",
       "callerFunction": "runTransaction",
-      "assignedTo": "transactionFn"
+      "assignedTo": null
     },
     {
       "file": "src/main/database/cohort-summary-case-add.ts",
@@ -38,19 +38,19 @@
       "assignedTo": null
     },
     {
-      "file": "src/main/database/CohortSummaryService.ts",
-      "callerFunction": "incrementalAdd",
-      "assignedTo": "addTransaction"
-    },
-    {
-      "file": "src/main/database/CohortSummaryService.ts",
-      "callerFunction": "incrementalRemove",
-      "assignedTo": "removeTransaction"
+      "file": "src/main/database/cohort.ts",
+      "callerFunction": "getCohortVariants",
+      "assignedTo": null
     },
     {
       "file": "src/main/database/CohortSummaryService.ts",
       "callerFunction": "rebuild",
       "assignedTo": "rebuildTransaction"
+    },
+    {
+      "file": "src/main/database/compound-het-index-migration.ts",
+      "callerFunction": "migrateCompoundHetIndex",
+      "assignedTo": null
     },
     {
       "file": "src/main/database/contig-naming-migration.ts",
@@ -65,7 +65,12 @@
     {
       "file": "src/main/database/DatabaseService.ts",
       "callerFunction": "runTransaction",
-      "assignedTo": "transactionFn"
+      "assignedTo": null
+    },
+    {
+      "file": "src/main/database/fts-trigger-management.ts",
+      "callerFunction": "migrateVariantTermsFts",
+      "assignedTo": null
     },
     {
       "file": "src/main/database/GeneListRepository.ts",
@@ -85,12 +90,27 @@
     {
       "file": "src/main/database/migrations.ts",
       "callerFunction": "runMigrations",
+      "assignedTo": null
+    },
+    {
+      "file": "src/main/database/migrations.ts",
+      "callerFunction": "runMigrations",
       "assignedTo": "cleanupTransaction"
     },
     {
       "file": "src/main/database/migrations.ts",
       "callerFunction": "runMigrations",
       "assignedTo": "seedTransaction"
+    },
+    {
+      "file": "src/main/database/numeric-text-migration.ts",
+      "callerFunction": "migrateNumericText",
+      "assignedTo": "repaired"
+    },
+    {
+      "file": "src/main/database/sequence-end-migration.ts",
+      "callerFunction": "migrateSequenceEnds",
+      "assignedTo": null
     },
     {
       "file": "src/main/database/severity-rank-migration.ts",
@@ -148,11 +168,6 @@
       "assignedTo": null
     },
     {
-      "file": "src/main/workers/delete-operations.ts",
-      "callerFunction": "deleteCasesIncrementally",
-      "assignedTo": "deleteOne"
-    },
-    {
       "file": "src/main/workers/import-pipeline.ts",
       "callerFunction": "prepareStatements",
       "assignedTo": "insertBatch"
@@ -160,16 +175,6 @@
     {
       "file": "src/main/workers/import-recovery.ts",
       "callerFunction": "discardInterruptedImports",
-      "assignedTo": null
-    },
-    {
-      "file": "src/main/workers/import-worker.ts",
-      "callerFunction": "publishCase",
-      "assignedTo": null
-    },
-    {
-      "file": "src/main/workers/rebuild-summary-worker.ts",
-      "callerFunction": "<anonymous>",
       "assignedTo": null
     },
     {

@@ -3,6 +3,7 @@
  * the query cache, and the writes that refetch them.
  */
 
+import { refusalOf } from '../helpers/guarded-save'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { ref } from 'vue'
 import type { Pinia } from 'pinia'
@@ -12,6 +13,7 @@ import type { CaseMetricWithDefinition, MetricDefinition } from '../../../src/sh
 import { invalidateServerData } from '../../../src/renderer/src/queries/invalidation'
 import { useDatabaseStore } from '../../../src/renderer/src/stores/databaseStore'
 import { createQueryPinia, withQueries } from '../helpers/with-queries'
+import { letPass } from '../helpers/read-pause'
 
 vi.mock('../../../src/renderer/src/services/LogService', () => ({
   logService: { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() }
@@ -28,6 +30,8 @@ const definition = (id: number, name = `metric ${id}`): MetricDefinition =>
   ({ id, name, category: 'QC', value_type: 'numeric' }) as MetricDefinition
 
 const failure = { code: 'DB_ERROR', message: 'boom', userMessage: 'boom' }
+
+const NONE = { numeric_value: [null], text_value: [null], date_value: [null] }
 
 describe('useCaseMetrics', () => {
   const listDefinitions = vi.fn()
@@ -124,14 +128,35 @@ describe('useCaseMetrics', () => {
     await flushPromises()
 
     listForCase.mockResolvedValue([metric(1), metric(1, 8)])
-    await upsertMetric(8, { numeric_value: 30 })
-    expect(upsert).toHaveBeenCalledWith(1, 8, { numeric_value: 30 })
+    await upsertMetric(8, { numeric_value: 30 }, null)
+    expect(upsert).toHaveBeenCalledWith(1, 8, { numeric_value: 30 }, NONE)
     expect(metrics.value).toHaveLength(2)
 
     listForCase.mockResolvedValue([metric(1, 8)])
-    await deleteMetric(7)
-    expect(remove).toHaveBeenCalledWith(1, 7)
+    await deleteMetric(metric(1))
+    expect(remove).toHaveBeenCalledWith(1, 7, NONE)
     expect(metrics.value).toEqual([metric(1, 8)])
+  })
+
+  it('a value stored meanwhile is not overwritten, and is shown', async () => {
+    const { metrics, upsertMetric } = mountMetrics()
+    await flushPromises()
+    const theirs = { ...metric(1), numeric_value: 99, text_value: null, date_value: null }
+    listForCase.mockResolvedValue([theirs])
+    const saves: unknown[] = []
+    upsert.mockImplementation(async (_case, _metric, value, expected) => {
+      const refusal = refusalOf(expected, theirs, value)
+      if (refusal === null) saves.push(value)
+      return (refusal ?? theirs) as never
+    })
+
+    await expect(upsertMetric(7, { numeric_value: 30 }, metric(1))).rejects.toThrow('meanwhile')
+    await expect(upsertMetric(7, { numeric_value: 30 }, null)).rejects.toThrow('meanwhile')
+    expect(saves).toEqual([])
+    expect(metrics.value).toEqual([theirs])
+    letPass(2000)
+    await upsertMetric(7, { numeric_value: 30 }, theirs)
+    expect(saves).toEqual([{ numeric_value: 30 }])
   })
 
   it('creating a definition returns it and refetches the catalog', async () => {
@@ -149,11 +174,11 @@ describe('useCaseMetrics', () => {
     listForCase.mockClear()
 
     remove.mockResolvedValue(failure)
-    await expect(deleteMetric(7)).rejects.toMatchObject({ code: 'DB_ERROR' })
+    await expect(deleteMetric(metric(1))).rejects.toMatchObject({ code: 'DB_ERROR' })
     expect(listForCase).not.toHaveBeenCalled()
 
-    listForCase.mockResolvedValue(failure)
-    await expect(upsertMetric(7, { numeric_value: 1 })).resolves.toBeUndefined()
+    listForCase.mockResolvedValueOnce([metric(1)]).mockResolvedValue(failure)
+    await expect(upsertMetric(7, { numeric_value: 1 }, metric(1))).resolves.toBeUndefined()
     expect(metrics.value).toEqual([metric(1)])
   })
 })

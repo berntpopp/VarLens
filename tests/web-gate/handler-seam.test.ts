@@ -105,7 +105,7 @@ const EXPECTED_ROUTE_OVERRIDE_MODULES = new Set([
 // Per-override-key seam analyzer (ts-morph)
 // ---------------------------------------------------------------------------
 
-type KeyVerdict = 'passthrough' | 'shared-logic' | 'unsupported' | 'inline'
+type KeyVerdict = 'passthrough' | 'shared-logic' | 'unsupported' | 'run-status' | 'inline'
 
 /**
  * Returns the set of function names imported from any `handlers/<x>-logic`
@@ -146,6 +146,8 @@ function propCallsUnsupported(prop: import('ts-morph').Node): boolean {
  *   'passthrough'   — exactly one executor.execute() call whose `type` matches the key
  *   'shared-logic'  — at least one call to a function imported from a *-logic module
  *   'unsupported'   — calls unsupportedWebCapability() (web-disabled method), no real work
+ *   'run-status'    — nothing but runStatusHandler(<registry>): the web-only poll of an
+ *                     accepted run (accept-run.ts), which has no desktop counterpart
  *   'inline'        — anything else (multi-call, type-mismatch, inline event logic, etc.)
  */
 // Loading the tsconfig.node.json program is the expensive part (seconds per
@@ -199,6 +201,8 @@ function analyzeOverrideKeysUncached(routePath: string): Record<string, KeyVerdi
       verdicts[key] = 'shared-logic'
     } else if (execCalls === 1 && callsTypeKey) {
       verdicts[key] = 'passthrough'
+    } else if (/^'[^']+':\s*runStatusHandler\(\w+\)$/.test(propText)) {
+      verdicts[key] = 'run-status'
     } else if (execCalls === 0 && propCallsUnsupported(prop)) {
       // Genuinely web-disabled: 501s with no executor work. Requiring zero
       // execute() calls keeps a key that does real (multi-call) orchestration

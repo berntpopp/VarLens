@@ -235,8 +235,10 @@ export class PostgresVcfImportRepository {
       `INSERT INTO ${this.schemaName}."case_data_info" AS cdi
          (case_id, import_file_name, import_file_type, field_dictionary, created_at, updated_at)
        VALUES ($1, $2, $3, $5, $4, $4)
-       ON CONFLICT (case_id) DO UPDATE SET import_file_name = EXCLUDED.import_file_name,
-         import_file_type = EXCLUDED.import_file_type, updated_at = EXCLUDED.updated_at,
+       ON CONFLICT (case_id) DO UPDATE SET
+         import_file_name = COALESCE(cdi.import_file_name, EXCLUDED.import_file_name),
+         import_file_type = COALESCE(cdi.import_file_type, EXCLUDED.import_file_type),
+         updated_at = EXCLUDED.updated_at,
          field_dictionary = CASE WHEN EXCLUDED.field_dictionary IS NULL THEN cdi.field_dictionary
            ELSE (COALESCE(cdi.field_dictionary::jsonb, '{}'::jsonb)
              || EXCLUDED.field_dictionary::jsonb)::text END`,

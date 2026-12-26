@@ -989,22 +989,22 @@ describe('database lifecycle logic', () => {
   })
 
   describe('setRecoveryPassphrase', () => {
-    it('throws a typed DatabaseError when no database is currently open', () => {
+    it('throws a typed DatabaseError when no database is currently open', async () => {
       const manager = { getCurrentPath: vi.fn().mockReturnValue(null) }
       const keyStore = { setPassphraseForVerifiedDek: vi.fn(), getKeyIdForPath: vi.fn() }
 
-      expect(() =>
+      await expect(
         logic.setRecoveryPassphrase('my recovery passphrase', () => manager as never, keyStore)
-      ).toThrow(DatabaseError)
-      expect(() =>
+      ).rejects.toThrow(DatabaseError)
+      await expect(
         logic.setRecoveryPassphrase('my recovery passphrase', () => manager as never, keyStore)
-      ).toThrow('No database is currently open.')
+      ).rejects.toThrow('No database is currently open.')
 
       expect(keyStore.getKeyIdForPath).not.toHaveBeenCalled()
       expect(keyStore.setPassphraseForVerifiedDek).not.toHaveBeenCalled()
     })
 
-    it('throws a distinct typed DatabaseError when the open database has no managed key', () => {
+    it('throws a distinct typed DatabaseError when the open database has no managed key', async () => {
       const manager = { getCurrentPath: vi.fn().mockReturnValue('/tmp/explicit-password.db') }
       const keyStore = {
         setPassphraseForVerifiedDek: vi.fn(),
@@ -1013,7 +1013,11 @@ describe('database lifecycle logic', () => {
 
       let thrown: unknown
       try {
-        logic.setRecoveryPassphrase('my recovery passphrase', () => manager as never, keyStore)
+        await logic.setRecoveryPassphrase(
+          'my recovery passphrase',
+          () => manager as never,
+          keyStore
+        )
       } catch (e) {
         thrown = e
       }
@@ -1024,7 +1028,7 @@ describe('database lifecycle logic', () => {
       expect(keyStore.setPassphraseForVerifiedDek).not.toHaveBeenCalled()
     })
 
-    it('throws a typed DatabaseError when the key-store cannot resolve the DEK to wrap', () => {
+    it('throws a typed DatabaseError when the key-store cannot resolve the DEK to wrap', async () => {
       const manager = {
         getCurrentPath: vi.fn().mockReturnValue('/tmp/varlens.db'),
         getCurrent: vi.fn().mockReturnValue({ getEncryptionKey: () => 'a'.repeat(64) })
@@ -1036,9 +1040,9 @@ describe('database lifecycle logic', () => {
           .mockReturnValue({ ok: false, reason: 'cannot-resolve-dek' })
       }
 
-      expect(() =>
+      await expect(
         logic.setRecoveryPassphrase('my recovery passphrase', () => manager as never, keyStore)
-      ).toThrow(DatabaseError)
+      ).rejects.toThrow(DatabaseError)
       expect(keyStore.setPassphraseForVerifiedDek).toHaveBeenCalledWith(
         'key-1',
         'a'.repeat(64),
@@ -1046,7 +1050,7 @@ describe('database lifecycle logic', () => {
       )
     })
 
-    it('succeeds non-destructively: calls only keyStore.setPassphrase, never a rekey/database-write path', () => {
+    it('succeeds non-destructively: calls only keyStore.setPassphrase, never a rekey/database-write path', async () => {
       const manager = {
         getCurrentPath: vi.fn().mockReturnValue('/tmp/varlens.db'),
         getCurrent: vi.fn().mockReturnValue({ getEncryptionKey: () => 'a'.repeat(64) }),
@@ -1059,7 +1063,7 @@ describe('database lifecycle logic', () => {
         setPassphraseForVerifiedDek: vi.fn().mockReturnValue({ ok: true, sidecarWritten: true })
       }
 
-      const result = logic.setRecoveryPassphrase(
+      const result = await logic.setRecoveryPassphrase(
         'my recovery passphrase',
         () => manager as never,
         keyStore
@@ -1081,7 +1085,7 @@ describe('database lifecycle logic', () => {
       expect(manager.switchDatabase).not.toHaveBeenCalled()
     })
 
-    it('still reports success when the passphrase wrap succeeds but the sidecar write fails', () => {
+    it('still reports success when the passphrase wrap succeeds but the sidecar write fails', async () => {
       const manager = {
         getCurrentPath: vi.fn().mockReturnValue('/tmp/varlens.db'),
         getCurrent: vi.fn().mockReturnValue({ getEncryptionKey: () => 'a'.repeat(64) })
@@ -1091,7 +1095,7 @@ describe('database lifecycle logic', () => {
         setPassphraseForVerifiedDek: vi.fn().mockReturnValue({ ok: true, sidecarWritten: false })
       }
 
-      const result = logic.setRecoveryPassphrase(
+      const result = await logic.setRecoveryPassphrase(
         'my recovery passphrase',
         () => manager as never,
         keyStore
@@ -1122,18 +1126,24 @@ describe('managed database deletion', () => {
       const created = keyStore.createManagedKey(dbPath)
       expect(created.ok).toBe(true)
       if (!created.ok) throw new Error('expected managed key')
-      expect(keyStore.setPassphrase(created.keyId, 'recovery').ok).toBe(true)
+      expect((await keyStore.setPassphrase(created.keyId, 'recovery')).ok).toBe(true)
 
       const manager = {
         getRecentDatabases: () => [{ path: dbPath }],
         getCurrentPath: () => null,
+        whileFileIsDeleted: vi.fn(async (_path: string, remove: () => Promise<unknown>) => {
+          expect(existsSync(dbPath)).toBe(true)
+          const result = await remove()
+          expect(existsSync(recoverySidecarPathFor(dbPath))).toBe(false)
+          expect(keyStore.getKeyIdForPath(dbPath)).toBeNull()
+          return result
+        }),
         removeRecentDatabase: vi.fn()
       }
       await logic.deleteDbFile(dbPath, () => manager as never, keyStore)
 
+      expect(manager.whileFileIsDeleted).toHaveBeenCalledWith(dbPath, expect.any(Function))
       expect(existsSync(dbPath)).toBe(false)
-      expect(existsSync(recoverySidecarPathFor(dbPath))).toBe(false)
-      expect(keyStore.getKeyIdForPath(dbPath)).toBeNull()
       expect(keyStore.createManagedKey(dbPath).ok).toBe(true)
     } finally {
       rmSync(tmpDir, { recursive: true, force: true })

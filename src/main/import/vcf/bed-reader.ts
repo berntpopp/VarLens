@@ -1,5 +1,5 @@
 import { createInterface } from 'node:readline'
-import { statSync } from 'node:fs'
+import { sourceStats } from '../source-file'
 import { createCappedLineStream, DecompressedSizeExceededError } from '../stream-utils'
 
 export interface BedEntry {
@@ -96,13 +96,12 @@ export async function* readBedEntries(
   if (!Number.isSafeInteger(maxEntries) || maxEntries <= 0) {
     throw new TypeError('BED entry cap must be a positive safe integer')
   }
-  // Fail synchronously before createReadStream can emit an open error after a
-  // rejected consumer has already settled. The size check also rejects a
-  // plainly oversized BED before reading its sparse/zero-filled contents.
-  if (statSync(filePath).size > maxDecompressedBytes) {
+  // The size check rejects a plainly oversized BED before reading its
+  // sparse/zero-filled contents.
+  if ((await sourceStats(filePath)).size > maxDecompressedBytes) {
     throw new DecompressedSizeExceededError(maxDecompressedBytes)
   }
-  const { stream } = createCappedLineStream(filePath, { maxDecompressedBytes })
+  const { stream } = await createCappedLineStream(filePath, { maxDecompressedBytes })
   const lines = createInterface({ input: stream, crlfDelay: Infinity })
   let streamError: Error | null = null
 

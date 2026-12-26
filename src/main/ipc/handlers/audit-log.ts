@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { wrapHandler } from '../errorHandler'
+import { readDb } from '../../database/read-db'
 import type { HandlerDependencies } from '../types'
 import type { AuditActionType, AuditEntityType } from '../../database/types'
 import { mainLogger } from '../../services/MainLogger'
@@ -81,8 +82,7 @@ export function registerAuditLogHandlers({
           params: [validated.data]
         })
       }
-      const db = getDb()
-      return db.auditLog.getByEntityKey(validated.data)
+      return await readDb(getDb(), 'audit:getByEntity', validated.data)
     })
   })
 
@@ -105,8 +105,7 @@ export function registerAuditLogHandlers({
           params: [validated.data as AuditQueryParams]
         })
       }
-      const db = getDb()
-      return db.auditLog.query(validated.data as AuditQueryParams)
+      return await readDb(getDb(), 'audit:query', validated.data as AuditQueryParams)
     })
   })
 }

@@ -1,105 +1,23 @@
 /**
- * Module-level annotation cache shared by every `useAnnotations()` caller.
- * Owns the LRU cache, loading flags, generation counters and db/case/build scope tracking.
+ * The annotation rows the renderer knows, shared by every view and editor.
+ *
+ * One entry per database row: a case annotation is addressed by case and
+ * variant id, a global one by genome build and coordinates (#577). A row
+ * therefore means the same whatever case, build or tab is open, and nothing
+ * here has to follow the view. What is shown is the last value the database
+ * confirmed plus the writes it has not answered yet.
+ *
+ * Reading is done here, loading in `annotation-loads.ts`, and writing only in
+ * `annotation-writes.ts`.
  */
-
 import { shallowRef, triggerRef } from 'vue'
 import type {
-  VariantAnnotation,
-  CaseVariantAnnotation
+  CaseVariantAnnotation,
+  VariantAnnotation
 } from '../../../shared/types/database-entities'
-import { useDatabaseStore } from '../stores/databaseStore'
 import { LruMap } from '../../../shared/utils/lru-map'
-
-export interface AnnotationCache {
-  global: VariantAnnotation | null
-  perCase: CaseVariantAnnotation | null
-}
-
-export * from './annotation-mutation-tracker'
-import {
-  allocateLoadSeq,
-  clearMutationTracker,
-  cleanupUnloadedPerCaseVariant,
-  resetMutationTracker,
-  getPerCaseSlotOwner,
-  perCaseSlotKey,
-  perCaseByVariantId,
-  loadedPerCaseByVariantId,
-  type SlotValue,
-  type SlotPatch,
-  perCaseSlotOwners,
-  inFlightMutations,
-  deletePerCaseForCoordKey,
-  bumpCaseVariantVersion,
-  deleteLoadingVariantId,
-  markLoadSeqAccepted,
-  reconcileBulkTriageKey,
-  retireCaseVariantTracking,
-  retireCoordLoadSeqs
-} from './annotation-mutation-tracker'
-
-export type AnnotationSlot = keyof AnnotationCache
-
-export function otherSlot(slot: AnnotationSlot): AnnotationSlot {
-  return slot === 'perCase' ? 'global' : 'perCase'
-}
-
-export function readSlot(
-  entry: AnnotationCache,
-  slot: AnnotationSlot | { kind: 'case' | 'global' }
-): SlotValue | null {
-  return (typeof slot === 'string' ? slot : slotOf(slot)) === 'perCase'
-    ? entry.perCase
-    : entry.global
-}
-
-export function writeSlot(
-  entry: AnnotationCache,
-  slot: AnnotationSlot | { kind: 'case' | 'global' },
-  value: SlotValue | null
-): void {
-  if ((typeof slot === 'string' ? slot : slotOf(slot)) === 'perCase') {
-    entry.perCase = value as CaseVariantAnnotation | null
-  } else {
-    entry.global = value as VariantAnnotation | null
-  }
-}
-
-export function slotOf(scope: { kind: 'case' | 'global' }): AnnotationSlot {
-  return scope.kind === 'case' ? 'perCase' : 'global'
-}
-
-export function slotIdentity(
-  scope: { kind: 'case'; caseId: number; variantId: number } | { kind: 'global' }
-): SlotPatch {
-  return scope.kind === 'case' ? { case_id: scope.caseId, variant_id: scope.variantId } : {}
-}
-
-export function mergeServerSlot(
-  current: AnnotationCache | undefined,
-  scope: { kind: 'case' | 'global' },
-  updated: SlotValue
-): AnnotationCache {
-  return scope.kind === 'case'
-    ? { global: current?.global ?? null, perCase: updated as CaseVariantAnnotation }
-    : { global: updated as VariantAnnotation, perCase: current?.perCase ?? null }
-}
-
-export function rollBackSlot(
-  current: AnnotationCache,
-  scope: { kind: 'case'; caseId: number; variantId: number } | { kind: 'global' },
-  rollback: SlotPatch | 'restore-previous',
-  base: SlotValue | null
-): void {
-  const value =
-    rollback === 'restore-previous'
-      ? base
-      : base === null
-        ? ({ ...slotIdentity(scope), ...rollback } as SlotValue)
-        : ({ ...readSlot(current, scope), ...rollback } as SlotValue)
-  writeSlot(current, scope, value)
-}
+import { useDatabaseStore } from '../stores/databaseStore'
+import { createReadValue, type ReadValue } from './read-values'
 
 export interface VariantCoords {
   chr: string
@@ -108,451 +26,297 @@ export interface VariantCoords {
   alt: string
 }
 
-// Maximum number of annotation cache entries before LRU eviction
-export const MAX_CACHE_SIZE = 5000
+export type CaseRowRef = VariantCoords & { kind: 'case'; caseId: number; variantId: number }
+export type GlobalRowRef = VariantCoords & { kind: 'global'; build: string }
+/** One row of `case_variant_annotations` or `variant_annotations`. */
+export type AnnotationRowRef = CaseRowRef | GlobalRowRef
 
-// Cache annotations by variant key (chr:pos:ref:alt)
-// shallowRef avoids deep reactive proxies on 5000+ Map entries
-// Exported so useVariantRowViewModel can read it for precomputed row state
-const lruCache = new LruMap<string, AnnotationCache>(MAX_CACHE_SIZE, (key) => dropKeyState(key))
-export const annotationCache = shallowRef<LruMap<string, AnnotationCache>>(lruCache)
+export type AnnotationRow = Partial<CaseVariantAnnotation> & Partial<VariantAnnotation>
 
-// Tracks variant_id mapped to cache key, including for entries whose perCase slot is null
-const cachedVariantIds = new Map<string, number>()
+/** A shown page has two rows per variant; least recently used ones go first. */
+export const MAX_CACHED_ROWS = 10_000
 
-export function getCachedVariantId(key: string): number | undefined {
-  return annotationCache.value.get(key)?.perCase?.variant_id ?? cachedVariantIds.get(key)
-}
+/** What the database confirmed; `null` where it stores nothing. */
+const confirmed = new LruMap<string, AnnotationRow | null>(MAX_CACHED_ROWS, (key) =>
+  outdated.delete(key)
+)
+/** The changing rows, as the user can have read them. */
+const readRows = new LruMap<string, ReadValue<AnnotationRow | null>>(MAX_CACHED_ROWS)
+/** Changes the database has not answered yet, oldest first. */
+const unanswered = new Map<string, AnnotationRow[]>()
+/** Triggered after every change of the two maps above; read it to depend on them. */
+const changes = shallowRef(0)
 
-export function setCachedVariantId(key: string, variantId: number): void {
-  cachedVariantIds.set(key, variantId)
-}
+/** Rows the cache still shows although another session may have changed them. */
+const outdated = new Set<string>()
+/** Rises whenever rows become outdated: views then load what they show again. */
+export const outdatedCount = shallowRef(0)
 
-// Loading states per variant key
-const loadingStates = shallowRef<Map<string, boolean>>(new Map())
+const coordsOf = ({ chr, pos, ref, alt }: VariantCoords): VariantCoords => ({ chr, pos, ref, alt })
 
-/** Which table a batch load serves: the case table or the cohort (global) table. */
-export type AnnotationBatchKind = 'case' | 'global'
-
-// Generation counters — incremented on page/variant-set change so in-flight
-// batch results from a prior page are discarded when they resolve. One per
-// table: both tables can be alive at once (KeepAlive), and a page change in
-// one must not drop the batch the other is still waiting for.
-const annotationGenerations: Record<AnnotationBatchKind, number> = { case: 0, global: 0 }
-
-// Scope tracking — detect db/case switches and auto-clear stale cache
-let lastDbPath: string | null = null
-let lastCaseId: number | null = null
-let lastBuild: string | null = null
-
-/** Build variant key for cache lookup. */
+/** Locus key of the batch lookup (`chr:pos:ref:alt`). */
 export function variantKey({ chr, pos, ref, alt }: VariantCoords): string {
   return `${chr}:${pos}:${ref}:${alt}`
 }
 
-/**
- * LRU-aware cache setter. Delegates promotion and eviction to LruMap.
- *
- * Uses microtask batching: multiple cacheSet calls in the same tick produce
- * only one triggerRef flush, reducing reactivity churn during batch loads.
- */
-let pendingCacheTrigger = false
-export function cacheSet(key: string, value: AnnotationCache, unloaded?: AnnotationSlot): void {
-  annotationCache.value.set(key, value)
-  if (value.perCase && typeof value.perCase.variant_id === 'number') {
-    cachedVariantIds.set(key, value.perCase.variant_id)
-  } else if (unloaded === 'perCase') {
-    cachedVariantIds.delete(key)
-  }
-  if (unloaded === undefined) unloadedSlots.delete(key)
-  else rememberUnloadedSlot(key, unloaded)
-  if (!pendingCacheTrigger) {
-    pendingCacheTrigger = true
-    Promise.resolve().then(() => {
-      triggerRef(annotationCache)
-      pendingCacheTrigger = false
-    })
-  }
-}
+export const caseRow = (caseId: number, variantId: number, at: VariantCoords): CaseRowRef => ({
+  kind: 'case',
+  caseId,
+  variantId,
+  ...coordsOf(at)
+})
 
-/** Notify watchers after an in-place mutation of a cached entry. */
-export function triggerAnnotationCache(): void {
-  triggerRef(annotationCache)
-}
+/** Null while the build is unknown: the same position is another base in another build. */
+export const globalRow = (build: string | null, at: VariantCoords): GlobalRowRef | null =>
+  build === null ? null : { kind: 'global', build, ...coordsOf(at) }
 
-// Tracks un-fetched slots so views know whether an entry is complete.
-const unloadedSlots = new Map<string, AnnotationSlot>()
-const globalOnlyLoading = new Set<string>()
+const casePrefix = (caseId: number): string => `case:${caseId}:`
+const caseKey = (caseId: number, variantId: number): string => `${casePrefix(caseId)}${variantId}`
+const globalKey = (build: string, at: VariantCoords): string => `global:${build}:${variantKey(at)}`
 
-function rememberUnloadedSlot(key: string, slot: AnnotationSlot): void {
-  // Marks of entries the LRU evicted are dead weight; shed them now and then.
-  if (unloadedSlots.size >= MAX_CACHE_SIZE * 2) {
-    for (const stale of [...unloadedSlots.keys()]) {
-      if (!annotationCache.value.has(stale)) unloadedSlots.delete(stale)
-    }
-  }
-  unloadedSlots.set(key, slot)
-}
+export const rowKey = (row: AnnotationRowRef): string =>
+  row.kind === 'case' ? caseKey(row.caseId, row.variantId) : globalKey(row.build, row)
 
-/** The slot of a cached entry that was never fetched, if any. */
-export function unloadedSlotOf(key: string): AnnotationSlot | undefined {
-  return annotationCache.value.has(key) ? unloadedSlots.get(key) : undefined
-}
-
-export function cacheSetGlobalSlot(key: string, global: VariantAnnotation | null): void {
-  const existing = annotationCache.value.get(key)
-  const perCaseKnown = existing !== undefined && unloadedSlots.get(key) !== 'perCase'
-  cacheSet(
-    key,
-    { global, perCase: existing?.perCase ?? null },
-    perCaseKnown ? undefined : 'perCase'
-  )
-}
-
-export function cacheSetPerCaseSlot(
+function withUnanswered<T extends AnnotationRow | null | undefined>(
   key: string,
-  perCase: CaseVariantAnnotation | null,
-  requestedVariantId?: number
-): void {
-  const existing = annotationCache.value.get(key)
-  const globalKnown = existing !== undefined && unloadedSlots.get(key) !== 'global'
-  cacheSet(key, { global: existing?.global ?? null, perCase }, globalKnown ? undefined : 'global')
-  if (
-    requestedVariantId !== undefined &&
-    (perCase === null || perCase.variant_id === requestedVariantId)
-  ) {
-    cachedVariantIds.set(key, requestedVariantId)
+  stored: T
+): T | AnnotationRow {
+  const changesOfRow = unanswered.get(key)
+  return changesOfRow === undefined ? stored : Object.assign({}, stored, ...changesOfRow)
+}
+
+function read(key: string): AnnotationRow | null | undefined {
+  void changes.value
+  return withUnanswered(key, confirmed.get(key))
+}
+
+/** Every change of a confirmed row goes through here. `own`: what the user changed in it. */
+function confirm(key: string, value: AnnotationRow | null, own?: AnnotationRow): void {
+  const before = confirmed.get(key)
+  confirmed.set(key, value)
+  if (before === undefined) return void readRows.delete(key) // shown for the first time
+  let row = readRows.get(key)
+  if (row === undefined) {
+    readRows.set(key, (row = createReadValue()))
+    row.show(before)
   }
+  if (own !== undefined) row.own((shown) => ({ ...shown, ...own }))
+  row.show(value)
 }
 
-let nextLoadingToken = 0
-const loadingTokens = new Map<string, number>()
-const activeKeyLoads = new Map<string, number>()
+/** `null`: nothing stored; `undefined`: not loaded. */
+export const readAnnotation = (row: AnnotationRowRef): AnnotationRow | null | undefined =>
+  read(rowKey(row))
 
-/** Set loading state and trigger shallowRef reactivity. Returns loading token if set true. */
-export function setLoading(
-  key: string,
-  value: boolean,
-  kind: AnnotationBatchKind = 'case',
-  token?: number
-): number {
-  if (value) {
-    const next = ++nextLoadingToken
-    activeKeyLoads.set(key, (activeKeyLoads.get(key) ?? 0) + 1)
-    loadingStates.value.set(key, true)
-    loadingTokens.set(key, next)
-    if (kind === 'global') globalOnlyLoading.add(key)
-    else globalOnlyLoading.delete(key)
-    triggerRef(loadingStates)
-    return next
-  }
-  const rem = (activeKeyLoads.get(key) ?? 1) - 1
-  if (rem > 0) activeKeyLoads.set(key, rem)
-  else {
-    activeKeyLoads.delete(key)
-    if (!annotationCache.value.has(key)) {
-      keyVersions.delete(key)
-      retireCoordLoadSeqs(key)
-    }
-  }
-  if (token !== undefined && loadingTokens.get(key) !== token) return 0
-  loadingStates.value.delete(key)
-  loadingTokens.delete(key)
-  deleteLoadingVariantId(key)
-  globalOnlyLoading.delete(key)
-  triggerRef(loadingStates)
-  return 0
-}
-
-export function isKeyLoading(key: string): boolean {
-  return loadingStates.value.get(key) ?? false
-}
-
-const loadingCaseVariants = new Map<string, number>()
-
-export function isLoadingCaseVariant(caseId: number, variantId: number): boolean {
-  return (loadingCaseVariants.get(`${caseId}:${variantId}`) ?? 0) > 0
-}
-
-export function setLoadingCaseVariant(caseId: number, variantId: number, loading: boolean): void {
-  const k = `${caseId}:${variantId}`
-  if (loading) {
-    loadingCaseVariants.set(k, (loadingCaseVariants.get(k) ?? 0) + 1)
-  } else {
-    const rem = (loadingCaseVariants.get(k) ?? 1) - 1
-    if (rem > 0) loadingCaseVariants.set(k, rem)
-    else {
-      loadingCaseVariants.delete(k)
-      if (!perCaseByVariantId.has(k)) retireCaseVariantTracking(caseId, variantId)
-    }
-  }
-}
-
-/**
- * True when a load of `kind` has to fetch this key: it is neither in flight
- * nor cached with everything that kind of load provides. A per-case load
- * returns both slots; a global load only the global one.
- */
-export function needsLoad(key: string, kind: AnnotationBatchKind): boolean {
-  const inFlight = loadingStates.value.get(key) === true
-  if (inFlight && (kind === 'global' || !globalOnlyLoading.has(key))) return false
-  if (!annotationCache.value.has(key)) return true
-  const unloaded = unloadedSlots.get(key)
-  if (unloaded === undefined) return false
-  return kind === 'case' || unloaded === 'global'
-}
-
-export const invalidateAnnotationGeneration = (kind: AnnotationBatchKind): void =>
-  void annotationGenerations[kind]++
-export const getAnnotationGeneration = (kind: AnnotationBatchKind): number =>
-  annotationGenerations[kind]
-
-const awaitedKeys: Record<AnnotationBatchKind, Set<string>> = { case: new Set(), global: new Set() }
-export const markAwaited = (kind: AnnotationBatchKind, key: string): void =>
-  void awaitedKeys[kind].add(key)
-export const takeAwaited = (kind: AnnotationBatchKind, key: string): boolean =>
-  awaitedKeys[kind].delete(key)
-
-let cacheEpoch = 0
-export const getAnnotationCacheEpoch = (): number => cacheEpoch
-
-let evictionEpoch = 0
-const keyVersions = new Map<string, number>()
-export const getKeyVersion = (key: string): number =>
-  evictionEpoch * 1_000_000 + (keyVersions.get(key) ?? 0)
-export const bumpKeyVersion = (key: string): void => {
-  keyVersions.set(key, (keyVersions.get(key) ?? 0) + 1)
-}
-
-export function getPerCaseByVariantId(
-  caseId: number,
-  variantId: number,
-  coordKey?: string
-): CaseVariantAnnotation | null | undefined {
-  void annotationCache.value
-  const k = `${caseId}:${variantId}`
-  if (perCaseByVariantId.has(k)) return perCaseByVariantId.get(k)
-  if (typeof coordKey === 'string' && coordKey.length > 0) {
-    const cached = annotationCache.value.get(coordKey)?.perCase
-    if (cached != null && cached.case_id === caseId && cached.variant_id === variantId) {
-      return cached
-    }
-  }
-  return undefined
-}
-
-/** Drop every cached entry, loading flag and pending expectation, and notify. */
-function clearEntries(): void {
-  cacheEpoch++
-  evictionEpoch++
-  for (const m of [keyVersions, cachedVariantIds, loadingTokens, activeKeyLoads, unloadedSlots])
-    m.clear()
-  clearMutationTracker()
-  annotationCache.value.clear()
-  loadingStates.value.clear()
-  loadingCaseVariants.clear()
-  globalOnlyLoading.clear()
-  awaitedKeys.case.clear()
-  awaitedKeys.global.clear()
-  triggerRef(annotationCache)
-}
-
-/**
- * Get current database identity safely (returns null if Pinia not available).
- * Includes `revision` so switching PostgreSQL profiles or recreating a DB at the
- * same path always invalidates cached annotations (F-42).
- */
-export function getCurrentDbPath(): string | null {
-  try {
-    const db = useDatabaseStore()
-    if (db.revision === 0 && db.currentPath === null) return null
-    return `${db.revision}:${db.currentPath ?? ''}`
-  } catch {
-    return null
-  }
-}
-
-/** Check if the scope (dbPath + caseId + build) has changed and clear cache if so. */
-function ensureScopeOrClear(
-  dbPath: string | null,
-  caseId: number | null,
-  build: string | null = null
-): void {
-  const dbChanged = dbPath !== null && lastDbPath !== null && dbPath !== lastDbPath
-  const caseChanged = caseId !== null && lastCaseId !== null && caseId !== lastCaseId
-  const buildChanged = build !== null && lastBuild !== null && build !== lastBuild
-  const buildUnknown = caseId !== null && build === null && lastBuild !== null
-
-  if (dbChanged || caseChanged || buildChanged || buildUnknown) {
-    clearEntries()
-    if (caseId === null) lastCaseId = null
-  }
-
-  if (dbPath !== null) lastDbPath = dbPath
-  if (caseId !== null) lastCaseId = caseId
-  if (build !== null || buildUnknown) lastBuild = build
-}
-
-/** Start a request: clears the cache if scope changed and returns db path. */
-export function beginAnnotationRequest(
-  caseId: number | null,
-  build: string | null = null
-): string | null {
-  const dbPath = getCurrentDbPath()
-  ensureScopeOrClear(dbPath, caseId, build)
-  return dbPath
-}
-
-/** False while the cache holds another build's entries. */
-export function isCacheOfBuild(build: string | null): boolean {
-  return build === null || lastBuild === null || lastBuild === build
-}
-
-export const getCachedBuild = (): string | null => lastBuild
-export const getCachedCaseId = (): number | null => lastCaseId
-export const dropCacheOfClosedDatabase = (): void => ensureScopeOrClear(getCurrentDbPath(), null)
-export const hasDbSwitchedSince = (requestDbPath: string | null): boolean => {
-  const currentDbPath = getCurrentDbPath()
-  return currentDbPath !== null && requestDbPath !== null && currentDbPath !== requestDbPath
-}
-export const isTrackedCase = (caseId: number): boolean => lastCaseId === caseId
-
-export function shouldKeepVariantLoadGuard(
-  key: string,
+export const readCaseAnnotation = (
   caseId: number,
   variantId: number
-): boolean {
-  return isLoadingCaseVariant(caseId, variantId) || (activeKeyLoads.get(key) ?? 0) > 0
+): CaseVariantAnnotation | null | undefined =>
+  read(caseKey(caseId, variantId)) as CaseVariantAnnotation | null | undefined
+
+export function readGlobalAnnotation(
+  build: string | null,
+  at: VariantCoords
+): VariantAnnotation | null | undefined {
+  const row = globalRow(build, at)
+  void changes.value
+  return row === null ? undefined : (readAnnotation(row) as VariantAnnotation | null | undefined)
 }
 
-function dropKeyMetadata(key: string): void {
-  if ((activeKeyLoads.get(key) ?? 0) > 0) {
-    keyVersions.set(key, (keyVersions.get(key) ?? 0) + 1)
-    markLoadSeqAccepted(`case:${key}`, allocateLoadSeq())
-    markLoadSeqAccepted(`global:${key}`, allocateLoadSeq())
-  } else {
-    keyVersions.delete(key)
-    retireCoordLoadSeqs(key)
-  }
-  cachedVariantIds.delete(key)
-  deleteLoadingVariantId(key)
-  loadingStates.value.delete(key)
-  loadingTokens.delete(key)
-  unloadedSlots.delete(key)
-  globalOnlyLoading.delete(key)
-  awaitedKeys.case.delete(key)
-  awaitedKeys.global.delete(key)
+/** The stored value without unanswered changes; `undefined`: not loaded. */
+export function confirmedAnnotation(row: AnnotationRowRef): AnnotationRow | null | undefined {
+  void changes.value
+  return confirmed.get(rowKey(row))
 }
 
-function dropKeyState(key: string): void {
-  dropKeyMetadata(key)
-  deletePerCaseForCoordKey(key, (cid, vid) => shouldKeepVariantLoadGuard(key, cid, vid))
-  perCaseSlotOwners.delete(key)
+/** What the user can have read of a row, with and without its unanswered changes. */
+export type ShownAnnotation = ReadonlyArray<AnnotationRow | null | undefined>
+
+/** Take it at the click, or when a menu opens: later, another user's change may be in the list. */
+export function shownAnnotation(row: AnnotationRowRef): ShownAnnotation {
+  const key = rowKey(row)
+  const stored = confirmedAnnotation(row)
+  const read = stored === undefined ? undefined : readRows.get(key)?.read()
+  const shown = read === undefined ? stored : read
+  return [withUnanswered(key, shown), shown]
 }
 
-/** Evict specific variant keys from the cache while preserving unrelated entries. */
-export function evictAnnotationCacheKeys(keys: Iterable<string>): void {
-  let changed = false
-  for (const key of keys) {
-    if (annotationCache.value.delete(key)) changed = true
-    dropKeyState(key)
-  }
-  if (changed) triggerRef(annotationCache)
+/** The stored value is known. A write on a row that was never loaded shows only its own fields. */
+export function isAnnotationKnown(row: AnnotationRowRef): boolean {
+  void changes.value
+  return confirmed.has(rowKey(row))
 }
 
-/** Evict a single perCase variant entry without dropping sibling variant data. */
-export function evictPerCaseVariant(caseId: number, variantId: number, key: string): void {
-  const k = `${caseId}:${variantId}`
-  loadedPerCaseByVariantId.delete(k)
-  const hasInFlight =
-    (inFlightMutations.get(perCaseSlotKey(caseId, variantId, key))?.length ?? 0) > 0
-  if (!hasInFlight) {
-    cleanupUnloadedPerCaseVariant(key, caseId, variantId, (cid, vid) =>
-      shouldKeepVariantLoadGuard(key, cid, vid)
-    )
-  } else {
-    bumpCaseVariantVersion(caseId, variantId)
-  }
-  if (
-    cachedVariantIds.get(key) === variantId ||
-    annotationCache.value.get(key)?.perCase?.variant_id === variantId
-  ) {
-    if (annotationCache.value.delete(key)) triggerRef(annotationCache)
-    dropKeyMetadata(key)
-    if (!hasInFlight) perCaseSlotOwners.delete(key)
-  }
-}
+/** Unknown, or changed elsewhere since it was read. */
+export const mustBeRead = (row: AnnotationRowRef): boolean =>
+  !isAnnotationKnown(row) || outdated.has(rowKey(row))
 
-/** Evict only the coordinate slot in annotationCache without touching perCaseByVariantId. */
-export function evictCoordSlotOnly(key: string): void {
-  if (annotationCache.value.delete(key)) triggerRef(annotationCache)
-  dropKeyMetadata(key)
-  const owner = perCaseSlotOwners.get(key)
-  const hasInFlight =
-    owner !== undefined &&
-    (inFlightMutations.get(perCaseSlotKey(owner.caseId, owner.variantId, key))?.length ?? 0) > 0
-  if (!hasInFlight) perCaseSlotOwners.delete(key)
-}
+export const hasUnansweredWrite = (row: AnnotationRowRef): boolean => unanswered.has(rowKey(row))
 
-/** Evict keys for bulk triage while preserving newer and untouched single-row mutations. */
-export function evictAnnotationCacheKeysForBulkTriage(
-  affectedKeys: Iterable<string>,
-  touchedFields: Array<'star' | 'acmg' | 'comment'>,
-  bulkWriteVersions: Map<string, Map<string, number>>,
-  bulkUpdates?: Record<string, unknown> | object,
-  bulkOwners?: Map<
-    string,
-    { caseId: number; variantId: number } | Array<{ caseId: number; variantId: number }>
-  >,
-  fromCurrentEpoch: boolean = true
+/** When the row was stored and last changed; null while nothing is stored. */
+export const annotationTimestamps = (
+  row: AnnotationRow | null | undefined
+): { created_at: number; updated_at: number } | null =>
+  row?.created_at === undefined || row.updated_at === undefined
+    ? null
+    : { created_at: row.created_at, updated_at: row.updated_at }
+
+// ── Which value is newer ────────────────────────────────────────
+
+let clock = 0
+/** Clock time of the newest value of a row: its read's start, or its write's answer. */
+const valueTime = new Map<string, number>()
+/**
+ * Clock time of the last change by another session: of a row (by its key), of
+ * a case (by the start of its rows' keys).
+ */
+const elsewhereTime = new LruMap<string, number>(MAX_CACHED_ROWS, (_, time) => {
+  // What is forgotten about one row holds for all of them.
+  everyRowTime = Math.max(everyRowTime, time)
+})
+let everyRowTime = 0
+
+export const nextClockTime = (): number => ++clock
+
+/** Nothing older than the known values can arrive any more. */
+export const forgetValueTimes = (): void => valueTime.clear()
+
+/** No newer value than one read since `startedAt` is known. */
+export const isCurrentRead = (row: AnnotationRowRef, startedAt: number): boolean =>
+  startedAt >=
+  Math.max(
+    valueTime.get(rowKey(row)) ?? 0,
+    everyRowTime,
+    elsewhereTime.get(rowKey(row)) ?? 0,
+    (row.kind === 'case' ? elsewhereTime.get(casePrefix(row.caseId)) : undefined) ?? 0
+  )
+
+/** Stores a value read since `startedAt`, unless a newer one is known. */
+export function storeRead(
+  row: AnnotationRowRef,
+  value: AnnotationRow | null,
+  startedAt: number
 ): void {
-  let changed = false
-  const updates = bulkUpdates as Record<string, unknown> | undefined
-  for (const key of affectedKeys) {
-    const hasInFlightForKey = Array.from(inFlightMutations.keys()).some((sk) =>
-      sk.endsWith(`:${key}`)
-    )
-    if (fromCurrentEpoch || !hasInFlightForKey) {
-      if (annotationCache.value.delete(key)) changed = true
-      dropKeyMetadata(key)
-    }
-    const rawOwners = bulkOwners?.get(key) ?? getPerCaseSlotOwner(key)
-    const owners: Array<{ caseId: number; variantId: number }> = Array.isArray(rawOwners)
-      ? rawOwners
-      : rawOwners
-        ? [rawOwners]
-        : []
-    reconcileBulkTriageKey(
-      key,
-      touchedFields,
-      bulkWriteVersions,
-      updates,
-      owners,
-      fromCurrentEpoch,
-      hasInFlightForKey,
-      (cid, vid) => shouldKeepVariantLoadGuard(key, cid, vid)
-    )
+  if (!isCurrentRead(row, startedAt)) return
+  const key = rowKey(row)
+  valueTime.set(key, startedAt)
+  confirm(key, value)
+  outdated.delete(key)
+}
+
+/** Reads started before now may have missed a write that has just settled. */
+export function outdateReads(rows: AnnotationRowRef[]): void {
+  const now = nextClockTime()
+  for (const row of rows) valueTime.set(rowKey(row), now)
+}
+
+/** What another session changed: one row, the rows of one case, or (null) any row. */
+export type ChangedRows =
+  { caseId: number; variantId: number | null } | { build: string; at: VariantCoords } | null
+
+/**
+ * Another session changed these rows, and reads under way may have missed it.
+ * Views load what they show again after `announceOutdated`.
+ */
+export function outdateRows(changed: ChangedRows): void {
+  const time = nextClockTime()
+  if (changed !== null && ('build' in changed || changed.variantId !== null)) {
+    const key =
+      'build' in changed
+        ? globalKey(changed.build, changed.at)
+        : caseKey(changed.caseId, changed.variantId!)
+    elsewhereTime.set(key, time)
+    if (confirmed.has(key)) outdated.add(key)
+    return
   }
-  if (changed) triggerRef(annotationCache)
+  const prefix = changed === null ? '' : casePrefix(changed.caseId)
+  if (changed === null) everyRowTime = time
+  else elsewhereTime.set(prefix, time)
+  for (const key of confirmed.keys()) if (key.startsWith(prefix)) outdated.add(key)
 }
 
-/** Clear cache and forget the tracked scope (call on case switch). */
+export const announceOutdated = (): void => void outdatedCount.value++
+
+/**
+ * Stores what a write left in the database. A row never loaded needs the
+ * `whole` row. `own`: what of it the user changed; the rest may be somebody else's.
+ */
+export function storeWritten(
+  row: AnnotationRowRef,
+  patch: AnnotationRow,
+  whole: boolean,
+  own?: AnnotationRow
+): void {
+  const key = rowKey(row)
+  if (whole || confirmed.has(key)) confirm(key, { ...confirmed.get(key), ...patch }, own)
+}
+
+/** Shows `patch` on these rows until the returned function is called. */
+export function showUnanswered(rows: AnnotationRowRef[], patch: AnnotationRow): () => void {
+  const added = rows.map((row) => {
+    const key = rowKey(row)
+    const ids = row.kind === 'case' ? { case_id: row.caseId, variant_id: row.variantId } : {}
+    return { key, change: { ...ids, ...patch } }
+  })
+  for (const { key, change } of added) unanswered.set(key, [...(unanswered.get(key) ?? []), change])
+  annotationsChanged()
+  return () => {
+    for (const { key, change } of added) {
+      const rest = (unanswered.get(key) ?? []).filter((c) => c !== change)
+      if (rest.length > 0) unanswered.set(key, rest)
+      else unanswered.delete(key)
+    }
+  }
+}
+
+/** Call once after a group of changes. */
+export const annotationsChanged = (): void => triggerRef(changes)
+
+// ── Database ────────────────────────────────────────────────────
+
+let openDatabase: string | null = null
+let session = 0
+
+/**
+ * Identity of the open database, null when unknown. The revision tells apart
+ * PostgreSQL profiles and a database recreated at the same path (F-42).
+ */
+function databaseIdentity(): string | null {
+  try {
+    const db = useDatabaseStore()
+    return db.revision === 0 && db.currentPath === null ? null : `${db.revision}:${db.currentPath}`
+  } catch {
+    return null // no Pinia (unit tests)
+  }
+}
+
+/** Changes when another database is opened; its rows start empty. */
+export function databaseSession(): number {
+  const current = databaseIdentity()
+  if (current !== null && openDatabase !== null && current !== openDatabase) {
+    session++
+    unanswered.clear()
+    clearAnnotationCache()
+  }
+  openDatabase = current ?? openDatabase
+  return session
+}
+
+/** Forget the loaded rows (case switch: read them anew). Unanswered writes stay visible. */
 export function clearAnnotationCache(): void {
-  clearEntries()
-  lastDbPath = null
-  lastCaseId = null
-  lastBuild = null
+  confirmed.clear()
+  readRows.clear()
+  outdated.clear()
+  annotationsChanged()
 }
 
-/** Full reset including the generation counters — test isolation only. */
-export function resetAnnotationState(): void {
+/** Everything back to the start, for tests. */
+export function resetAnnotationCache(): void {
+  openDatabase = null
+  session++
+  unanswered.clear()
+  valueTime.clear()
+  elsewhereTime.clear()
+  everyRowTime = 0
   clearAnnotationCache()
-  resetMutationTracker()
-  cacheEpoch = 0
-  evictionEpoch = 0
-  nextLoadingToken = 0
-  for (const m of [keyVersions, cachedVariantIds, loadingTokens, activeKeyLoads]) m.clear()
-  loadingCaseVariants.clear()
-  annotationGenerations.case = 0
-  annotationGenerations.global = 0
 }

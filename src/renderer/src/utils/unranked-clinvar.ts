@@ -23,8 +23,8 @@ export function unrankedClinvarSummary(values: readonly string[]): string {
 
 /**
  * The data warnings of one import, one sentence each: ClinVar values it could
- * not rank and variants whose gnomAD AF lies outside [0, 1]. Both are imported
- * as they are.
+ * not rank and variants whose gnomAD AF lies outside [0, 1] (both imported as
+ * they are), and the rows the import left out.
  */
 export function importDataNotices(report: ImportDataReport): string[] {
   const notices: string[] = []
@@ -37,6 +37,7 @@ export function importDataNotices(report: ImportDataReport): string[] {
   if (report.csqAmbiguousSites !== undefined && report.csqAmbiguousSites > 0) {
     notices.push(IMPORT_MESSAGES.csqAmbiguousSites(report.csqAmbiguousSites))
   }
+  notices.push(...(report.warnings ?? []))
   return notices
 }
 

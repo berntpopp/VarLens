@@ -1,10 +1,11 @@
 import type { Ref } from 'vue'
 import { stripVueProxies } from '../utils/stripVueProxies'
 import type { ImportFieldProfile } from '../../../shared/config/import-fields.config'
-import type { BatchResult, WindowAPI } from '../../../shared/types/api'
+import type { BatchFileDetail, BatchResult, WindowAPI } from '../../../shared/types/api'
 import { formatErrorMessage } from '../../../shared/errors/format-error-message'
 import { unwrapIpcResult } from '../../../shared/types/errors'
 import { logService } from '../services/LogService'
+import { isFromOtherDatabase } from '../utils/ipc-result'
 
 interface ImportRunStore {
   isActive: boolean
@@ -15,16 +16,10 @@ interface ImportRunStore {
     failed: number
     skipped: number
     cancelled: boolean
-    details: Array<{
-      filePath: string
-      fileName: string
-      caseName: string
-      status: 'pending' | 'importing' | 'success' | 'failed' | 'skipped'
-      variantCount?: number
-      error?: string
-    }>
+    details: Array<BatchFileDetail & { caseName: string }>
   }): void
   importError(message: string): void
+  reset(): void
 }
 
 interface VcfImportExecutionState {
@@ -49,7 +44,6 @@ interface VcfImportRunAuthority {
   begin(): number
   isTerminal(generation: number): boolean
   isCancellationRequested(generation: number): boolean
-  completeCancelled(generation: number): void
 }
 
 interface UseVcfImportExecutionOptions {
@@ -58,6 +52,8 @@ interface UseVcfImportExecutionOptions {
   state: VcfImportExecutionState
   authority: VcfImportRunAuthority
   onImported(totalImported: number): void
+  /** Another database was opened: these were not imported, or the last answer is missing. */
+  onStopped(caseNames: string[]): void
 }
 
 export function useVcfImportExecution({
@@ -65,12 +61,17 @@ export function useVcfImportExecution({
   importStore,
   state,
   authority,
-  onImported
+  onImported,
+  onStopped
 }: UseVcfImportExecutionOptions): { startVcfImport: () => Promise<void> } {
-  function finishCancellation(generation: number): boolean {
-    if (!authority.isCancellationRequested(generation)) return false
-    authority.completeCancelled(generation)
-    return true
+  const describe = (sample: string): BatchFileDetail & { caseName: string } => {
+    const caseName = state.caseNames.value.get(sample) ?? sample
+    return {
+      filePath: state.filePath.value,
+      fileName: caseName,
+      caseName,
+      status: 'cancelled'
+    }
   }
 
   async function startVcfImport(): Promise<void> {
@@ -98,11 +99,14 @@ export function useVcfImportExecution({
 
     try {
       for (let index = 0; index < state.selectedSamples.value.length; index++) {
-        if (finishCancellation(generation)) return
-        if (authority.isTerminal(generation)) break
+        if (authority.isTerminal(generation)) return
+        // What was imported before the cancel stays; no further sample starts.
+        results.cancelled ||= authority.isCancellationRequested(generation)
+        if (results.cancelled) break
 
         const sample = state.selectedSamples.value[index]
-        const caseName = state.caseNames.value.get(sample) ?? sample
+        const detail = describe(sample)
+        const { caseName } = detail
         state.currentIndex.value = index
         state.currentFileName.value = caseName
         state.overallPercent.value = Math.round(
@@ -117,36 +121,38 @@ export function useVcfImportExecution({
               fieldProfile: stripVueProxies(state.fieldProfile.value)
             })
           )
-          if (finishCancellation(generation)) return
-          if (authority.isTerminal(generation)) break
+          if (authority.isTerminal(generation)) return
+          // Cancelled in the wizard, from Background tasks, by an admin or at
+          // shutdown. No case was made unless the cancel came too late.
+          results.cancelled = result.cancelled === true || result.caseId === 0
+          if (result.caseId === 0) break
 
           results.succeeded += 1
           results.details.push({
-            filePath: state.filePath.value,
-            fileName: caseName,
-            caseName,
+            ...detail,
             status: 'success',
             variantCount: result.variantCount,
             // Data warnings (unranked ClinVar, gnomAD AF range) for the summary.
             unrankedClinvar: result.unrankedClinvar,
             afOutOfRange: result.afOutOfRange,
-            csqAmbiguousSites: result.csqAmbiguousSites
+            csqAmbiguousSites: result.csqAmbiguousSites,
+            warnings: result.warnings
           })
         } catch (error) {
-          if (finishCancellation(generation)) return
-          if (authority.isTerminal(generation)) break
+          if (authority.isTerminal(generation)) return
+          if (isFromOtherDatabase(error)) throw error // the next one would go there
           results.failed += 1
           results.details.push({
-            filePath: state.filePath.value,
-            fileName: caseName,
-            caseName,
+            ...detail,
             status: 'failed',
             error: formatErrorMessage(error, 'VCF import failed')
           })
         }
       }
 
-      if (finishCancellation(generation) || authority.isTerminal(generation)) return
+      results.cancelled ||= authority.isCancellationRequested(generation)
+      const notStarted = state.selectedSamples.value.slice(results.details.length)
+      results.details.push(...notStarted.map(describe))
       state.cancelError.value = ''
       state.summary.value = results
       state.step.value = 4
@@ -157,9 +163,14 @@ export function useVcfImportExecution({
           caseName: detail.caseName ?? detail.fileName
         }))
       })
-      if (results.succeeded > 0) onImported(results.succeeded)
+      if (results.succeeded > 0 || results.cancelled) onImported(results.succeeded)
     } catch (error) {
-      if (finishCancellation(generation) || authority.isTerminal(generation)) return
+      if (authority.isTerminal(generation)) return
+      if (isFromOtherDatabase(error)) {
+        importStore.reset()
+        const rest = state.selectedSamples.value.slice(results.details.length)
+        return onStopped(rest.map((sample) => describe(sample).caseName))
+      }
       const message = formatErrorMessage(error, 'VCF import failed')
       logService.error(`VCF import failed: ${message}`, 'ImportWizard')
       state.cancelError.value = ''

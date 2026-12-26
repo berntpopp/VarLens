@@ -26,9 +26,11 @@ import { PostgresShortlistService } from './PostgresShortlistService'
 import { PostgresTagsRepository } from './PostgresTagsRepository'
 import { PostgresTranscriptsRepository } from './PostgresTranscriptsRepository'
 import { PostgresVariantReadRepository } from './PostgresVariantReadRepository'
+import { prepareCompoundHetIndex } from './compound-het-index-job'
+import { holdCompoundHetFill, watchCompoundHetIndex } from '../compound-het-fill'
 import type { StorageImportExecutor } from '../import-executor'
 import type { StorageReadExecutor } from '../read-executor'
-import { PostgresWriteExecutor } from './PostgresWriteExecutor'
+import { createPostgresWriteExecutor } from './create-write-executor'
 import { withPhenotypeScores, withPhenotypeWriteScores } from '../phenotype-score-executor'
 import {
   buildPostgresClientConfig,
@@ -153,6 +155,8 @@ export class PostgresStorageSession implements StorageSession {
   private readonly importExecutor: StorageImportExecutor
   private readonly caseLifecycle: PostgresCaseLifecycleRepository
   private readonly migrationResult: PostgresMigrationResult | undefined
+  private readonly stopWatching: () => void
+  private readonly schema: string
   private cases: PostgresCaseListRepository | null = null
 
   constructor(options: PostgresStorageSessionOptions) {
@@ -182,17 +186,7 @@ export class PostgresStorageSession implements StorageSession {
       rows: exportRows
     })
     const buildReviews = new PostgresBuildReviewRepository(options.pool, options.config.schema)
-    const rawWriteExecutor = new PostgresWriteExecutor(caseMetadata, this.caseLifecycle, {
-      tags,
-      annotations,
-      commentsMetrics,
-      panels,
-      filterPresets,
-      analysisGroups,
-      audit,
-      buildReviews,
-      transcripts
-    })
+    const rawWriteExecutor = createPostgresWriteExecutor(options.pool, options.config.schema)
     this.postgresReadExecutor = new PostgresReadExecutor({
       casesQuery: new PostgresCasesQueryRepository(options.pool, options.config.schema),
       availableBuilds: new PostgresAvailableBuildsRepository(options.pool, options.config.schema),
@@ -238,6 +232,10 @@ export class PostgresStorageSession implements StorageSession {
       connectionLabel: buildPostgresConnectionLabel(connectionUrlRedacted, options.config.schema),
       schema: options.config.schema
     }
+
+    this.schema = options.config.schema
+    const scope = { pool: this.pool, schema: this.schema }
+    this.stopWatching = watchCompoundHetIndex(this.schema, () => prepareCompoundHetIndex(scope))
 
     this.pool.on('error', (error: Error) => {
       const message = error instanceof Error ? error.message : String(error)
@@ -294,8 +292,16 @@ export class PostgresStorageSession implements StorageSession {
   }
 
   async close(): Promise<void> {
-    await this.postgresReadExecutor.close()
-    await this.pool.end()
+    this.stopWatching()
+    const { stopped, release } = holdCompoundHetFill(this.schema)
+    // It is stopped through the pool.
+    await stopped
+    try {
+      await this.postgresReadExecutor.close()
+      await this.pool.end()
+    } finally {
+      release()
+    }
   }
 
   async health(): Promise<StorageHealth> {

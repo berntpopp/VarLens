@@ -12,9 +12,11 @@
  * `application/json` + `nosniff` (see `applyJsonResponseHeaders`), so
  * exception text or an echoed argument can never be interpreted as HTML.
  */
-import type { FastifyReply } from 'fastify'
+import type { FastifyBaseLogger, FastifyError, FastifyInstance, FastifyReply } from 'fastify'
 
+import { httpStatusForErrorCode } from '../../shared/errors/error-status'
 import { ErrorCode, isIpcError, type SerializableError } from '../../shared/types/errors'
+import { StoredValueChangedError } from '../../main/database/errors'
 import { toSerializableError } from '../../main/ipc/serializable-error'
 
 export const DISPATCHER_JSON_CONTENT_TYPE = 'application/json; charset=utf-8'
@@ -136,7 +138,71 @@ export function toSerializableWebError(error: unknown): SerializableError {
     message,
     userMessage: textOrFallback(source.userMessage, message)
   }
-  const details = sanitizeErrorDetails(source.details)
+  // What a refused save says is stored is user data that the form shows and sends
+  // back when the user replaces it: it must be complete.
+  const details =
+    error instanceof StoredValueChangedError
+      ? { ...error.details }
+      : sanitizeErrorDetails(source.details)
   if (details !== undefined && Object.keys(details).length > 0) result.details = details
   return result
+}
+
+const SERVER_FAULT_MESSAGE = 'internal server error'
+const SERVER_FAULT_USER_MESSAGE = 'An unexpected error occurred. Please try again.'
+
+/**
+ * What the browser is told about a thrown error. A fault of the server (500)
+ * keeps its code and its user message only: the raw text can name tables,
+ * constraints and paths. It belongs in the server log, under the request id
+ * that the response carries in `x-request-id`.
+ */
+export function toThrownWebError(error: unknown): { status: number; body: SerializableError } {
+  const body = toSerializableWebError(error)
+  const status = httpStatusForErrorCode(body.code)
+  if (status !== 500) return { status, body }
+  return {
+    status,
+    body: {
+      code: body.code,
+      message: SERVER_FAULT_MESSAGE,
+      userMessage: body.userMessage === body.message ? SERVER_FAULT_USER_MESSAGE : body.userMessage
+    }
+  }
+}
+
+/** Raised by a driver or the operating system (`23503`, `ENOENT`), not refused by our own code. */
+function isDriverError(error: unknown): boolean {
+  if (error === null || typeof error !== 'object') return false
+  const { code, cause } = error as { code?: unknown; cause?: unknown }
+  if (typeof code === 'string') return !KNOWN_CODES.has(code)
+  return cause instanceof Error && isDriverError(cause)
+}
+
+/**
+ * Log a call that threw. The answer leaves out what the driver said, also when
+ * the fault is mapped to a 4xx, so the log is the only place that has it (the
+ * `err` serializer in request-logging.ts keeps paths and data out).
+ */
+export function logThrownError(
+  log: Pick<FastifyBaseLogger, 'error' | 'warn' | 'info'>,
+  error: unknown,
+  { status, body }: { status: number; body: SerializableError },
+  source: string
+): void {
+  if (status >= 500) log.error({ err: error }, `${source}: handler threw`)
+  else if (isDriverError(error)) {
+    log.warn({ err: error, code: body.code }, `${source}: handler rejected request`)
+  } else log.info({ code: body.code }, `${source}: handler rejected request`)
+}
+
+/** The same rule for routes outside the dispatcher (uploads, downloads, login). */
+export function registerErrorHandler(app: FastifyInstance): void {
+  app.setErrorHandler<FastifyError>((error, request, reply) => {
+    // Fastify and its plugins set a status on what the client did wrong.
+    if (error.statusCode !== undefined && error.statusCode < 500) return reply.send(error)
+    const answer = toThrownWebError(error)
+    logThrownError(request.log, error, answer, 'web route')
+    return reply.code(answer.status).send(answer.body)
+  })
 }

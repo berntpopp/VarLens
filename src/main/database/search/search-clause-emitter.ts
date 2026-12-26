@@ -1,4 +1,4 @@
-import type { AstNode } from '../../../shared/utils/boolean-search'
+import { negatedMatchSql, type AstNode } from '../../../shared/utils/boolean-search'
 import { contigQueryNames } from '../../../shared/utils/contig'
 import type { ExtensionFtsTableEntry } from '../variant-extension-registry'
 
@@ -20,7 +20,8 @@ export type SearchClause =
 
 export interface PresentFtsTables {
   baseFts: 'variants_fts'
-  extensionFts: readonly ExtensionFtsTableEntry[]
+  /** The other full-text tables; the rowid of each is a variants id too. */
+  extensionFts: readonly Pick<ExtensionFtsTableEntry, 'ftsTable'>[]
 }
 
 /** Walk the boolean AST and classify each term leaf as FTS or HGVS. */
@@ -82,7 +83,7 @@ export function composeSearchClauses(
       case 'or':
         return `(${compose(node.left)} OR ${compose(node.right)})`
       case 'not':
-        return `(NOT (${compose(node.operand)}))`
+        return negatedMatchSql(compose(node.operand))
     }
   }
 

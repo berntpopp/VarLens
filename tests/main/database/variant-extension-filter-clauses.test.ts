@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   buildExtensionJoinClauses,
-  buildExtensionExistsClauses
+  buildExtensionCarrierConditions
 } from '../../../src/main/database/variant-extension-registry'
 
 describe('buildExtensionJoinClauses (direct JOIN mode)', () => {
@@ -205,65 +205,60 @@ describe('buildExtensionJoinClauses (direct JOIN mode)', () => {
   })
 })
 
-describe('buildExtensionExistsClauses (EXISTS subquery mode)', () => {
-  it('empty column_filters → empty result', () => {
-    const result = buildExtensionExistsClauses({}, 'cvs')
-    expect(result.whereClause).toBe('')
-    expect(result.params).toEqual([])
-    expect(result.implicitTypeNarrowing).toBeNull()
+describe('buildExtensionCarrierConditions (cohort carrier row)', () => {
+  it('adds nothing without an extension filter', () => {
+    expect(buildExtensionCarrierConditions({}, 'cv')).toEqual({
+      types: [],
+      conditions: [],
+      params: []
+    })
   })
 
-  it('cnv.copy_number >= 3 emits cvs.variant_type narrowing + EXISTS', () => {
-    const result = buildExtensionExistsClauses(
+  it('asks the extension row of the carrier for one filter', () => {
+    const result = buildExtensionCarrierConditions(
       { 'cnv.copy_number': { operator: '>=', value: 3 } },
-      'cvs'
+      'cv'
     )
-    expect(result.whereClause).toContain("cvs.variant_type = 'cnv'")
-    expect(result.whereClause).toContain('EXISTS (')
-    expect(result.whereClause).toContain('FROM variants v')
-    expect(result.whereClause).toContain('JOIN variant_cnv cnv ON cnv.variant_id = v.id')
-    expect(result.whereClause).toContain('v.chr = cvs.chr')
-    expect(result.whereClause).toContain('v.pos = cvs.pos')
-    expect(result.whereClause).toContain('v.variant_type = cvs.variant_type')
-    expect(result.whereClause).toContain('cnv.copy_number >= ?')
+    expect(result.types).toEqual(['cnv'])
+    expect(result.conditions).toHaveLength(1)
+    expect(result.conditions[0]).toContain('FROM variant_cnv cnv')
+    expect(result.conditions[0]).toContain('cnv.variant_id = cv.id')
+    expect(result.conditions[0]).toContain('cnv.copy_number >= ?')
     expect(result.params).toEqual([3])
-    expect(result.implicitTypeNarrowing).toBe('cnv')
   })
 
-  it('str.repeat_unit LIKE emits STR narrowing + EXISTS', () => {
-    const result = buildExtensionExistsClauses(
+  it('binds a text filter as a pattern', () => {
+    const result = buildExtensionCarrierConditions(
       { 'str.repeat_unit': { operator: 'like', value: 'CAG' } },
-      'cvs'
+      'cv'
     )
-    expect(result.whereClause).toContain("cvs.variant_type = 'str'")
-    expect(result.whereClause).toContain('str.repeat_unit LIKE ?')
+    expect(result.types).toEqual(['str'])
+    expect(result.conditions[0]).toContain('str.repeat_unit LIKE ?')
     expect(result.params[0]).toBe('%CAG%')
   })
 
-  it('two filters on same type share one EXISTS block', () => {
-    const result = buildExtensionExistsClauses(
+  it('asks one row of a table for all filters on it', () => {
+    const result = buildExtensionCarrierConditions(
       {
         'cnv.copy_number': { operator: '>=', value: 3 },
         'cnv.copy_number_quality': { operator: '>=', value: 20 }
       },
-      'cvs'
+      'cv'
     )
-    const existsCount = (result.whereClause.match(/EXISTS/g) ?? []).length
-    expect(existsCount).toBe(1)
-    expect(result.whereClause).toContain('cnv.copy_number >= ?')
-    expect(result.whereClause).toContain('cnv.copy_number_quality >= ?')
+    expect(result.conditions).toHaveLength(1)
+    expect(result.conditions[0]).toContain('cnv.copy_number >= ?')
+    expect(result.conditions[0]).toContain('cnv.copy_number_quality >= ?')
   })
 
-  it('two different extension types produce 2 EXISTS blocks + null narrowing', () => {
-    const result = buildExtensionExistsClauses(
+  it('names every extension type the filters are on', () => {
+    const result = buildExtensionCarrierConditions(
       {
         'cnv.copy_number': { operator: '>=', value: 3 },
         'sv.support': { operator: '>=', value: 10 }
       },
-      'cvs'
+      'cv'
     )
-    expect(result.implicitTypeNarrowing).toBeNull()
-    const existsCount = (result.whereClause.match(/EXISTS/g) ?? []).length
-    expect(existsCount).toBe(2)
+    expect([...result.types].sort()).toEqual(['cnv', 'sv'])
+    expect(result.conditions).toHaveLength(2)
   })
 })

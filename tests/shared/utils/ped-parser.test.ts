@@ -66,6 +66,13 @@ describe('parsePed', () => {
     ])
   })
 
+  it('reads a file of 20,000 individuals without comparing each with each', () => {
+    const text = Array.from({ length: 20_000 }, (_, i) => `F s${i} d${i} m${i} 1 2`).join('\n')
+    const start = performance.now()
+    expect(parsePed(text).individuals).toHaveLength(20_000)
+    expect(performance.now() - start).toBeLessThan(1_000)
+  })
+
   it('returns nothing for empty input', () => {
     expect(parsePed('\n# only a comment\n')).toEqual({ individuals: [], errors: [] })
   })

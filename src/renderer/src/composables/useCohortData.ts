@@ -15,10 +15,11 @@
 import { ref, inject, watch, onScopeDispose } from 'vue'
 import type { Ref, InjectionKey } from 'vue'
 import { watchSummaryFreshness } from './useSummaryFreshness'
-import type { CohortVariant } from '../../../shared/types/cohort'
+import type { CohortCaseFilterParams, CohortVariant } from '../../../shared/types/cohort'
 import type { ColumnFilterMeta } from '../../../shared/types/column-filters'
 import type { ColumnFiltersParam } from '../../../shared/types/column-filters'
 import type { AvailableBuild } from '../../../shared/types/database'
+import { panelRevisionKey } from './usePanelRevision'
 import { useApiService } from './useApiService'
 import { stripVueProxies } from '../utils/stripVueProxies'
 import { logService } from '../services/LogService'
@@ -28,7 +29,7 @@ import { isIpcError, unwrapIpcResult } from '../../../shared/types/errors'
 /**
  * Query parameters for cohort variant fetching
  */
-export interface CohortQueryParams {
+export interface CohortQueryParams extends CohortCaseFilterParams {
   /** Number of items per page */
   limit: number
   /** Offset for pagination: (page - 1) * limit */
@@ -56,14 +57,8 @@ export interface CohortQueryParams {
   /** Minimum carrier count */
   carrier_count_min?: number
   carrier_count_max?: number
-  /** Show only starred variants (global annotations) */
-  starred_only?: boolean
-  /** Show only variants with comments (global annotations) */
-  has_comment?: boolean
   /** Show only unreviewed hot variants */
   unreviewed_hot?: boolean
-  /** Filter by ACMG classifications (global annotations) */
-  acmg_classifications?: string[]
   /** Per-column typed filters from table header inputs */
   column_filters?: ColumnFiltersParam
   /** Active panel IDs for region-based filtering */
@@ -78,10 +73,28 @@ export interface CohortQueryParams {
   _count_needed?: boolean
 }
 
+/** The filters on what one carrier has. Listed whole: a new one must be sent, or it is a type error. */
+const CASE_FILTER_KEYS = Object.keys({
+  tag_ids: true,
+  starred_only: true,
+  has_comment: true,
+  acmg_classifications: true,
+  annotation_scope: true,
+  inheritance_modes: true,
+  analysis_group_id: true,
+  consider_phasing: true,
+  de_novo_min_gq: true,
+  de_novo_min_dp: true,
+  de_novo_min_ab: true,
+  de_novo_max_parent_ab: true
+} satisfies Record<keyof CohortCaseFilterParams, true>) as Array<keyof CohortCaseFilterParams>
+
 /** Raw result from cohort variant query (before state update) */
 export interface CohortQueryResult {
   data: CohortVariant[]
   total_count: number
+  /** See CohortPaginatedResult. */
+  counted?: true
 }
 
 export interface UseCohortDataReturn {
@@ -109,9 +122,12 @@ export interface UseCohortDataReturn {
   buildIpcParams: (params: CohortQueryParams) => Record<string, unknown>
   /** Query one page (keyset cursor aware) without touching reactive state */
   queryPage: (params: CohortQueryParams) => Promise<CohortQueryResult>
+  /** Drop the keyset cursors: the data changed since the pages that returned them */
+  dropPageCursors: () => void
   /** Fetch column metadata for filter auto-detection */
   fetchColumnMeta: () => Promise<void>
   /** Reset all state (for database context changes) */
+  /** Keeps the genome build and the variant type. */
   reset: () => void
   /** Clean up IPC listeners (call on component unmount) */
   cleanupListeners: () => void
@@ -312,17 +328,14 @@ export function useCohortData(): UseCohortDataReturn {
     if (params.carrier_count_max !== undefined) {
       ipcParams.carrier_count_max = params.carrier_count_max
     }
-    if (params.starred_only === true) {
-      ipcParams.starred_only = true
-    }
-    if (params.has_comment === true) {
-      ipcParams.has_comment = true
+    for (const key of CASE_FILTER_KEYS) {
+      const value = params[key]
+      if (value === undefined || value === false) continue
+      if (Array.isArray(value) && value.length === 0) continue
+      ipcParams[key] = stripVueProxies(value)
     }
     if (params.unreviewed_hot === true) {
       ipcParams.unreviewed_hot = true
-    }
-    if (params.acmg_classifications !== undefined && params.acmg_classifications.length > 0) {
-      ipcParams.acmg_classifications = [...params.acmg_classifications]
     }
     if (params.column_filters !== undefined) {
       // Deep-clone to strip Vue reactive proxies for IPC serialization
@@ -389,6 +402,12 @@ export function useCohortData(): UseCohortDataReturn {
   // way into the page that directly follows it.
   const pageCursors = new Map<string, string>()
   const MAX_PAGE_CURSORS = 64
+  // Bumped when the cursors are dropped: a request sent before that does not add one.
+  let cursorGeneration = 0
+  const dropPageCursors = (): void => {
+    cursorGeneration++
+    pageCursors.clear()
+  }
 
   /**
    * Query one page, keyset-paged where the backend supports it (default
@@ -401,7 +420,7 @@ export function useCohortData(): UseCohortDataReturn {
   const queryPage = async (params: CohortQueryParams): Promise<CohortQueryResult> => {
     if (!api) return { data: [], total_count: 0 }
 
-    const epoch = resetEpoch
+    const generation = cursorGeneration
     const ipcParams = buildIpcParams(params)
     const offset = params.offset ?? 0
     // `_count_needed` is a per-request hint, not part of the query scope: a
@@ -409,7 +428,8 @@ export function useCohortData(): UseCohortDataReturn {
     const cursorScope = JSON.stringify({
       ...ipcParams,
       offset: undefined,
-      _count_needed: undefined
+      _count_needed: undefined,
+      panelRevision: panelRevisionKey(params.active_panel_ids)
     })
     const cursor = pageCursors.get(`${cursorScope}@${offset}`)
     if (cursor !== undefined) ipcParams.cursor = cursor
@@ -418,11 +438,15 @@ export function useCohortData(): UseCohortDataReturn {
     const result = unwrapIpcResult(await api.cohort.getVariants(ipcParams))
 
     const nextCursor = (result as { next_cursor?: string }).next_cursor
-    if (nextCursor !== undefined && epoch === resetEpoch) {
+    if (nextCursor !== undefined && generation === cursorGeneration) {
       if (pageCursors.size >= MAX_PAGE_CURSORS) pageCursors.clear()
       pageCursors.set(`${cursorScope}@${offset + params.limit}`, nextCursor)
     }
-    return { data: result.data ?? [], total_count: result.total_count ?? 0 }
+    return {
+      data: result.data ?? [],
+      total_count: result.total_count ?? 0,
+      ...(result.counted === true ? { counted: true } : {})
+    }
   }
 
   /**
@@ -452,9 +476,7 @@ export function useCohortData(): UseCohortDataReturn {
     }
   }
 
-  /**
-   * Reset all state (for database context changes)
-   */
+  /** Reset all state after a data change but the genome build and variant type the user chose. */
   const reset = (): void => {
     resetEpoch++
     summaryStale.value = false
@@ -464,10 +486,7 @@ export function useCohortData(): UseCohortDataReturn {
     rebuildPhaseLabel.value = null
     columnMeta.value = []
     availableBuilds.value = []
-    genomeBuild.value = 'GRCh38'
-    selectedVariantType.value = 'snv'
-    // Cursors belong to the database they were issued by.
-    pageCursors.clear()
+    dropPageCursors()
   }
 
   return {
@@ -483,6 +502,7 @@ export function useCohortData(): UseCohortDataReturn {
     loadAvailableBuilds,
     buildIpcParams,
     queryPage,
+    dropPageCursors,
     fetchColumnMeta,
     reset,
     cleanupListeners,

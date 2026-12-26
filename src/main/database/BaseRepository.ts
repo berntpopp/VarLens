@@ -1,7 +1,14 @@
 import type { Database as DatabaseType } from 'better-sqlite3-multiple-ciphers'
-import type { Kysely, CompiledQuery } from 'kysely'
+import { sql, type Kysely, type CompiledQuery, type RawBuilder } from 'kysely'
 import type { VarlensDatabase } from '../../shared/types/database-schema'
-import { TransactionError } from './errors'
+import { InvalidParametersError } from '../ipc/errors'
+import { DatabaseError, TransactionError } from './errors'
+
+/**
+ * For `updated_at`: now, but later than the stored one in any case. So two changes
+ * within one millisecond differ, and the stamp says whether a record was changed.
+ */
+export const laterStamp = (): RawBuilder<number> => sql<number>`max(${Date.now()}, updated_at + 1)`
 
 /**
  * Base class for all database repositories.
@@ -45,11 +52,20 @@ export class BaseRepository {
     return this.db.prepare(compiled.sql).run(...compiled.parameters)
   }
 
+  /**
+   * Run `fn` in one write transaction (a savepoint inside an open one).
+   *
+   * IMMEDIATE, because SQLite never waits for the lock when a transaction that
+   * has already read turns into a write: with a deferred BEGIN, every
+   * read-then-write failed at once with "database is locked" while an import
+   * was writing, whatever the `busy_timeout`. Typed errors thrown by `fn` keep
+   * their class; anything else becomes a {@link TransactionError}.
+   */
   protected runTransaction<T>(fn: () => T): T {
     try {
-      const transactionFn = this.db.transaction(fn)
-      return transactionFn()
+      return this.db.transaction(fn).immediate()
     } catch (error) {
+      if (error instanceof DatabaseError || error instanceof InvalidParametersError) throw error
       throw new TransactionError('Transaction failed', error instanceof Error ? error : undefined)
     }
   }

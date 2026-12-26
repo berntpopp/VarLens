@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 
 import { Client, Pool } from 'pg'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // The denominators computed in each query (no cache round trips in the mocked pool).
 vi.mock('../../../src/main/storage/postgres/postgres-carrier-totals', async (importOriginal) => ({
@@ -9,6 +9,13 @@ vi.mock('../../../src/main/storage/postgres/postgres-carrier-totals', async (imp
     typeof import('../../../src/main/storage/postgres/postgres-carrier-totals')
   >()),
   carrierTotalsSql: async () => undefined
+}))
+// Which index answers a search is probed separately (postgres-case-search.test.ts).
+vi.mock('../../../src/main/storage/postgres/postgres-case-search-sql', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('../../../src/main/storage/postgres/postgres-case-search-sql')
+  >()),
+  searchIndexPays: async () => false
 }))
 
 import { DatabaseService, type Variant } from '../../../src/main/database'
@@ -62,16 +69,12 @@ describe('variant search parity', () => {
     const sqliteResults = sqlite.variants.searchVariants(caseId, 'stop', 20)
 
     const pool = {
-      // Default: the page's tag lookup (#125).
-      query: vi
-        .fn()
-        .mockResolvedValue({ rows: [] })
-        .mockResolvedValueOnce({
-          rows: sqliteResults.map((variant) => ({
-            ...variant,
-            internal_af: null
-          }))
-        })
+      query: vi.fn(async (query: string | { text: string }) => ({
+        rows:
+          typeof query !== 'string' && query.text.includes(' OFFSET $')
+            ? sqliteResults.map((variant) => ({ ...variant, internal_af: null }))
+            : []
+      }))
     }
     const postgres = new PostgresVariantReadRepository(pool as never, 'public')
     const postgresResults = await postgres.searchVariants(caseId, 'stop', 20)
@@ -81,8 +84,7 @@ describe('variant search parity', () => {
       sqliteResults.map((variant) => variant.consequence)
     )
     const sql = (pool.query.mock.calls[0][0] as { text: string }).text
-    expect(sql).toContain('search_document @@')
-    expect(sql).not.toContain('gene_symbol ILIKE')
+    expect(sql).toContain("COALESCE(v.func, '')")
   })
 })
 
@@ -105,14 +107,35 @@ describe.skipIf(!RUN)('case-view search parity against a real Postgres (#503)', 
       transcript: 'NM_000059.4',
       cdna: 'c.52660A>T',
       aa_change: 'p.Lys3326Ter'
-    }
+    },
+    // Symbols the PostgreSQL parser stores as several lexemes (or signed numbers).
+    ...[
+      'HLA-A',
+      'HLA-DRB1',
+      'H1-4',
+      'H1-10',
+      'NKX2-1',
+      'TTN-AS1',
+      'MT-CO1',
+      'ANKHD1-EIF4EBP3',
+      'AC004.5',
+      'GÉNE1',
+      'STOPLIKE_GENE'
+    ].map((gene_symbol, index) => ({
+      pos: 3000 + index * 10,
+      gene_symbol,
+      consequence: 'missense_variant',
+      transcript: null,
+      cdna: null,
+      aa_change: null
+    }))
   ]
   let sqlite: DatabaseService
   let pool: Pool
   let sqliteCase: number
   let postgresCase: number
 
-  beforeEach(async () => {
+  beforeAll(async () => {
     sqlite = new DatabaseService(':memory:')
     sqliteCase = sqlite.cases.createCase('search-parity', '/fixtures/search.vcf', 1024)
     sqlite.variants.insertVariantsBatch(
@@ -155,7 +178,7 @@ describe.skipIf(!RUN)('case-view search parity against a real Postgres (#503)', 
     }
   }, 60_000)
 
-  afterEach(async () => {
+  afterAll(async () => {
     sqlite.close()
     const cleaner = new Client({ connectionString: PG_URL })
     await cleaner.connect()
@@ -166,22 +189,75 @@ describe.skipIf(!RUN)('case-view search parity against a real Postgres (#503)', 
 
   async function postgresHits(term: string): Promise<number[]> {
     const postgres = new PostgresVariantReadRepository(pool, schema)
-    const page = await postgres.queryVariants({ case_id: postgresCase, search_query: term }, 20)
+    const page = await postgres.queryVariants({ case_id: postgresCase, search_query: term }, 50)
     return page.data.map((variant) => variant.pos).sort()
+  }
+
+  function sqliteHits(term: string): number[] {
+    return sqlite.variants
+      .getVariants({ case_id: sqliteCase, search_query: term }, 50)
+      .data.map((variant) => variant.pos)
+      .sort()
   }
 
   it.each(['stop', 'BRCA1', 'c.5266dupC', 'c.5266', 'p.Gln1756', 'c.9999'])(
     'finds the same variants for %s',
     async (term) => {
-      const sqliteHits = sqlite.variants
-        .getVariants({ case_id: sqliteCase, search_query: term }, 20)
-        .data.map((variant) => variant.pos)
-        .sort()
-
-      expect(await postgresHits(term)).toEqual(sqliteHits)
+      expect(await postgresHits(term)).toEqual(sqliteHits(term))
     },
     60_000
   )
+
+  // Deleting the punctuation searched `HLA-A` as `HLAA`, and a term with no
+  // letters at all matched every variant.
+  it.each([
+    ['HLA-A', [3000]],
+    ['HLA-', [3000, 3010]],
+    ['hla-dr', [3010]],
+    ['H1-4', [3020]],
+    ['H1-', [3020, 3030]],
+    ['NKX2-1', [3040]],
+    ['TTN-AS1', [3050]],
+    ['MT-CO', [3060]],
+    ['ANKHD1-EIF4', [3070]],
+    ['AC004.5', [3080]],
+    ['géne1', [3090]],
+    ['STOPLIKE_GENE', [3100]],
+    ['HLA-A AND missense', [3000]],
+    ['HLA-A OR H1-4', [3000, 3020]],
+    ['HLA AND NOT HLA-A', [3010]],
+    ['"HLA-A"', [3000]],
+    ['(HLA-A)', [3000]]
+  ])('finds %s by the symbol as written', async (term, expected) => {
+    expect(await postgresHits(term)).toEqual(expected)
+    expect(sqliteHits(term)).toEqual(expected)
+  })
+
+  it.each(['*', '***', '(', '-', '!', '&', '| *', '§', "'", '\\'])(
+    'finds nothing for the symbol-only term %s',
+    async (term) => {
+      expect(await postgresHits(term)).toEqual([])
+    }
+  )
+
+  it.each([
+    "BRCA1'",
+    "'BRCA1",
+    'BRCA1\\',
+    'BRCA1:*',
+    '!BRCA1',
+    'BRCA1&',
+    'BRCA1<->',
+    "BRCA1'); --",
+    'BRCA1\0'
+  ])('reads operators and quotes around a word as text: %s', async (term) => {
+    expect(await postgresHits(term)).toEqual([1000])
+  })
+
+  it("finds nothing for BRCA1':A, two words that no field holds in a row", async () => {
+    expect(await postgresHits("BRCA1':A")).toEqual([])
+    expect(sqliteHits("BRCA1':A")).toEqual([])
+  })
 
   it('finds a versioned transcript id', async () => {
     expect(await postgresHits('NM_007294.4')).toEqual([1000])

@@ -392,16 +392,25 @@ describe.skipIf(!RUN)('cohort backend-parity — Sprint A C7 / Gate 9', () => {
     expect(pgRows).toEqual(sqliteRows)
   }, 120_000)
 
-  // #554: gnomAD AF max 0 (a hand-made preset) is no filter on both backends.
-  it('(a2) gnomad_af_max 0 keeps the same rows as no gnomAD filter', async () => {
+  // #554 aligned the backends by ignoring 0; the case view always applied it. The
+  // drawer now lets 0 be typed, so both cohort backends honour it as well.
+  it('(a2) gnomad_af_max 0 keeps only variants without an allele in gnomAD', async () => {
+    const novel: FixtureCase = {
+      name: 'parity-novel',
+      genomeBuild: 'GRCh38',
+      variants: [baseVariant({ chr: '4', pos: 400 }), baseVariant({ chr: '5', pos: 500 })]
+    }
+    novel.variants[1].gnomad_af = 0
+    seedSqliteCase(novel)
+    sqlite.cohortSummary.rebuild()
+    await seedPgCase(novel)
     const rows = async (params: CohortSearchParams): Promise<string[]> => {
       const lite = sqliteCohortRows(params).map(variantKey).sort()
       expect((await pgCohortRows(params)).map(variantKey).sort()).toEqual(lite)
       return lite
     }
-    const unfiltered = await rows({})
-    expect(unfiltered.length).toBeGreaterThan(0)
-    expect(await rows({ gnomad_af_max: 0 })).toEqual(unfiltered)
+    expect(await rows({})).toHaveLength(5)
+    expect(await rows({ gnomad_af_max: 0 })).toHaveLength(2)
   }, 120_000)
 
   it('(b) per-case getFilterOptions(caseId) OUTPUT equality', async () => {
@@ -524,9 +533,9 @@ describe.skipIf(!RUN)('cohort backend-parity — Sprint A C7 / Gate 9', () => {
     // Star the shared 1:100:A:T coordinate (global), comment+ACMG the 2:200:C:G
     // coordinate per-case on case-a — exercising both annotation tables.
     // SQLite: write annotation, then summary write-hook keeps cvs flags current.
-    sqlite.annotations.upsertGlobalAnnotation('1', 100, 'A', 'T', 'GRCh38', { starred: true })
+    sqlite.annotations.upsertGlobalAnnotation('1', 100, 'A', 'T', 'GRCh38', { starred: 1 })
     const sqliteTargetId = (
-      sqlite.db
+      sqlite.database
         .prepare("SELECT id FROM variants WHERE case_id = ? AND chr = '2' AND pos = 200")
         .get(sqliteCaseIds[0]) as { id: number }
     ).id
@@ -587,7 +596,7 @@ describe.skipIf(!RUN)('cohort backend-parity — Sprint A C7 / Gate 9', () => {
 
     const sqliteFlags = () =>
       flagShape(
-        sqlite.db
+        sqlite.database
           .prepare(
             'SELECT chr, pos, ref, alt, has_star, has_comment, acmg_best FROM cohort_variant_summary'
           )
@@ -612,8 +621,11 @@ describe.skipIf(!RUN)('cohort backend-parity — Sprint A C7 / Gate 9', () => {
 
     // Now delete case-b on both backends WITHOUT an intervening rebuild and
     // re-compare: the case-delete write-hook must keep flags consistent.
-    sqlite.cohortSummary.incrementalRemove(sqliteCaseIds[1])
-    sqlite.cases.deleteCase(sqliteCaseIds[1])
+    await deleteCasesIncrementally(sqlite.database, [sqliteCaseIds[1]], {
+      isCancelled: () => false,
+      onProgress: () => undefined,
+      summary: openCaseSummaryRemoval(sqlite.database)
+    })
 
     const lifecycle = new PostgresCaseLifecycleRepository(pool, schema, summaryRepo)
     await lifecycle.deleteCase(pgCaseIds[1])
@@ -703,7 +715,6 @@ describe.skipIf(!RUN)('cohort backend-parity — Sprint A C7 / Gate 9', () => {
     // Removing the carrier that supplies the transcript of 3:300 and the CADD
     // maximum of 1:100.
     await deleteCasesIncrementally(sqlite.database, [third], {
-      deletingAll: false,
       isCancelled: () => false,
       onProgress: () => undefined,
       summary: openCaseSummaryRemoval(sqlite.database)
@@ -862,7 +873,6 @@ describe.skipIf(!RUN)('cohort backend-parity — Sprint A C7 / Gate 9', () => {
 
     // 3. Incremental removal of the carrier that supplies the representative of 3:300.
     await deleteCasesIncrementally(sqlite.database, [sqliteThird], {
-      deletingAll: false,
       isCancelled: () => false,
       onProgress: () => undefined,
       summary: openCaseSummaryRemoval(sqlite.database)
@@ -1105,16 +1115,20 @@ describe.skipIf(!RUN)('cohort backend-parity — Sprint A C7 / Gate 9', () => {
       'Z%': [6000],
       'Z\\Q': [7000],
       z_q: [4000],
-      // Without an uppercase operator the whole box is one literal term.
+      // Words side by side must all be found, in any column; quotes keep them together.
       'ZZA1 ZZB2': [],
       'ZZ locus': [8000],
-      '"ZZ locus"': [],
-      'ZZA1 c.68_69del': [],
+      // Quotes are not part of the term, as in the case view.
+      '"ZZ locus"': [8000],
+      'ZZA1 c.68_69del': [1000],
+      'ZZ NOT ZZA1 c.68_69del': [2000, 3000, 8000],
+      '"locus ZZ"': [],
+      'ZZ AND NOT "ZZ locus"': [1000, 2000, 3000],
       'ZZA1 OR ZZB2': [1000, 2000, 3000],
       'ZZA1 AND c.68_69del': [1000],
       'ZZA1 AND NOT c.5266': [1000],
       '(ZZA1 OR ZZB2) AND NOT c.68_69del': [2000, 3000],
-      // Does not parse: one literal term again.
+      // Does not parse: plain words, `OR` included.
       'ZZA1 OR': []
     })
   }, 120_000)

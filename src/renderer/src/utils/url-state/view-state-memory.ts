@@ -7,7 +7,7 @@
  * the whole entry, so a view is never half-restored.
  */
 import { VIEW_STATE_MEMORY } from '../../config/viewStateMemory'
-import { createFilterState } from '../../../../shared/filters/filterDefaults'
+import { createViewFilterState, type FilterView } from '../../../../shared/filters/filterDefaults'
 import { logService } from '../../services/LogService'
 import { formatError } from '../ipc-result'
 import { decodeFilterSnapshot, decodeSort, encodeFilterSnapshot, encodeSort } from './view-query'
@@ -20,7 +20,10 @@ function isMemoryKey(key: string): key is (typeof VIEW_STATE_KEYS)[number] {
 }
 
 /** The snapshot if it is complete and round-trips through the URL codecs, else null. */
-export function validViewSnapshot(value: unknown): ViewStateSnapshot | null {
+export function validViewSnapshot(
+  value: unknown,
+  view: FilterView = 'case'
+): ViewStateSnapshot | null {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return null
   const snapshot: ViewStateSnapshot = {}
   for (const [key, raw] of Object.entries(value)) {
@@ -29,7 +32,8 @@ export function validViewSnapshot(value: unknown): ViewStateSnapshot | null {
   }
   if (snapshot.f !== undefined) {
     const { state, impact } = decodeFilterSnapshot(snapshot.f)
-    if (encodeFilterSnapshot(createFilterState(state), impact) !== snapshot.f) return null
+    const encoded = encodeFilterSnapshot(createViewFilterState(view, state), impact, view)
+    if (encoded !== snapshot.f) return null
   }
   if (snapshot.sort !== undefined && encodeSort(decodeSort(snapshot.sort)) !== snapshot.sort) {
     return null
@@ -60,12 +64,19 @@ function writeAll(all: Record<string, unknown>): void {
 export function loadViewState(key: string): ViewStateSnapshot | null {
   const all = readAll()
   if (!(key in all)) return null
-  const snapshot = validViewSnapshot(all[key])
+  const snapshot = validViewSnapshot(all[key], key.endsWith('|cohort') ? 'cohort' : 'case')
   if (snapshot === null) {
     delete all[key]
     writeAll(all)
   }
   return snapshot
+}
+
+/** Forget every view of the database at `path`: another one was created there. */
+export function forgetViewStates(path: string): void {
+  const all = readAll()
+  const kept = Object.entries(all).filter(([key]) => !key.startsWith(`${path}|`))
+  if (kept.length < Object.keys(all).length) writeAll(Object.fromEntries(kept))
 }
 
 /** Remember `snapshot` for `key` (most recent last); an empty snapshot forgets it. */

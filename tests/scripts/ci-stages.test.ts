@@ -85,6 +85,7 @@ it('scopes disposable PostgreSQL credentials to database and web UI checks', () 
   expect(ids.indexOf('ui-gates')).toBeGreaterThan(ids.indexOf('web-build'))
   expect(ids.indexOf('ui-gates')).toBeLessThan(ids.indexOf('electron'))
   expect(ids.indexOf('interactions')).toBeGreaterThan(ids.indexOf('electron'))
+  expect(ids.indexOf('core-flows')).toBeGreaterThan(ids.indexOf('electron'))
 })
 
 it('creates disposable writable session state for web stages and removes it on close', async () => {

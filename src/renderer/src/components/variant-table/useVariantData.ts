@@ -1,18 +1,35 @@
-import { ref, shallowRef, computed, watch, markRaw, toRaw, type Ref } from 'vue'
-import type { Variant, VariantFilter } from '../../../../shared/types/api'
+import { ref, shallowRef, computed, watch, markRaw, onScopeDispose, toRaw, type Ref } from 'vue'
+import type { AnnotationChangeEvent, Variant, VariantFilter } from '../../../../shared/types/api'
 import type { ColumnFilterMeta } from '../../../../shared/types/column-filters'
-import { useOffsetPagination } from '../../composables/useOffsetPagination'
+import { useOffsetPagination, type CountState } from '../../composables/useOffsetPagination'
 import { useAnnotations } from '../../composables/useAnnotations'
 import { logService } from '../../services/LogService'
 import { useColumnFilters } from '../../composables/useColumnFilters'
+import { phenotypeChange } from '../../composables/phenotypeChanges'
 import { useDebounce } from '../../composables/useDebounce'
 import { useDeferredReload } from '../../composables/useDeferredReload'
 import { useApiService } from '../../composables/useApiService'
+import { activeMaxInternalAf } from '../../utils/filters/thresholds'
+import { familyRevisionKey } from '../../composables/useAnalysisGroups'
+import { panelRevisionKey } from '../../composables/usePanelRevision'
+import { recheckPanelsAfterRows } from '../../queries/panels'
+import { onTagsShown } from '../../queries/tag-use'
+import { followTranscripts, withTranscript } from '../../queries/transcript-use'
+import { readsChange, readsOf } from '../../composables/list-reads'
+import { familiesRead, useChangesElsewhere } from '../../composables/useChangesElsewhere'
 import { useCohortSummaryStale } from '../../composables/useSummaryFreshness'
+import { isWebRuntime } from '../../utils/runtime-mode'
 import { stripVueProxies } from '../../utils/stripVueProxies'
 import { traceStart, traceEnd } from '../../services/PerfTrace'
 import type { PerfBudgetKey } from '../../../../shared/config/perf-budgets'
 import { unwrapIpcResult } from '../../../../shared/types/errors'
+
+export interface VariantCounts {
+  /** Rows the filters keep, as last known; see `state`. */
+  filtered: number
+  total: number
+  state: CountState
+}
 
 interface UseVariantDataOptions {
   caseId: Ref<number>
@@ -20,9 +37,14 @@ interface UseVariantDataOptions {
   active?: Ref<boolean>
   /** Optional external column metadata (e.g. from useFilterState). Avoids duplicate IPC call. */
   columnMeta?: Ref<ColumnFilterMeta[]>
-  onCountsUpdate: (counts: { filtered: number; total: number }) => void
+  onCountsUpdate: (counts: VariantCounts) => void
   onSortUpdate: (hasSort: boolean) => void
+  /** A menu is open on a row: the rows are not loaded anew just now. */
+  isRowInUse?: () => boolean
 }
+
+/** A bulk change of tags elsewhere reloads the page, at most this often. */
+const TAGS_RELOAD_MS = 2000
 
 export function useVariantData(options: UseVariantDataOptions) {
   const {
@@ -31,7 +53,8 @@ export function useVariantData(options: UseVariantDataOptions) {
     active = ref(true),
     columnMeta: externalColumnMeta,
     onCountsUpdate,
-    onSortUpdate
+    onSortUpdate,
+    isRowInUse = () => false
   } = options
   const { api } = useApiService()
 
@@ -42,8 +65,9 @@ export function useVariantData(options: UseVariantDataOptions) {
   // Annotations
   const {
     loadAnnotationsBatch,
-    invalidateAnnotationGeneration,
     clearCache: clearAnnotationCache,
+    build: annotationBuild,
+    outdatedCount,
     ...annotationMethods
   } = useAnnotations()
 
@@ -52,8 +76,12 @@ export function useVariantData(options: UseVariantDataOptions) {
   const { getColumnFiltersParam, clearAllColumnFilters } = columnFilterState
 
   // Serialized filter key — used to scope the prefetch cache so stale results
-  // from a previous filter set are never served after a filter change.
-  const filterKey = computed(() => JSON.stringify(toRaw(filters.value)))
+  // from a previous filter set are never served after a filter change. Editing
+  // the genes of an active panel or a family changes the query too (revisions).
+  const filterKey = computed(
+    () =>
+      `${JSON.stringify(toRaw(filters.value))}|${panelRevisionKey(filters.value.active_panel_ids)}|${familyRevisionKey(filters.value.inheritance_modes)}`
+  )
 
   // Domain-specific state (declared before useOffsetPagination so fetchPage closure can capture them)
   const unfilteredCount = ref(0)
@@ -61,6 +89,8 @@ export function useVariantData(options: UseVariantDataOptions) {
   // Flag: request unfiltered count to be piggybacked on the next page load
   let needsUnfilteredCount = true
   let caseGeneration = 0
+  // Bumped when the data changed: a cursor of an older response is not kept.
+  let cursorGeneration = 0
 
   // Keyset paging (web/Postgres; shared/types/variant-paging.ts): remember the
   // cursor that resumes after each fetched page, keyed by the next page's
@@ -96,39 +126,45 @@ export function useVariantData(options: UseVariantDataOptions) {
     itemsPerPageOptions,
     items: variants,
     totalCount,
+    resultCount,
+    countState,
     loading,
     error: loadError,
-    loadPage: loadVariants,
-    invalidateAndReload,
-    reloadCurrentPage,
+    loadCachedPage: loadCachedPage,
+    reloadForFilterChange,
+    forgetOtherPages,
+    refetchCurrentPage,
+    refetchFromFirstPage,
     resetSort,
     resetState
   } = useOffsetPagination<Variant>({
     urlSortRoute: 'case',
-    fetchPage: async ({ offset, limit, sortBy: sortItems, skipCount }) => {
+    fetchPage: async ({ offset, limit, sortBy: sortItems }) => {
       if (!api) {
         logService.warn('API not available - running outside Electron', 'variants')
-        return { data: [], total_count: 0 }
+        return { data: [] }
       }
 
+      const queriedCase = caseId.value
       const plainFilters = buildQueryFilters()
       const shouldFetchUnfiltered = needsUnfilteredCount
       const requestGeneration = caseGeneration
-      const cursorScope = `${caseId.value}|${limit}|${JSON.stringify(sortItems)}|${JSON.stringify(plainFilters)}`
+      const requestCursorGeneration = cursorGeneration
+      const cursorScope = `${caseId.value}|${limit}|${JSON.stringify(sortItems)}|${JSON.stringify(plainFilters)}|${panelRevisionKey(plainFilters.active_panel_ids)}`
       const result = unwrapIpcResult(
         await api.variants.query(
-          caseId.value,
+          queriedCase,
           plainFilters,
           offset,
           limit,
           sortItems,
-          skipCount,
+          true, // the total is a request of its own (`count`)
           shouldFetchUnfiltered,
           pageCursors.get(`${cursorScope}@${offset}`) ?? ''
         )
       )
       if (requestGeneration === caseGeneration) {
-        if (result.next_cursor !== undefined) {
+        if (result.next_cursor !== undefined && requestCursorGeneration === cursorGeneration) {
           if (pageCursors.size >= MAX_PAGE_CURSORS) pageCursors.clear()
           pageCursors.set(`${cursorScope}@${offset + limit}`, result.next_cursor)
         }
@@ -139,9 +175,13 @@ export function useVariantData(options: UseVariantDataOptions) {
         }
       }
 
+      const total = result.counted ? result.total_count : undefined
       return {
         data: markRaw(result.data),
-        total_count: result.total_count
+        total,
+        // A page of no rows: only the count is read.
+        count: async () =>
+          unwrapIpcResult(await api.variants.query(queriedCase, plainFilters, 0, 0)).total_count
       }
     },
     onSortChange: onSortUpdate,
@@ -150,7 +190,69 @@ export function useVariantData(options: UseVariantDataOptions) {
     filterKey: computed(
       () => filterKey.value + JSON.stringify(columnFilterState.columnFilters.value)
     ),
-    prefetchEnabled: active
+    prefetchEnabled: active,
+    onDataChanged: () => {
+      cursorGeneration++
+      pageCursors.clear()
+    },
+    onListReplaced: () => markUpToDate(),
+    onPageSettled: () => recheckPanelsAfterRows(filters.value.active_panel_ids)
+  })
+
+  /** The filters or the order read what changed: rows may come, go or move. */
+  const listReads = (event: Pick<AnnotationChangeEvent, 'kind' | 'global'>): boolean => {
+    const request = buildQueryFilters()
+    return readsChange(readsOf(request, sortBy.value), event, request.annotation_scope === 'all')
+  }
+  const { isOutOfDate, markUpToDate, noteChange } = useChangesElsewhere({
+    caseId: () => caseId.value,
+    dependsOn: listReads,
+    filteredBy: () => ({
+      panels: filters.value.active_panel_ids ?? [],
+      families: familiesRead(filters.value.analysis_group_id, filters.value.inheritance_modes)
+    }),
+    tags: {
+      readsRowsItself: true,
+      forgetOtherPages,
+      reloadPage: () => refetchCurrentPage(),
+      canReload: () => active.value && !isRowInUse(),
+      intervalMs: TAGS_RELOAD_MS
+    }
+  })
+
+  // Phenotype scores are cells of the loaded pages.
+  watch(phenotypeChange, (change) => {
+    if (change?.elsewhere !== true || (change.caseId ?? caseId.value) !== caseId.value) return
+    noteChange(readsOf(buildQueryFilters(), sortBy.value).has(change.input))
+  })
+
+  /** Saved in this tab, in the table or in the details panel: a filter on it loads the list again. */
+  function annotationSaved(): void {
+    if (!isWebRuntime()) return
+    if ((['star', 'comment', 'acmg'] as const).some((kind) => listReads({ kind }))) {
+      void refetchCurrentPage()
+    }
+  }
+  const unsubscribe = isWebRuntime()
+    ? api?.variants.onAnnotationChanged?.((event) => {
+        const isOwn = event.elsewhere !== true && event.caseId === caseId.value
+        // A switched transcript is reported by the details panel.
+        const isReported = event.kind === 'tag' || event.kind === 'transcript'
+        if (isOwn && !isReported && listReads(event)) void refetchCurrentPage()
+      })
+    : undefined
+  onScopeDispose(() => unsubscribe?.())
+
+  // A page on its way may have been read before the change: then its rows count as shown.
+  onTagsShown(
+    (ofCase, variantId) =>
+      ofCase === caseId.value && (loading.value || variants.value.some((v) => v.id === variantId))
+  )
+
+  followTranscripts({
+    isShown: (variantId) => variants.value.some((v) => v.id === variantId),
+    show: (variantId, fields) =>
+      (variants.value = markRaw(withTranscript(variants.value, variantId, fields)))
   })
 
   // Use external columnMeta if provided (from useFilterState), otherwise internal ref
@@ -172,23 +274,18 @@ export function useVariantData(options: UseVariantDataOptions) {
 
   // Update counts when variants load. Watch both totals: a case switch can land
   // on the same filtered total while the unfiltered total changes.
-  watch([totalCount, unfilteredCount], ([filtered, total]) => {
-    onCountsUpdate({ filtered, total })
+  watch([resultCount, unfilteredCount, countState], ([filtered, total, state]) => {
+    onCountsUpdate({ filtered, total, state })
   })
 
   // Work requested while hidden (KeepAlive / Shortlist tab) is replayed on show (P0-3).
-  const { requestReload, markPending, isPending } = useDeferredReload(active, invalidateAndReload)
-
-  const refreshCurrentPage = async (): Promise<void> => {
-    pageCursors.clear()
-    await reloadCurrentPage()
-  }
+  const { requestReload, markPending, isPending } = useDeferredReload(active, reloadForFilterChange)
 
   // Debounced reload when per-column filters change (declared before caseId
   // watcher so case switches can cancel pending timers and ignore the empty
   // object created by clearAllColumnFilters).
   const { debouncedFn: debouncedColumnFilterReload, cancel: cancelColumnFilterReload } =
-    useDebounce(invalidateAndReload, 300)
+    useDebounce(reloadForFilterChange, 300)
   let clearedColumnFiltersRef: unknown = null
 
   // Reset state on case change; unfiltered count is fetched with the first page load
@@ -234,7 +331,7 @@ export function useVariantData(options: UseVariantDataOptions) {
       activeFlowTraceId = traceStart('filter-apply')
       activeFlowBudget = 'FILTER_APPLY'
     }
-    invalidateAndReload()
+    reloadForFilterChange()
   })
 
   watch(columnFilterState.columnFilters, (newVal) => {
@@ -250,12 +347,12 @@ export function useVariantData(options: UseVariantDataOptions) {
     debouncedColumnFilterReload()
   })
 
-  // Load annotations when variants change; invalidate generation first so any
-  // in-flight batch from the previous page is discarded when it resolves.
+  // Load annotations when the rows change, when another session changed some,
+  // and when the case's genome build becomes known: the global annotations
+  // belong to one build (#577).
   watch(
-    variants,
-    async (newVariants) => {
-      invalidateAnnotationGeneration()
+    [variants, annotationBuild, outdatedCount],
+    async ([newVariants]) => {
       if (!active.value) return
       if (newVariants.length > 0 && caseId.value !== undefined && caseId.value !== 0) {
         await loadAnnotationsBatch(caseId.value, newVariants)
@@ -275,7 +372,6 @@ export function useVariantData(options: UseVariantDataOptions) {
       // A pending reload replaces the rows; the variants watcher hydrates those.
       if (!isActive || isPending()) return
       if (variants.value.length === 0 || caseId.value === undefined || caseId.value === 0) return
-      invalidateAnnotationGeneration()
       await loadAnnotationsBatch(caseId.value, variants.value)
     },
     { immediate: false }
@@ -284,9 +380,10 @@ export function useVariantData(options: UseVariantDataOptions) {
   // The carrier frequency and carrier cap read the cohort summary (#555):
   // say when it is being rebuilt, and reload a query that filters on them.
   const usesSummaryFigures = (): boolean =>
-    (filters.value.max_internal_af ?? 0) > 0 || (filters.value.carrier_count_max ?? 0) >= 1
+    activeMaxInternalAf(filters.value.max_internal_af) !== null ||
+    (filters.value.carrier_count_max ?? 0) >= 1
   const cohortSummaryStale = useCohortSummaryStale(() => {
-    if (usesSummaryFigures()) void invalidateAndReload()
+    if (usesSummaryFigures()) void refetchFromFirstPage()
   })
   const summaryStale = computed(() => cohortSummaryStale.value && usesSummaryFigures())
 
@@ -294,6 +391,7 @@ export function useVariantData(options: UseVariantDataOptions) {
     // Table state
     variants,
     totalCount,
+    countState,
     loading,
     /** Last query failure; rows/count from the previous success stay visible (#530). */
     loadError,
@@ -305,10 +403,15 @@ export function useVariantData(options: UseVariantDataOptions) {
     columnMeta,
     /** The query filters on summary figures that are being rebuilt. */
     summaryStale,
+    /** The query filters on annotations that were changed elsewhere since. */
+    isOutOfDate,
+    /** Call after a save in the table. */
+    annotationSaved,
 
     // Methods
-    loadVariants,
-    reloadCurrentPage: refreshCurrentPage,
+    loadCachedPage,
+    /** The data changed (annotation, transcript, triage): ask the backend again. */
+    refetchCurrentPage,
     buildQueryFilters,
     resetSort,
     getRowProps,

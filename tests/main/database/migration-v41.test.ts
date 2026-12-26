@@ -13,7 +13,10 @@ import { join } from 'node:path'
 import { DatabaseService } from '../../../src/main/database/DatabaseService'
 import { initializeSchema } from '../../../src/main/database/schema'
 import { LATEST_SQLITE_SCHEMA_VERSION, runMigrations } from '../../../src/main/database/migrations'
-import { backfillVariantSeverityRanks } from '../../../src/main/database/severity-rank-migration'
+import {
+  backfillVariantSeverityRanks,
+  migrateSeverityRanks
+} from '../../../src/main/database/severity-rank-migration'
 import { clinvarRank, impactRank } from '../../../src/shared/config/severity.config'
 
 /** Legacy rows: [consequence (impact), clinvar]. */
@@ -125,8 +128,7 @@ describe('Migration v41: annotation severity ranks', () => {
     runMigrations(db)
 
     const changesBefore = db.prepare('SELECT total_changes() AS c').get() as { c: number }
-    db.pragma('user_version = 40')
-    runMigrations(db)
+    migrateSeverityRanks(db)
     backfillVariantSeverityRanks(db)
 
     // Two more runs, each writing only its temporary lookup rows: no variant row.

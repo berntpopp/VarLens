@@ -12,7 +12,9 @@ import { Pool } from 'pg'
  * This test runs the BUILT server with a 10 s flush interval (the maximum) so every row
  * is guaranteed to still be pending, performs N authenticated reads over a
  * real socket, sends SIGTERM, and asserts that all N rows reached
- * varlens_audit.audit_log before the process exited.
+ * varlens_audit.audit_log before the process exited. An event stream stays open
+ * throughout, as in every browser tab: it once kept the server from closing, so
+ * neither the flush nor any other shutdown step ran before SIGKILL.
  *
  * Gated on the web build + Postgres availability.
  */
@@ -33,7 +35,7 @@ function cookieFrom(res: Response): string {
 }
 
 describe.skipIf(!isWebBuilt || !HAS_PG)('buffered audit rows on SIGTERM', () => {
-  test('every buffered api_read row is flushed before the process exits', async () => {
+  test('every buffered api_read row is flushed, also with an event stream open', async () => {
     const schema = `audit_sigterm_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`
     const recoveryDir = mkdtempSync(join(tmpdir(), 'varlens-audit-sigterm-'))
     const pool = new Pool({ connectionString: PG_URL, max: 2 })
@@ -105,9 +107,17 @@ describe.skipIf(!isWebBuilt || !HAS_PG)('buffered audit rows on SIGTERM', () => 
       // Proves the rows really were buffered (not yet written) at SIGTERM time.
       expect(Number(beforeExit.rows[0].n)).toBe(0)
 
+      const events = await fetch(`${base}/api/events`, { headers: { cookie } })
+      expect(events.status).toBe(200)
+      const streamed = events.text()
+
+      const start = Date.now()
+      const exited = new Promise<number | null>((res) => child.once('exit', res))
       child.kill('SIGTERM')
-      const exitCode = await new Promise<number | null>((res) => child.once('exit', res))
-      expect(exitCode).toBe(0)
+      expect(await exited).toBe(0)
+      expect(Date.now() - start).toBeLessThan(4_000)
+      // Ended, not revoked: the tab reconnects to the next server.
+      expect(await streamed).not.toContain('session:revoked')
 
       const afterExit = await pool.query<{ n: string }>(
         `SELECT count(*)::text AS n FROM varlens_audit.audit_log

@@ -156,21 +156,13 @@ describe('JsonRecordBudgetTransform record byte queue', () => {
   function feed(budget: JsonRecordBudgetTransform, tokens: Array<[string, string?]>): void {
     for (const [name, value] of tokens) budget.write({ name, value })
   }
+  // The packed tokens the import parser emits (json-array-stream.ts).
   const twoRecords: Array<[string, string?]> = [
     ['startArray'],
     ['startObject'],
-    ['startKey'],
-    ['stringChunk', 'chr'],
-    ['endKey'],
     ['keyValue', 'chr'],
-    ['startString'],
-    ['stringChunk', '12'],
-    ['endString'],
     ['stringValue', '12'],
     ['endObject'],
-    ['startNumber'],
-    ['numberChunk', '1234567'],
-    ['endNumber'],
     ['numberValue', '1234567'],
     ['endArray']
   ]

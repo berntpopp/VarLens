@@ -7,6 +7,7 @@ import {
 import { CohortCarriersParamsSchema } from '../../../shared/api/schemas/cohort'
 import { mainLogger } from '../../services/MainLogger'
 import { safeEmit } from '../utils/safeEmit'
+import { watchCompoundHetIndex } from '../../storage/compound-het-fill'
 import type { DatabaseService } from '../../database/DatabaseService'
 import {
   queryCohortVariants,
@@ -17,7 +18,7 @@ import {
   runGeneBurdenCompare,
   cancelGeneBurdenCompare,
   getSummaryStatus,
-  rebuildSummary
+  prepareCompoundHetIndex
 } from './cohort-logic'
 import { recoverInterruptedImportsAtStartup } from './import-interrupted-recovery'
 import type { CohortCallbacks } from './cohort-logic'
@@ -122,24 +123,22 @@ export function registerCohortHandlers({
       return getSummaryStatus(getDb, getDbPool, getSession)
     })
   })
-
-  // Manual rebuild trigger
-  ipcMain.handle('cohort:rebuildSummary', async () => {
-    return wrapHandler(async () => {
-      return rebuildSummary(getDb, cohortCallbacks)
-    })
-  })
 }
 
 /**
  * Startup housekeeping for a freshly opened database, off the main thread:
  * discard imports that were interrupted (import-interrupted-recovery.ts), then
  * rebuild the cohort summary in a worker if it is empty over existing
- * variants or was left open by a dead import session.
+ * variants or was left open by a dead import session. As long as the database is open, the
+ * compound-het index of the cohort is kept complete (storage/compound-het-fill.ts).
  *
  * Notifies the renderer via `cohort:summaryRebuilt` before and after
  * the rebuild so the UI can show a progress indicator.
  */
 export function triggerStartupRebuildIfNeeded(db: DatabaseService): void {
+  const stop = watchCompoundHetIndex(db.getPath(), async () => {
+    if (db.isOpen()) await prepareCompoundHetIndex({}, db)
+    else stop()
+  })
   void recoverInterruptedImportsAtStartup(db, cohortCallbacks)
 }

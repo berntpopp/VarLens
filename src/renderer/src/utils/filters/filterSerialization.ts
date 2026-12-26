@@ -1,8 +1,11 @@
 import { activeMaxCarriers } from './maxCarriers'
+import { activeMaxGnomadAf, activeMaxInternalAf, activeMinCadd } from './thresholds'
 import type { ColumnFiltersParam } from '../../../../shared/types/column-filters'
 import type { VariantFilter } from '../../../../shared/types/api'
+import type { CohortSearchParams } from '../../../../shared/types/cohort'
 import type { FilterIpcParams, FilterState } from '../../../../shared/types/filters'
 import { stripVueProxies } from '../stripVueProxies'
+import { hasAnnotationFilters } from './activeFilters'
 
 /**
  * Sprint A A2 (Pass-9 #4): this serializer runs in renderer-reachable code and
@@ -41,21 +44,12 @@ export function buildFilterIpcParams(filters: FilterState): FilterIpcParams {
     params.clinvars = [...plainState.clinvars]
   }
 
-  // typeof: an emptied v-model.number field holds '' (and '' >= 0 is true)
-  if (
-    typeof plainState.maxGnomadAf === 'number' &&
-    Number.isNaN(plainState.maxGnomadAf) === false &&
-    plainState.maxGnomadAf > 0
-  ) {
-    params.gnomad_af_max = plainState.maxGnomadAf
-  }
-  if (
-    typeof plainState.minCadd === 'number' &&
-    Number.isNaN(plainState.minCadd) === false &&
-    plainState.minCadd >= 0
-  ) {
-    params.cadd_min = plainState.minCadd
-  }
+  const maxGnomadAf = activeMaxGnomadAf(plainState.maxGnomadAf)
+  if (maxGnomadAf !== null) params.gnomad_af_max = maxGnomadAf
+
+  const minCadd = activeMinCadd(plainState.minCadd)
+  if (minCadd !== null) params.cadd_min = minCadd
+
   if (
     typeof plainState.minCarriers === 'number' &&
     Number.isNaN(plainState.minCarriers) === false &&
@@ -82,13 +76,8 @@ export function buildFilterIpcParams(filters: FilterState): FilterIpcParams {
     params.panel_padding_bp = plainState.panelPaddingBp
   }
 
-  if (
-    typeof plainState.maxInternalAf === 'number' &&
-    Number.isNaN(plainState.maxInternalAf) === false &&
-    plainState.maxInternalAf > 0
-  ) {
-    params.max_internal_af = Math.min(plainState.maxInternalAf, 1)
-  }
+  const maxInternalAf = activeMaxInternalAf(plainState.maxInternalAf)
+  if (maxInternalAf !== null) params.max_internal_af = maxInternalAf
 
   const maxCarriers = activeMaxCarriers(plainState.maxCarriers)
   if (maxCarriers !== null) {
@@ -127,6 +116,21 @@ export function buildFilterIpcParams(filters: FilterState): FilterIpcParams {
   }
 
   return params
+}
+
+/** The filters of the cohort view as request parameters; the twin of {@link buildVariantFilterFromState}. */
+export function buildCohortFilterParams(
+  filters: FilterState,
+  selectedImpactPresets: string[]
+): CohortSearchParams {
+  const cohortParams: CohortSearchParams = buildFilterIpcParams(filters)
+  // Phasing labels the pairs of one case; a cohort row has none.
+  delete cohortParams.consider_phasing
+  const consequences = [...selectedImpactPresets, ...filters.consequences]
+  if (consequences.length > 0) cohortParams.consequences = [...new Set(consequences)]
+  if (filters.tagIds.length > 0) cohortParams.tag_ids = [...filters.tagIds]
+  if (hasAnnotationFilters(filters)) cohortParams.annotation_scope = filters.annotationScope
+  return cohortParams
 }
 
 export function buildVariantFilterFromState(

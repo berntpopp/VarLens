@@ -1,4 +1,4 @@
-import type { Pool, PoolClient, QueryResult } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 
 import type { GeneList, GeneListWithCount, RegionFile } from '../../../shared/types/database'
 import type {
@@ -9,13 +9,13 @@ import type {
   PanelWithCount
 } from '../../../shared/types/panels'
 import { quoteIdentifier } from './identifiers'
+import { laterStampSql, rowReaders, type Row } from './row-values'
 import { withTransaction } from './transaction'
 import { MAX_BED_FILTER_DECOMPRESSED_BYTES } from '../../import/vcf/bed-filter'
 import { readBedEntries, type BedEntry, type BedReaderOptions } from '../../import/vcf/bed-reader'
 import { resolveMaxDecompressedBytes } from '../../import/stream-utils'
 
 type Queryable = Pick<Pool, 'query' | 'connect'>
-type Row = Record<string, unknown>
 
 export const REGION_FILE_INSERT_CHUNK_SIZE = 10_000
 
@@ -34,25 +34,7 @@ const integerFields = new Set([
   'updated_at'
 ])
 
-function normalizeRow<T extends Row>(row: T): Row {
-  const normalized: Row = { ...row }
-  for (const field of integerFields) {
-    const value = normalized[field]
-    if (typeof value === 'string') {
-      normalized[field] = Number(value)
-    }
-  }
-  return normalized
-}
-
-function firstNormalized<T>(result: QueryResult<Row>): T | null {
-  const row = result.rows[0]
-  return row === undefined ? null : (normalizeRow(row) as T)
-}
-
-function allNormalized<T>(result: QueryResult<Row>): T[] {
-  return result.rows.map((row) => normalizeRow(row) as T)
-}
+const { firstNormalized, allNormalized } = rowReaders(integerFields)
 
 export class PostgresPanelsRepository {
   constructor(
@@ -60,13 +42,28 @@ export class PostgresPanelsRepository {
     private readonly schema: string
   ) {}
 
-  async createPanel(input: CreatePanelInput): Promise<PanelRow> {
-    return this.insertPanel(this.pool, input.name, {
+  async createPanel(
+    input: CreatePanelInput,
+    on: Pick<Pool, 'query'> = this.pool
+  ): Promise<PanelRow> {
+    return this.insertPanel(on, input.name, {
       description: input.description ?? null,
       version: input.version ?? null,
       source: input.source,
       sourceId: input.sourceId ?? null,
       sourceMetadata: input.sourceMetadata ?? null
+    })
+  }
+
+  /** Both or neither: an empty panel left behind would restrict nothing once activated. */
+  async createPanelWithGenes(
+    input: CreatePanelInput,
+    genes: Array<{ hgncId: string; symbol: string }>
+  ): Promise<PanelRow> {
+    return this.withTransaction(async (client) => {
+      const panel = await this.createPanel(input, client)
+      if (genes.length > 0) await this.insertPanelGenes(client, panel.id, genes)
+      return panel
     })
   }
 
@@ -77,7 +74,7 @@ export class PostgresPanelsRepository {
         FROM ${this.table('panels')} p
         LEFT JOIN ${this.table('panel_genes')} pg ON p.id = pg.panel_id
         GROUP BY p.id
-        ORDER BY p.name
+        ORDER BY p.name COLLATE "C"
       `,
       []
     )
@@ -90,9 +87,29 @@ export class PostgresPanelsRepository {
 
   async updatePanel(
     id: number,
+    updates: {
+      name?: string
+      description?: string | null
+      version?: string | null
+      genes?: Array<{ hgncId: string; symbol: string }>
+    }
+  ): Promise<PanelRow | null> {
+    const { genes, ...columns } = updates
+    if (genes === undefined) return await this.updatePanelRow(this.pool, id, columns)
+    return await this.withTransaction(async (client) => {
+      // Locks the panel, so two saves cannot mix their genes.
+      const updated = await this.updatePanelRow(client, id, columns)
+      if (updated !== null) await this.replacePanelGenes(client, id, genes)
+      return updated
+    })
+  }
+
+  private async updatePanelRow(
+    target: Pick<Pool | PoolClient, 'query'>,
+    id: number,
     updates: { name?: string; description?: string | null; version?: string | null }
   ): Promise<PanelRow | null> {
-    const assignments = ['updated_at = $1']
+    const assignments = [`updated_at = ${laterStampSql('$1')}`]
     const values: unknown[] = [Date.now(), id]
     let nextParam = 3
 
@@ -111,7 +128,7 @@ export class PostgresPanelsRepository {
       values.push(updates.version)
     }
 
-    const result = await this.pool.query<Row>(
+    const result = await target.query<Row>(
       `
         UPDATE ${this.table('panels')}
         SET ${assignments.join(', ')}
@@ -129,20 +146,27 @@ export class PostgresPanelsRepository {
 
   async setGenes(panelId: number, genes: Array<{ hgncId: string; symbol: string }>): Promise<void> {
     await this.withTransaction(async (client) => {
-      await client.query(`DELETE FROM ${this.table('panel_genes')} WHERE panel_id = $1`, [panelId])
-      if (genes.length > 0) {
-        await this.insertPanelGenes(client, panelId, genes)
-      }
-      await client.query(`UPDATE ${this.table('panels')} SET updated_at = $1 WHERE id = $2`, [
-        Date.now(),
-        panelId
-      ])
+      // First, as it locks the panel: two saves would mix their genes otherwise.
+      await client.query(
+        `UPDATE ${this.table('panels')} SET updated_at = ${laterStampSql('$1')} WHERE id = $2`,
+        [Date.now(), panelId]
+      )
+      await this.replacePanelGenes(client, panelId, genes)
     })
+  }
+
+  private async replacePanelGenes(
+    client: PoolClient,
+    panelId: number,
+    genes: Array<{ hgncId: string; symbol: string }>
+  ): Promise<void> {
+    await client.query(`DELETE FROM ${this.table('panel_genes')} WHERE panel_id = $1`, [panelId])
+    if (genes.length > 0) await this.insertPanelGenes(client, panelId, genes)
   }
 
   async getGenes(panelId: number): Promise<PanelGeneRow[]> {
     const result = await this.pool.query<Row>(
-      `SELECT * FROM ${this.table('panel_genes')} WHERE panel_id = $1 ORDER BY symbol`,
+      `SELECT * FROM ${this.table('panel_genes')} WHERE panel_id = $1 ORDER BY symbol COLLATE "C"`,
       [panelId]
     )
     return allNormalized<PanelGeneRow>(result)
@@ -165,7 +189,7 @@ export class PostgresPanelsRepository {
       })
 
       const genesResult = await client.query<Row>(
-        `SELECT * FROM ${this.table('panel_genes')} WHERE panel_id = $1 ORDER BY symbol`,
+        `SELECT * FROM ${this.table('panel_genes')} WHERE panel_id = $1 ORDER BY symbol COLLATE "C"`,
         [id]
       )
       const genes = allNormalized<PanelGeneRow>(genesResult)
@@ -221,7 +245,7 @@ export class PostgresPanelsRepository {
         LEFT JOIN ${this.table('panel_genes')} pg ON p.id = pg.panel_id
         WHERE cap.case_id = $1
         GROUP BY cap.case_id, cap.panel_id, cap.padding_bp, cap.activated_at, p.name
-        ORDER BY p.name
+        ORDER BY p.name COLLATE "C"
       `,
       [caseId]
     )
@@ -235,7 +259,7 @@ export class PostgresPanelsRepository {
         FROM ${this.table('gene_lists')} gl
         LEFT JOIN ${this.table('gene_list_items')} gli ON gl.id = gli.gene_list_id
         GROUP BY gl.id
-        ORDER BY gl.name
+        ORDER BY gl.name COLLATE "C"
       `,
       []
     )
@@ -266,7 +290,7 @@ export class PostgresPanelsRepository {
     id: number,
     updates: { name?: string; description?: string | null }
   ): Promise<GeneList | null> {
-    const assignments = ['updated_at = $1']
+    const assignments = [`updated_at = ${laterStampSql('$1')}`]
     const values: unknown[] = [Date.now(), id]
     let nextParam = 3
 
@@ -298,7 +322,7 @@ export class PostgresPanelsRepository {
 
   async getGeneListGenes(listId: number): Promise<string[]> {
     const result = await this.pool.query<{ gene_symbol: string }>(
-      `SELECT gene_symbol FROM ${this.table('gene_list_items')} WHERE gene_list_id = $1 ORDER BY gene_symbol`,
+      `SELECT gene_symbol FROM ${this.table('gene_list_items')} WHERE gene_list_id = $1 ORDER BY gene_symbol COLLATE "C"`,
       [listId]
     )
     return result.rows.map((row) => row.gene_symbol)
@@ -308,6 +332,11 @@ export class PostgresPanelsRepository {
     const normalizedGenes = genes.map((gene) => gene.trim().toUpperCase()).filter(Boolean)
 
     await this.withTransaction(async (client) => {
+      // First, as it locks the list: two saves would mix their genes otherwise.
+      await client.query(
+        `UPDATE ${this.table('gene_lists')} SET updated_at = ${laterStampSql('$1')} WHERE id = $2`,
+        [Date.now(), listId]
+      )
       await client.query(`DELETE FROM ${this.table('gene_list_items')} WHERE gene_list_id = $1`, [
         listId
       ])
@@ -322,16 +351,12 @@ export class PostgresPanelsRepository {
           [listId, normalizedGenes]
         )
       }
-      await client.query(`UPDATE ${this.table('gene_lists')} SET updated_at = $1 WHERE id = $2`, [
-        Date.now(),
-        listId
-      ])
     })
   }
 
   async listRegionFiles(): Promise<RegionFile[]> {
     const result = await this.pool.query<Row>(
-      `SELECT * FROM ${this.table('region_files')} ORDER BY name`,
+      `SELECT * FROM ${this.table('region_files')} ORDER BY name COLLATE "C"`,
       []
     )
     return allNormalized<RegionFile>(result)

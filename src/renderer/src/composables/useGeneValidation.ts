@@ -10,7 +10,8 @@ import { ref, computed } from 'vue'
 import type { Ref, ComputedRef } from 'vue'
 import { useApiService } from './useApiService'
 import { logService } from '../services/LogService'
-import { isIpcError, unwrapIpcResult } from '../../../shared/types/errors'
+import { unwrapIpcResult } from '../../../shared/types/errors'
+import { formatError } from '../utils/ipc-result'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -55,6 +56,7 @@ export interface UseGeneValidationReturn {
   loadingSuggestions: Ref<boolean>
   parseGeneText: (text: string) => string[]
   validateSymbols: (symbols: string[]) => Promise<ValidationResult[]>
+  resetValidation: () => void
   autocomplete: (query: string, limit?: number) => Promise<void>
   acceptAlias: (index: number) => void
   removeResult: (index: number) => void
@@ -82,6 +84,7 @@ export function useGeneValidation(): UseGeneValidationReturn {
   const validationResults = ref<ValidationResult[]>([])
   const suggestions = ref<AutocompleteResult[]>([])
   const validating = ref(false)
+  let validationSequence = 0
   const loadingSuggestions = ref(false)
 
   // -------------------------------------------------------------------------
@@ -109,7 +112,10 @@ export function useGeneValidation(): UseGeneValidationReturn {
 
   /**
    * Validate an array of gene symbols via the IPC API.
-   * Updates validationResults ref and returns the results.
+   * Updates validationResults ref and returns the results. Rejects when the
+   * check itself fails, and leaves the shown results alone. An answer that
+   * arrives after a newer request (or `resetValidation`) is returned but not
+   * shown: it belongs to another gene list.
    */
   const validateSymbols = async (symbols: string[]): Promise<ValidationResult[]> => {
     if (!api || symbols.length === 0) {
@@ -117,28 +123,27 @@ export function useGeneValidation(): UseGeneValidationReturn {
       return []
     }
 
+    const sequence = ++validationSequence
     validating.value = true
     try {
       const results = unwrapIpcResult(
         await api.panels.validateSymbols(symbols)
       ) as ValidationResult[]
-      validationResults.value = results
+      if (sequence === validationSequence) validationResults.value = results
       return results
     } catch (e) {
-      logService.error(
-        'Failed to validate gene symbols: ' +
-          (e instanceof Error
-            ? e.message
-            : isIpcError(e)
-              ? (e.userMessage ?? e.message)
-              : String(e)),
-        'gene-validation'
-      )
-      validationResults.value = []
-      return []
+      logService.error('Failed to validate gene symbols: ' + formatError(e), 'gene-validation')
+      throw e
     } finally {
-      validating.value = false
+      if (sequence === validationSequence) validating.value = false
     }
+  }
+
+  /** Clear the results and drop the answer of any check still running. */
+  const resetValidation = (): void => {
+    validationSequence++
+    validating.value = false
+    validationResults.value = []
   }
 
   // -------------------------------------------------------------------------
@@ -158,15 +163,7 @@ export function useGeneValidation(): UseGeneValidationReturn {
     try {
       suggestions.value = unwrapIpcResult(await api.panels.autocomplete(query, limit))
     } catch (e) {
-      logService.error(
-        'Failed to autocomplete gene: ' +
-          (e instanceof Error
-            ? e.message
-            : isIpcError(e)
-              ? (e.userMessage ?? e.message)
-              : String(e)),
-        'gene-validation'
-      )
+      logService.error('Failed to autocomplete gene: ' + formatError(e), 'gene-validation')
       suggestions.value = []
     } finally {
       loadingSuggestions.value = false
@@ -263,6 +260,7 @@ export function useGeneValidation(): UseGeneValidationReturn {
     loadingSuggestions,
     parseGeneText,
     validateSymbols,
+    resetValidation,
     autocomplete,
     acceptAlias,
     removeResult,

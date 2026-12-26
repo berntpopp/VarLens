@@ -1,5 +1,7 @@
+import './thread-pool'
 import {
   app,
+  autoUpdater,
   dialog,
   shell,
   nativeImage,
@@ -10,7 +12,6 @@ import {
   session
 } from 'electron'
 import { join } from 'path'
-import { pathToFileURL } from 'node:url'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import Database from 'better-sqlite3-multiple-ciphers'
 import { registerIpcHandlers } from './ipc'
@@ -32,13 +33,20 @@ import { installWebContentsSecurityGuards } from './security/web-contents-guard'
 import { beginDatabaseStartup, completeDatabaseStartup } from './database/startup-gate'
 import { openDefaultDatabaseAfterWindow, startSqliteHousekeeping } from './startup-sequence'
 import { triggerStartupRebuildIfNeeded } from './ipc/handlers/cohort'
-import { installQuitCleanup } from './quit-cleanup'
+import { safeEmit } from './ipc/utils/safeEmit'
+import { installQuitCleanup, QUIT_CLEANUP_TIMEOUT_MS, type StuckThreads } from './quit-cleanup'
+import { isAnyThreadStuck } from './services/drive/stuck-threads'
+import { askBeforeClosing, closesForUpdate, mayQuitNow } from './unsaved-question'
 import { sweepStaleZipTempDirs } from './import/TempDirectoryManager'
 import { cleanupAllZipExtractions } from './ipc/handlers/batch-import-logic'
 import { cancelActiveExport } from './ipc/handlers/export-logic'
+import { cancelImport } from './ipc/handlers/import-logic'
 import { jobRunner } from './services/jobs/runner'
 import { desktopApiFetch, setApiFetch } from './services/api/http-fetch'
+import { netRequestFetch } from './services/api/net-request-fetch'
 import { sanitizeLogMessage } from '../shared/utils/sanitizers'
+import { APP_DOCUMENT_URL, registerAppScheme, serveAppScheme } from './security/app-protocol'
+import { takeFileOriginStorage } from './legacy-storage/file-origin-storage'
 
 if (process.env.VARLENS_APP_DATA_DIR !== undefined && process.env.VARLENS_APP_DATA_DIR !== '') {
   app.setPath('appData', process.env.VARLENS_APP_DATA_DIR)
@@ -60,6 +68,8 @@ if (hideE2eWindow && process.platform === 'darwin') {
 if (app.commandLine.hasSwitch('disable-gpu')) {
   app.disableHardwareAcceleration()
 }
+
+registerAppScheme()
 
 // Prevent Chromium from permanently disabling WebGL after a GPU process crash.
 // Without this, a single GPU glitch on Windows can break the 3D protein viewer
@@ -112,9 +122,6 @@ function createWindow(): BrowserWindow {
     }
   })
   const rendererUrl = is.dev ? process.env['ELECTRON_RENDERER_URL'] : undefined
-  // Same path passed to `mainWindow.loadFile(...)` below — kept as a single
-  // source of truth so the navigation policy always matches what's loaded.
-  const appDocUrl = pathToFileURL(join(__dirname, '../renderer/index.html')).toString()
 
   mainWindow.on('ready-to-show', () => {
     if (hideE2eWindow) {
@@ -129,6 +136,8 @@ function createWindow(): BrowserWindow {
     }
   })
 
+  askBeforeClosing(mainWindow)
+
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     // Renderer-added domains (`shell:updateUserDomains`) must never reach
     // this sink — only the built-in allowlist may open a new window/tab.
@@ -139,7 +148,7 @@ function createWindow(): BrowserWindow {
   })
 
   mainWindow.webContents.on('will-navigate', (event, url) => {
-    const allowed = isMainWindowNavigationAllowed(url, rendererUrl, appDocUrl)
+    const allowed = isMainWindowNavigationAllowed(url, rendererUrl)
     if (!allowed) {
       mainLogger.warn(`Blocked in-page navigation to disallowed URL: ${url}`, 'main-window')
       event.preventDefault()
@@ -147,12 +156,10 @@ function createWindow(): BrowserWindow {
   })
 
   // HMR for renderer base on electron-vite cli.
-  // Load the remote URL for development or the local html file for production.
-  if (is.dev && rendererUrl !== undefined && rendererUrl !== '') {
-    mainWindow.loadURL(rendererUrl)
-  } else {
-    mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
-  }
+  // Load the remote URL for development or the built renderer for production.
+  mainWindow.loadURL(
+    rendererUrl !== undefined && rendererUrl !== '' ? rendererUrl : APP_DOCUMENT_URL
+  )
 
   return mainWindow
 }
@@ -163,6 +170,8 @@ const gotTheLock = app.requestSingleInstanceLock()
 if (gotTheLock !== true) {
   app.quit()
 } else {
+  const storeFileOriginStorage = takeFileOriginStorage()
+
   app.on('second-instance', () => {
     // Someone tried to run a second instance, focus our window instead
     const allWindows = BrowserWindow.getAllWindows()
@@ -180,8 +189,8 @@ if (gotTheLock !== true) {
     markMilestone('app-ready')
 
     // Reference API clients go through Chromium's network stack so the system
-    // proxy and PAC apply (#126); net.fetch is only usable after app-ready.
-    setApiFetch(desktopApiFetch(net.fetch))
+    // proxy and PAC apply (#126); net is only usable after app-ready.
+    setApiFetch(desktopApiFetch(netRequestFetch(net.request)))
 
     // HPO similarity data lives in userData; set before any DB worker starts so
     // the shortlist's hpo_resnik scorer finds it in every thread (#600).
@@ -269,28 +278,21 @@ if (gotTheLock !== true) {
       process.env.ELECTRON_DISABLE_SECURITY_WARNINGS = 'true'
     }
 
-    // Authoritative session-level CSP response header, mirroring the meta CSP
-    // in src/renderer/index.html plus frame-ancestors 'none' (a directive meta
-    // tags cannot express — it blocks the app document from being framed).
-    // Applied to the app document as either a main frame or a subframe:
+    serveAppScheme(join(__dirname, '../renderer'))
+
+    // The dev server's documents get the CSP response header here; app://
+    // sends it itself. It mirrors the meta CSP in src/renderer/index.html plus
+    // frame-ancestors 'none' (a directive meta tags cannot express — it blocks
+    // the app document from being framed). Applied to a main frame or subframe:
     // frame-ancestors is enforced on the framed document's response, which
-    // Electron classifies as `subFrame`. Other documents and subresources
-    // pass through untouched. See src/main/security/csp-header.ts.
+    // Electron classifies as `subFrame`. See src/main/security/csp-header.ts.
     const rendererUrl = is.dev ? process.env['ELECTRON_RENDERER_URL'] : undefined
-    const appDocUrl = pathToFileURL(join(__dirname, '../renderer/index.html')).toString()
-    const isAppDocumentUrl = (url: string): boolean => {
-      try {
-        if (rendererUrl !== undefined && rendererUrl !== '') {
-          return new URL(url).origin === new URL(rendererUrl).origin
-        }
-        return new URL(url).href === appDocUrl
-      } catch {
-        return false
-      }
+    if (rendererUrl !== undefined && rendererUrl !== '') {
+      const { origin } = new URL(rendererUrl)
+      session.defaultSession.webRequest.onHeadersReceived(
+        createContentSecurityPolicyHeaderHandler((url) => new URL(url).origin === origin)
+      )
     }
-    session.defaultSession.webRequest.onHeadersReceived(
-      createContentSecurityPolicyHeaderHandler(isAppDocumentUrl)
-    )
 
     // F-21: Fail-closed browser permission handlers (deny camera, mic, geolocation,
     // notifications, etc.; only clipboard-sanitized-write is needed by the UI).
@@ -307,9 +309,9 @@ if (gotTheLock !== true) {
     // policy as the main window and harden <webview> guest preferences. The
     // policy is injected so its implementation remains owned by
     // window-navigation-policy.ts (and can be tightened independently).
-    installWebContentsSecurityGuards((url) =>
-      isMainWindowNavigationAllowed(url, rendererUrl, appDocUrl)
-    )
+    installWebContentsSecurityGuards((url) => isMainWindowNavigationAllowed(url, rendererUrl))
+
+    await storeFileOriginStorage()
 
     // Create window after security handlers are registered
     const mainWindow = createWindow()
@@ -332,6 +334,7 @@ if (gotTheLock !== true) {
         initDatabaseManagerSafe()
       },
       onSettled: () => {
+        getDatabaseManager().onDriveState = (state) => safeEmit('database:driveState', state)
         completeDatabaseStartup()
         markMilestone('database-ready')
       },
@@ -362,10 +365,11 @@ if (gotTheLock !== true) {
   // Hold the quit until active workers are cancelled, the database is closed,
   // and decrypted ZIP extractions are removed (in that order so workers don't
   // read deleted temp files).
-  installQuitCleanup(app, async () => {
+  const cleanUp = async (): Promise<void> => {
     const activeJobs = jobRunner
       .list()
       .filter((j) => j.status === 'running' || j.status === 'queued')
+    cancelImport()
     await Promise.allSettled([
       ...activeJobs.map((j) => jobRunner.cancel(j.id)),
       cancelActiveExport()
@@ -373,7 +377,19 @@ if (gotTheLock !== true) {
     await jobRunner.waitForIdle(2_500)
     await closeDatabaseManager()
     cleanupAllZipExtractions()
-  })
+  }
+  const stuckThreads: StuckThreads = {
+    isAny: isAnyThreadStuck,
+    hideWindows: () => BrowserWindow.getAllWindows().forEach((window) => window.hide()),
+    endWithoutThem: () => {
+      mainLogger.warn('A thread still waits for a drive; ending without it', 'app')
+      session.defaultSession.flushStorageData()
+      // Electron waits for its threads after this event, for ever.
+      app.once('quit', () => process.kill(process.pid, 'SIGKILL'))
+    }
+  }
+  autoUpdater.on('before-quit-for-update', closesForUpdate)
+  installQuitCleanup(app, cleanUp, QUIT_CLEANUP_TIMEOUT_MS, stuckThreads, mayQuitNow)
 
   // Quit when all windows are closed, except on macOS. There, it's common
   // for applications and their menu bar to stay active until the user quits

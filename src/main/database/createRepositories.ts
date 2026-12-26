@@ -13,6 +13,7 @@ import { VariantRepository } from './VariantRepository'
 import { TranscriptRepository } from './TranscriptRepository'
 import { AnnotationRepository } from './AnnotationRepository'
 import { MetadataRepository } from './MetadataRepository'
+import { StoredRecordRepository } from './StoredRecordRepository'
 import { TagRepository } from './TagRepository'
 import { DatabaseOverviewService } from './DatabaseOverviewService'
 import { AuditLogRepository } from './AuditLogRepository'
@@ -49,6 +50,7 @@ export function createRepositories(db: DatabaseType) {
     variants.clearColumnMetaCache()
   }
   const analysisGroups = new AnalysisGroupRepository(db, kysely)
+  const storedRecords = new StoredRecordRepository(db, kysely)
   const shortlistService = new ShortlistService(db, filterPresets, {
     // Same filter pipeline (including FTS search) as the case variant table.
     filterBuilder: new VariantFilterBuilder(db, kysely, new VariantSearchService(db, kysely)),
@@ -74,6 +76,7 @@ export function createRepositories(db: DatabaseType) {
     panels,
     cohort,
     analysisGroups,
+    storedRecords,
     shortlistService
   }
 }

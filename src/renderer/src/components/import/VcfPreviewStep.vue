@@ -91,7 +91,8 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { useApiService } from '../../composables/useApiService'
 import { logService } from '../../services/LogService'
-import { isIpcError, unwrapIpcResult } from '../../../../shared/types/errors'
+import { unwrapIpcResult } from '../../../../shared/types/errors'
+import { formatError } from '../../utils/ipc-result'
 import type { VcfPreviewResult, VcfSampleSelection } from '../../../../shared/types/vcf'
 import type { ImportFieldProfile } from '../../../../shared/config/import-fields.config'
 import { usePermissions } from '../../composables/usePermissions'
@@ -219,12 +220,7 @@ onMounted(async () => {
     emit('preview-loaded', preview.value)
     emitSelection()
   } catch (err) {
-    error.value =
-      err instanceof Error
-        ? err.message
-        : isIpcError(err)
-          ? (err.userMessage ?? err.message)
-          : String(err)
+    error.value = formatError(err)
     logService.error(`VCF preview failed: ${error.value}`, 'VcfPreviewStep')
   } finally {
     loading.value = false

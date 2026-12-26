@@ -9,6 +9,7 @@
 import type { TranscriptInsertRow } from '../../../shared/types/transcript'
 import type { AnnotationType } from '../../../shared/types/import'
 import type { BuildDetection } from '../../../shared/genome/genome-build'
+import type { LostNumber } from '../numeric-value'
 
 export type { AnnotationType, VcfPreviewResult } from '../../../shared/types/import'
 
@@ -118,7 +119,10 @@ export interface AnnotationResult {
   cdna: string | null
   aaChange: string | null
   gnomadAf: number | null
+  /** Why `gnomadAf` does not show what the annotation says (then it is not looked up elsewhere). */
+  gnomadAfLost?: LostNumber
   cadd: number | null
+  caddLost?: LostNumber
   clinvar: string | null
   /**
    * Raw VEP CSQ `CLIN_SIG` of the selected transcript. Fallback source for
@@ -154,6 +158,8 @@ export interface InfoFieldResult {
   mappedValues: Map<string, string | number | null>
   /** Unmapped fields assembled into a JSON object */
   infoJson: Record<string, string> | null
+  /** Columns without a value although a field has text for them. */
+  lost: Map<string, LostNumber>
 }
 
 // ── VcfMapper output ─────────────────────────────────────────
@@ -190,6 +196,10 @@ export interface VcfMappedVariant {
   info_json: string | null
   source_format: string | null
   _transcripts?: TranscriptInsertRow[]
+  /** Number columns left empty although the file has text for them (counted if stored). */
+  _lostNumbers?: LostNumber[]
+  /** INFO fields of the row with another number of values than alleles (counted if stored). */
+  _unevenFields?: string[]
 
   /** Variant type discriminator */
   variant_type: string

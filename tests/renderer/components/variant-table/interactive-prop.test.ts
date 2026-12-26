@@ -77,25 +77,18 @@ vi.mock('../../../../src/renderer/src/composables/useTableKeyboardNav', async (i
 }))
 
 vi.mock('../../../../src/renderer/src/composables/useAnnotations', () => ({
+  useAnnotationSaver: () => vi.fn(),
   useAnnotations: () => ({
-    getAcmgEvidence: vi.fn(),
+    build: () => null,
+    getCaseAnnotation: vi.fn(),
+    getGlobalAnnotation: vi.fn(),
     toggleStar: vi.fn(),
-    setAcmgClassification: vi.fn(),
-    setAcmgClassificationWithEvidence: vi.fn(),
-    getGlobalComment: vi.fn(),
-    getPerCaseComment: vi.fn(),
+    toggleGlobalStar: vi.fn(),
     upsertGlobalComment: vi.fn(),
     upsertPerCaseComment: vi.fn(),
-    getAnnotations: vi.fn(),
-    toggleGlobalStar: vi.fn(),
-    setGlobalAcmgClassification: vi.fn(),
-    setGlobalAcmgClassificationWithEvidence: vi.fn(),
-    getGlobalAcmgEvidence: vi.fn(),
     loadAnnotationsBatch: vi.fn(),
-    invalidateAnnotationGeneration: vi.fn(),
     clearCache: vi.fn()
-  }),
-  annotationCache: new Map()
+  })
 }))
 
 vi.mock('../../../../src/renderer/src/composables/useColumnPreferences', () => ({
@@ -157,7 +150,7 @@ vi.mock('../../../../src/renderer/src/components/variant-table/useVariantData', 
     sortBy: ref([]),
     itemsPerPageOptions: [50, 100, 200],
     selectedVariantId: ref(null),
-    loadVariants: vi.fn(),
+    loadCachedPage: vi.fn(),
     resetSort: vi.fn(),
     getRowProps: () => ({}),
     columnMeta: ref([]),

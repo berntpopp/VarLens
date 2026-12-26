@@ -157,7 +157,8 @@ import {
 import { logService } from '../../services/LogService'
 import { variantInterval } from '../../utils/variant-interval'
 import { formatHgvs } from '../../utils/formatters'
-import { isIpcError, unwrapIpcResult } from '../../../../shared/types/errors'
+import { unwrapIpcResult } from '../../../../shared/types/errors'
+import { formatError } from '../../utils/ipc-result'
 
 interface Props {
   modelValue: boolean
@@ -261,7 +262,7 @@ async function fetchCohortCarriers(): Promise<void> {
   } catch (err) {
     if (seq !== cohortCarrierSeq) return
     logService.error(
-      `Failed to fetch cohort carriers: ${err instanceof Error ? err.message : 'Unknown'}`,
+      `Failed to fetch cohort carriers: ${formatError(err)}`,
       'ProteinVisualizationModal'
     )
   } finally {
@@ -292,16 +293,7 @@ watch(
         }
       } catch (err) {
         if (seq !== clinvarSeq) return
-        logService.error(
-          `ClinVar fetch error: ${
-            err instanceof Error
-              ? err.message
-              : isIpcError(err)
-                ? (err.userMessage ?? err.message)
-                : 'Unknown'
-          }`,
-          'ProteinVisualizationModal'
-        )
+        logService.error(`ClinVar fetch error: ${formatError(err)}`, 'ProteinVisualizationModal')
       } finally {
         if (seq === clinvarSeq) clinvarLoading.value = false
       }
@@ -345,7 +337,7 @@ async function handleToggleCaseVariants(): Promise<void> {
     } catch (err) {
       if (seq !== caseVariantsSeq) return
       logService.error(
-        `Failed to fetch case variants: ${err instanceof Error ? err.message : 'Unknown'}`,
+        `Failed to fetch case variants: ${formatError(err)}`,
         'ProteinVisualizationModal'
       )
     } finally {

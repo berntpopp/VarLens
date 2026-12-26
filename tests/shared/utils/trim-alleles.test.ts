@@ -176,7 +176,7 @@ describe('leftAlignAlleles (#587)', () => {
       ref: 'CA',
       alt: 'C'
     })
-    const pos1RepeatWindow = windowFrom('AAAT', 1)
+    const pos1RepeatWindow = windowFrom('AAAAT', 1)
     expect(leftAlignAlleles(2, 'AA', 'A', pos1RepeatWindow)).toEqual({
       pos: 1,
       ref: 'AA',

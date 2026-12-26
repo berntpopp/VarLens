@@ -182,7 +182,11 @@ describe.skipIf(!RUN)('Postgres migrations: real-instance idempotency', () => {
       '0039',
       '0040',
       '0041',
-      '0042'
+      '0042',
+      '0043',
+      '0044',
+      '0045',
+      '0046'
     ])
 
     // 0033 decodes VEP escapes in rows imported before #547.
@@ -285,14 +289,14 @@ describe.skipIf(!RUN)('Postgres migrations: real-instance idempotency', () => {
     // Role CHECK must enumerate exactly viewer + analyst + admin, the same
     // enum as SQLite migrations.ts v36. The shared constants module is the
     // cross-backend source of truth.
+    // Only this table is asked: information_schema.check_constraints reads every
+    // table of the database, and fails when a parallel test drops one of them.
     const checkRow = await probeClient.query<{ check_clause: string }>(
-      `SELECT cc.check_clause
-         FROM information_schema.table_constraints tc
-         JOIN information_schema.check_constraints cc USING (constraint_schema, constraint_name)
-        WHERE tc.table_schema = $1 AND tc.table_name = 'users'
-          AND tc.constraint_type = 'CHECK'
-          AND cc.check_clause ILIKE '%role%'`,
-      [schema]
+      `SELECT pg_get_constraintdef(oid) AS check_clause
+         FROM pg_constraint
+        WHERE conrelid = $1::regclass AND contype = 'c'
+          AND pg_get_constraintdef(oid) ILIKE '%role%'`,
+      [`"${schema}".users`]
     )
     expect(checkRow.rows.length, 'users.role CHECK constraint must be present').toBeGreaterThan(0)
     const clauses = checkRow.rows.map((r) => r.check_clause)
