@@ -7,6 +7,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.92.0] — 2026-12-27
+
+Correctness, data-safety and speed release: the findings of the code audit of 2026-12-22 (#763).
+Also contains what was prepared as 0.91.3, which was never published (#740, #741, #751).
+
+### Before you upgrade
+
+- The first start upgrades the database (SQLite 59 to 65, PostgreSQL 0042 to 0046). It cannot
+  be taken back to an older version: make a backup.
+- Shared PostgreSQL workspaces: stop the old servers first, and update every desktop app that
+  uses the workspace. Older versions can still show cases, but refuse to import, to switch a
+  transcript or to confirm a genome build.
+
+### Changed results
+
+- ACMG: contradictory pathogenic and benign evidence now gives VUS, as the 2015 guideline says.
+- Consequence filters match each term of a joined value, so counts rise. `NOT` keeps variants
+  without annotation, and a maximum frequency of 0 is applied.
+- Cohort filters on a carrier must all hold in the same carrier, so some counts fall. "De novo"
+  needs both parents.
+- Gene burden: all p-values come from the penalised likelihood ratio test. The export has no
+  `Burden_p_test` column any more.
+- A JSON file with several samples makes one case per chosen sample.
+
+### Added
+
+- Cohort filters by tag, annotation scope and inheritance.
+- A change that somebody else made at the same time is no longer overwritten: both values are
+  shown to choose from.
+- Web version: imports, burden analyses and deletions go on when the page is closed, and changes
+  by other users appear without reopening the case.
+
+### Fixed
+
+- A network drive that stops answering no longer hangs the desktop app.
+- Changes, exports and analyses can no longer reach a case with the same number in another
+  database that was opened in the meantime.
+- Deleting a database file whose folder is missing no longer removes its key.
+- "Save case state" works on PostgreSQL.
+- Deletions that reach into a region are found by region and panel filters.
+- The password dialog shows an error that occurs while a database is opened.
+
+### Performance
+
+- Compound-het filters in a cohort use an index that fills in the background: without an INFO
+  filter, a page and its count take under a second for 24 trios (5 million variants).
+- INFO filters on PostgreSQL are more than three times as fast.
+
 ## [0.70.0] — 2026-07-13
 
 Security, data-correctness, and failure-handling release consolidating PRs #306–#314.
