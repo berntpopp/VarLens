@@ -333,6 +333,8 @@ export interface CanonicalEvidenceField {
   kind: 'number' | 'text'
   /** first: the first listed alias with a value; max: the largest value over all aliases. */
   combine: 'first' | 'max'
+  /** Several different values in one field give none: they may be of other alleles. */
+  mustAgree?: boolean
   /** Source field names, any origin (varvis columnar/object, VCF INFO, VEP CSQ). */
   aliases: readonly string[]
 }
@@ -340,7 +342,8 @@ export interface CanonicalEvidenceField {
 /**
  * Canonical evidence keys (spec §16 "Parity with VCFs from the annotation
  * pipeline"). Numeric aliases holding several values (`0.2&0.7`, one per
- * transcript) contribute their maximum, as varvis does across transcripts.
+ * transcript) contribute their maximum, as varvis does across transcripts;
+ * a frequency (`mustAgree`) only counts when its values agree.
  */
 export const CANONICAL_EVIDENCE_FIELDS: readonly CanonicalEvidenceField[] = [
   {
@@ -395,6 +398,7 @@ export const CANONICAL_EVIDENCE_FIELDS: readonly CanonicalEvidenceField[] = [
     label: 'gnomAD popmax allele frequency',
     kind: 'number',
     combine: 'first',
+    mustAgree: true,
     aliases: ['GnomPMaxFiltAF', 'gnomAD4.1_joint_POPMAX_AF']
   },
   {

@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { wrapHandler } from '../errorHandler'
 import type { HandlerDependencies } from '../types'
 import { GnomadApiClient } from '../../services/api/GnomadApiClient'
-import { ApiCache } from '../../services/api/ApiCache'
+import { SessionApiCache } from '../../services/api/SessionApiCache'
 import { networkStatus } from '../../services/network/NetworkStatus'
 import { mainLogger } from '../../services/MainLogger'
 
@@ -19,12 +19,12 @@ const DatasetSchema = z.enum(['gnomad_r4', 'gnomad_r3', 'gnomad_r2_1']).optional
 
 // Singleton instances - lazy initialization
 let gnomadClient: GnomadApiClient | null = null
-let apiCache: ApiCache | null = null
+let apiCache: SessionApiCache | null = null
 
 export function registerGnomadHandlers({ ipcMain, getDb }: HandlerDependencies): void {
   function getGnomadClient(): GnomadApiClient {
     if (!gnomadClient) {
-      apiCache = new ApiCache(() => getDb().database)
+      apiCache = new SessionApiCache(getDb)
       gnomadClient = new GnomadApiClient(apiCache)
     }
     return gnomadClient

@@ -7,6 +7,11 @@ import { createFilterState } from '../../../src/shared/filters/filterDefaults'
 import type { VariantFilter } from '../../../src/shared/types/api'
 import type { ColumnFilter } from '../../../src/shared/types/column-filters'
 import type { FilterState } from '../../../src/shared/types/filters'
+import { useFilterPresetActions } from '../../../src/renderer/src/composables/useFilterPresetActions'
+import {
+  __resetFilterPresetStoreForTest,
+  useFilterPresetStore
+} from '../../../src/renderer/src/composables/useFilterPresetStore'
 import { useDslFilterIntegration } from '../../../src/renderer/src/composables/useDslFilterIntegration'
 import {
   _resetUrlStateForTesting,
@@ -17,10 +22,6 @@ import {
   useFilterUrlParam,
   useSortUrlParam
 } from '../../../src/renderer/src/composables/useViewUrlBindings'
-import {
-  applyPresetStateToFilters,
-  isPresetDiverged
-} from '../../../src/renderer/src/utils/filters'
 import { buildVariantFilterFromState } from '../../../src/renderer/src/utils/filters/filterSerialization'
 import {
   decodeFilterSnapshot,
@@ -32,6 +33,9 @@ import {
   VIEW_STATE_KEYS,
   type ViewStateSnapshot
 } from '../../../src/renderer/src/utils/url-state/view-state-memory'
+
+import { createMockApi } from '../../utils/mock-api'
+import { createQueryPinia, queryPlugins } from '../helpers/with-queries'
 
 vi.mock('@vueuse/core', () => ({ useDebounceFn: (fn: () => void) => fn }))
 
@@ -45,7 +49,8 @@ const PRESETS = [
       maxGnomadAf: 0.01,
       minCadd: 15,
       consequences: ['HIGH']
-    } satisfies Partial<FilterState>
+    } satisfies Partial<FilterState>,
+    isVisible: true
   }
 ]
 
@@ -62,6 +67,9 @@ describe('filter state save → edit → restore parity (#124 Slice A)', () => {
 
   beforeEach(() => {
     localStorage.clear()
+    __resetFilterPresetStoreForTest()
+    window.api = createMockApi() as unknown as typeof window.api
+    window.api.presets.list = vi.fn(async () => PRESETS) as never
     db = new DatabaseService(':memory:')
     caseId = db.cases.createCase('parity-case', '/test/parity.vcf', 1024)
     db.variants.beginBulkInsert()
@@ -174,55 +182,27 @@ describe('filter state save → edit → restore parity (#124 Slice A)', () => {
     const selectedImpactPresets = ref<string[]>([])
     const searchQuery = ref('')
     const sortBy = ref<Array<{ key: string; order: 'asc' | 'desc' }>>([])
-    const activePresetIds = ref<Set<number>>(new Set())
     const dslColumnFiltersRef = ref<Record<string, ColumnFilter>>({})
-    let applyingPresets = false
 
     watch(searchQuery, (q) => {
       filters.value.searchQuery = q
     })
 
-    watch(
-      () => JSON.stringify([filters.value, selectedImpactPresets.value]),
-      () => {
-        if (applyingPresets || activePresetIds.value.size === 0) return
-        for (const id of [...activePresetIds.value]) {
-          const preset = PRESETS.find((p) => p.id === id)
-          if (
-            preset !== undefined &&
-            isPresetDiverged({
-              filters: filters.value,
-              presetFilterJson: preset.filterJson,
-              consequencesValue: selectedImpactPresets.value
-            })
-          ) {
-            activePresetIds.value.delete(id)
-          }
-        }
-      }
-    )
-
-    function activatePreset(id: number): void {
-      const preset = PRESETS.find((p) => p.id === id)
-      if (!preset) return
-      activePresetIds.value.add(id)
-      applyingPresets = true
-      applyPresetStateToFilters({
-        filters,
-        presetState: preset.filterJson,
-        consequencesTarget: selectedImpactPresets
-      })
-      void nextTick(() => {
-        applyingPresets = false
-      })
-    }
-
+    let activePresetIds!: ReturnType<typeof useFilterPresetStore>['activePresetIds']
     let dsl!: ReturnType<typeof useDslFilterIntegration>
     const app = createApp({
       setup() {
         installUrlStateSync(router)
         useFilterUrlParam('case', filters, selectedImpactPresets)
         useSortUrlParam('case', sortBy)
+        activePresetIds = useFilterPresetStore('case').activePresetIds
+        const { handlePresetToggle, loadPresets } = useFilterPresetActions({
+          view: 'case',
+          filters,
+          impactPresets: selectedImpactPresets,
+          canUsePresets: async () => true
+        })
+        void loadPresets()
         dsl = useDslFilterIntegration({
           presets: () => PRESETS,
           searchQueryRef: searchQuery,
@@ -234,12 +214,13 @@ describe('filter state save → edit → restore parity (#124 Slice A)', () => {
             if ('gnomad_af' in colFilters) filters.value.maxGnomadAf = null
             if ('cadd' in colFilters) filters.value.minCadd = null
           },
-          activatePreset
+          activatePreset: (id) => void handlePresetToggle(id)
         })
         return () => null
       }
     })
     app.use(router)
+    for (const plugin of queryPlugins(createQueryPinia())) app.use(plugin)
     app.mount(document.createElement('div'))
     await settle()
 

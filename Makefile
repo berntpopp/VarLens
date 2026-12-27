@@ -1,4 +1,4 @@
-.PHONY: quick preflight preflight-full workflows hooks-install tools-setup web-gate-postgres-tests help rebuild dev dev-postgres web-dev build build-web build-web-server build-web-renderer preview lint lint-check agent-check test test-watch test-coverage perf-build perf-build-compare web-ci web-gate web-gate-static web-gate-integration web-gate-postgres web-gate-parity web-parity-e2e web-smoke web-test-report web-data-gather web-data-prepare web-data-verify web-ipc-fixtures typecheck dist dist-linux dist-mac dist-win package package-linux package-mac package-win clean clean-all install reinstall all ci ci-full ci-build ci-checks ci-startup-smoke ci-package-linux ci-packaged-smoke-linux ci-actions docs docs-dev docs-preview docs-screenshots pg-up pg-down pg-logs pg-psql pg-query-perf pg-seed-dev pg-hosted-smoke pg-reset ui-gates ui-gates-build ui-gates-axe ui-gates-lighthouse perf-interaction-gates simulate
+.PHONY: quick preflight preflight-full workflows hooks-install tools-setup web-gate-postgres-tests help rebuild dev dev-postgres web-dev build build-web build-web-server build-web-renderer preview lint lint-check agent-check test test-watch test-coverage perf-build perf-build-compare web-ci web-gate web-gate-static web-gate-integration web-gate-postgres web-gate-parity web-parity-e2e web-smoke web-test-report web-data-gather web-data-prepare web-data-verify web-ipc-fixtures typecheck dist dist-linux dist-mac dist-win package package-linux package-mac package-win clean clean-all install reinstall all ci ci-full ci-build ci-checks ci-startup-smoke ci-package-linux ci-packaged-smoke-linux ci-actions docs docs-dev docs-preview docs-screenshots pg-up pg-down pg-logs pg-psql pg-query-perf pg-seed-dev pg-hosted-smoke pg-reset ui-gates ui-gates-build ui-gates-axe ui-gates-lighthouse core-flow-gates perf-interaction-gates simulate
 
 # Default target - show help
 .DEFAULT_GOAL := help
@@ -246,12 +246,14 @@ web-gate-parity: web-data-verify ## Run Layer 3 parity scenarios (opt-in; boots 
 	@echo "=== web-gate-parity (opt-in; switches native module to Electron ABI) ==="
 	@if [ -z "$$VARLENS_PG_URL" ]; then echo "VARLENS_PG_URL is required for web-gate-parity. This validates desktop↔web parity against PostgreSQL."; exit 2; fi
 	@if [ ! -f out/main/index.js ]; then echo "out/main/index.js missing — running 'make build' first"; npm run build; fi
+	npm run rebuild:node # fills the cache the in-process web server loads from
 	npm run rebuild:electron
 	status=0; VARLENS_RUN_WEB_GATE_PARITY=1 VARLENS_RUN_WEB_PARITY_E2E=1 npx vitest run --project web-gate-parity tests/web-gate/parity || status=$$?; npm run rebuild:node || status=$$?; exit $$status
 
 web-parity-e2e: web-data-verify ## Run manifest-backed desktop↔web parity E2E (requires VARLENS_PG_URL)
 	@if [ -z "$$VARLENS_PG_URL" ]; then echo "VARLENS_PG_URL is required for web-parity-e2e. This is opt-in and never part of default desktop CI."; exit 2; fi
 	@echo "=== web-parity-e2e (opt-in; switches native module to Electron ABI) ==="
+	npm run rebuild:node # fills the cache the in-process web server loads from
 	npm run rebuild:electron
 	npm run build
 	status=0; VARLENS_RUN_WEB_GATE_PARITY=1 VARLENS_RUN_WEB_PARITY_E2E=1 npx vitest run --project web-gate-parity tests/web-gate/parity/data-manifest-parity.test.ts tests/web-gate/parity/ipc-fixture-parity.test.ts || status=$$?; npm run rebuild:node || status=$$?; exit $$status
@@ -300,6 +302,9 @@ ui-gates-axe: ## Run the axe gate only (5 key states x light/dark, 0 serious/cri
 
 ui-gates-lighthouse: ## Run the Lighthouse gate only (desktop budgets gated, mobile recorded)
 	@$(ui_gates_pg_env) $(UI_GATES_PLAYWRIGHT) tests/ui-gates/lighthouse.gate.ts
+
+core-flow-gates: ## VCF import, filter, export, classify and delete through the Electron UI (needs `make rebuild build`)
+	$(XVFB_RUN)npx playwright test tests/e2e/core-flows.e2e.ts --workers=1
 
 perf-interaction-gates: ## Electron table interaction gates: CLS/INP per interaction, 1 query per sort, no stale render (needs `make rebuild build`)
 	$(XVFB_RUN)npx playwright test tests/e2e/renderer-perf-phase1.e2e.ts -g "interaction quality" --workers=1

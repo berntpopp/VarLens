@@ -7,6 +7,7 @@
  * database, without any worker_threads dependencies.
  */
 
+import { caseExportInfoRows } from '../../../src/shared/export/filter-summary'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -29,7 +30,6 @@ import { initializeSchema } from '../../../src/main/database/schema'
 import { runMigrations } from '../../../src/main/database/migrations'
 import {
   runExportPipeline,
-  buildMetadataSheet,
   defaultExportTempFilePath,
   iterateAnnotatedRows,
   EXPORT_COLUMNS,
@@ -180,26 +180,34 @@ describe('impact / consequence export headers', () => {
 })
 
 // ---------------------------------------------------------------------------
-// buildMetadataSheet (unit)
+// caseExportInfoRows (unit)
 // ---------------------------------------------------------------------------
 
-describe('buildMetadataSheet', () => {
+describe('caseExportInfoRows', () => {
   it('includes case name and total variants', () => {
-    const sheet = buildMetadataSheet('My Case', 42, {})
+    const sheet = caseExportInfoRows('My Case', {}, { rowCount: 42, truncated: false })
     const flat = sheet.flat()
     expect(flat).toContain('My Case')
     expect(flat).toContain(42)
   })
 
   it('includes gene filter when provided', () => {
-    const sheet = buildMetadataSheet('Case', 0, { gene_symbol: 'BRCA1' })
+    const sheet = caseExportInfoRows(
+      'Case',
+      { gene_symbol: 'BRCA1' },
+      { rowCount: 0, truncated: false }
+    )
     const flat = sheet.flat()
     expect(flat).toContain('Gene')
     expect(flat).toContain('BRCA1')
   })
 
   it('includes consequences filter when provided', () => {
-    const sheet = buildMetadataSheet('Case', 0, { consequences: ['HIGH', 'MODERATE'] })
+    const sheet = caseExportInfoRows(
+      'Case',
+      { consequences: ['HIGH', 'MODERATE'] },
+      { rowCount: 0, truncated: false }
+    )
     const flat = sheet.flat()
     expect(flat).toContain('Impact Levels')
     expect(flat).not.toContain('Consequences')
@@ -207,42 +215,58 @@ describe('buildMetadataSheet', () => {
   })
 
   it('includes funcs filter when provided', () => {
-    const sheet = buildMetadataSheet('Case', 0, { funcs: ['missense_variant'] })
+    const sheet = caseExportInfoRows(
+      'Case',
+      { funcs: ['missense_variant'] },
+      { rowCount: 0, truncated: false }
+    )
     const flat = sheet.flat()
     expect(flat).toContain('Consequences')
     expect(flat).toContain('missense_variant')
   })
 
   it('includes clinvars filter when provided', () => {
-    const sheet = buildMetadataSheet('Case', 0, { clinvars: ['Pathogenic'] })
+    const sheet = caseExportInfoRows(
+      'Case',
+      { clinvars: ['Pathogenic'] },
+      { rowCount: 0, truncated: false }
+    )
     const flat = sheet.flat()
     expect(flat).toContain('ClinVar')
     expect(flat).toContain('Pathogenic')
   })
 
   it('includes gnomad_af_max filter when provided', () => {
-    const sheet = buildMetadataSheet('Case', 0, { gnomad_af_max: 0.01 })
+    const sheet = caseExportInfoRows(
+      'Case',
+      { gnomad_af_max: 0.01 },
+      { rowCount: 0, truncated: false }
+    )
     const flat = sheet.flat()
     expect(flat).toContain('Max gnomAD AF')
     expect(flat).toContain(0.01)
   })
 
   it('includes cadd_min filter when provided', () => {
-    const sheet = buildMetadataSheet('Case', 0, { cadd_min: 20 })
+    const sheet = caseExportInfoRows('Case', { cadd_min: 20 }, { rowCount: 0, truncated: false })
     const flat = sheet.flat()
     expect(flat).toContain('Min CADD')
     expect(flat).toContain(20)
   })
 
   it('includes carrier_count_max filter when provided', () => {
-    const sheet = buildMetadataSheet('Case', 0, { carrier_count_max: 3 })
+    const sheet = caseExportInfoRows(
+      'Case',
+      { carrier_count_max: 3 },
+      { rowCount: 0, truncated: false }
+    )
     const flat = sheet.flat()
     expect(flat).toContain('Max Carrier Cases')
     expect(flat).toContain(3)
   })
 
   it('omits filter rows when summary is empty', () => {
-    const sheet = buildMetadataSheet('Case', 0, {})
+    const sheet = caseExportInfoRows('Case', {}, { rowCount: 0, truncated: false })
     const flat = sheet.flat()
     expect(flat).not.toContain('Gene')
     expect(flat).not.toContain('Impact Levels')
@@ -251,7 +275,7 @@ describe('buildMetadataSheet', () => {
   })
 
   it('omits gene filter when gene_symbol is empty string', () => {
-    const sheet = buildMetadataSheet('Case', 0, { gene_symbol: '' })
+    const sheet = caseExportInfoRows('Case', { gene_symbol: '' }, { rowCount: 0, truncated: false })
     const flat = sheet.flat()
     expect(flat).not.toContain('Gene')
   })
@@ -283,7 +307,7 @@ describe('runExportPipeline — CSV', () => {
       outputFilePath: makeOutputPath('csv'),
       format: 'csv',
       caseName: 'Test Case',
-      filterSummary: {},
+      filters: {},
       ...overrides
     }
   }
@@ -557,7 +581,7 @@ describe('runExportPipeline — CSV', () => {
             tempFilePath: csvTemp,
             format: 'csv',
             caseName: 'case1',
-            filterSummary: {}
+            filters: {}
           })
         ).rejects.toThrow()
 
@@ -575,7 +599,7 @@ describe('runExportPipeline — CSV', () => {
             tempFilePath: xlsxTemp,
             format: 'xlsx',
             caseName: 'case1',
-            filterSummary: {}
+            filters: {}
           })
         ).rejects.toThrow()
 
@@ -728,7 +752,7 @@ describe('runExportPipeline — XLSX', () => {
       outputFilePath: makeOutputPath('xlsx'),
       format: 'xlsx',
       caseName: 'Test Case',
-      filterSummary: {},
+      filters: {},
       ...overrides
     }
   }
@@ -787,7 +811,7 @@ describe('runExportPipeline — XLSX', () => {
   it('metadata sheet includes active filter summary', async () => {
     insertVariant(db, caseId, { chr: '1', pos: 100 })
     const params = makeXlsxParams({
-      filterSummary: {
+      filters: {
         gene_symbol: 'BRCA1',
         consequences: ['HIGH'],
         gnomad_af_max: 0.01
@@ -864,10 +888,7 @@ describe('runExportPipeline — XLSX', () => {
       const wb = readXlsxFile(params.outputFilePath)
       const metaWs = wb.Sheets['Export Info']
       const metaData = XLSX.utils.sheet_to_json<string[]>(metaWs, { header: 1 }) as string[][]
-      expect(metaData).toContainEqual([
-        'Truncated',
-        'Excel row limit reached; use CSV for all rows'
-      ])
+      expect(metaData).toContainEqual(['Truncated', expect.stringContaining('Excel row limit')])
     } finally {
       spy.mockRestore()
     }
@@ -893,30 +914,30 @@ describe('runExportPipeline — XLSX', () => {
   })
 
   describe('isDevicePath and device export handling', () => {
-    it('returns false for regular files and non-existent files', () => {
+    it('returns false for regular files and non-existent files', async () => {
       const regularFile = join(tmpDir, 'regular.csv')
       writeFileSync(regularFile, 'data')
-      expect(isDevicePath(regularFile)).toBe(false)
-      expect(isDevicePath(join(tmpDir, 'does-not-exist.csv'))).toBe(false)
+      expect(await isDevicePath(regularFile)).toBe(false)
+      expect(await isDevicePath(join(tmpDir, 'does-not-exist.csv'))).toBe(false)
     })
 
-    it('does not classify /dev/shm files as device paths', () => {
-      expect(isDevicePath('/dev/shm/results.csv')).toBe(false)
+    it('does not classify /dev/shm files as device paths', async () => {
+      expect(await isDevicePath('/dev/shm/results.csv')).toBe(false)
     })
 
     if (process.platform !== 'win32') {
-      it('returns true for POSIX device paths like /dev/null', () => {
-        expect(isDevicePath('/dev/null')).toBe(true)
+      it('returns true for POSIX device paths like /dev/null', async () => {
+        expect(await isDevicePath('/dev/null')).toBe(true)
       })
     } else {
-      it('returns true for Windows device paths like NUL and pipe paths', () => {
-        expect(isDevicePath('NUL')).toBe(true)
-        expect(isDevicePath('\\\\.\\pipe\\test')).toBe(true)
+      it('returns true for Windows device paths like NUL and pipe paths', async () => {
+        expect(await isDevicePath('NUL')).toBe(true)
+        expect(await isDevicePath('\\\\.\\pipe\\test')).toBe(true)
       })
     }
 
-    it('prepareExportFilePath does not treat /dev/shm paths as devices and uses a .part temp file', () => {
-      const prep = prepareExportFilePath('/dev/shm/results.csv')
+    it('prepareExportFilePath does not treat /dev/shm paths as devices and uses a .part temp file', async () => {
+      const prep = await prepareExportFilePath('/dev/shm/results.csv')
       expect(prep.isDevice).toBe(false)
       expect(prep.tempFilePath.startsWith('/dev/shm/.varlens-export-')).toBe(true)
       expect(prep.tempFilePath.endsWith('.part')).toBe(true)
@@ -930,7 +951,7 @@ describe('runExportPipeline — XLSX', () => {
           return // /dev/shm not writeable in this test environment
         }
         const shmOutput = `/dev/shm/varlens-test-shm-${Date.now()}.xlsx`
-        const prep = prepareExportFilePath(shmOutput)
+        const prep = await prepareExportFilePath(shmOutput)
         expect(prep.isDevice).toBe(false)
 
         const params = makeXlsxParams({

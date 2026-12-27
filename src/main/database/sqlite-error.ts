@@ -16,6 +16,13 @@ export function isNotADatabaseError(error: unknown): boolean {
   return hasNotADatabaseSignature(error) || hasNotADatabaseSignature(getCause(error))
 }
 
+/** The file is not there, or may not be read; or its folder is gone. */
+export function isCannotOpenError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  const { code } = error as Error & { code?: unknown }
+  return code === 'SQLITE_CANTOPEN' || /directory does not exist/.test(error.message)
+}
+
 function getCause(error: unknown): unknown {
   if (error !== null && typeof error === 'object' && 'cause' in error) {
     return (error as { cause?: unknown }).cause

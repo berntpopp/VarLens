@@ -6,13 +6,15 @@ import * as directives from 'vuetify/directives'
 import AcmgClassificationPanel from '../../../src/renderer/src/components/AcmgClassificationPanel.vue'
 import AcmgEvidenceGrid from '../../../src/renderer/src/components/acmg/AcmgEvidenceGrid.vue'
 import AcmgSummaryBar from '../../../src/renderer/src/components/acmg/AcmgSummaryBar.vue'
+import { AppStateKey } from '../../../src/renderer/src/composables/useAppState'
+import { untilRead } from '../helpers/read-pause'
 import { isInputFocused } from '../../../src/renderer/src/composables/useTableKeyboardNav'
 
 const vuetify = createVuetify({ components, directives })
 
 function mountPanel() {
   return mount(AcmgClassificationPanel, {
-    props: { evidenceJson: null, variantData: null },
+    props: { evidenceJson: null, storedClassification: null, variantData: null },
     global: { plugins: [vuetify] }
   })
 }
@@ -61,6 +63,133 @@ describe('AcmgClassificationPanel confirm step', () => {
     })
   })
 
+  it('a stored class survives opening contradictory evidence; the new class is only a draft', async () => {
+    const code = (name: string, strength: string) => ({
+      code: name,
+      strength,
+      confirmed: true,
+      auto_suggested: false
+    })
+    const evidenceJson = JSON.stringify({
+      pathogenic: [code('PVS1', 'very_strong'), code('PS1', 'strong')],
+      benign: [code('BP4', 'supporting'), code('BP7', 'supporting')],
+      notes: '',
+      calculated_classification: 'Pathogenic', // saved before contradictory evidence was VUS
+      is_override: false
+    })
+    const wrapper = mountPanel()
+    await wrapper.setProps({ evidenceJson, storedClassification: 'Pathogenic' })
+    expect(wrapper.find('[data-testid="acmg-contradictory"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="acmg-apply-bar"]').exists()).toBe(false)
+    expect(wrapper.emitted('change')).toBeUndefined()
+
+    // Removing one of the two benign criteria resolves the contradiction.
+    wrapper.findAllComponents(AcmgEvidenceGrid)[1].vm.$emit('code-click', 'BP7')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="acmg-contradictory"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="acmg-apply-bar"]').text()).toContain('Pathogenic')
+  })
+
+  it('a criterion chosen while the class is saved stays a draft; nothing is saved twice', async () => {
+    const answers: Array<(saved: boolean) => void> = []
+    const save = vi.fn(() => new Promise<boolean>((resolve) => answers.push(resolve)))
+    const wrapper = mountPanel()
+    await wrapper.setProps({ save } as never)
+    const [pathogenic] = wrapper.findAllComponents(AcmgEvidenceGrid)
+    pathogenic.vm.$emit('code-click', 'PVS1')
+    await wrapper.vm.$nextTick()
+    await wrapper.find('[data-testid="acmg-apply"]').trigger('click')
+    pathogenic.vm.$emit('code-click', 'PM2')
+    await wrapper.vm.$nextTick()
+    await wrapper.find('[data-testid="acmg-apply"]').trigger('click')
+    expect(save).toHaveBeenCalledOnce()
+
+    answers[0](true)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="acmg-apply-bar"]').text()).toContain('PM2')
+    await wrapper.find('[data-testid="acmg-apply"]').trigger('click')
+    expect(save).toHaveBeenCalledTimes(2)
+    const [draft] = save.mock.calls[1] as unknown as [{ evidenceJson: string }]
+    expect(JSON.parse(draft.evidenceJson).pathogenic).toHaveLength(2)
+    answers[1](false)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="acmg-apply-bar"]').text()).toContain('PM2')
+  })
+
+  it('an unsaved note keeps a class picked by its chip meanwhile', async () => {
+    const wrapper = mountPanel()
+    await wrapper.setProps({ storedClassification: 'Pathogenic' })
+    await wrapper.findAll('textarea:not([aria-hidden])').at(-1)!.setValue('discussed')
+    await wrapper.setProps({ storedClassification: 'Benign' })
+
+    expect(wrapper.find('[data-testid="acmg-class-change"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="acmg-conflict"]').exists()).toBe(false)
+    await wrapper.find('[data-testid="acmg-apply"]').trigger('click')
+    expect(wrapper.emitted('change')?.[0]?.[0]).toMatchObject({ classification: 'Benign' })
+  })
+
+  describe('another user classified the variant while a draft is open', () => {
+    const evidence = (code: string, strength: string): string =>
+      JSON.stringify({ pathogenic: [{ code, strength, confirmed: true }], benign: [], notes: '' })
+    const conflict = (w: ReturnType<typeof mountPanel>) => w.find('[data-testid="acmg-conflict"]')
+
+    async function draftThenChange() {
+      const wrapper = mountPanel()
+      wrapper.findAllComponents(AcmgEvidenceGrid)[0].vm.$emit('code-click', 'PVS1')
+      await wrapper.vm.$nextTick()
+      expect(conflict(wrapper).exists()).toBe(false)
+      await wrapper.setProps({
+        evidenceJson: evidence('PS1', 'strong'),
+        storedClassification: 'Likely pathogenic'
+      })
+      return wrapper
+    }
+
+    it('the draft stays, and what it would replace is named first', async () => {
+      const wrapper = await draftThenChange()
+      expect(conflict(wrapper).text()).toBe(
+        'This variant was changed meanwhile. Stored now: Likely pathogenic, with PS1 (strong).'
+      )
+      // A click aimed at Apply, or made before the text could be read, replaces nothing.
+      const button = (id: string) => wrapper.find<HTMLButtonElement>(`[data-testid="${id}"]`)
+      expect(button('acmg-apply').text()).toBe('Apply classification')
+      expect(button('acmg-apply').element.disabled).toBe(true)
+      expect(button('acmg-replace').element.disabled).toBe(true)
+      await wrapper.vm.applyPending()
+      expect(wrapper.emitted('change')).toBeUndefined()
+
+      await untilRead()
+      await button('acmg-replace').trigger('click')
+      const change = wrapper.emitted('change')?.[0]?.[0] as { evidenceJson: string }
+      expect(JSON.parse(change.evidenceJson).pathogenic).toMatchObject([{ code: 'PVS1' }])
+    })
+
+    // The button that is switched off would drop the focus to the page.
+    it('the text takes the focus over from Apply', async () => {
+      const wrapper = mountPanel()
+      document.body.append(wrapper.element)
+      wrapper.findAllComponents(AcmgEvidenceGrid)[0].vm.$emit('code-click', 'PVS1')
+      await wrapper.vm.$nextTick()
+      wrapper.find<HTMLElement>('[data-testid="acmg-apply"]').element.focus()
+      await wrapper.setProps({ storedClassification: 'Likely pathogenic' })
+      expect(document.activeElement).toBe(conflict(wrapper).element)
+      wrapper.unmount()
+    })
+
+    it('or the stored evidence is taken over', async () => {
+      const wrapper = await draftThenChange()
+      await wrapper.find('[data-testid="acmg-discard"]').trigger('click')
+      expect(wrapper.emitted('change')).toBeUndefined()
+      expect(wrapper.find('[data-testid="acmg-apply-bar"]').exists()).toBe(false)
+      expect(wrapper.text()).toContain('PS1')
+
+      // The next draft starts from it: no conflict.
+      wrapper.findAllComponents(AcmgEvidenceGrid)[0].vm.$emit('code-click', 'PM2')
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('[data-testid="acmg-apply"]').text()).toBe('Apply classification')
+    })
+  })
+
   it('Discard reverts the draft without writing', async () => {
     const wrapper = mountPanel()
     wrapper.findAllComponents(AcmgEvidenceGrid)[0].vm.$emit('code-click', 'PVS1')
@@ -77,6 +206,53 @@ describe('AcmgClassificationPanel confirm step', () => {
     await wrapper.vm.$nextTick()
     grid.vm.$emit('code-click', 'PVS1')
     await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="acmg-apply-bar"]').exists()).toBe(false)
+  })
+
+  // The save itself explains a missing answer; "Failed" would be untrue.
+  it('a draft that is stored after all is no draft any more, and nothing is said to have failed', async () => {
+    const showSnack = vi.fn()
+    let sent: { classification: string; evidenceJson: string } | undefined
+    const wrapper = mount(AcmgClassificationPanel, {
+      props: {
+        evidenceJson: null,
+        storedClassification: null,
+        variantData: null,
+        save: async (draft: { classification: string; evidenceJson: string }) => {
+          sent = draft
+          return false
+        }
+      } as never,
+      global: { plugins: [vuetify], provide: { [AppStateKey as symbol]: { showSnack } } }
+    })
+    wrapper.findAllComponents(AcmgEvidenceGrid)[0].vm.$emit('code-click', 'PVS1')
+    await flushPromises()
+    await wrapper.find('[data-testid="acmg-apply"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="acmg-apply-bar"]').exists()).toBe(true)
+    expect(showSnack).not.toHaveBeenCalled()
+
+    await wrapper.setProps({
+      evidenceJson: sent!.evidenceJson,
+      storedClassification: sent!.classification
+    } as never)
+    expect(wrapper.find('[data-testid="acmg-apply-bar"]').exists()).toBe(false)
+  })
+
+  it('nor is a draft that was stored, and read again, before the save gave up', async () => {
+    const wrapper = mountPanel()
+    const save = async (d: { classification: string; evidenceJson: string }): Promise<boolean> => {
+      await wrapper.setProps({
+        evidenceJson: d.evidenceJson,
+        storedClassification: d.classification
+      } as never)
+      return false
+    }
+    await wrapper.setProps({ save } as never)
+    wrapper.findAllComponents(AcmgEvidenceGrid)[0].vm.$emit('code-click', 'PVS1')
+    await flushPromises()
+    await wrapper.find('[data-testid="acmg-apply"]').trigger('click')
+    await flushPromises()
     expect(wrapper.find('[data-testid="acmg-apply-bar"]').exists()).toBe(false)
   })
 
@@ -107,7 +283,7 @@ describe('AcmgClassificationPanel confirm step', () => {
 
     async function draftPanel(save?: () => Promise<boolean>) {
       const wrapper = mount(AcmgClassificationPanel, {
-        props: { evidenceJson: null, variantData: null, save },
+        props: { evidenceJson: null, storedClassification: null, variantData: null, save },
         global: { plugins: [vuetify] },
         attachTo: document.body
       })
@@ -148,6 +324,23 @@ describe('AcmgClassificationPanel confirm step', () => {
 
       expect(await leave).toBe(true)
       expect(saved).toEqual(['saved'])
+      wrapper.unmount()
+    })
+
+    it('Apply does not replace what somebody else stored meanwhile; its own button does', async () => {
+      const saved = vi.fn(async () => true)
+      const wrapper = await draftPanel(saved)
+      const leave = (wrapper.vm as unknown as Leave).confirmLeave()
+      await wrapper.setProps({ storedClassification: 'Likely pathogenic' })
+      const button = (id: string) =>
+        document.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!
+      expect(button('acmg-leave-apply').disabled).toBe(true)
+      expect(button('acmg-leave-replace').disabled).toBe(true)
+      await untilRead()
+      expect(button('acmg-leave-apply').disabled).toBe(true)
+      click('acmg-leave-replace')
+      expect(await leave).toBe(true)
+      expect(saved).toHaveBeenCalledOnce()
       wrapper.unmount()
     })
 

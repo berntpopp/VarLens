@@ -1,39 +1,111 @@
 import { basename } from 'path'
-import type { DatabaseService } from '../database/DatabaseService'
-import { deriveCaseName, legacyCaseName, resolveCaseName } from '../../shared/utils/case-name'
-import type { DuplicateCheckItem } from '../../shared/types/api'
+import type { CaseRepository } from '../database/CaseRepository'
+import {
+  deriveCaseName,
+  legacyCaseName,
+  resolveCaseName,
+  sampleFileLabel
+} from '../../shared/utils/case-name'
+import type {
+  BatchSampleChoice,
+  DuplicateCheckItem,
+  JsonSample
+} from '../../shared/types/batch-import'
+import { ImportFileError, InvalidParametersError } from '../ipc/errors'
 import { detectFormat } from './format-detection'
+import { listJsonSamples } from './json-samples'
 import { parseVcfHeader } from './vcf/vcf-header-parser'
 
 export type { DuplicateCheckItem }
 
-/** The genome build a batch file's header suggests (header only, no data lines). */
-export async function detectFileBuild(
-  readablePath: string
-): Promise<NonNullable<DuplicateCheckItem['build']>> {
+type FileInspection = Required<Pick<DuplicateCheckItem, 'build'>> &
+  Pick<DuplicateCheckItem, 'samples' | 'samplesProblem' | 'samplesUnchecked'>
+
+const NO_BUILD: FileInspection = { build: { suggested: null, confidence: 'none' } }
+
+/** The genome build a VCF's header suggests, or the samples of a JSON file with several. */
+export async function inspectBatchFile(
+  readablePath: string,
+  deadline?: number
+): Promise<FileInspection> {
   try {
-    if ((await detectFormat(readablePath)).format !== 'vcf') {
-      return { suggested: null, confidence: 'none' }
+    const formatInfo = await detectFormat(readablePath)
+    if (formatInfo.format !== 'vcf') {
+      const names = await listJsonSamples(readablePath, formatInfo, deadline)
+      return names === null
+        ? { ...NO_BUILD, samplesUnchecked: true }
+        : { ...NO_BUILD, ...severalSamples(names) }
     }
     const { suggested, confidence } = (await parseVcfHeader(readablePath)).header.buildDetection
-    return { suggested, confidence }
-  } catch {
+    return { build: { suggested, confidence } }
+  } catch (error) {
+    // The import would take the first sample and leave the others out.
+    if (error instanceof ImportFileError) return { ...NO_BUILD, samplesProblem: error.message }
     // An unreadable file fails in the import itself, with its own error.
-    return { suggested: null, confidence: 'none' }
+    return NO_BUILD
   }
 }
 
-/** Attach each file's header build; `readablePaths` is in the order of `files`. */
-export async function addDetectedBuilds(
-  files: DuplicateCheckItem[],
-  readablePaths: readonly string[]
-): Promise<DuplicateCheckItem[]> {
-  // One header at a time: a folder can hold thousands of files (open handles, memory).
-  const withBuilds: DuplicateCheckItem[] = []
-  for (const [index, file] of files.entries()) {
-    withBuilds.push({ ...file, build: await detectFileBuild(readablePaths[index]) })
+/** Nothing for the usual file with one sample: it is imported as a whole, named after the file. */
+function severalSamples(names: readonly string[]): { samples?: JsonSample[] } {
+  if (names.length < 2) return {}
+  const counts = new Map<string, number>()
+  for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1)
+  return {
+    samples: [...counts].map(([name, count]) => (count > 1 ? { name, repeated: true } : { name }))
   }
-  return withBuilds
+}
+
+/**
+ * Attach each file's build and samples; `readablePaths` is in the order of `files`.
+ * Files are read for their samples for at most `scanMs` in all; builds are in the
+ * header and always read.
+ */
+export async function inspectBatchFiles(
+  files: DuplicateCheckItem[],
+  readablePaths: readonly string[],
+  scanMs = Infinity
+): Promise<DuplicateCheckItem[]> {
+  const deadline = Date.now() + scanMs
+  // One file at a time: a folder can hold thousands of files (open handles, memory).
+  const inspected: DuplicateCheckItem[] = []
+  for (const [index, file] of files.entries()) {
+    inspected.push({ ...file, ...(await inspectBatchFile(readablePaths[index], deadline)) })
+  }
+  return inspected
+}
+
+/** What one entry of a batch adds to its file when it imports one chosen sample. */
+export interface ChosenSample {
+  sample?: string
+  /** The case name chosen for the sample; used exactly as it is. */
+  caseName?: string
+}
+
+/** One entry per chosen sample; a file without a choice stays one entry. */
+export function expandSampleChoices<T extends { inputPath: string; fileName: string }>(
+  files: readonly T[],
+  choices: readonly BatchSampleChoice[] = []
+): Array<T & ChosenSample> {
+  const byFile = new Map<string, BatchSampleChoice[]>()
+  for (const choice of choices) {
+    byFile.set(choice.filePath, [...(byFile.get(choice.filePath) ?? []), choice])
+  }
+  const entries = files.flatMap((file): Array<T & ChosenSample> => {
+    const chosen = byFile.get(file.inputPath)
+    byFile.delete(file.inputPath)
+    if (chosen === undefined) return [file]
+    return chosen.map(({ sample, caseName }) => ({
+      ...file,
+      fileName: sampleFileLabel(file.fileName, sample),
+      sample,
+      caseName: caseName.trim()
+    }))
+  })
+  if (byFile.size > 0) {
+    throw new InvalidParametersError('batch-import: samples were chosen of a file not in the batch')
+  }
+  return entries
 }
 
 /**
@@ -77,7 +149,7 @@ export function buildDuplicateReport(
  * Check which files have duplicate case names in the database.
  */
 export function checkDuplicates(
-  db: DatabaseService,
+  db: { cases: Pick<CaseRepository, 'getExistingCaseNames'> },
   filePaths: string[],
   stripText?: string
 ): { files: DuplicateCheckItem[]; duplicateCount: number } {

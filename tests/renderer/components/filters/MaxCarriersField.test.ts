@@ -35,11 +35,14 @@ describe('MaxCarriersField', () => {
   })
 
   // Review Focus 1
-  it('emits a whole number of cases, and null for anything below 1', async () => {
+  it('emits a whole number of cases, and never a part of unusable text', async () => {
     const wrapper = field({ modelValue: null, scope: 'case' })
     expect(await type(wrapper, '3')).toBe(3)
-    expect(await type(wrapper, '2.7')).toBe(2)
+    // The field was not left since: the value from before the edit is none.
+    expect(await type(wrapper, '2.7')).toBeNull()
+    expect(wrapper.text()).toContain('Enter a whole number')
     expect(await type(wrapper, '0')).toBeNull()
+    expect(wrapper.text()).toContain('Enter a number of 1 or more.')
     expect(await type(wrapper, '-4')).toBeNull()
     expect(await type(wrapper, '')).toBeNull()
   })

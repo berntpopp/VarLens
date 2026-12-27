@@ -37,7 +37,7 @@ describe('HpoDataRow', () => {
     phenotypeChange.value = null
     await wrapper.find('button').trigger('click')
     await flushPromises()
-    expect(phenotypeChange.value).toEqual({ caseId: null })
+    expect(phenotypeChange.value).toMatchObject({ caseId: null })
     expect(wrapper.text()).not.toContain('needs update')
   })
 

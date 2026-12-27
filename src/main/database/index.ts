@@ -82,6 +82,11 @@ export function getDatabaseService() {
   return getDatabaseManager().getCurrent()
 }
 
+/** See `DatabaseManager.getKeyChange`. */
+export function getDatabaseKeyChange(): object | null {
+  return databaseManager?.getKeyChange() ?? null
+}
+
 /**
  * Close the database manager and clear singleton
  *
@@ -89,6 +94,7 @@ export function getDatabaseService() {
  */
 export async function closeDatabaseManager(): Promise<void> {
   if (databaseManager) {
+    databaseManager.cancelSwitch()
     await databaseManager.close()
     databaseManager = null
   }

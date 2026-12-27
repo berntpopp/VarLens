@@ -1,5 +1,5 @@
 <template>
-  <v-dialog v-model="open" max-width="760" :persistent="busy" @update:model-value="onToggle">
+  <v-dialog :model-value="open" max-width="760" :persistent="busy" @update:model-value="onToggle">
     <template #activator="{ props: activatorProps }">
       <v-btn
         v-bind="activatorProps"
@@ -17,7 +17,7 @@
       <v-card-title class="d-flex align-center">
         <span class="text-h6">{{ editing ? editTitle : 'Families / analysis groups' }}</span>
         <v-spacer />
-        <v-btn aria-label="Close" icon size="small" variant="text" @click="open = false">
+        <v-btn aria-label="Close" icon size="small" variant="text" @click="onToggle(false)">
           <v-icon :icon="mdiClose" />
         </v-btn>
       </v-card-title>
@@ -55,7 +55,7 @@
                   variant="text"
                   color="error"
                   :aria-label="`Delete ${group.name}`"
-                  @click="toDelete = group"
+                  @click="toDelete = familyAsRead(group)"
                 >
                   <v-icon size="small" :icon="mdiDelete" />
                 </v-btn>
@@ -113,7 +113,13 @@
 import { computed, ref } from 'vue'
 import { mdiAccountGroup, mdiClose, mdiDelete, mdiPencil, mdiPlus } from '@mdi/js'
 import { useApiService } from '../../composables/useApiService'
-import { useAnalysisGroups } from '../../composables/useAnalysisGroups'
+import { useDialogClose } from '../../composables/useDialogClose'
+import { unwrapDeleted } from '../../composables/refused-saves'
+import {
+  bumpFamilyRevision,
+  familyAsRead,
+  useAnalysisGroups
+} from '../../composables/useAnalysisGroups'
 import { unwrapIpcResult } from '../../../../shared/types/errors'
 import type { AnalysisGroup } from '../../../../shared/types/api'
 import { formatError } from '../../utils/ipc-result'
@@ -127,12 +133,13 @@ const { api } = useApiService()
 const { groups, loadGroups } = useAnalysisGroups()
 
 const open = ref(false)
+const mayClose = useDialogClose()
 const busy = ref(false)
 const error = ref<string | null>(null)
 const cases = ref<CaseOption[]>([])
 const editing = ref<{ draft: GroupDraft; original: GroupDraft | null } | null>(null)
 const editKey = ref(0)
-const toDelete = ref<Pick<AnalysisGroup, 'id' | 'name'> | null>(null)
+const toDelete = ref<Pick<AnalysisGroup, 'id' | 'name' | 'updated_at'> | null>(null)
 
 const editTitle = computed(() =>
   editing.value?.original ? `Edit ${editing.value.original.name}` : 'New family'
@@ -159,6 +166,8 @@ async function run(action: () => Promise<void>, what: string): Promise<void> {
 }
 
 async function onToggle(isOpen: boolean): Promise<void> {
+  if (!isOpen && !mayClose()) return
+  open.value = isOpen
   if (!isOpen) return
   editing.value = null
   await run(async () => {
@@ -176,6 +185,7 @@ async function editGroup(id: number): Promise<void> {
 
 async function afterChange(): Promise<void> {
   editing.value = null
+  bumpFamilyRevision()
   await loadGroups()
 }
 
@@ -183,9 +193,14 @@ async function deleteGroup(): Promise<void> {
   const target = toDelete.value
   if (!target) return
   await run(async () => {
-    unwrapIpcResult(await api!.analysisGroups.delete(target.id))
     toDelete.value = null
+    await unwrapDeleted(
+      await api!.analysisGroups.delete(target.id, { updated_at: [target.updated_at] }),
+      'family',
+      loadGroups
+    )
     emit('deleted', target.id)
+    bumpFamilyRevision()
     await loadGroups()
   }, 'delete group')
 }

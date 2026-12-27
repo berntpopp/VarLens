@@ -14,7 +14,6 @@ describe('panels-logic exports', () => {
     expect(typeof logic.validateSymbols).toBe('function')
     expect(typeof logic.autocomplete).toBe('function')
     expect(typeof logic.searchPanelApp).toBe('function')
-    expect(typeof logic.generateBedContent).toBe('function')
     expect(typeof logic.importPanelAppForSession).toBe('function')
     expect(typeof logic.generateStringDbForSession).toBe('function')
     expect(typeof logic.generateBedContentForSession).toBe('function')

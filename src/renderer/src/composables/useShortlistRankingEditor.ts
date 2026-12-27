@@ -13,6 +13,10 @@ import { computed, inject, ref, type InjectionKey } from 'vue'
 import { useFilterPresetStore, isShortlistPreset } from './useFilterPresetStore'
 import { useSettingsStore } from '../stores/settingsStore'
 import { usePermissions } from './usePermissions'
+import { asRead, notEmpty, useReadValue, withRow } from './read-values'
+import { useRecordDraft } from './useRecordDraft'
+import { queryApi } from '../queries/gate'
+import { unwrapIpcResult } from '../../../shared/types/errors'
 import { SHORTLIST_RANKING_EDITOR as COPY } from '../config/shortlistRankingEditor'
 import { parseRankingFile, rankingFileName, serializeRanking } from '../utils/shortlist-ranking-io'
 import { SHORTLIST_EVIDENCE_CONFIG } from '../../../shared/config/shortlist-evidence.config'
@@ -23,6 +27,7 @@ import {
   problemKey,
   type EvidenceProblem
 } from '../../../shared/evidence/ruleset-problems'
+import { createNumberForm } from './useNumberForm'
 import { evidenceShortlistConfig } from '../../../shared/evidence/evidence-shortlist-config'
 import { ShortlistConfigSchema } from '../../../shared/types/ipc-schemas'
 import type { EvidenceRule, EvidenceRuleset } from '../../../shared/types/evidence-ruleset'
@@ -94,9 +99,11 @@ export function useShortlistRankingEditor() {
   const settings = useSettingsStore()
   const { canWrite } = usePermissions()
 
+  const shownPresets = useReadValue(() => notEmpty(store.presets.value))
   const rankings = computed(() => store.presets.value.filter(isShortlistPreset))
   const selectedId = ref<number | null>(null)
   const draft = ref<RankingDraft | null>(null)
+  const numberForm = createNumberForm()
   // JSON of the draft as last loaded or saved; '' marks a never-saved draft.
   const baseline = ref('null')
 
@@ -113,6 +120,13 @@ export function useShortlistRankingEditor() {
     baseline.value = saved ? JSON.stringify(next) : ''
   }
 
+  /** The unsaved draft in words; null when there is none. */
+  const unsavedText = (): string | null => {
+    const d = draft.value
+    if (d === null || readOnly.value || !dirty.value) return null
+    return COPY.storedRanking(d.name, d.description, d.config.rankConfig.ruleset.groups)
+  }
+
   function uniqueName(base: string): string {
     const taken = new Set(rankings.value.map((p) => p.name))
     let name = base
@@ -120,21 +134,52 @@ export function useShortlistRankingEditor() {
     return name
   }
 
+  /** As they are saved. */
+  function fieldsOf(d: RankingDraft): Pick<FilterPreset, 'name' | 'description' | 'filterJson'> {
+    const description = d.description?.trim() ?? ''
+    return {
+      name: d.name.trim(),
+      description: description === '' ? null : description,
+      filterJson: { shortlist: clone(d.config) }
+    }
+  }
+  const textOf = (fields: ReturnType<typeof fieldsOf>): string =>
+    JSON.stringify([fields.name, fields.description, fields.filterJson])
+
+  /** The saved ranking being edited; another user may save it meanwhile. */
+  const record = useRecordDraft<FilterPreset>({
+    what: 'ranking',
+    kind: 'presets',
+    id: () => draft.value?.presetId ?? null,
+    read: async (id) =>
+      unwrapIpcResult(await queryApi().presets.list()).find((p) => p.id === id) ?? null,
+    textOf,
+    valuesOf: ({ name, description, filterJson }) => ({ name, description, filterJson }),
+    shown: (preset) =>
+      COPY.storedRanking(
+        preset.name,
+        preset.description,
+        shortlistConfigOf(preset)?.rankConfig.ruleset?.groups ?? []
+      ),
+    fill: (preset) =>
+      setDraft(
+        {
+          presetId: preset.id,
+          name: preset.name,
+          description: preset.description,
+          config: clone(shortlistConfigOf(preset)) as EvidenceShortlistConfig
+        },
+        true
+      ),
+    mine: () => (draft.value === null ? '' : textOf(fieldsOf(draft.value))),
+    entered: () => (dirty.value ? JSON.stringify(draft.value) : '')
+  })
+
   function select(id: number | null): void {
     const preset = rankings.value.find((p) => p.id === id) ?? null
     selectedId.value = preset?.id ?? null
-    const config = preset !== null && isEvidencePreset(preset) ? shortlistConfigOf(preset) : null
-    setDraft(
-      preset !== null && config !== null
-        ? {
-            presetId: preset.id,
-            name: preset.name,
-            description: preset.description,
-            config: clone(config) as EvidenceShortlistConfig
-          }
-        : null,
-      true
-    )
+    if (preset !== null && isEvidencePreset(preset)) void record.open(preset)
+    else setDraft(null, true)
   }
 
   /** Load the presets and select `presetId`, else the default ranking, else the first. */
@@ -289,6 +334,11 @@ export function useShortlistRankingEditor() {
       }
     }
     list.push(...evidenceConfigProblems(d.config))
+    // The draft keeps the last usable number; the text on screen is another one.
+    for (const { key = '', label, message } of numberForm.invalid.value) {
+      const path = key.split('.').map((part) => (/^\d+$/.test(part) ? Number(part) : part))
+      list.push({ path, message: `${label}: ${message}` })
+    }
     return list
   })
 
@@ -328,22 +378,32 @@ export function useShortlistRankingEditor() {
   }
 
   // ─── Persistence ─────────────────────────────────────────────────────────
-  async function save(): Promise<FilterPreset | null> {
+  let saving: Promise<FilterPreset | null> | null = null
+  /** One at a time: a second one would meet the first as a stranger's change. */
+  function save(): Promise<FilterPreset | null> {
+    saving ??= write().finally(() => (saving = null))
+    return saving
+  }
+
+  async function write(): Promise<FilterPreset | null> {
     const d = draft.value
     if (d === null || readOnly.value || problems.value.length > 0) return null
-    const name = d.name.trim()
-    const description = d.description?.trim() ?? ''
-    const fields = {
-      name,
-      description: description === '' ? null : description,
-      filterJson: { shortlist: clone(d.config) }
-    }
+    const fields = fieldsOf(d)
+    const { name } = fields
+    const sent = clone(d)
+    const { presetId } = d
     const saved =
-      d.presetId === null
+      presetId === null
         ? await store.savePreset({ ...fields, kind: 'shortlist', isVisible: true })
-        : await store.updatePreset(d.presetId, fields)
+        : await record.save((expected) => store.updatePreset(presetId, fields, expected))
+    // Another ranking may be open by now; in this one the user may have typed on.
+    if (draft.value !== d) return saved
     selectedId.value = saved.id
-    setDraft({ ...d, presetId: saved.id, name }, true)
+    d.presetId = saved.id
+    if (d.name === sent.name) d.name = name
+    baseline.value = JSON.stringify({ ...sent, presetId: saved.id, name })
+    record.markSeen(saved)
+    shownPresets.own(withRow(saved.id, saved))
     return saved
   }
 
@@ -351,7 +411,7 @@ export function useShortlistRankingEditor() {
   async function remove(): Promise<void> {
     const preset = selected.value
     if (preset === null || preset.isBuiltIn) return
-    await store.deletePreset(preset.id)
+    await store.deletePreset(asRead(shownPresets.read(), preset))
     if (settings.defaultShortlistPresetId === preset.id) settings.defaultShortlistPresetId = null
     select(rankings.value[0]?.id ?? null)
   }
@@ -364,7 +424,10 @@ export function useShortlistRankingEditor() {
     ruleset,
     readOnly,
     dirty,
+    unsavedText,
     announcement,
+    record,
+    numberForm,
     problems,
     problemsAt,
     messagesAt,

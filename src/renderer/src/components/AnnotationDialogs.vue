@@ -5,71 +5,43 @@
 
   <CommentDialog
     v-model="commentDialogOpen"
-    :global-comment="
-      selectedVariantForComment
-        ? getGlobalComment(
-            selectedVariantForComment.chr,
-            selectedVariantForComment.pos,
-            selectedVariantForComment.ref,
-            selectedVariantForComment.alt
-          )
-        : null
-    "
-    :per-case-comment="
-      effectiveScope === 'case' && selectedVariantForComment
-        ? getPerCaseCommentFor(selectedVariantForComment)
-        : null
-    "
-    :global-timestamps="getGlobalTimestamps(selectedVariantForComment)"
-    :per-case-timestamps="
-      effectiveScope === 'case' ? getPerCaseTimestamps(selectedVariantForComment) : null
-    "
+    :global-comment="comments.global"
+    :per-case-comment="comments.perCase"
+    :stored-state="commentState"
+    :global-timestamps="comments.globalTimestamps"
+    :per-case-timestamps="comments.perCaseTimestamps"
+    :per-case-editable="canCommentPerCase"
     @save="handleCommentSave"
+    @retry="retryComments"
   />
 
   <AcmgEvidenceDialog
     ref="acmgEvidenceDialogRef"
-    :evidence-json="acmgEvidenceJson"
+    :evidence-json="evidence.stored.value?.acmg_evidence ?? null"
+    :stored-classification="evidence.stored.value?.acmg_classification ?? null"
+    :stored-state="evidence.state.value"
     :variant-data="acmgVariantData"
     :variant-label="acmgVariantLabel"
     :variant-cdna="selectedVariantForAcmg?.cdna ?? null"
     :variant-aa-change="selectedVariantForAcmg?.aa_change ?? null"
     :save="handleAcmgEvidenceChange"
+    @retry="evidence.retry"
   />
 </template>
 
 <script setup lang="ts">
-import { toRef, computed } from 'vue'
+import { toRef } from 'vue'
 import CommentDialog from './CommentDialog.vue'
 import AcmgEvidenceDialog from './AcmgEvidenceDialog.vue'
-import { useAnnotationDialogs } from '../composables/useAnnotationDialogs'
+import { useAnnotationDialogs, type AnnotationActions } from '../composables/useAnnotationDialogs'
+import { buildGetter } from '../composables/annotation-scope'
 import { useVariantLinks } from '../composables/useVariantLinks'
-import type { useAnnotations } from '../composables/useAnnotations'
 import type { AnnotationScope } from '../../../shared/types/annotations'
 
 interface Props {
   caseId: number | null
   annotationScope?: AnnotationScope
-  annotationActions: {
-    getAcmgEvidence: ReturnType<typeof useAnnotations>['getAcmgEvidence']
-    toggleStar: ReturnType<typeof useAnnotations>['toggleStar']
-    setAcmgClassification: ReturnType<typeof useAnnotations>['setAcmgClassification']
-    setAcmgClassificationWithEvidence: ReturnType<
-      typeof useAnnotations
-    >['setAcmgClassificationWithEvidence']
-    upsertGlobalComment: ReturnType<typeof useAnnotations>['upsertGlobalComment']
-    upsertPerCaseComment: ReturnType<typeof useAnnotations>['upsertPerCaseComment']
-    getAnnotations: ReturnType<typeof useAnnotations>['getAnnotations']
-    getGlobalComment: ReturnType<typeof useAnnotations>['getGlobalComment']
-    getPerCaseComment: ReturnType<typeof useAnnotations>['getPerCaseComment']
-    // Global methods (used when scope === 'all')
-    toggleGlobalStar?: ReturnType<typeof useAnnotations>['toggleGlobalStar']
-    setGlobalAcmgClassification?: ReturnType<typeof useAnnotations>['setGlobalAcmgClassification']
-    setGlobalAcmgClassificationWithEvidence?: ReturnType<
-      typeof useAnnotations
-    >['setGlobalAcmgClassificationWithEvidence']
-    getGlobalAcmgEvidence?: ReturnType<typeof useAnnotations>['getGlobalAcmgEvidence']
-  }
+  annotationActions: AnnotationActions
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -80,16 +52,17 @@ const emit = defineEmits<{
   changed: []
 }>()
 
-const effectiveScope = computed(() => props.annotationScope)
-
 const { snackbar } = useVariantLinks()
 
 const {
   commentDialogOpen,
-  selectedVariantForComment,
   selectedVariantForAcmg,
+  // @ts-expect-error - used as a template ref
   acmgEvidenceDialogRef,
-  acmgEvidenceJson,
+  comments,
+  commentState,
+  retryComments,
+  evidence,
   acmgVariantData,
   acmgVariantLabel,
   openCommentDialog,
@@ -97,37 +70,15 @@ const {
   handleStarToggle: persistStarToggle,
   handleQuickAcmgSelect: persistQuickAcmgSelect,
   hasAcmgEvidence,
+  canCommentPerCase,
   handleAcmgEvidenceChange: persistAcmgEvidenceChange,
-  handleCommentSave: persistCommentSave,
-  getPerCaseCommentFor,
-  getGlobalTimestamps,
-  getPerCaseTimestamps
+  handleCommentSave: persistCommentSave
 } = useAnnotationDialogs(
   toRef(props, 'caseId'),
-  {
-    getAcmgEvidence: props.annotationActions.getAcmgEvidence,
-    toggleStar: props.annotationActions.toggleStar,
-    setAcmgClassification: props.annotationActions.setAcmgClassification,
-    setAcmgClassificationWithEvidence: props.annotationActions.setAcmgClassificationWithEvidence,
-    upsertGlobalComment: props.annotationActions.upsertGlobalComment,
-    upsertPerCaseComment: props.annotationActions.upsertPerCaseComment,
-    getAnnotations: props.annotationActions.getAnnotations,
-    toggleGlobalStar: props.annotationActions.toggleGlobalStar,
-    setGlobalAcmgClassification: props.annotationActions.setGlobalAcmgClassification,
-    setGlobalAcmgClassificationWithEvidence:
-      props.annotationActions.setGlobalAcmgClassificationWithEvidence,
-    getGlobalAcmgEvidence: props.annotationActions.getGlobalAcmgEvidence,
-    getGlobalComment: props.annotationActions.getGlobalComment,
-    getPerCaseComment: props.annotationActions.getPerCaseComment
-  },
-  effectiveScope
+  props.annotationActions,
+  toRef(props, 'annotationScope'),
+  buildGetter({})
 )
-
-// Re-export comment accessors for template
-const { getGlobalComment } = props.annotationActions
-
-// Suppress unused ref warning
-void acmgEvidenceDialogRef
 
 async function handleStarToggle(item: Parameters<typeof persistStarToggle>[0]): Promise<void> {
   await persistStarToggle(item)
@@ -136,9 +87,10 @@ async function handleStarToggle(item: Parameters<typeof persistStarToggle>[0]): 
 
 async function handleQuickAcmgSelect(
   item: Parameters<typeof persistQuickAcmgSelect>[0],
-  classification: Parameters<typeof persistQuickAcmgSelect>[1]
+  classification: Parameters<typeof persistQuickAcmgSelect>[1],
+  shown?: Parameters<typeof persistQuickAcmgSelect>[2]
 ): Promise<void> {
-  await persistQuickAcmgSelect(item, classification)
+  await persistQuickAcmgSelect(item, classification, shown)
   emit('changed')
 }
 

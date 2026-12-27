@@ -7,6 +7,12 @@ export interface ExportResult {
   filePath?: string
   error?: string
   cancelled?: boolean
+  /** Rows written to the file (desktop; a web download is still streaming). */
+  rowCount?: number
+  /** The Excel row limit cut the file, which holds fewer than `totalCount` rows. */
+  truncated?: boolean
+  /** Matching rows, when `truncated`. */
+  totalCount?: number
 }
 
 /**

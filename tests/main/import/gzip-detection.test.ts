@@ -13,13 +13,19 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { DatabaseService } from '../../../src/main/database/DatabaseService'
-import { isGzipped } from '../../../src/main/import/stream-utils'
+import { openSource } from '../../../src/main/import/source-file'
 import { detectFormat } from '../../../src/main/import/format-detection'
 import { prepareStatements, streamInsertJson } from '../../../src/main/workers/import-pipeline'
 
 const FIXTURES_DIR = join(__dirname, '../../fixtures/import')
 
-describe('isGzipped', () => {
+async function isGzipped(path: string): Promise<boolean> {
+  const source = await openSource(path)
+  source.stream.destroy()
+  return source.isGzipped
+}
+
+describe('openSource', () => {
   let tmpDir: string
 
   beforeEach(() => {
@@ -30,28 +36,28 @@ describe('isGzipped', () => {
     rmSync(tmpDir, { recursive: true, force: true })
   })
 
-  it('should detect gzipped files', () => {
+  it('should detect gzipped files', async () => {
     const gzPath = join(tmpDir, 'test.json.gz')
     writeFileSync(gzPath, gzipSync(Buffer.from('{"test": true}')))
-    expect(isGzipped(gzPath)).toBe(true)
+    expect(await isGzipped(gzPath)).toBe(true)
   })
 
-  it('should detect plain JSON files as not gzipped', () => {
+  it('should detect plain JSON files as not gzipped', async () => {
     const jsonPath = join(tmpDir, 'test.json')
     writeFileSync(jsonPath, '{"test": true}')
-    expect(isGzipped(jsonPath)).toBe(false)
+    expect(await isGzipped(jsonPath)).toBe(false)
   })
 
-  it('should detect gzipped fixture files', () => {
-    expect(isGzipped(join(FIXTURES_DIR, 'simple-format.json.gz'))).toBe(true)
-    expect(isGzipped(join(FIXTURES_DIR, 'object-format.json.gz'))).toBe(true)
-    expect(isGzipped(join(FIXTURES_DIR, 'columnar-format.json.gz'))).toBe(true)
+  it('should detect gzipped fixture files', async () => {
+    expect(await isGzipped(join(FIXTURES_DIR, 'simple-format.json.gz'))).toBe(true)
+    expect(await isGzipped(join(FIXTURES_DIR, 'object-format.json.gz'))).toBe(true)
+    expect(await isGzipped(join(FIXTURES_DIR, 'columnar-format.json.gz'))).toBe(true)
   })
 
-  it('should detect plain JSON fixture files', () => {
-    expect(isGzipped(join(FIXTURES_DIR, 'simple-format.json'))).toBe(false)
-    expect(isGzipped(join(FIXTURES_DIR, 'object-format.json'))).toBe(false)
-    expect(isGzipped(join(FIXTURES_DIR, 'columnar-format.json'))).toBe(false)
+  it('should detect plain JSON fixture files', async () => {
+    expect(await isGzipped(join(FIXTURES_DIR, 'simple-format.json'))).toBe(false)
+    expect(await isGzipped(join(FIXTURES_DIR, 'object-format.json'))).toBe(false)
+    expect(await isGzipped(join(FIXTURES_DIR, 'columnar-format.json'))).toBe(false)
   })
 })
 

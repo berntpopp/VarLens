@@ -1,15 +1,19 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  BURDEN_METHOD_NOTE,
   BURDEN_REFERENCE_NOTE,
   buildAssociationTsv,
   excludedSiteCount,
   excludedSitesLabel,
+  missingBurdenReason,
   nonAutosomalNote,
   type AssociationResultRow
 } from '../../../src/renderer/src/utils/association-results'
 import {
+  ASSOCIATION_GENE_FAILED,
   ASSOCIATION_TESTED_TEXT,
+  ASSOCIATION_WARNING_TEXT,
   untestedGeneReason
 } from '../../../src/shared/config/domain.config'
 
@@ -32,9 +36,8 @@ const row: AssociationResultRow = {
     p_value: 0.03,
     beta: 1.2,
     se: 0.5,
-    ci_lower: 0.2,
-    ci_upper: 2.2,
-    used_firth: false
+    wald_ci_lower: 0.2,
+    wald_ci_upper: 2.2
   },
   q_value: 0.08
 }
@@ -54,8 +57,9 @@ describe('association result text', () => {
   })
 
   it('exports the assumption, the sites used and the excluded sites per reason', () => {
-    const [note, header, line] = buildAssociationTsv([row]).split('\n')
+    const [note, method, header, line] = buildAssociationTsv([row]).split('\n')
     expect(note).toBe(`# ${BURDEN_REFERENCE_NOTE}`)
+    expect(method).toBe(`# ${BURDEN_METHOD_NOTE}`)
     expect(header.split('\t')).toEqual([
       'Gene',
       'Variants',
@@ -106,7 +110,19 @@ describe('association result text', () => {
   ])('keeps an untested gene in the export with its reason (%j)', (sites_excluded, status) => {
     const untested = { ...row, n_variants: 0, sites_excluded }
     expect(untestedGeneReason(sites_excluded)).toBe(status)
-    expect(buildAssociationTsv([untested]).split('\n')[2].split('\t').at(-1)).toBe(status)
+    expect(buildAssociationTsv([untested]).split('\n')[3].split('\t').at(-1)).toBe(status)
+  })
+
+  it('says why a burden p-value is missing, in the table and the export', () => {
+    expect(missingBurdenReason(row.logistic_burden)).toBeNull()
+    const failed = {
+      ...row,
+      logistic_burden: { ...row.logistic_burden, p_value: null, warning: ASSOCIATION_GENE_FAILED }
+    }
+    expect(missingBurdenReason(failed.logistic_burden)).toMatch(/^the tests failed/)
+    expect(buildAssociationTsv([failed]).split('\t').at(-1)).toBe(
+      ASSOCIATION_WARNING_TEXT[ASSOCIATION_GENE_FAILED]
+    )
   })
 
   it('says how many qualifying variants are not on an autosome, in the view text and the export', () => {
@@ -119,11 +135,12 @@ describe('association result text', () => {
     )
 
     // An empty run on chrX still exports the reason.
-    expect(buildAssociationTsv([], 7).split('\n').slice(0, 2)).toEqual([
+    expect(buildAssociationTsv([], 7).split('\n').slice(0, 3)).toEqual([
       `# ${BURDEN_REFERENCE_NOTE}`,
+      `# ${BURDEN_METHOD_NOTE}`,
       '# 7 qualifying variants were left out because they are not on chromosomes 1-22.'
     ])
-    expect(buildAssociationTsv([row]).split('\n')).toHaveLength(3)
+    expect(buildAssociationTsv([row]).split('\n')).toHaveLength(4)
   })
 
   it.each([

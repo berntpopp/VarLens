@@ -2,9 +2,11 @@ import type { Pool, PoolClient } from 'pg'
 
 import { parseReplacementCaseName } from '../../../shared/utils/case-name'
 import { InvalidParametersError } from '../../ipc/errors'
+import { auditActorName } from '../../security/request-context'
 import { applyAnnotationFlagsOnCaseDelete } from './cohort-annotation-flags-sql'
 import { removeCaseFromGeneSummary } from './cohort-gene-summary-sql'
 import { quoteIdentifier } from './identifiers'
+import { PostgresAuditLogRepository } from './PostgresAuditLogRepository'
 import { liftClientQueryTimeout, runOrDestroy } from './long-running-client'
 import {
   PostgresCohortSummaryRepository,
@@ -81,6 +83,10 @@ export class CaseDeletionInterruptedError extends Error {
 
 const DELETING_NAME_PREFIX = '__deleting__:'
 
+/** The name that a case in `cases_all` had before `hideCase` renamed it. */
+export const nameBeforeDeletion = (name: string): string =>
+  name.replace(new RegExp(`^${DELETING_NAME_PREFIX}\\d+:`), '')
+
 /**
  * Case deletion without global locks (2026-10 blocking audit, W-1).
  *
@@ -92,7 +98,9 @@ const DELETING_NAME_PREFIX = '__deleting__:'
  *      are scoped to the case's own coordinates; column metas are dropped; the row is renamed (freeing the
  *      UNIQUE name for re-import) and flipped to import_status='deleting'.
  *      The `cases` / `variants` views (migration 0015) hide it from every
- *      reader at commit. Doing the summary maths in the same transaction as
+ *      reader at commit. The audit row of the deletion is written here too:
+ *      without it the case stays, and nothing purges a case that has none.
+ *      Doing the summary maths in the same transaction as
  *      the flip keeps a concurrent full summary rebuild (which reads the
  *      views) from double-counting the subtraction.
  *      Cohort frequency needs no maintenance: readers divide by the visible
@@ -227,6 +235,7 @@ export class PostgresCaseLifecycleRepository {
           WHERE id = $1`,
         [caseId, DELETING_NAME_PREFIX]
       )
+      await this.recordDeletion(client, caseId, successor?.id)
       await commit()
       return { state: 'hidden', genomeBuild: current.genome_build, variantCount }
     } catch (error) {
@@ -325,6 +334,29 @@ export class PostgresCaseLifecycleRepository {
       genomeBuild: row.genome_build,
       variantCount: Number(row.variant_count ?? 0)
     }))
+  }
+
+  /** The user is the one of the running request; none when a restart cleans up. */
+  private async recordDeletion(
+    client: Pick<PoolClient, 'query'>,
+    caseId: number,
+    replacementId: number | undefined
+  ): Promise<void> {
+    const audit = new PostgresAuditLogRepository(client as unknown as Pool, this.schema)
+    await audit.append({
+      action_type: 'api_write',
+      entity_type: 'api_call',
+      entity_key: 'cases:delete',
+      old_value: null,
+      new_value: {
+        success: true,
+        method: 'cases:delete',
+        case_id: caseId,
+        replacement_case_id: replacementId
+      },
+      user_name: auditActorName(),
+      metadata: { source: 'case-lifecycle' }
+    })
   }
 
   private async isAbandoned(

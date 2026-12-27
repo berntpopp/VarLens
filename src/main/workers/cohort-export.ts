@@ -1,26 +1,29 @@
 /**
  * Cohort XLSX export — runs inside the export worker.
  *
- * Streams query results in pages to an XLSX file using xlsxStream, avoiding
- * blocking the event loop and bounding memory usage.
+ * Streams the rows of one query into an XLSX file using xlsxStream, so memory
+ * stays bounded whatever the size of the cohort.
  */
 import type { Database as DatabaseType } from 'better-sqlite3-multiple-ciphers'
 import { CohortService } from '../database/cohort'
 import { isCohortSummaryStale } from '../database/cohort-summary-case-removal'
 import { CohortSummaryRefreshingError } from '../../shared/errors/cohort-summary-refreshing'
+import type { ChangeGate } from '../services/drive/change-gate'
 import type { CohortSearchParams } from '../../shared/types/cohort'
 import { streamToExportFile, type ExportColumn } from './export-pipeline'
 import { formatCellValue } from './export-renderer'
 import { COHORT_ANNOTATION_EXPORT_COLUMNS } from '../../shared/config/export.config'
 import { createCohortAnnotationBatchLookup } from '../database/annotation-export-lookup'
+import { cohortExportInfoRows } from '../../shared/export/filter-summary'
+import type { ExportCompletion } from '../../shared/types/export-worker'
 import {
+  MAX_XLSX_DATA_ROWS,
   xlsxStream,
   type XlsxSheetSpec,
   type XlsxStreamResult,
   type XlsxCell
 } from '../../shared/export/xlsx-stream'
 
-export const COHORT_EXPORT_HARD_LIMIT = 100_000
 const PROGRESS_EVERY_ROWS = 1_000
 
 /** Cohort export column headers (shared with the PostgreSQL CSV export). */
@@ -46,47 +49,19 @@ export const COHORT_EXPORT_COLUMNS: readonly ExportColumn[] = [
   ...COHORT_ANNOTATION_EXPORT_COLUMNS
 ]
 
-function buildCohortMetadata(
-  params: CohortSearchParams,
-  totalCases: number,
-  exported: number
-): (string | number)[][] {
-  const has = (v: string | undefined): v is string => v !== undefined && v !== ''
-  const hasList = (v: string[] | undefined): v is string[] => v !== undefined && v.length > 0
-  return [
-    ['Cohort Export Information'],
-    ['Total Cases in Cohort', totalCases],
-    ['Unique Variants Exported', exported],
-    ['Export Date', new Date().toISOString()],
-    [''],
-    ['Active Filters'],
-    ...(has(params.search_term) ? [['Search Term', params.search_term]] : []),
-    ...(has(params.gene_symbol) ? [['Gene', params.gene_symbol]] : []),
-    ...(hasList(params.consequences) ? [['Impact Levels', params.consequences.join(', ')]] : []),
-    ...(hasList(params.funcs) ? [['Consequences', params.funcs.join(', ')]] : []),
-    ...(hasList(params.clinvars) ? [['ClinVar', params.clinvars.join(', ')]] : []),
-    ...(params.gnomad_af_max !== undefined ? [['Max gnomAD AF', params.gnomad_af_max]] : []),
-    ...(params.cadd_min !== undefined ? [['Min CADD', params.cadd_min]] : []),
-    ...(params.max_internal_af !== undefined
-      ? [['Max Internal Frequency', `${(params.max_internal_af * 100).toFixed(1)}%`]]
-      : []),
-    ...(params.carrier_count_min !== undefined
-      ? [['Min Carrier Count', params.carrier_count_min]]
-      : []),
-    ...(params.carrier_count_max !== undefined
-      ? [['Max Carrier Cases', params.carrier_count_max]]
-      : [])
-  ]
-}
-
-export interface CohortExportResult {
-  filePath: string
-  rowCount: number
+export interface CohortExportOptions {
+  /** The filters as the user set them, for the info sheet (default: `params`). */
+  filters?: CohortSearchParams
+  /** See `StreamToExportFileOptions`. */
+  gate?: ChangeGate
+  /** Data rows of the sheet; Excel's row limit unless a test lowers it. */
+  maxRows?: number
 }
 
 /**
- * Query the cohort (capped at {@link COHORT_EXPORT_HARD_LIMIT})
- * and stream an XLSX workbook incrementally.
+ * Stream the matching cohort variants, in the table's order, into an XLSX
+ * workbook. Rows beyond Excel's row limit cannot be written: the result and
+ * the info sheet then say so, with the number of matching variants.
  */
 export async function runCohortExport(
   db: DatabaseType,
@@ -94,8 +69,11 @@ export async function runCohortExport(
   outputFilePath: string,
   onProgress: (current: number, total: number) => void,
   customTempFilePath?: string,
-  tempFilePrecreated?: { dev: number; ino: number }
-): Promise<CohortExportResult> {
+  tempFilePrecreated?: { dev: number; ino: number },
+  options: CohortExportOptions = {}
+): Promise<ExportCompletion> {
+  const maxRows = options.maxRows ?? MAX_XLSX_DATA_ROWS
+  // One read snapshot for the count, the rows and their annotations.
   const startedTx = !db.inTransaction
   if (startedTx) db.exec('BEGIN DEFERRED')
 
@@ -105,90 +83,74 @@ export async function runCohortExport(
     if (isCohortSummaryStale(db)) throw new CohortSummaryRefreshingError()
 
     const cohortService = new CohortService(db)
-    const summary = cohortService.getCohortSummary()
-    onProgress(0, 0)
+    const totalCases = cohortService.getCohortSummary().total_cases
+    const totalCount = totalCases === 0 ? 0 : cohortService.countCohortVariants(params)
+    const truncated = totalCount > maxRows
+    onProgress(0, totalCount)
     const batchLookup = createCohortAnnotationBatchLookup(db)
-    const headers = COHORT_EXPORT_COLUMNS.map((col) => col.header)
     const result: XlsxStreamResult = { rowCount: 0, truncated: false }
 
-    const EXPORT_PAGE_SIZE = 1_000
-    const baseParams: CohortSearchParams = {
-      ...params,
-      cursor: undefined,
-      offset: 0,
-      _count_needed: false
-    }
-
     async function* generateCohortRows(): AsyncGenerator<readonly XlsxCell[]> {
-      let yieldedRows = 0
-      let nextCursor: string | undefined
-      let offset = 0
-
-      while (yieldedRows < COHORT_EXPORT_HARD_LIMIT) {
-        const pageLimit = Math.min(EXPORT_PAGE_SIZE, COHORT_EXPORT_HARD_LIMIT - yieldedRows)
-        const page = cohortService.getCohortVariants(
-          {
-            ...baseParams,
-            limit: pageLimit,
-            ...(nextCursor !== undefined ? { cursor: nextCursor, offset: 0 } : { offset })
-          },
-          { skipEnrichment: true }
-        )
-        const variants = page.data
-        if (variants.length === 0) break
-
-        for (let i = 0; i < variants.length; i += 200) {
-          const chunk = variants.slice(i, i + 200)
-          const annotations = batchLookup(chunk)
-          for (const variant of chunk) {
-            const key =
-              (variant as { id?: unknown }).id ??
-              `${variant.chr}:${variant.pos}:${variant.ref}:${variant.alt}:${variant.genome_build}`
-            const ann = annotations.get(key)
-            const row: Record<string, unknown> = { ...variant, ...ann }
-            yield COHORT_EXPORT_COLUMNS.map(
-              (col) => formatCellValue(col.key, row[col.key]) as XlsxCell
-            )
-            yieldedRows += 1
-            if (yieldedRows % PROGRESS_EVERY_ROWS === 0) {
-              onProgress(yieldedRows, 0)
-            }
-          }
-        }
-
-        if (variants.length < pageLimit) break
-        if (typeof page.next_cursor === 'string' && page.next_cursor !== '') {
-          nextCursor = page.next_cursor
-        } else {
-          nextCursor = undefined
-          offset = yieldedRows
+      for (const chunk of chunked(
+        cohortService.iterateCohortVariants(params, Math.min(totalCount, maxRows)),
+        200
+      )) {
+        const annotations = batchLookup(chunk)
+        for (const variant of chunk) {
+          const key = `${variant.chr}:${variant.pos}:${variant.ref}:${variant.alt}:${variant.genome_build}`
+          const row: Record<string, unknown> = { ...variant, ...annotations.get(key) }
+          yield COHORT_EXPORT_COLUMNS.map(
+            (col) => formatCellValue(col.key, row[col.key]) as XlsxCell
+          )
+          if (result.rowCount % PROGRESS_EVERY_ROWS === 0) onProgress(result.rowCount, totalCount)
         }
       }
     }
 
     const sheet: XlsxSheetSpec = {
       name: 'Cohort Variants',
-      header: headers,
+      header: COHORT_EXPORT_COLUMNS.map((col) => col.header),
       rows: generateCohortRows()
     }
 
     const info = {
       name: 'Export Info',
-      rows: (res: XlsxStreamResult) =>
-        buildCohortMetadata(params, summary.total_cases, res.rowCount)
+      rows: ({ rowCount, shortenedCells }: XlsxStreamResult) =>
+        cohortExportInfoRows(
+          options.filters ?? params,
+          { rowCount, totalCount, truncated, shortenedCells },
+          totalCases
+        )
     }
 
     await streamToExportFile(xlsxStream(sheet, result, info), {
       outputFilePath,
       customTempFilePath,
-      tempFilePrecreated
+      tempFilePrecreated,
+      gate: options.gate
     })
 
-    onProgress(result.rowCount, result.rowCount)
-    return { filePath: outputFilePath, rowCount: result.rowCount }
+    onProgress(result.rowCount, totalCount)
+    return {
+      filePath: outputFilePath,
+      rowCount: result.rowCount,
+      ...(truncated ? { truncated, totalCount } : {})
+    }
   } finally {
     if (startedTx && db.inTransaction) {
       db.exec('ROLLBACK')
     }
   }
+}
+
+function* chunked<T>(rows: Iterable<T>, size: number): Generator<T[]> {
+  let chunk: T[] = []
+  for (const row of rows) {
+    chunk.push(row)
+    if (chunk.length === size) {
+      yield chunk
+      chunk = []
+    }
+  }
+  if (chunk.length > 0) yield chunk
 }

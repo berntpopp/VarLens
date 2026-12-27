@@ -36,6 +36,7 @@ const mockAutoUpdater = {
   autoInstallOnAppQuit: true,
   logger: null as unknown,
   on: vi.fn(),
+  once: vi.fn(),
   checkForUpdates: vi.fn(),
   downloadUpdate: vi.fn(),
   quitAndInstall: vi.fn()
@@ -138,8 +139,11 @@ describe('AutoUpdater service', () => {
     Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
     try {
       autoUpdaterService.initAutoUpdater()
-      autoUpdaterService.installUpdate()
+      const onFailed = vi.fn()
+      autoUpdaterService.installUpdate(onFailed)
       expect(mockAutoUpdater.quitAndInstall).toHaveBeenCalled()
+      expect(onFailed).not.toHaveBeenCalled()
+      expect(mockAutoUpdater.once).toHaveBeenCalledWith('error', onFailed)
     } finally {
       if (orig) Object.defineProperty(process, 'platform', orig)
     }
@@ -151,7 +155,7 @@ describe('AutoUpdater service', () => {
     try {
       autoUpdaterService.initAutoUpdater()
       await expect(autoUpdaterService.downloadUpdate()).rejects.toThrow(/disabled on Linux/i)
-      expect(() => autoUpdaterService.installUpdate()).toThrow(/disabled on Linux/i)
+      expect(() => autoUpdaterService.installUpdate(vi.fn())).toThrow(/disabled on Linux/i)
       expect(mockAutoUpdater.downloadUpdate).not.toHaveBeenCalled()
       expect(mockAutoUpdater.quitAndInstall).not.toHaveBeenCalled()
     } finally {

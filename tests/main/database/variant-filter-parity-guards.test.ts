@@ -133,7 +133,7 @@ describe('variant filter parity guards (no PostgreSQL required)', () => {
     })
     if (!('compiled' in prepared)) throw new Error(prepared.error)
 
-    const rows = sqlite.db
+    const rows = sqlite.database
       .prepare(prepared.compiled.sql)
       .all(...(prepared.compiled.parameters as unknown[])) as Array<{ pos: number }>
 
@@ -144,9 +144,9 @@ describe('variant filter parity guards (no PostgreSQL required)', () => {
   })
 
   it('desktop cohort keeps its genome-build restriction when a gene panel is active', () => {
-    const repos = (sqlite as unknown as { _repos: Repositories })._repos
+    const repos = (sqlite as unknown as { open: { repos: Repositories } }).open.repos
     const result = dispatchTask(
-      { db: sqlite.db, repos, geneRefDb: geneRef as unknown as GeneReferenceDb },
+      { db: sqlite.database, repos, geneRefDb: geneRef as unknown as GeneReferenceDb },
       {
         type: 'cohort:variants',
         params: [{ active_panel_ids: [panelId], genome_build: 'GRCh38', limit: 100, offset: 0 }]
@@ -163,9 +163,9 @@ describe('variant filter parity guards (no PostgreSQL required)', () => {
 
   describe('panel that resolves to no regions', () => {
     const cohort = (params: Record<string, unknown>): Array<{ variant_key: string }> => {
-      const repos = (sqlite as unknown as { _repos: Repositories })._repos
+      const repos = (sqlite as unknown as { open: { repos: Repositories } }).open.repos
       const result = dispatchTask(
-        { db: sqlite.db, repos, geneRefDb: geneRef as unknown as GeneReferenceDb },
+        { db: sqlite.database, repos, geneRefDb: geneRef as unknown as GeneReferenceDb },
         { type: 'cohort:variants', params: [{ limit: 100, offset: 0, ...params }] } as never
       ) as { data: Array<{ variant_key: string }> }
       return result.data
@@ -254,23 +254,23 @@ describe('variant filter parity guards (no PostgreSQL required)', () => {
       ])
     })
 
-    it('cohort export restricts to the active panel and build like the cohort table', () => {
-      const exported = (params: Record<string, unknown>): string[] => {
-        const prepared = prepareCohortExportParams(() => sqlite, params as never)
+    it('cohort export restricts to the active panel and build like the cohort table', async () => {
+      const exported = async (params: Record<string, unknown>): Promise<string[]> => {
+        const prepared = await prepareCohortExportParams(() => sqlite, params as never)
         expect(prepared).not.toHaveProperty('active_panel_ids')
-        return new CohortService(sqlite.db).getCohortVariants(prepared).data.map(coord).sort()
+        return new CohortService(sqlite.database).getCohortVariants(prepared).data.map(coord).sort()
       }
       const panel = { active_panel_ids: [panelId], panel_padding_bp: 5000 }
 
-      expect(exported({ ...panel, genome_build: 'GRCh38' })).toEqual([
+      expect(await exported({ ...panel, genome_build: 'GRCh38' })).toEqual([
         'chr7:150000:A:T',
         'chr7:202000:A:T',
         'chr7:90000:A:<DEL>'
       ])
-      expect(exported({ ...panel, genome_build: 'GRCh37' })).toEqual([])
+      expect(await exported({ ...panel, genome_build: 'GRCh37' })).toEqual([])
       // No build selected: the table shows GRCh38, so the export must too.
-      expect(exported({})).not.toContain(GRCH37_KEY)
-      expect(exported({})).toHaveLength(4)
+      expect(await exported({})).not.toContain(GRCH37_KEY)
+      expect(await exported({})).toHaveLength(4)
     })
   })
 
@@ -444,7 +444,7 @@ describe('variant filter parity guards (no PostgreSQL required)', () => {
         }
       })
       if (!('compiled' in prepared)) throw new Error(prepared.error)
-      const rows = sqlite.db
+      const rows = sqlite.database
         .prepare(prepared.compiled.sql)
         .all(...(prepared.compiled.parameters as unknown[])) as Array<{ pos: number }>
       expect(rows.map((row) => row.pos)).toEqual([90_000])

@@ -47,26 +47,26 @@ describe('migration v51: import integrity', () => {
     expect(db.pragma('user_version', { simple: true })).toBe(LATEST_SQLITE_SCHEMA_VERSION)
   })
 
-  /** Indexes on variants over exactly (chr, pos, ref, alt). */
+  /** Indexes on variants that start with (chr, pos, ref, alt). */
   const coordinateIndexes = (): string[] =>
     (db.prepare("PRAGMA index_list('variants')").all() as { name: string }[])
       .map((i) => i.name)
-      .filter(
-        (name) =>
-          (db.prepare(`PRAGMA index_info('${name}')`).all() as { name: string }[])
-            .map((c) => c.name)
-            .join(',') === 'chr,pos,ref,alt'
+      .filter((name) =>
+        (db.prepare(`PRAGMA index_info('${name}')`).all() as { name: string }[])
+          .map((c) => c.name)
+          .join(',')
+          .startsWith('chr,pos,ref,alt')
       )
 
   it('a new database has one coordinate index (#564)', () => {
-    expect(coordinateIndexes()).toEqual(['idx_variants_chr_pos_ref_alt'])
+    expect(coordinateIndexes()).toEqual(['idx_variants_coord_case'])
   })
 
   it('an upgraded database keeps one coordinate index (#564)', () => {
     backToV49()
     expect(coordinateIndexes()).toHaveLength(2)
     runMigrations(db)
-    expect(coordinateIndexes()).toEqual(['idx_variants_chr_pos_ref_alt'])
+    expect(coordinateIndexes()).toEqual(['idx_variants_coord_case'])
   })
 
   it('an upgraded database has every variant_count recounted (#560)', () => {

@@ -2,7 +2,12 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import Database from 'better-sqlite3-multiple-ciphers'
 import { initializeSchema } from '../../../src/main/database/schema'
 import { runMigrations } from '../../../src/main/database/migrations'
-import { AssociationDataBuilder } from '../../../src/main/database/AssociationDataBuilder'
+import { AssociationDataBuilder } from '../statistics/support/association-build'
+import type { VariantFilters } from '../../../src/main/statistics/types'
+import { buildIpcParams } from '../../../src/renderer/src/utils/filters'
+import { createFilterState } from '../../../src/shared/filters/filterDefaults'
+import type { FilterState } from '../../../src/shared/types/filters'
+import { AssociationConfigSchema } from '../../../src/shared/types/ipc-schemas'
 import {
   EXPECTED_GENES,
   EXPECTED_NON_AUTOSOMAL,
@@ -205,6 +210,94 @@ describe('AssociationDataBuilder — Path 3 parity (shared helpers)', () => {
     expect(() => builder.build([1, 2, 3], [4, 5, 6], {}, [])).not.toThrow()
     const genes = builder.build([1, 2, 3], [4, 5, 6], {}, []).genes
     expect(genes.find((g) => g.gene_symbol === 'BRCA1')).toBeDefined()
+  })
+})
+
+describe('AssociationDataBuilder — the filters of the gene burden panel', () => {
+  let db: Database.Database
+
+  /** One carrier each: impact, consequence term and gene of a variant at its own position. */
+  const VARIANTS: [impact: string | null, func: string | null, gene: string][] = [
+    ['HIGH', 'stop_gained', 'GENEA'],
+    // HIGH terms that no filter group names, and a combined value.
+    ['HIGH', 'transcript_ablation', 'GENEA'],
+    ['HIGH', 'splice_donor_variant&intron_variant', 'GENEA'],
+    ['MODERATE', 'missense_variant', 'C9orf72'],
+    ['LOW', 'synonymous_variant', 'BRCA1'],
+    ['MODIFIER', 'intron_variant', 'BRCA1'],
+    [null, null, 'BRCA1']
+  ]
+  const ids = VARIANTS.map((_, i) => i + 1)
+  const CONTROLS = [101, 102]
+
+  beforeEach(() => {
+    db = new Database(':memory:')
+    initializeSchema(db)
+    runMigrations(db)
+    const addCase = db.prepare(
+      "INSERT INTO cases (id, name, file_path, file_size, variant_count, created_at) VALUES (?, ?, '/t', 1, 0, 0)"
+    )
+    for (const id of [...ids, ...CONTROLS, 500]) addCase.run(id, `case${id}`)
+    const addVariant = db.prepare(
+      "INSERT INTO variants (case_id, chr, pos, ref, alt, gene_symbol, consequence, func, gt_num) VALUES (?, 'chr1', ?, 'A', 'G', ?, ?, ?, '0/1')"
+    )
+    VARIANTS.forEach(([impact, func, gene], i) =>
+      addVariant.run(ids[i], 100 + i, gene, impact, func)
+    )
+    addVariant.run(500, 900, 'TP53', 'HIGH', 'stop_gained')
+  })
+
+  /** Panel state to IPC payload to validated config to the carriers of the run. */
+  const carriers = (state: Partial<FilterState>, gene_list?: string[]) => {
+    const { filters } = AssociationConfigSchema.parse({
+      groupA_ids: ids,
+      groupB_ids: CONTROLS,
+      primary_test: 'fisher',
+      weight_scheme: 'uniform',
+      covariates: [],
+      filters: {
+        ...buildIpcParams({ ...createFilterState(), ...state }),
+        ...(gene_list && { gene_list })
+      }
+    })
+    const built = new AssociationDataBuilder(db).build(ids, CONTROLS, filters as VariantFilters, [])
+    return {
+      genes: built.genes.map((g) => [g.gene_symbol, g.groupA_carrier_count]),
+      unmatched: built.unmatched_genes
+    }
+  }
+
+  it('an impact level selects every carrier of that impact, whatever the consequence term', () => {
+    expect(carriers({ consequences: ['HIGH'] }).genes).toEqual([['GENEA', 3]])
+    expect(carriers({ consequences: ['HIGH', 'MODERATE'] }).genes).toEqual([
+      ['C9orf72', 1],
+      ['GENEA', 3]
+    ])
+    expect(carriers({ consequences: ['LOW'] }).genes).toEqual([['BRCA1', 1]])
+  })
+
+  it('a consequence selection narrows the impact level', () => {
+    expect(carriers({ consequences: ['HIGH'], funcs: ['stop_gained'] }).genes).toEqual([
+      ['GENEA', 1]
+    ])
+  })
+
+  it('finds listed genes regardless of case and names those without a variant', () => {
+    expect(carriers({}, ['c9ORF72', ' brca1 ', 'BRAC1'])).toEqual({
+      genes: [
+        ['BRCA1', 3],
+        ['C9orf72', 1]
+      ],
+      unmatched: ['BRAC1']
+    })
+  })
+
+  it('a gene that only other cases carry is unmatched', () => {
+    expect(carriers({}, ['TP53', 'GENEA'])).toEqual({ genes: [['GENEA', 3]], unmatched: ['TP53'] })
+  })
+
+  it('a list without any known gene tests nothing instead of everything', () => {
+    expect(carriers({}, ['BRAC1'])).toEqual({ genes: [], unmatched: ['BRAC1'] })
   })
 })
 

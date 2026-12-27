@@ -55,5 +55,5 @@ export function cohortCarriersSql(
     LEFT JOIN ${table('variant_sv')} sv ON sv.variant_id = r.id
     LEFT JOIN ${table('variant_cnv')} cnv ON cnv.variant_id = r.id
    GROUP BY r.case_id, r.case_name
-   ORDER BY r.case_name`
+   ORDER BY r.case_name${dialect === 'postgres' ? ' COLLATE "C"' : ''}`
 }

@@ -13,13 +13,14 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { jobRunner } from '../../src/main/services/jobs/runner'
-import { BatchImportRuns, SETTLED_RUN_TTL_MS } from '../../src/web/server/batch-import-runs'
 import { buildDispatcher } from '../../src/web/server/dispatcher'
+import { AppMetrics } from '../../src/web/server/metrics'
 import { DISPATCHER_SECURITY_MAP } from '../../src/web/server/security/operation-security-map'
 import { stageExistingFileUpload } from '../../src/web/server/routes/upload-staging'
+import { WebRuns } from '../../src/web/server/web-runs'
 import { makeDeps } from './helpers/dispatcher-adapters'
 
 interface Deferred<T> {
@@ -38,9 +39,10 @@ function deferred<T>(): Deferred<T> {
 }
 
 const IMPORTED = { caseId: 12, variantCount: 4, skipped: 0, errors: [], elapsed: 15 }
-const alice = { session: { user: { id: 7, username: 'alice', role: 'analyst' } } }
-const bob = { session: { user: { id: 8, username: 'bob', role: 'analyst' } } }
-const root = { session: { user: { id: 1, username: 'root', role: 'admin' } } }
+const log = { error: vi.fn(), warn: vi.fn(), info: vi.fn() }
+const alice = { log, session: { user: { id: 7, username: 'alice', role: 'analyst' } } }
+const bob = { log, session: { user: { id: 8, username: 'bob', role: 'analyst' } } }
+const root = { log, session: { user: { id: 1, username: 'root', role: 'admin' } } }
 
 describe('batch-import:start as a job', () => {
   let tempDir: string
@@ -72,6 +74,7 @@ describe('batch-import:start as a job', () => {
     deps: ReturnType<typeof makeDeps>['deps']
     reply: ReturnType<typeof makeDeps>['reply']
     uploadRef: string
+    importSingleFile: ReturnType<typeof makeDeps>['importSingleFile']
   }> {
     const sourcePath = join(tempDir, 'Case J.json')
     await writeFile(sourcePath, '{}')
@@ -96,7 +99,8 @@ describe('batch-import:start as a job', () => {
       gate,
       deps,
       reply,
-      uploadRef: upload.ref
+      uploadRef: upload.ref,
+      importSingleFile
     }
   }
 
@@ -140,6 +144,10 @@ describe('batch-import:start as a job', () => {
       ...(done.result as object),
       runId
     })
+    // Everybody else is only told that there is a case to list.
+    expect(vi.mocked(deps.events.publishHint).mock.calls).toEqual([
+      ['case-metadata:changed', { caseId: 12, kind: 'stored' }, { caseId: null, kind: 'any' }]
+    ])
     expect(jobRunner.get(accepted.jobId)).toMatchObject({ status: 'completed' })
   })
 
@@ -161,6 +169,106 @@ describe('batch-import:start as a job', () => {
     })
     expect(await status(bob, runId)).toEqual({ state: 'unknown' })
     expect(await status(alice, 'never-started')).toEqual({ state: 'unknown' })
+  })
+
+  test('imports each chosen sample of an uploaded JSON file under its own case name', async () => {
+    const { deps, importSingleFile, reply } = makeDeps()
+    const sourcePath = join(tempDir, 'family.json')
+    await writeFile(sourcePath, '{"metadata":{},"samples":{"S1":{"variants":[]},"S2":{}}}')
+    const { ref } = await stageExistingFileUpload({
+      userId: 7,
+      originalName: 'family.json',
+      sourcePath
+    })
+    const { overrides } = buildDispatcher(deps)
+    const call = (key: string, args: unknown[]): Promise<unknown> =>
+      Promise.resolve(
+        (overrides[key].handle as (...a: unknown[]) => unknown)(args, alice, reply, deps)
+      )
+
+    expect(await call('batch-import:checkDuplicates', [[ref], undefined, true])).toMatchObject({
+      files: [{ filePath: ref, samples: [{ name: 'S1' }, { name: 'S2' }] }]
+    })
+    const choice = (sample: string, caseName: string): unknown => ({
+      filePath: ref,
+      sample,
+      caseName
+    })
+    const start = (runId: string, samples: unknown[]): Promise<unknown> =>
+      call('batch-import:start', [[ref], 'skip', undefined, runId, 'GRCh38', { samples }])
+
+    expect(await start(nextRunId(), [choice('S1', ' ')])).toMatchObject({
+      error: 'invalid-options'
+    })
+    const runId = nextRunId()
+    await start(runId, [choice('S1', 'Mother'), choice('S2', 'Case A')])
+    const done = await settledStatus(
+      (_request, id) => call('batch-import:status', [id]) as Promise<{ state: string }>,
+      runId
+    )
+    // "Case A" exists: the sample is a duplicate like a file would be.
+    expect(done.result).toMatchObject({
+      succeeded: 1,
+      skipped: 1,
+      details: [
+        { filePath: ref, fileName: 'family.json (S1)', caseName: 'Mother', status: 'success' },
+        { filePath: ref, fileName: 'family.json (S2)', caseName: 'Case A', status: 'skipped' }
+      ]
+    })
+    expect(importSingleFile).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        caseName: 'Mother',
+        vcfOptions: expect.objectContaining({ selectedSample: 'S1', fallbackGenomeBuild: 'GRCh38' })
+      })
+    )
+  })
+
+  test.each([
+    [1, { succeeded: 1, failed: 0 }, { status: 'success' }],
+    [99, { succeeded: 0, failed: 1 }, { status: 'failed', error: expect.stringContaining('audit') }]
+  ])('after %i refused audit rows the user sees the right result', async (refusals, sums, file) => {
+    const { start, status, gate, deps } = await setup()
+    const execute = vi.mocked(deps.session.getWriteExecutor().execute)
+    for (let i = 0; i < refusals; i++) execute.mockRejectedValueOnce(new Error('audit down'))
+    const runId = nextRunId()
+    await start(alice, runId)
+    gate.resolve(IMPORTED)
+
+    const done = await settledStatus(status, runId)
+    expect(done).toMatchObject({ state: 'completed', result: { ...sums, details: [file] } })
+    expect(execute.mock.calls).toHaveLength(Math.min(refusals + 1, 3))
+    expect(execute.mock.lastCall?.[0]).toMatchObject({
+      type: 'audit:append',
+      params: [
+        {
+          entity_key: 'batch-import:start',
+          new_value: { method: 'batch-import:start', case_id: 12 }
+        }
+      ]
+    })
+    execute.mockReset()
+  })
+
+  test.each([
+    ['success', () => IMPORTED],
+    ['error', () => Promise.reject(new Error('not a VCF'))]
+  ])('counts the batch as %s when it ends, not when it is accepted', async (outcome, end) => {
+    const { start, status, gate, deps } = await setup()
+    const metrics = new AppMetrics({ app: 'varlens', environment: 'test' })
+    deps.metrics = metrics
+    const counted = (): string[] =>
+      metrics
+        .metricsText()
+        .split('\n')
+        .filter((line) => line.startsWith('varlens_operation_events_total{'))
+    const runId = nextRunId()
+    await start(alice, runId)
+    expect(counted()).toEqual([])
+    gate.resolve(end() as typeof IMPORTED)
+    await settledStatus(status, runId)
+    expect(counted()).toEqual([
+      expect.stringMatching(new RegExp(`operation="batch-import",result="${outcome}"\\} 1$`))
+    ])
   })
 
   test('a cancelled batch settles as a cancelled result', async () => {
@@ -190,7 +298,7 @@ describe('batch-import:start as a job', () => {
     expect(done).toMatchObject({
       state: 'failed',
       jobId: accepted.jobId,
-      error: { code: expect.any(String), message: expect.stringContaining('connection terminated') }
+      error: { code: expect.any(String), message: 'internal server error' }
     })
     expect((done.error as Record<string, unknown>).stack).toBeUndefined()
     expect(deps.events.publish).toHaveBeenCalledWith(7, 'batch-import:failed', {
@@ -200,15 +308,17 @@ describe('batch-import:start as a job', () => {
     })
   })
 
-  test('refuses a run id that is already tracked', async () => {
-    const { start, status, gate, reply } = await setup()
+  test('the same start call delivered twice is one batch, also when it arrives late', async () => {
+    const { start, status, gate, reply, importSingleFile } = await setup()
     const runId = nextRunId()
-    await start(alice, runId)
+    const accepted = await start(alice, runId)
+    expect(await start(alice, runId)).toEqual(accepted)
     gate.resolve(IMPORTED)
     await settledStatus(status, runId)
 
-    expect(await start(alice, runId)).toMatchObject({ error: 'invalid-run-id' })
-    expect(reply.code).toHaveBeenCalledWith(400)
+    expect(await start(alice, runId)).toEqual(accepted)
+    expect(reply.code).not.toHaveBeenCalled()
+    expect(importSingleFile).toHaveBeenCalledOnce()
   })
 
   test('does not tell a user that somebody else uses a run id', async () => {
@@ -249,19 +359,25 @@ describe('batch-import:status security policy', () => {
   })
 })
 
-describe('BatchImportRuns', () => {
+describe('WebRuns', () => {
   const result = { succeeded: 1, failed: 0, skipped: 0, cancelled: false, details: [] }
   const owner = { userId: 7, isAdmin: false }
+  const TTL_MS = 60_000
+  const runsAt = (now: () => number, limits = { maxRuns: 200, maxRunsPerUser: 200 }) =>
+    new WebRuns<typeof result>(
+      { ttlMs: TTL_MS, ...limits, events: { complete: 'c', failed: 'f', withResult: true } },
+      now
+    )
 
   test('a run id belongs to its user: another user can neither see nor collide with it', () => {
-    const runs = new BatchImportRuns(() => 0)
-    runs.start('shared-id', 7, 'job-alice')
+    const runs = runsAt(() => 0)
+    runs.start('shared-id', 7, { jobId: 'job-alice' })
 
     // Not "in use" for anybody else, so a refusal cannot be used to probe ids.
     expect(runs.has('shared-id', 8)).toBe(false)
     expect(runs.has('shared-id', 7)).toBe(true)
 
-    runs.start('shared-id', 8, 'job-bob')
+    runs.start('shared-id', 8, { jobId: 'job-bob' })
     runs.complete('shared-id', 8, result)
     expect(runs.status('shared-id', { userId: 7, isAdmin: false })).toEqual({
       state: 'running',
@@ -275,12 +391,12 @@ describe('BatchImportRuns', () => {
 
   test('forgets a settled run after its retention time, never a running one', () => {
     let now = 1_000
-    const runs = new BatchImportRuns(() => now)
-    runs.start('running', 7, 'job-a')
-    runs.start('done', 7, 'job-b')
+    const runs = runsAt(() => now)
+    runs.start('running', 7, { jobId: 'job-a' })
+    runs.start('done', 7, { jobId: 'job-b' })
     runs.complete('done', 7, result)
 
-    now += SETTLED_RUN_TTL_MS - 1
+    now += TTL_MS - 1
     expect(runs.status('done', owner).state).toBe('completed')
     now += 2
     expect(runs.status('done', owner)).toEqual({ state: 'unknown' })
@@ -290,13 +406,44 @@ describe('BatchImportRuns', () => {
 
   test('bounds the number of settled runs it keeps', () => {
     let now = 0
-    const runs = new BatchImportRuns(() => now)
+    const runs = runsAt(() => now)
     for (let index = 0; index < 250; index++) {
-      runs.start(`run-${index}`, 7, `job-${index}`)
+      runs.start(`run-${index}`, 7, { jobId: `job-${index}` })
       now += 1
       runs.complete(`run-${index}`, 7, result)
     }
     expect(runs.status('run-0', owner)).toEqual({ state: 'unknown' })
     expect(runs.status('run-249', owner).state).toBe('completed')
+  })
+
+  test('bounds what one user keeps without taking anything from another', () => {
+    let now = 0
+    const runs = runsAt(() => now, { maxRuns: 10, maxRunsPerUser: 2 })
+    const done = (runId: string, userId: number): void => {
+      now += 1
+      runs.start(runId, userId)
+      runs.complete(runId, userId, result)
+    }
+    done('other', 8)
+    for (const runId of ['a', 'b', 'c']) done(runId, 7)
+    const states = ['a', 'b', 'c'].map((runId) => runs.status(runId, owner).state)
+    expect(states).toEqual(['unknown', 'completed', 'completed'])
+    expect(runs.status('other', { userId: 8, isAdmin: false }).state).toBe('completed')
+  })
+
+  test('lets go of a result when its time is over, also if nobody asks again', () => {
+    vi.useFakeTimers()
+    try {
+      const runs = runsAt(Date.now)
+      runs.start('done', 7)
+      runs.complete('done', 7, result)
+      const kept = (runs as unknown as { runs: Map<string, unknown> }).runs
+      vi.advanceTimersByTime(TTL_MS)
+      expect(kept.size).toBe(1)
+      vi.advanceTimersByTime(2)
+      expect(kept.size).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

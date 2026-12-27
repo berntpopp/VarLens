@@ -21,7 +21,11 @@ export interface ImportMultiFileSpec {
 }
 
 export const ImportServerPathArgSchema = z.string().refine((value) => value.trim() !== '')
-export const ImportCaseNameArgSchema = z.string().refine((value) => value.trim() !== '')
+/** The desktop import's limit (import-schemas.ts); an unbounded name fits no unique index. */
+export const ImportCaseNameArgSchema = z
+  .string()
+  .max(255)
+  .refine((value) => value.trim() !== '')
 export const ImportVariantTypeArgSchema = z.string().refine((value) => value.trim() !== '')
 
 export const ImportVcfOptionsSchema = z
@@ -54,25 +58,36 @@ const ImportMultiFileSpecOpenApiSchema = z.object({
   annotationFormat: z.string().nullable().optional()
 })
 
-export const ServerPathImportDisabledSchema = z.object({
-  error: z.literal('server-path-import-disabled'),
-  message: z.string()
-})
+/** Chosen by the client; the server makes one up when it is left out. */
+const ImportRunIdSchema = z.string().min(1).max(128).optional()
 
 export const ImportInvokeBodySchemas = {
   start: z.object({
-    args: z.tuple([z.string().min(1), z.string().min(1), ImportVcfOptionsSchema.optional()])
+    args: z.tuple([
+      z.string().min(1),
+      z.string().min(1),
+      ImportVcfOptionsSchema.nullish(),
+      ImportRunIdSchema
+    ])
   }),
   startMultiFile: z.object({
     args: z.tuple([
       z.string().min(1),
       z.array(ImportMultiFileSpecOpenApiSchema).min(1),
-      ImportVcfOptionsSchema.optional(),
-      ImportFiltersPayloadSchema.optional()
+      ImportVcfOptionsSchema.nullish(),
+      ImportFiltersPayloadSchema.nullish(),
+      ImportRunIdSchema
     ])
+  }),
+  status: z.object({
+    args: z.tuple([z.string().min(1).max(128)])
   })
 } as const
 
+export const ImportAcceptedResponseSchema = z.object({
+  accepted: z.literal(true),
+  runId: z.string()
+})
 export const ImportUnknownResponseSchema = z.unknown()
 
 export type ImportMultiFileSpecInput = z.infer<typeof ImportMultiFileSpecSchema>
@@ -88,8 +103,9 @@ export function normalizeImportVcfOptions(vcfOptions: unknown): ImportVcfOptions
   return vcfOptions !== null && typeof vcfOptions === 'object'
     ? {
         selectedSample:
+          // Blank means no choice: the first sample.
           typeof (vcfOptions as { selectedSample?: unknown }).selectedSample === 'string'
-            ? (vcfOptions as { selectedSample: string }).selectedSample
+            ? (vcfOptions as { selectedSample: string }).selectedSample || undefined
             : undefined,
         genomeBuild: GenomeBuildIdSchema.safeParse(
           (vcfOptions as { genomeBuild?: unknown }).genomeBuild

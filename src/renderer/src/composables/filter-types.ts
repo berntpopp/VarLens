@@ -1,8 +1,9 @@
+import type { ExportedFile } from '../utils/export-notice'
 import type { Ref, ComputedRef } from 'vue'
 import type { FilterOptions, VariantFilter } from '../../../shared/types/api'
 import type { Tag } from '../../../shared/types/database-entities'
 import type { FilterState, ActiveFilter } from '../../../shared/types/filters'
-import { createFilterState } from '../../../shared/filters/filterDefaults'
+import { resetFilterState } from '../utils/filters/filterReset'
 import type { ExportFormat } from '../../../shared/ipc/domains/export'
 import type { CopySignOutResult } from './useFilterExport'
 export { buildVariantFilterFromState as buildFilterFromState } from '../utils/filters/filterSerialization'
@@ -25,9 +26,8 @@ export interface UseFilterStateOptions {
 /**
  * Export result returned by exportToExcel
  */
-export interface ExportResult {
+export interface ExportResult extends ExportedFile {
   success: boolean
-  filePath?: string
   error?: string
   cancelled?: boolean
 }
@@ -42,14 +42,7 @@ export interface UseFilterStateReturn {
   geneSymbolSuggestions: Ref<string[]>
   loadingSuggestions: Ref<boolean>
   selectedImpactPresets: Ref<string[]>
-  selectedAfPreset: Ref<number | null>
-  selectedCaddPreset: Ref<number | null>
   exporting: Ref<boolean>
-
-  // Presets (readonly arrays)
-  afPresets: readonly { label: string; value: number }[]
-  caddPresets: readonly { label: string; value: number }[]
-  impactPresets: readonly { label: string; value: string; color: string }[]
 
   // Tags
   availableTags: ComputedRef<Tag[]>
@@ -64,7 +57,6 @@ export interface UseFilterStateReturn {
   clearFilter: (filterId: string) => void
   removeTagFilter: (tagId: number) => void
   clearAllFilters: () => void
-  handleGeneClear: () => void
   searchGeneSymbols: (query: string) => Promise<void>
   emitFilters: () => void
   loadFilterOptions: () => Promise<void>
@@ -86,5 +78,5 @@ export interface UseFilterStateReturn {
  * (resetForCaseSwitch).
  */
 export function resetAdapterFields(filters: Ref<FilterState>): void {
-  Object.assign(filters.value, createFilterState())
+  resetFilterState(filters)
 }

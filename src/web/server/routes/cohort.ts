@@ -1,3 +1,5 @@
+import type { FastifyRequest } from 'fastify'
+
 import {
   CohortCarriersParamsSchema,
   CohortSearchParamsSchema
@@ -10,15 +12,58 @@ import {
   getCohortGeneBurdenViaSession,
   getCohortSummaryStatusViaSession
 } from '../../../main/ipc/handlers/cohort-logic'
+import type { AssociationConfig, AssociationResults } from '../../../main/statistics/types'
+import { ErrorCode } from '../../../shared/types/errors'
 import { AssociationConfigSchema } from '../../../shared/types/ipc-schemas'
 import {
+  assertDisjointGroups,
   cancelOwnAssociation,
   runAssociationInProcess
 } from '../../../main/ipc/handlers/association-logic'
-import { AssociationBusyError } from '../association/web-association-runs'
-import { InvalidParametersError } from '../../../main/ipc/errors'
+import {
+  AssociationBusyError,
+  AssociationInterruptedError
+} from '../association/web-association-runs'
+import { recordRunAudit } from '../audit'
+import { associationRuns } from '../web-runs'
+import { acceptRun, runStatusHandler, type RunEnd } from './accept-run'
 import { badRequest, serviceNotConfigured } from './common'
-import type { OverrideHandler } from './types'
+import type { DispatcherDeps, OverrideHandler } from './types'
+
+const ASSOCIATION_KEY = 'cohort:runAssociation'
+
+/** What a page that did not start the run needs to show it. */
+interface AssociationRunDetails {
+  config: AssociationConfig
+  progress: { completed: number; total: number }
+  cancelled: boolean
+}
+
+/** Like every audited call, an analysis has no result without its audit row. */
+async function auditedAssociation(
+  work: Promise<AssociationResults>,
+  details: AssociationRunDetails,
+  { log }: FastifyRequest,
+  deps: DispatcherDeps
+): Promise<RunEnd<AssociationResults>> {
+  let result: AssociationResults
+  try {
+    result = await work
+  } catch (error) {
+    const outcome = error instanceof AssociationInterruptedError ? 'cancelled' : 'failed'
+    await recordRunAudit(deps, log, { key: ASSOCIATION_KEY, outcome })
+    throw error
+  }
+  const problem = await recordRunAudit(
+    deps,
+    log,
+    { key: ASSOCIATION_KEY, ...(details.cancelled ? { outcome: 'cancelled' } : {}) },
+    'The analysis finished, but its audit entry could not be written. Tell your administrator.'
+  )
+  if (problem === undefined) return { result }
+  const body = { code: ErrorCode.UNKNOWN, message: 'audit row missing', userMessage: problem }
+  return { failure: { status: 500, body } }
+}
 
 export function buildCohortOverrides(): Record<string, OverrideHandler> {
   return {
@@ -66,20 +111,40 @@ export function buildCohortOverrides(): Record<string, OverrideHandler> {
         if (!parsed.success) {
           return badRequest(reply, 'invalid-association-config', 'Invalid association parameters')
         }
-        try {
-          return await runs.run(userId, (ctx) =>
-            runAssociationInProcess(parsed.data, ctx.buildData, {
-              signal: ctx.signal,
-              onProgress: ctx.onProgress
+        const details: AssociationRunDetails = {
+          config: parsed.data,
+          progress: { completed: 0, total: 0 },
+          cancelled: false
+        }
+        // A refusal answers this call; what goes wrong later is the outcome of the run.
+        const start = (): Promise<RunEnd<AssociationResults>> => {
+          assertDisjointGroups(parsed.data)
+          runs.assertFree(userId)
+          const work = runs.run(userId, async ({ signal, readGenes, onProgress }) => {
+            const result = await runAssociationInProcess(parsed.data, readGenes, {
+              signal,
+              onProgress: (progress) => {
+                details.progress = progress
+                onProgress(progress)
+              }
             })
+            // Read before anything else can cancel: an aborted run has no results.
+            details.cancelled = signal.aborted
+            return result
+          })
+          return auditedAssociation(work, details, request, deps)
+        }
+        try {
+          return await acceptRun(
+            { key: ASSOCIATION_KEY, runs: associationRuns, runId: args[1], details, start },
+            request,
+            reply,
+            deps
           )
         } catch (error) {
           if (error instanceof AssociationBusyError) {
             reply.code(409)
             return { error: 'association-running', message: error.message }
-          }
-          if (error instanceof InvalidParametersError) {
-            return badRequest(reply, 'invalid-parameters', error.userMessage ?? error.message)
           }
           if (error instanceof Error && error.message.startsWith('Groups overlap')) {
             return badRequest(reply, 'association-groups-overlap', error.message)
@@ -88,6 +153,10 @@ export function buildCohortOverrides(): Record<string, OverrideHandler> {
         }
       }
     },
+
+    // Web only: where an analysis stands, and its result (one row per gene). Without a run id:
+    // the settings of the user's latest one, for a page that did not start it.
+    'cohort:associationStatus': runStatusHandler(associationRuns),
 
     // Cancels only the caller's own run; resolves like desktop (void).
     'cohort:cancelAssociation': {

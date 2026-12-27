@@ -1,4 +1,3 @@
-import { statSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { setRecordBytes } from '../import/bounded-batcher'
 import { createCappedLineStream } from '../import/stream-utils'
@@ -9,6 +8,12 @@ import {
   passesPreMappingFilters,
   type ImportFilters
 } from '../import/vcf/import-filters'
+import {
+  noteImportedVariant,
+  noteOtherVcfSamples,
+  noteRowFiltered,
+  noteRowRead
+} from '../import/import-outcome'
 import { mapVcfRecord, seedVcfFields } from '../import/vcf/VcfMapper'
 import { openConfiguredFastaReader } from '../import/vcf/FastaIndexedReader'
 import { FieldProfileResolver } from '../../shared/utils/import-field-profile'
@@ -34,11 +39,7 @@ export async function* streamMappedVcfRows(
   fields: FieldProfileResolver = new FieldProfileResolver(),
   fillGene: GeneFiller = () => undefined
 ): AsyncGenerator<VcfMappedVariant, void, void> {
-  // createReadStream reports open failures asynchronously; fail before the
-  // worker's per-file error boundary can lose ownership of that event.
-  statSync(filePath)
-
-  const { stream } = createCappedLineStream(filePath)
+  const { stream } = await createCappedLineStream(filePath)
   const lines = createInterface({ input: stream, crlfDelay: Infinity })
   let streamError: Error | null = null
   const captureStreamError = (error: Error): void => {
@@ -76,14 +77,21 @@ export async function* streamMappedVcfRows(
           appendedTo !== undefined
         )
         activeSample = activeSampleColumn.name
+        noteOtherVcfSamples(activeSample, selectedSample, header.samples)
         seedVcfFields(fields, header, DEFAULT_INFO_FIELD_MAPPINGS)
         const callerInfo = detectCaller(headerLines)
         callerName = callerInfo.name !== 'unknown' ? callerInfo.name : null
       }
 
+      if (line === '') continue // A blank line (usually a trailing one) is no row
+      noteRowRead()
       try {
         const record = parseVcfLine(line, header.samples, onSkip, activeSampleColumn ?? undefined)
-        if (record === null || !passesPreMappingFilters(record, filters)) continue
+        if (record === null) continue
+        if (!passesPreMappingFilters(record, filters)) {
+          noteRowFiltered()
+          continue
+        }
         const mapped = mapVcfRecord(
           record,
           header,
@@ -93,9 +101,11 @@ export async function* streamMappedVcfRows(
           fields,
           referenceLookup
         )
-        for (const variant of mapped) {
-          if (!passesPostMappingFilters(variant, filters)) continue
+        const passing = mapped.filter((variant) => passesPostMappingFilters(variant, filters))
+        if (passing.length === 0 && mapped.length > 0) noteRowFiltered()
+        for (const variant of passing) {
           fillGene(variant)
+          noteImportedVariant(variant)
           // Charge every variant split from this line the whole line, so the
           // worker can bound its batches by source bytes.
           setRecordBytes(variant, line.length)
@@ -104,8 +114,9 @@ export async function* streamMappedVcfRows(
       } catch (error) {
         if (isFatalImportRowError(error)) throw error
         const reason = error instanceof Error ? error.message : String(error)
-        console.warn('[postgres-import-worker] Skipping unparseable VCF line:', reason)
-        onSkip?.(reason)
+        // The worker's onSkip counts the row; log here only without one.
+        if (onSkip !== undefined) onSkip(reason)
+        else console.warn('[postgres-import-worker] Skipping unparseable VCF line:', reason)
       }
     }
     if (streamError !== null) throw streamError

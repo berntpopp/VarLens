@@ -47,6 +47,10 @@ const EXEMPT_TABLES = new Set([
   // Derived per-case cache (v59): recomputed from case_hpo_terms + HPO data, never user-written
   'case_phenotype_scores',
   'case_phenotype_state',
+  // Derived index (v65): recomputed from the variants and families, never user-written
+  'compound_het_carriers',
+  'compound_het_slots',
+  'compound_het_changes',
   // Variant detail extensions (owned by parent variant row)
   'variant_transcripts',
   'variant_sv',
@@ -54,6 +58,7 @@ const EXEMPT_TABLES = new Set([
   'variant_str',
   // FTS5 virtual tables (computed, no schema columns)
   'variants_fts',
+  'variant_terms_fts',
   'variant_sv_fts',
   'variant_str_fts',
   // FTS5 shadow tables (auto-created by virtual FTS tables)
@@ -61,6 +66,9 @@ const EXEMPT_TABLES = new Set([
   'variants_fts_idx',
   'variants_fts_docsize',
   'variants_fts_config',
+  'variant_terms_fts_data',
+  'variant_terms_fts_idx',
+  'variant_terms_fts_config',
   'variant_sv_fts_data',
   'variant_sv_fts_idx',
   'variant_sv_fts_docsize',

@@ -133,6 +133,17 @@ describe('CaseRepository.queryCases', () => {
       expect(result.data.every((c) => c.name.includes('Patient'))).toBe(true)
     })
 
+    it.each([
+      ['S_1', ['S_1']],
+      ['100%', ['100%']],
+      ['a\\b', ['a\\b']]
+    ])('takes %s literally, not as a pattern', (search_term, expected) => {
+      for (const name of ['S_1', 'SX1', '100%', '1000', 'a\\b', 'ab']) insertCase(name)
+      const result = caseRepo.queryCases({ limit: 50, search_term })
+      expect(result.data.map((c) => c.name)).toEqual(expected)
+      expect(result.total_count).toBe(1)
+    })
+
     it('search is case-insensitive (SQLite LIKE default)', () => {
       insertCase('Patient Alpha')
       insertCase('Control Beta')

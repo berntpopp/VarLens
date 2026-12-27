@@ -1,11 +1,12 @@
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { FastaIndexedReader } from '../../../../src/main/import/vcf/FastaIndexedReader'
 import { mapVcfRecord } from '../../../../src/main/import/vcf/VcfMapper'
 import type { VcfHeader, VcfRawRecord } from '../../../../src/main/import/vcf/types'
+import { leftAlignAlleles } from '../../../../src/shared/utils/trim-alleles'
 import { createObjectFormatMapper } from '../../../../src/main/import/transforms/ObjectFormatMapper'
 import { createFieldMapper } from '../../../../src/main/import/transforms/FieldMapper'
 
@@ -165,6 +166,26 @@ describe('FastaIndexedReader (#587)', () => {
     } finally {
       reader.close()
     }
+  })
+
+  it('does not shift an indel along a reference that does not hold its REF', () => {
+    // The called build had AA at 10; this one reads GACT from 9 on.
+    const reader = new FastaIndexedReader(
+      createTempFasta([{ name: 'chr1', lines: ['CCCCCCCCGACT'] }])
+    )
+    const window = reader.windowForContig('chr1')
+    const mismatch = vi.fn()
+    expect(leftAlignAlleles(10, 'AA', 'A', window, mismatch)).toEqual({
+      pos: 10,
+      ref: 'AA',
+      alt: 'A'
+    })
+    expect(mismatch).toHaveBeenCalledOnce()
+    // Padded alleles are still trimmed, and past the contig's end nothing is known.
+    expect(leftAlignAlleles(10, 'TAA', 'TA', window)).toEqual({ pos: 10, ref: 'TA', alt: 'T' })
+    expect(leftAlignAlleles(12, 'TAA', 'TA', window)).toEqual({ pos: 12, ref: 'TA', alt: 'T' })
+    expect(leftAlignAlleles(3, 'a', 't', window)).toEqual({ pos: 3, ref: 'A', alt: 'T' })
+    reader.close()
   })
 
   it('left-aligns indels in ObjectFormatMapper and FieldMapper when referenceLookup is provided', async () => {

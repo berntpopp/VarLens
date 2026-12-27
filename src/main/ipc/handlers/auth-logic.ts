@@ -6,6 +6,7 @@
  */
 import { DEFAULT_USER_ROLE, type UserRole } from '../../../shared/auth/auth-constants'
 import type { DatabaseService } from '../../database/DatabaseService'
+import { readDb } from '../../database/read-db'
 
 /**
  * Authenticate a user and set them as the current user on success.
@@ -46,9 +47,8 @@ export function getCurrentUser(getDb: () => DatabaseService): unknown {
 /**
  * Check whether accounts/authentication is enabled for this database.
  */
-export function isAccountsEnabled(getDb: () => DatabaseService): unknown {
-  const db = getDb()
-  return db.isAccountsEnabled()
+export async function isAccountsEnabled(getDb: () => DatabaseService): Promise<boolean> {
+  return (await readDb(getDb(), 'accounts:state', null)).isEnabled
 }
 
 /**
@@ -72,13 +72,13 @@ export async function createUser(
 /**
  * List all users. Only admins can perform this action.
  */
-export function listUsers(getDb: () => DatabaseService): unknown {
+export async function listUsers(getDb: () => DatabaseService): Promise<unknown> {
   const db = getDb()
   const currentUser = db.user
   if (!currentUser || currentUser.role !== 'admin') {
     throw new Error('Only admins can list users')
   }
-  return db.auth.listUsers()
+  return await readDb(db, 'accounts:list')
 }
 
 /**

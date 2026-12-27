@@ -45,24 +45,43 @@ export type SiteExclusionReason = 'missing_call' | 'conflicting_calls' | 'no_cal
 /** Excluded sites of one gene, per reason. Every key is always present. */
 export type SiteExclusionCounts = Record<SiteExclusionReason, number>
 
-/** Per-gene data passed to worker threads */
-export interface GeneContingencyData {
+export interface GeneCarrierCounts {
   gene_symbol: string
   groupA_carrier_count: number
   groupA_non_carrier_count: number
   groupB_carrier_count: number
   groupB_non_carrier_count: number
   sites_excluded: SiteExclusionCounts
+}
+
+/**
+ * One gene as it is read, queued and passed between threads. It grows with the carried alleles and
+ * not with samples x sites; `expandGene` makes the per-sample data right before the tests.
+ */
+export interface PackedGene extends GeneCarrierCounts {
+  /** ALT allele frequency per used site. */
+  variant_mafs: number[]
+  variant_cadds: (number | null)[]
+  /** (sample index, site index, dosage) of every dosage above 0, one after another. */
+  calls: Uint32Array
+}
+
+/** Per-gene input of the tests */
+export interface GeneContingencyData extends GeneCarrierCounts {
   samples: SampleBurdenData[]
 }
 
-/** Per-sample data for logistic regression */
-export interface SampleBurdenData {
+/** What the genes of a run share about one sample */
+export interface RunSample {
   group: 0 | 1
+  covariate_values: number[]
+}
+
+/** Per-sample data for logistic regression */
+export interface SampleBurdenData extends RunSample {
   dosages: number[]
   variant_mafs: number[]
   variant_cadds: (number | null)[]
-  covariate_values: number[]
 }
 
 /** Fisher's exact test result */
@@ -75,17 +94,21 @@ export interface FisherResult {
   ci_upper: number | null
 }
 
-/** Logistic burden test result */
+/** Logistic burden test result: one Firth logistic regression per gene (FirthFit in logistic.ts). */
 export interface LogisticBurdenResult {
+  /** Penalised likelihood-ratio test. */
   p_value: number | null
   beta: number | null
   se: number | null
-  ci_lower: number | null
-  ci_upper: number | null
-  used_firth: boolean
+  /** beta +/- 1.96 se. It can include 0 although `p_value` is small. */
+  wald_ci_lower: number | null
+  wald_ci_upper: number | null
+  /** Code of ASSOCIATION_WARNING_TEXT (src/shared/config/domain.config.ts). */
   warning?: string
   /** Samples excluded from the regression because a selected covariate was missing. */
   n_missing_covariate?: number
+  /** Indices of selected covariates left out: constant, or determined by the others. */
+  dropped_covariates?: number[]
 }
 
 /** Combined result for one gene */
@@ -102,11 +125,29 @@ export interface GeneAssociationResult {
   logistic_burden: LogisticBurdenResult
 }
 
-/** What an AssociationDataBuilder returns for one run. */
-export interface AssociationBuildResult {
-  genes: GeneContingencyData[]
+/** What a run reports besides its genes. */
+export interface AssociationRunNotes {
   /** Qualifying variants left out because they are not on an autosome (1..22). */
   non_autosomal_variants: number
+  /** Entries of `filters.gene_list` that no stored gene symbol of the selected cases matches. */
+  unmatched_genes?: string[]
+}
+
+/** The same for every gene of a run. */
+export interface AssociationRunInfo {
+  total_genes: number
+  /** The selected samples, group A first. */
+  samples: RunSample[]
+  notes: AssociationRunNotes
+}
+
+/**
+ * Some genes of a run, in gene order. An AssociationDataBuilder yields a run as batches, so no
+ * step holds all genes; a run without a qualifying gene is one batch without genes.
+ */
+export interface AssociationBatch {
+  info: AssociationRunInfo
+  genes: PackedGene[]
 }
 
 /** Final results with FDR correction applied */
@@ -122,20 +163,26 @@ export interface AssociationResults {
 
 /** Gene result with FDR q-value on primary test */
 export interface GeneAssociationResultWithFDR extends GeneAssociationResult {
+  /** Benjamini-Hochberg over the genes with a primary p-value; null for every other gene. */
   q_value: number | null
+}
+
+/** `workerData` of a statistics worker */
+export interface StatisticsWorkerData {
+  samples: RunSample[]
+  weight_scheme: WeightScheme
 }
 
 /** Worker thread message types */
 export interface WorkerRequest {
   type: 'run'
-  genes: GeneContingencyData[]
-  weight_scheme: WeightScheme
+  genes: PackedGene[]
 }
 
+/** One per gene of a request, in their order. */
 export interface WorkerResponse {
-  type: 'result' | 'progress' | 'error'
+  type: 'result' | 'error'
   gene_symbol?: string
   result?: GeneAssociationResult
-  progress?: { completed: number; total: number }
   error?: string
 }

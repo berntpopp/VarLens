@@ -4,11 +4,12 @@ import { createAppState } from '../../../src/renderer/src/composables/useAppStat
 import { useAuthStore } from '../../../src/renderer/src/stores/authStore'
 import { useDatabaseStore } from '../../../src/renderer/src/stores/databaseStore'
 import {
-  annotationCache,
-  beginAnnotationRequest,
-  cacheSet,
-  resetAnnotationState
+  caseRow,
+  databaseSession,
+  readAnnotation,
+  resetAnnotationCache
 } from '../../../src/renderer/src/composables/annotation-cache'
+import { cacheAnnotation } from '../helpers/annotation-database'
 import {
   clearPhenotypeExplanations,
   explainPhenotype
@@ -33,7 +34,7 @@ vi.mock('../../../src/renderer/src/composables/useApiService', () => ({
 describe('renderer auth & DB-switch isolation fixes (F-13, F-41, F-42)', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
-    resetAnnotationState()
+    resetAnnotationCache()
     clearPhenotypeExplanations()
     vi.clearAllMocks()
   })
@@ -71,14 +72,15 @@ describe('renderer auth & DB-switch isolation fixes (F-13, F-41, F-42)', () => {
     dbStore.revision = 1
     dbStore.currentPath = null // e.g. PostgreSQL profile A
 
-    beginAnnotationRequest(1, 'GRCh38')
-    cacheSet('1:100:A:G', { global: null, perCase: null })
-    expect(annotationCache.value.get('1:100:A:G')).toBeDefined()
+    const row = caseRow(1, 11, { chr: '1', pos: 100, ref: 'A', alt: 'G' })
+    databaseSession()
+    cacheAnnotation(row, { starred: 1 })
+    expect(readAnnotation(row)).toEqual({ starred: 1 })
 
     // Switch to PostgreSQL profile B (currentPath stays null, revision increments)
     dbStore.revision = 2
-    beginAnnotationRequest(1, 'GRCh38')
-    expect(annotationCache.value.get('1:100:A:G')).toBeUndefined()
+    databaseSession()
+    expect(readAnnotation(row)).toBeUndefined()
   })
 
   it('F-41: explainPhenotype cache can be cleared on DB switch and is LRU-bounded', async () => {

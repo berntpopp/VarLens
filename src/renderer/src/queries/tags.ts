@@ -5,6 +5,7 @@ import { unwrapIpcResult } from '../../../shared/types/errors'
 import { ALWAYS_STALE } from './client'
 import { canQuery, queryApi } from './gate'
 import { queryKeys } from './keys'
+import { areTagsShown, isBeingWritten, whileWriting } from './tag-use'
 
 /** Every tag of the open database. */
 export const tagListQuery = defineQueryOptions(() => ({
@@ -20,7 +21,9 @@ export const variantTagsQuery = defineQueryOptions(
     key: queryKeys.variantTags(caseId, variantId),
     query: async () => unwrapIpcResult(await queryApi().tags.getVariantTags(caseId, variantId)),
     enabled: canQuery('workflow.tags'),
-    staleTime: ALWAYS_STALE
+    staleTime: ALWAYS_STALE,
+    // A table row shows this entry in place of the tags its page came with.
+    gcTime: false
   })
 )
 
@@ -39,6 +42,30 @@ export async function invalidateTags(includeAssignments: boolean): Promise<void>
         predicate: (entry) => queryKeys.isVariantTags(entry.key)
       })
   ]).catch(() => undefined)
+}
+
+/**
+ * The tags of a variant (null: of several, or in several cases) were changed
+ * elsewhere. What is on screen is read again; the rest is forgotten.
+ */
+export function readChangedTags(caseId: number | null, variantId: number | null): void {
+  const cache = useQueryCache()
+
+  function readOrForget(ofCase: number, variant: number): void {
+    const key = queryKeys.variantTags(ofCase, variant)
+    if (isBeingWritten(key)) return // settling it reads the entry again
+    const entry = cache.getEntries({ key, exact: true })[0]
+    if (entry?.active === true || areTagsShown(ofCase, variant)) {
+      const options = variantTagsQuery({ caseId: ofCase, variantId: variant })
+      void cache.fetch(cache.ensure(options)).catch(() => undefined) // logged by the cache
+    } else if (entry !== undefined) cache.remove(entry)
+  }
+
+  if (caseId !== null && variantId !== null) return readOrForget(caseId, variantId)
+  for (const { key } of cache.getEntries({ key: queryKeys.root() })) {
+    const [ofCase, variant] = [Number(key[3]), Number(key[5])]
+    if (queryKeys.isVariantTags(key) && (caseId ?? ofCase) === ofCase) readOrForget(ofCase, variant)
+  }
 }
 
 /**
@@ -66,7 +93,7 @@ export async function writeVariantTags(
   cache.setQueryData(key, next)
   let failed = false
   try {
-    await run()
+    await whileWriting(key, run)
   } catch (error) {
     failed = true
     throw error

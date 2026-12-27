@@ -41,7 +41,6 @@ describe('annotations preload domain behavior', () => {
         created_at: 1000000,
         updated_at: 1000000
       })
-      .mockResolvedValueOnce(undefined)
       .mockResolvedValueOnce({
         id: 1,
         case_id: 1,
@@ -64,7 +63,6 @@ describe('annotations preload domain behavior', () => {
         created_at: 1000000,
         updated_at: 1000000
       })
-      .mockResolvedValueOnce(undefined)
       .mockResolvedValueOnce({
         global: {
           id: 1,
@@ -120,8 +118,6 @@ describe('annotations preload domain behavior', () => {
       global_comment: 'test'
     })
 
-    await expect(api.deleteGlobal('chr22', 1000, 'A', 'T', 'GRCh38')).resolves.toBeUndefined()
-
     await expect(api.getPerCase(1, 1)).resolves.toMatchObject({
       id: 1,
       case_id: 1,
@@ -132,8 +128,6 @@ describe('annotations preload domain behavior', () => {
       id: 1,
       per_case_comment: 'test'
     })
-
-    await expect(api.deletePerCase(1, 1)).resolves.toBeUndefined()
 
     await expect(api.getForVariant(1, 'chr22', 1000, 'A', 'T')).resolves.toMatchObject({
       global: {
@@ -172,24 +166,22 @@ describe('annotations preload domain behavior', () => {
       'A',
       'T',
       { global_comment: 'test' },
-      'GRCh38'
+      'GRCh38',
+      undefined
+    )
+    expect(invoke).toHaveBeenNthCalledWith(3, 'annotations:getPerCase', 1, 1)
+    expect(invoke).toHaveBeenNthCalledWith(
+      4,
+      'annotations:upsertPerCase',
+      1,
+      1,
+      {
+        per_case_comment: 'test'
+      },
+      undefined
     )
     expect(invoke).toHaveBeenNthCalledWith(
-      3,
-      'annotations:deleteGlobal',
-      'chr22',
-      1000,
-      'A',
-      'T',
-      'GRCh38'
-    )
-    expect(invoke).toHaveBeenNthCalledWith(4, 'annotations:getPerCase', 1, 1)
-    expect(invoke).toHaveBeenNthCalledWith(5, 'annotations:upsertPerCase', 1, 1, {
-      per_case_comment: 'test'
-    })
-    expect(invoke).toHaveBeenNthCalledWith(6, 'annotations:deletePerCase', 1, 1)
-    expect(invoke).toHaveBeenNthCalledWith(
-      7,
+      5,
       'annotations:getForVariant',
       1,
       'chr22',
@@ -198,7 +190,7 @@ describe('annotations preload domain behavior', () => {
       'T'
     )
     expect(invoke).toHaveBeenNthCalledWith(
-      8,
+      6,
       'annotations:batchGet',
       1,
       [{ chr: 'chr22', pos: 1000, ref: 'A', alt: 'T' }],
@@ -214,9 +206,6 @@ describe('annotations preload domain behavior', () => {
           message: `${channel} failed`,
           userMessage: `Could not run ${channel}`
         }
-      }
-      if (channel === 'annotations:deleteGlobal' || channel === 'annotations:deletePerCase') {
-        return undefined
       }
       return {
         id: 1,
@@ -256,13 +245,6 @@ describe('annotations preload domain behavior', () => {
           alt: string,
           build: string
         ) => Promise<unknown>
-        deleteGlobal: (
-          chr: string,
-          pos: number,
-          ref: string,
-          alt: string,
-          build: string
-        ) => Promise<unknown>
         getPerCase: (caseId: number, variantId: number) => Promise<unknown>
       }
     }
@@ -273,23 +255,12 @@ describe('annotations preload domain behavior', () => {
       code: ErrorCode.DB_ERROR,
       message: 'annotations:getGlobal failed'
     })
-    await expect(
-      api.annotations.deleteGlobal('chr22', 1000, 'A', 'T', 'GRCh38')
-    ).resolves.toBeUndefined()
     await expect(api.annotations.getPerCase(1, 1)).resolves.toMatchObject({
       code: ErrorCode.DB_ERROR,
       message: 'annotations:getPerCase failed'
     })
 
     expect(invoke).toHaveBeenCalledWith('annotations:getGlobal', 'chr22', 1000, 'A', 'T', 'GRCh38')
-    expect(invoke).toHaveBeenCalledWith(
-      'annotations:deleteGlobal',
-      'chr22',
-      1000,
-      'A',
-      'T',
-      'GRCh38'
-    )
     expect(invoke).toHaveBeenCalledWith('annotations:getPerCase', 1, 1)
   })
 })

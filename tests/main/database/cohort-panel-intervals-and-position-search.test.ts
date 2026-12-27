@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { DatabaseService, type Variant } from '../../../src/main/database'
-import { COHORT_PANEL_INTERVAL_CONDITION } from '../../../src/main/database/cohort'
+import { COHORT_PANEL_INTERVAL_CONDITION } from '../../../src/main/database/cohort-panel-interval-sql'
 import { intervalsForAllSpellings } from '../../../src/shared/utils/contig'
 
 const variant = (chr: string, pos: number, extra: object = {}): Omit<Variant, 'id' | 'case_id'> =>
@@ -59,6 +59,13 @@ describe('SQLite cohort + export: large panels and position search', () => {
   })
 
   it('seeks each region with both bounds, never half a chromosome', () => {
+    // Another case, so that reading one case is not the same as reading the table.
+    const other = sqlite.cases.createCase('b', '/tmp/b.json', 0, 'GRCh38')
+    sqlite.variants.insertVariantsBatch(
+      other,
+      Array.from({ length: 200 }, (_, i) => variant('5', i + 1))
+    )
+    sqlite.database.exec('ANALYZE')
     const plan = (sql: string, parameters: readonly unknown[]): string =>
       (
         sqlite.database.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...parameters) as Array<{
@@ -87,7 +94,7 @@ describe('SQLite cohort + export: large panels and position search', () => {
       /SCAN iv \| SEARCH pv USING (COVERING )?INDEX \S+ \(chr=\? AND pos>\? AND pos<\?\)/
     )
     expect(cohortPlan).toMatch(
-      /SCAN iv \| SEARCH pv USING INDEX idx_cvs_end_pos \(chr=\? AND end_pos>\?\)/
+      /SCAN iv \| SEARCH pv USING INDEX idx_cvs_long_span \(chr=\? AND end_pos>\?\)/
     )
     expect(cohortPlan).not.toMatch(/chr=\? AND pos<\?\)/)
   })
@@ -122,13 +129,21 @@ describe('SQLite cohort + export: region filter equals the overlap predicate', (
     return Math.floor((seed / 4294967296) * n)
   }
   const CHRS = ['1', '2', 'chr3', 'X']
-  /** Every row kind: point, spanning, zero-length span, and an end before the start. */
+  /** Every row kind: point, spanning (also around LONG_SPAN_BP), zero-length span, and an end before the start. */
   const rows = (count: number, tag: string): Array<Omit<Variant, 'id' | 'case_id'>> =>
     Array.from({ length: count }, (_, i) => {
       const pos = 1 + below(2000)
       const kind = below(10)
       const end_pos =
-        kind < 5 ? null : kind < 8 ? pos + below(400) : kind === 8 ? pos : pos - 1 - below(300)
+        kind < 5
+          ? null
+          : kind === 5
+            ? pos + 900 + below(200)
+            : kind < 8
+              ? pos + below(400)
+              : kind === 8
+                ? pos
+                : pos - 1 - below(300)
       return variant(CHRS[below(4)], pos, { alt: `${tag}${i}`, end_pos })
     })
 

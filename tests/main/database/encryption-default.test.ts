@@ -280,7 +280,7 @@ describe('encrypt-by-default for NEW databases', () => {
     ).rejects.toThrow('disk full')
 
     // Same rollback guarantee for the passphrase-wrap path.
-    const retry = keyStore.wrapNewDekWithPassphrase(dbPath, 'correct horse battery staple')
+    const retry = await keyStore.wrapNewDekWithPassphrase(dbPath, 'correct horse battery staple')
     expect(retry.ok).toBe(true)
   })
 })

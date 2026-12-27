@@ -77,7 +77,7 @@ describe('PostgresCommentsMetricsRepository', () => {
           }
         ]
       })
-      .mockResolvedValueOnce({ rows: [{ id: '1' }] })
+      .mockResolvedValueOnce({ rows: [{ case_id: '7' }] })
     const repository = new PostgresCommentsMetricsRepository(pool, 'public')
 
     await expect(
@@ -96,7 +96,7 @@ describe('PostgresCommentsMetricsRepository', () => {
       content: 'WBC normalized',
       updated_at: 1776988800000
     })
-    await expect(repository.deleteCaseComment(1)).resolves.toBeUndefined()
+    await expect(repository.deleteCaseComment(1)).resolves.toEqual({ case_id: 7 })
 
     expect(pool.query).toHaveBeenNthCalledWith(
       1,
@@ -176,7 +176,7 @@ describe('PostgresCommentsMetricsRepository', () => {
     })
 
     expect(pool.query.mock.calls[0][0]).toContain('FROM "research""schema"."metric_definitions"')
-    expect(pool.query.mock.calls[0][0]).toContain('ORDER BY category, name')
+    expect(pool.query.mock.calls[0][0]).toContain('ORDER BY category COLLATE "C", name COLLATE "C"')
     expect(pool.query).toHaveBeenNthCalledWith(
       2,
       expect.stringContaining('INSERT INTO "research""schema"."metric_definitions"'),
@@ -253,7 +253,9 @@ describe('PostgresCommentsMetricsRepository', () => {
     expect(pool.query.mock.calls[0][0]).toContain(
       'INNER JOIN "public"."metric_definitions" md ON md.id = cm.metric_id'
     )
-    expect(pool.query.mock.calls[0][0]).toContain('ORDER BY md.category, md.name')
+    expect(pool.query.mock.calls[0][0]).toContain(
+      'ORDER BY md.category COLLATE "C", md.name COLLATE "C"'
+    )
     expect(pool.query).toHaveBeenNthCalledWith(
       2,
       expect.stringContaining('ON CONFLICT (case_id, metric_id) DO UPDATE'),

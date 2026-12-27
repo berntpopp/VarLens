@@ -12,7 +12,9 @@ Shows the genomic coordinates (chr:pos:ref:alt) and any colocated variants.
 
 ### Transcripts
 
-Displays transcript annotations with MANE Select and canonical transcript indicators. You can fetch additional transcript data from VEP on demand.
+Displays transcript annotations with MANE Select and canonical transcript indicators. You can fetch additional transcript data from VEP on demand. If the request fails, the reason is shown and **Retry VEP** repeats it. VEP is not offered while the genome build of the variant is unknown.
+
+**Use** makes another transcript the one shown for the variant, with the gene, consequence and HGVS descriptions of that transcript. For a transcript that comes from VEP, the inheritance mode and HPO score are kept only if it belongs to the same gene. A VEP transcript without a cDNA (HGVS) description cannot be used, because the old description would be wrong for it.
 
 ### Annotation Scores
 

@@ -43,7 +43,7 @@ describe('PostgresAuditLogRepository', () => {
     ])
     const sql = normalizeSql(pool.query.mock.calls[0][0] as string)
     expect(sql).toContain('FROM varlens_audit."audit_log"')
-    expect(sql).toContain('project_schema = $1 AND entity_key = $2')
+    expect(sql).toContain('project_schema = $1 AND entity_key IN ($2)')
     expect(sql).toContain('ORDER BY created_at ASC')
     expect(pool.query).toHaveBeenCalledWith(expect.any(String), ['public', 'v:1'])
   })

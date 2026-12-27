@@ -96,7 +96,7 @@ describe('import worker: case publication', () => {
       }
     )
 
-    expect(sessionStatuses(messages)).toEqual(['B:skipped'])
+    expect(sessionStatuses(messages)).toEqual(['B:cancelled'])
     expect(statuses()).toEqual([{ name: 'A', import_status: 'ready' }])
     expect(snapshotSummary(h.db)).toEqual(before)
     expect(snapshotSummary(h.db)).toEqual(referenceSummary(h.db))

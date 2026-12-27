@@ -8,7 +8,7 @@
  */
 
 import Bottleneck from 'bottleneck'
-import { ApiCache } from './ApiCache'
+import type { ResponseCache } from './ApiCache'
 import { UniProtResponseSchema } from './schemas/protein-response'
 import type { ProteinMappingResult, ProteinApiError } from '../../../shared/types/protein'
 import { mainLogger } from '../MainLogger'
@@ -17,12 +17,12 @@ import { apiFixturePath, readApiFixture } from './ApiFixtureLoader'
 import { apiFetch } from './http-fetch'
 
 export class UniProtApiClient {
-  private cache: ApiCache | null
+  private cache: ResponseCache | null
   private limiter: Bottleneck
   private readonly baseUrl = 'https://rest.uniprot.org'
   private readonly cacheTtlDays = 90
 
-  constructor(cache: ApiCache | null) {
+  constructor(cache: ResponseCache | null) {
     this.cache = cache
 
     this.limiter = new Bottleneck({
@@ -62,7 +62,7 @@ export class UniProtApiClient {
     }
 
     // Check cache first
-    const cached = this.cache?.get(cacheKey)
+    const cached = await this.cache?.get(cacheKey)
     if (cached) {
       try {
         const raw = UniProtResponseSchema.parse(JSON.parse(cached.data))
@@ -169,7 +169,7 @@ export class UniProtApiClient {
   /**
    * Clear all cached UniProt responses
    */
-  clearCache(): void {
-    this.cache?.clearByPrefix('uniprot:')
+  async clearCache(): Promise<void> {
+    await this.cache?.clearByPrefix('uniprot:')
   }
 }

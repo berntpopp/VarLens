@@ -10,10 +10,19 @@
       <v-card-title class="d-flex align-center">
         <span>{{ editPanelId ? 'Edit Panel' : 'Create Panel' }}</span>
         <v-spacer />
-        <v-btn aria-label="Close" :icon="mdiClose" variant="text" size="small" @click="close" />
+        <v-btn
+          aria-label="Close"
+          :icon="mdiClose"
+          variant="text"
+          size="small"
+          :disabled="saving"
+          @click="mayClose() && close()"
+        />
       </v-card-title>
 
-      <v-card-text>
+      <!-- The dialog closes after the save: nothing typed meanwhile would be kept. -->
+      <v-card-text ref="body" :inert="saving">
+        <RecordNotice what="gene panel" :record="record" @replace="replaceStored" />
         <!-- Panel metadata fields -->
         <v-row dense class="mb-3">
           <v-col cols="5">
@@ -183,13 +192,23 @@
         </div>
       </v-card-text>
 
+      <v-alert
+        v-if="errorMessage !== ''"
+        type="error"
+        variant="tonal"
+        density="compact"
+        class="mx-4 mb-2 flex-grow-0"
+        data-testid="panel-editor-error"
+      >
+        {{ errorMessage }}
+      </v-alert>
       <v-card-actions>
         <v-spacer />
-        <v-btn variant="text" @click="close">Cancel</v-btn>
+        <v-btn variant="text" :disabled="saving" @click="close">Cancel</v-btn>
         <v-btn
           color="primary"
           variant="flat"
-          :disabled="!panelName.trim() || !canSave"
+          :disabled="!panelName.trim() || !canSave || !editable || record.isBlocked.value"
           :loading="saving"
           @click="save"
         >
@@ -212,6 +231,16 @@
             rows="8"
             hide-details
           />
+          <v-alert
+            v-if="pasteError !== ''"
+            type="error"
+            variant="tonal"
+            density="compact"
+            class="mt-3"
+            data-testid="panel-paste-error"
+          >
+            {{ pasteError }}
+          </v-alert>
         </v-card-text>
         <v-card-actions>
           <v-spacer />
@@ -226,13 +255,19 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch, type ComponentPublicInstance } from 'vue'
 import GeneAutocomplete from './GeneAutocomplete.vue'
+import RecordNotice from '../RecordNotice.vue'
+import { useRecordDraft } from '../../composables/useRecordDraft'
+import { useDialogClose } from '../../composables/useDialogClose'
+import { useUnsavedText } from '../../composables/useTypedText'
 import { useGeneValidation } from '../../composables/useGeneValidation'
-import { usePanelManager } from '../../composables/usePanelManager'
+import { createOnce } from '../../composables/createOnce'
+import { usePanelManager, type PanelGene } from '../../composables/usePanelManager'
 import { useApiService } from '../../composables/useApiService'
-import { isIpcError, unwrapIpcResult } from '../../../../shared/types/errors'
-import type { ValidationResult } from '../../composables/useGeneValidation'
+import { unwrapIpcResult } from '../../../../shared/types/errors'
+import { describeFailure, formatError, isFromOtherDatabase } from '../../utils/ipc-result'
+import type { ApprovedGene, ValidationResult } from '../../composables/useGeneValidation'
 import { mdiClose, mdiCheckCircle, mdiAlertCircle, mdiCloseCircle } from '@mdi/js'
 import { logService } from '../../services/LogService'
 
@@ -251,6 +286,7 @@ const {
   validating,
   parseGeneText,
   validateSymbols,
+  resetValidation,
   acceptAlias,
   removeResult,
   resolveAmbiguous,
@@ -262,7 +298,7 @@ const {
   approvedGenes
 } = useGeneValidation()
 
-const { createPanel, updatePanel, setGenes, getGenes } = usePanelManager()
+const { createPanel, updatePanel, deletePanel, getGenes } = usePanelManager()
 const { api } = useApiService()
 
 const panelName = ref('')
@@ -271,6 +307,102 @@ const panelDescription = ref('')
 const saving = ref(false)
 const pasteDialogOpen = ref(false)
 const pasteText = ref('')
+const pasteError = ref('')
+const errorMessage = ref('')
+/** False until an edited panel is fully loaded: saving earlier would overwrite it. */
+const editable = ref(true)
+/**
+ * A panel this dialog created but could neither fill nor remove again. Saving
+ * once more completes it instead of creating a second one.
+ */
+const unfinishedPanelId = ref<number | null>(null)
+const targetPanelId = computed(() => props.editPanelId ?? unfinishedPanelId.value)
+
+/**
+ * One per opening of the dialog. Answers that arrive after it was closed or
+ * opened for another panel belong to the old session and are dropped.
+ */
+let session = 0
+const creator = () => createOnce(async () => unwrapIpcResult(await api!.panels.list()))
+let createOnly = creator()
+
+interface StoredPanel {
+  name: string
+  version: string | null
+  description: string | null
+  genes: PanelGene[]
+}
+const symbolsOf = (genes: PanelGene[]): string => genes.map((gene) => gene.symbol).join(', ')
+
+const textOf = ({ name, version, description, genes }: StoredPanel): string =>
+  [
+    name,
+    version !== null && version !== '' && `Version ${version}`,
+    description,
+    `${genes.length} gene(s): ${symbolsOf([...genes].sort((a, b) => a.symbol.localeCompare(b.symbol)))}`
+  ]
+    .filter(Boolean)
+    .join('\n')
+
+const enteredText = (): string =>
+  textOf({
+    name: panelName.value.trim(),
+    version: panelVersion.value.trim(),
+    description: panelDescription.value.trim(),
+    genes: approvedGenes.value
+  })
+
+const record = useRecordDraft<StoredPanel>({
+  what: 'gene panel',
+  kind: 'panels',
+  id: () => (props.modelValue ? targetPanelId.value : null),
+  read: async (panelId) => {
+    const panel = unwrapIpcResult(await api!.panels.get(panelId))
+    if (panel === null) return null
+    const { name, version, description } = panel
+    return { name, version, description, genes: await getGenes(panelId) }
+  },
+  textOf,
+  valuesOf: ({ name, version, description, genes }) => ({ name, version, description, genes }),
+  fill: async ({ name, version, description, genes }) => {
+    const current = session
+    editable.value = false
+    panelName.value = name ?? ''
+    panelVersion.value = version ?? ''
+    panelDescription.value = description ?? ''
+    await validateSymbols(genes.map((gene) => gene.symbol))
+    if (current === session) editable.value = true
+  },
+  mine: enteredText,
+  entered: () =>
+    JSON.stringify([
+      panelName.value,
+      panelVersion.value,
+      panelDescription.value,
+      validationResults.value
+    ])
+})
+
+const body = ref<ComponentPublicInstance | null>(null)
+function unsavedText(): string | null {
+  if (!editable.value) return null
+  const text = enteredText()
+  const none = { name: '', version: null, description: null, genes: [] }
+  return text === textOf(record.stored.value ?? none) ? null : text
+}
+useUnsavedText(
+  computed(() => (body.value?.$el as HTMLElement | undefined) ?? null),
+  unsavedText
+)
+const mayClose = useDialogClose({
+  isSaving: () => saving.value,
+  isDirty: () => unsavedText() !== null
+})
+
+function replaceStored(): Promise<void> {
+  record.markSeen()
+  return save()
+}
 
 const nameRequired = (v: string): boolean | string => (v && v.trim() !== '') || 'Name is required'
 
@@ -278,41 +410,22 @@ const nameRequired = (v: string): boolean | string => (v && v.trim() !== '') || 
 watch(
   () => props.modelValue,
   async (visible) => {
-    if (!visible) return
+    reset()
+    if (!visible || props.editPanelId === null || !api) return
 
-    if (props.editPanelId != null) {
-      // Edit mode: load existing panel metadata and genes
-      if (api) {
-        try {
-          const panel = unwrapIpcResult(await api.panels.get(props.editPanelId))
-          if (panel) {
-            panelName.value = panel.name ?? ''
-            panelVersion.value = panel.version ?? ''
-            panelDescription.value = panel.description ?? ''
-          }
-        } catch (e) {
-          const message =
-            e instanceof Error
-              ? e.message
-              : isIpcError(e)
-                ? (e.userMessage ?? e.message)
-                : String(e)
-          logService.error('Failed to load panel metadata: ' + message, 'panels')
-        }
-      }
-      const genes = await getGenes(props.editPanelId)
-      if (genes.length > 0) {
-        const symbols = genes.map((g) => g.symbol)
-        await validateSymbols(symbols)
-      } else {
-        validationResults.value = []
-      }
-    } else {
-      // Create mode: reset
-      panelName.value = ''
-      panelVersion.value = ''
-      panelDescription.value = ''
-      validationResults.value = []
+    // Edit mode: load existing panel metadata and genes
+    const current = session
+    const panelId = props.editPanelId
+    editable.value = false
+    try {
+      const stored = await record.read(panelId)
+      if (stored === null) throw new Error('This panel no longer exists.')
+      if (current === session) await record.open(stored)
+    } catch (e) {
+      if (current !== session) return
+      const message = formatError(e)
+      logService.error('Failed to load panel for editing: ' + message, 'panels')
+      errorMessage.value = `The panel could not be loaded: ${message}`
     }
   }
 )
@@ -347,8 +460,19 @@ async function validateAndAddPasted(): Promise<void> {
     return
   }
 
+  const current = session
   const previousResults = validationResults.value.slice()
-  const results = await validateSymbols(newSymbols)
+  let results: ValidationResult[]
+  pasteError.value = ''
+  try {
+    results = await validateSymbols(newSymbols)
+  } catch (e) {
+    if (current === session) {
+      pasteError.value = `The genes could not be checked: ${formatError(e)}`
+    }
+    return
+  }
+  if (current !== session) return
   const combined = [...previousResults, ...results]
   const seenKeys = new Set<string>()
   const mergedResults: ValidationResult[] = []
@@ -367,49 +491,89 @@ async function validateAndAddPasted(): Promise<void> {
 
 async function save(): Promise<void> {
   const name = panelName.value.trim()
-  if (!name || !canSave.value) return
+  if (!name || !canSave.value || !editable.value || saving.value) return
+
+  const metadata = {
+    name,
+    description: panelDescription.value.trim() || null,
+    version: panelVersion.value.trim() || null
+  }
+  // Plain copies: Vue reactive Proxies can't be structured-cloned by Electron IPC
+  const genes = approvedGenes.value.map((g) => ({ ...g }))
 
   saving.value = true
+  errorMessage.value = ''
   try {
-    let panelId: number | undefined
-    if (props.editPanelId != null) {
-      await updatePanel(props.editPanelId, {
-        name,
-        description: panelDescription.value.trim() || null,
-        version: panelVersion.value.trim() || null
-      })
-      panelId = props.editPanelId
+    const id = targetPanelId.value
+    if (id !== null) {
+      await record.save((expected) => updatePanel(id, { ...metadata, genes }, expected))
     } else {
-      panelId = await createPanel({
-        name,
-        description: panelDescription.value.trim() || null,
-        version: panelVersion.value.trim() || null,
-        source: 'manual'
-      })
+      await createWithGenes(metadata, genes)
     }
-
-    if (panelId != null) {
-      // Spread to plain array — Vue reactive Proxies can't be structured-cloned by Electron IPC
-      await setGenes(
-        panelId,
-        [...approvedGenes.value].map((g) => ({ ...g }))
-      )
+  } catch (e) {
+    errorMessage.value = describeFailure('The panel was not saved', e)
+    if (unfinishedPanelId.value !== null) {
+      errorMessage.value += ` A panel "${name}" without genes exists now. It does not restrict results. Save again to complete it, or delete it.`
     }
-
-    emit('saved')
-    close()
+    return
   } finally {
     saving.value = false
   }
+  emit('saved')
+  close()
 }
 
-function close(): void {
+/**
+ * Create a panel together with its genes. An empty panel does not restrict
+ * anything, so one whose genes cannot be stored is removed again.
+ */
+async function createWithGenes(
+  metadata: { name: string; description: string | null; version: string | null },
+  genes: ApprovedGene[]
+): Promise<void> {
+  const { record: panel } = await createOnly(
+    (stored) => stored.name === metadata.name && stored.gene_count === 0,
+    async () => {
+      const id = await createPanel({ ...metadata, source: 'manual' })
+      if (id === undefined) throw new Error('No database connection.')
+      return { id }
+    }
+  )
+  const panelId = panel.id
+  try {
+    // Only while it is still without genes: somebody else may have filled it.
+    await updatePanel(panelId, { ...metadata, genes }, { genes: [[]] })
+  } catch (e) {
+    if (isFromOtherDatabase(e)) throw e
+    try {
+      await deletePanel(panelId, { genes: [[], genes] })
+    } catch {
+      // Logged by deletePanel; save() names the leftover panel.
+      unfinishedPanelId.value = panelId
+      record.markSeen({ ...metadata, genes: [] })
+    }
+    throw e
+  }
+}
+
+function reset(): void {
+  session++
+  createOnly = creator()
   pasteDialogOpen.value = false
   pasteText.value = ''
+  pasteError.value = ''
+  errorMessage.value = ''
   panelName.value = ''
   panelVersion.value = ''
   panelDescription.value = ''
-  validationResults.value = []
+  unfinishedPanelId.value = null
+  record.forget()
+  editable.value = true
+  resetValidation()
+}
+
+function close(): void {
+  reset()
   emit('update:modelValue', false)
 }
 </script>

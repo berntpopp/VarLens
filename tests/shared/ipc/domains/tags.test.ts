@@ -93,13 +93,19 @@ describe('tags preload domain behavior', () => {
 
     expect(invoke).toHaveBeenNthCalledWith(1, 'tags:list')
     expect(invoke).toHaveBeenNthCalledWith(2, 'tags:create', 'Important', '#ff0000')
-    expect(invoke).toHaveBeenNthCalledWith(3, 'tags:update', 1, { name: 'Important Updated' })
-    expect(invoke).toHaveBeenNthCalledWith(4, 'tags:delete', 1)
+    expect(invoke).toHaveBeenNthCalledWith(
+      3,
+      'tags:update',
+      1,
+      { name: 'Important Updated' },
+      undefined
+    )
+    expect(invoke).toHaveBeenNthCalledWith(4, 'tags:delete', 1, undefined)
     expect(invoke).toHaveBeenNthCalledWith(5, 'tags:getUsageCount', 1)
     expect(invoke).toHaveBeenNthCalledWith(6, 'tags:getVariantTags', 1, 1)
     expect(invoke).toHaveBeenNthCalledWith(7, 'tags:assignVariantTag', 1, 1, 1)
     expect(invoke).toHaveBeenNthCalledWith(8, 'tags:removeVariantTag', 1, 1, 1)
-    expect(invoke).toHaveBeenNthCalledWith(9, 'tags:setVariantTags', 1, 1, [1])
+    expect(invoke).toHaveBeenNthCalledWith(9, 'tags:setVariantTags', 1, 1, [1], undefined)
   })
 
   it('preload index preserves tags transport results when exposing window.api', async () => {
@@ -181,12 +187,12 @@ describe('tags preload domain behavior', () => {
 
     expect(invoke).toHaveBeenCalledWith('tags:list')
     expect(invoke).toHaveBeenCalledWith('tags:create', 'Important', '#ff0000')
-    expect(invoke).toHaveBeenCalledWith('tags:update', 1, { name: 'Updated' })
-    expect(invoke).toHaveBeenCalledWith('tags:delete', 1)
+    expect(invoke).toHaveBeenCalledWith('tags:update', 1, { name: 'Updated' }, undefined)
+    expect(invoke).toHaveBeenCalledWith('tags:delete', 1, undefined)
     expect(invoke).toHaveBeenCalledWith('tags:getUsageCount', 1)
     expect(invoke).toHaveBeenCalledWith('tags:getVariantTags', 1, 1)
     expect(invoke).toHaveBeenCalledWith('tags:assignVariantTag', 1, 1, 1)
     expect(invoke).toHaveBeenCalledWith('tags:removeVariantTag', 1, 1, 1)
-    expect(invoke).toHaveBeenCalledWith('tags:setVariantTags', 1, 1, [1])
+    expect(invoke).toHaveBeenCalledWith('tags:setVariantTags', 1, 1, [1], undefined)
   })
 })

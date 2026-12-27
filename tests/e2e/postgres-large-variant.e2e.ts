@@ -15,6 +15,7 @@ import { Client } from 'pg'
 import { resolve } from 'node:path'
 
 import { hashCoord } from '../main/storage/coord-hash-encoding'
+import { randomBases } from '../utils/random-bases'
 import {
   dismissDisclaimerIfPresent,
   launchElectronApp,
@@ -97,7 +98,7 @@ test('postgres dev mode imports a 9.7 KB allele and stores its coord_hash', asyn
       expect(row.coord_hash.length).toBe(32)
 
       // Reconstruct what the hash should be from JS, byte-for-byte.
-      const bigAlt = 'A'.repeat(9705)
+      const bigAlt = `A${randomBases(9704)}`
       const expected = hashCoord('chr6', 31311231, 'A', bigAlt)
       expect(row.coord_hash.equals(expected)).toBe(true)
 

@@ -83,12 +83,6 @@ export const AuthResultSchema = z.object({
 export const AuthBooleanSchema = z.boolean()
 export const AuthOkSchema = z.object({ ok: z.boolean() })
 export const AuthSuccessSchema = z.object({ success: z.boolean() })
-export const AuthErrorSchema = z
-  .object({
-    error: z.string(),
-    message: z.string().optional()
-  })
-  .passthrough()
 
 export const AuthInvokeBodySchemas = {
   login: z.object({ args: LoginArgsSchema }),

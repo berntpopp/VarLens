@@ -11,6 +11,7 @@ import type {
   CaseSex
 } from './types'
 import { DatabaseError, NotFoundError, UniqueConstraintError } from './errors'
+import { escapeLikePattern } from './search/search-clause-emitter'
 import { sqlPlaceholders } from './sql-utils'
 
 /** Whitelist of sortable columns to prevent SQL injection */
@@ -235,8 +236,8 @@ export class CaseRepository extends BaseRepository {
 
     // Search filter (LIKE on case name)
     if (search_term !== undefined && search_term !== '') {
-      whereClauses.push('c.name LIKE ?')
-      whereParams.push(`%${search_term}%`)
+      whereClauses.push("c.name LIKE ? ESCAPE '\\'")
+      whereParams.push(`%${escapeLikePattern(search_term)}%`)
     }
 
     // Cohort filter

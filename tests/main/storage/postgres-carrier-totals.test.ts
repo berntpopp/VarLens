@@ -96,8 +96,7 @@ describe.skipIf(!RUN)('cached carrier-frequency denominators on a real PostgreSQ
           await new PostgresCohortSummaryRepository().incrementalAdd({
             schema,
             client: client as never,
-            caseId: id,
-            genomeBuild: 'GRCh38'
+            caseId: id
           })
           await client.query('COMMIT')
         } finally {
@@ -113,7 +112,7 @@ describe.skipIf(!RUN)('cached carrier-frequency denominators on a real PostgreSQ
       await addCase('b', 200) // a second case with small variants, not carrying pos 100
       expect(await frequency()).toBe(0.5)
       // Before any ANALYZE the planner must still probe the summary by its
-      // primary key, not scan every row of a (type, build) per variant.
+      // unique key, not scan every row of a (type, build) per variant.
       const { buildPostgresVariantQueryParts } =
         await import('../../../src/main/storage/postgres/PostgresVariantReadRepository')
       const parts = buildPostgresVariantQueryParts({ case_id: first }, `"${schema}"`)
@@ -125,7 +124,7 @@ describe.skipIf(!RUN)('cached carrier-frequency denominators on a real PostgreSQ
       ).rows
         .map((row: Record<string, string>) => row['QUERY PLAN'])
         .join('\n')
-      expect(plan).toContain('cohort_variant_summary_pkey')
+      expect(plan).toContain('cohort_variant_summary_key')
       expect(plan).not.toContain('idx_cvs_type_build')
     } finally {
       await pool.end()

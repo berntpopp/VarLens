@@ -10,11 +10,13 @@
  * - In child components: call `useAppState()` which injects from the provider
  */
 import { invalidateServerData } from '../queries/invalidation'
-import { clearAnnotationCache } from './annotation-cache'
+import { clearAnnotationCache, databaseSession } from './annotation-cache'
 import { _resetPanelManagerState } from './usePanelManager'
 import { resetAnalysisGroupsState } from './useAnalysisGroups'
+import type { CountState } from './useOffsetPagination'
 import { resetActivePresets } from './useFilterPresetStore'
 import { clearPhenotypeExplanations } from '../components/variant-table/usePhenotypeColumn'
+import { resetShortlistRankingDialog } from './useShortlistRankingDialog'
 import { useAuthStore } from '../stores/authStore'
 import { ref, shallowRef, computed, inject, toRaw } from 'vue'
 import type { Ref, ComputedRef, InjectionKey } from 'vue'
@@ -54,6 +56,7 @@ export interface AppStateReturn {
   currentFilters: Ref<Omit<VariantFilter, 'case_id'>>
   filteredCount: Ref<number>
   totalCount: Ref<number>
+  countState: Ref<CountState>
   hasSort: Ref<boolean>
   /** Exact variant the cohort view navigated to (see useCarrierTarget). */
   carrierTarget: Ref<CarrierTarget | null>
@@ -61,6 +64,7 @@ export interface AppStateReturn {
   // Panel
   panelOpen: Ref<boolean>
   selectedPanelVariant: Ref<Variant | CohortVariant | null>
+  updatePanelVariant: (fields: Partial<Variant> & Partial<CohortVariant>) => void
   panelMode: ComputedRef<'case' | 'cohort'>
 
   // Component refs
@@ -180,13 +184,20 @@ export function createAppState(): AppStateReturn {
   const currentFilters = ref<Omit<VariantFilter, 'case_id'>>({})
   const filteredCount = ref(0)
   const totalCount = ref(0)
+  const countState = ref<CountState>('known')
   const hasSort = ref(false)
   const carrierTarget = ref<CarrierTarget | null>(null)
 
   // Panel
   const panelOpenRaw = ref(false)
   const panelOpen = guarded(panelOpenRaw)
-  const selectedPanelVariant = guarded(ref<Variant | CohortVariant | null>(null))
+  const panelVariantRaw = ref<Variant | CohortVariant | null>(null)
+  const selectedPanelVariant = guarded(panelVariantRaw)
+  /** The same variant with other values: nothing that is being edited is left. */
+  function updatePanelVariant(fields: Partial<Variant> & Partial<CohortVariant>): void {
+    if (panelVariantRaw.value === null) return
+    panelVariantRaw.value = { ...panelVariantRaw.value, ...fields } as Variant | CohortVariant
+  }
 
   // Component refs (shared so App.vue and views can coordinate)
   const variantTableRef = ref<InstanceType<typeof VariantTable> | null>(null)
@@ -300,6 +311,7 @@ export function createAppState(): AppStateReturn {
       resetCaseFilters()
       filteredCount.value = 0
       totalCount.value = 0
+      countState.value = 'known'
     })
   }
 
@@ -310,6 +322,11 @@ export function createAppState(): AppStateReturn {
    */
   function resetForDatabaseSwitch(options: { keepView?: boolean } = {}): void {
     closePanelWithoutAsking()
+    carrierTarget.value = null
+    proteinViewOpen.value = false
+    proteinViewRequest.value = null
+    resetShortlistRankingDialog()
+    databaseSession() // forgets the writes that the last database did not answer
     clearAnnotationCache()
     clearPhenotypeExplanations()
     // Initial startup path discovery (`keepView: true`) must not wipe an
@@ -370,12 +387,14 @@ export function createAppState(): AppStateReturn {
     currentFilters,
     filteredCount,
     totalCount,
+    countState,
     hasSort,
     carrierTarget,
 
     // Panel
     panelOpen,
     selectedPanelVariant,
+    updatePanelVariant,
     panelMode,
 
     // Component refs

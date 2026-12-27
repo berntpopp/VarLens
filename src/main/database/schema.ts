@@ -70,10 +70,7 @@ CREATE TABLE IF NOT EXISTS variant_transcripts (
 export const createIndexes = `
 CREATE INDEX IF NOT EXISTS idx_variants_case_id ON variants(case_id);
 CREATE INDEX IF NOT EXISTS idx_variants_gene ON variants(gene_symbol);
-CREATE INDEX IF NOT EXISTS idx_variants_pos ON variants(chr, pos);
 CREATE INDEX IF NOT EXISTS idx_variants_filters ON variants(gnomad_af, cadd);
-CREATE INDEX IF NOT EXISTS idx_variants_chr_pos_ref_alt ON variants(chr, pos, ref, alt);
-CREATE INDEX IF NOT EXISTS idx_vt_variant_id ON variant_transcripts(variant_id);
 CREATE INDEX IF NOT EXISTS idx_vt_selected ON variant_transcripts(variant_id, is_selected);
 CREATE INDEX IF NOT EXISTS idx_vt_transcript ON variant_transcripts(transcript_id);
 CREATE INDEX IF NOT EXISTS idx_variants_case_numeric ON variants(case_id, cadd, gnomad_af);

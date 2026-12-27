@@ -92,7 +92,7 @@ export function classTotalsOnSql(buildExpr: string, typeColumn: string): string 
 /**
  * Carriers of case-view row `alias` in its case's build (`bt.build`, from
  * {@link classTotalsJoinSql}): the summary row's carrier_count, NULL when the
- * summary has none. A scalar probe on the summary's primary key, so the case
+ * summary has none. A scalar probe on the summary's unique key, so the case
  * query gains no column that could make its unqualified names ambiguous.
  */
 export function caseCarrierCountSql(summaryTable: string, alias: string): string {

@@ -1,19 +1,20 @@
-import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { Pool } from 'pg'
+import type { Pool } from 'pg'
 
 import type { DbKeyStore, DbKeyStoreLike } from './db-key-store'
 import type { DatabaseManager } from '../services/DatabaseManager'
 import { mainLogger } from '../services/MainLogger'
-import {
-  buildPostgresPoolConfig,
-  getPostgresStorageConfig,
-  type PostgresStorageConfig
-} from '../storage/config'
+import { getPostgresStorageConfig, type PostgresStorageConfig } from '../storage/config'
 import { PostgresStorageSession } from '../storage/postgres/PostgresStorageSession'
 import { PostgresMigrationRunner } from '../storage/postgres/migrations/PostgresMigrationRunner'
+import { createPostgresPool } from '../storage/postgres/postgres-pool'
 import type { StorageSession } from '../storage/session'
-import { removeRecoverySidecar } from './recovery-sidecar'
+import {
+  assertDriveAnswers,
+  DRIVE_LIMIT_MS,
+  dropRecoverySidecar,
+  onDrive
+} from '../services/drive/drive-files'
 
 type StartupKeyStore = DbKeyStoreLike &
   Partial<
@@ -40,14 +41,14 @@ interface OpenConfiguredDatabaseOptions {
    * app wires the actual singleton in from `database/index.ts`.
    */
   keyStore?: StartupKeyStore
-  /** Injectable for tests; defaults to `fs.existsSync`. */
-  fileExists?: (path: string) => boolean
+  /** Injectable for tests. */
+  fileExists?: (path: string) => boolean | Promise<boolean>
 }
 
 function createUnavailableKeyStore(): StartupKeyStore {
   return {
     createManagedKey: () => ({ ok: false, reason: 'safe-storage-unavailable' }),
-    wrapNewDekWithPassphrase: () => ({ ok: false, reason: 'path-already-keyed' }),
+    wrapNewDekWithPassphrase: async () => ({ ok: false, reason: 'path-already-keyed' }),
     resolveKeyForPath: () => ({ ok: false, reason: 'not-found' }),
     resolveKeyWithPassphrase: () => ({ ok: false, reason: 'not-found' }),
     removeKey: () => undefined
@@ -75,9 +76,7 @@ export async function openConfiguredDatabase(
       )
     }
 
-    const poolFactory =
-      options.createPostgresPool ??
-      ((pgConfig: PostgresStorageConfig) => new Pool(buildPostgresPoolConfig(pgConfig)))
+    const poolFactory = options.createPostgresPool ?? createPostgresPool
     const sessionFactory =
       options.createPostgresSession ??
       ((pgConfig: PostgresStorageConfig, pool: Pool) =>
@@ -103,7 +102,7 @@ export async function openConfiguredDatabase(
     manager,
     options.userDataPath,
     options.keyStore ?? createUnavailableKeyStore(),
-    options.fileExists ?? existsSync
+    options.fileExists ?? ((path) => onDrive({ task: 'hasFile', limitMs: DRIVE_LIMIT_MS }, path))
   )
 }
 
@@ -126,28 +125,23 @@ async function openDefaultSqliteDatabase(
   manager: DatabaseManager,
   userDataPath: string,
   keyStore: StartupKeyStore,
-  fileExists: (path: string) => boolean
+  fileExists: (path: string) => boolean | Promise<boolean>
 ): Promise<void> {
   const defaultDbPath = join(userDataPath, 'varlens.db')
 
-  if (fileExists(defaultDbPath)) {
+  // The app starts without a database when this throws.
+  await assertDriveAnswers(defaultDbPath)
+  if (await fileExists(defaultDbPath)) {
     const pendingKeyId =
       keyStore.getKeyStateForPath?.(defaultDbPath) === 'pending'
         ? (keyStore.getKeyIdForPath?.(defaultDbPath) ?? null)
         : null
     if (pendingKeyId !== null) {
-      const { needsPassword } = manager.openDetectEncryption(defaultDbPath)
+      const { needsPassword } = await manager.openDetectEncryption(defaultDbPath)
       if (!needsPassword) {
         await manager.open(defaultDbPath)
         keyStore.removeKey(pendingKeyId)
-        try {
-          removeRecoverySidecar(defaultDbPath)
-        } catch (error) {
-          mainLogger.warn(
-            `Failed to remove abandoned migration recovery sidecar: ${error instanceof Error ? error.message : String(error)}`,
-            'database-startup'
-          )
-        }
+        await dropRecoverySidecar(defaultDbPath)
         return
       }
 
@@ -178,14 +172,7 @@ async function openDefaultSqliteDatabase(
     const abandonedKeyId = keyStore.getKeyIdForPath?.(defaultDbPath)
     if (abandonedKeyId !== undefined && abandonedKeyId !== null) {
       keyStore.removeKey(abandonedKeyId)
-      try {
-        removeRecoverySidecar(defaultDbPath)
-      } catch (error) {
-        mainLogger.warn(
-          `Failed to remove abandoned database-creation sidecar: ${error instanceof Error ? error.message : String(error)}`,
-          'database-startup'
-        )
-      }
+      await dropRecoverySidecar(defaultDbPath)
     }
   }
 

@@ -55,10 +55,10 @@ export function parseGenotype(
   const gt = gtIdx !== undefined && gtIdx < sampleValues.length ? sampleValues[gtIdx] : '.'
 
   // Extract GQ
-  const gq = parseIntField(gqIdx, sampleValues)
+  const gq = parseQualityField(gqIdx, sampleValues)
 
   // Extract DP
-  const dp = parseIntField(dpIdx, sampleValues)
+  const dp = parseQualityField(dpIdx, sampleValues)
 
   // Extract PS (phase set id; Number=1 Integer, missing → null)
   const ps = parseIntField(psIdx, sampleValues)
@@ -123,6 +123,19 @@ function parseIntField(fieldIdx: number | undefined, sampleValues: string[]): nu
   const val = sampleValues[fieldIdx]
   if (val === '.' || val === '') return null
   return parseNonNegativeInteger(val)
+}
+
+/**
+ * GQ or DP. Both are whole numbers by the VCF specification, but freeBayes and
+ * others write decimals. Rounded down, so a call never reads better than its
+ * caller says and still fails the `minGq` it would fail unrounded.
+ */
+function parseQualityField(fieldIdx: number | undefined, sampleValues: string[]): number | null {
+  if (fieldIdx === undefined || fieldIdx >= sampleValues.length) return null
+  const val = sampleValues[fieldIdx]
+  if (!/^\d+(?:\.\d*)?(?:[eE][+-]?\d+)?$/.test(val)) return null
+  const parsed = Math.floor(Number(val))
+  return Number.isSafeInteger(parsed) ? parsed : null
 }
 
 function parseNonNegativeInteger(value: string): number | null {

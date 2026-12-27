@@ -17,7 +17,10 @@ import { ref, isProxy } from 'vue'
 import ImportWizard from '../../../src/renderer/src/components/import/ImportWizard.vue'
 import ImportSourceSelector from '../../../src/renderer/src/components/import/ImportSourceSelector.vue'
 import BatchReviewPhase from '../../../src/renderer/src/components/batch-import/BatchReviewPhase.vue'
+import type { ImportWizardState } from '../../../src/renderer/src/composables/useImportWizardState'
 import { useImportStatusStore } from '../../../src/renderer/src/stores/importStatusStore'
+import { webUploadLink } from '../../../src/shared/utils/web-upload-link'
+import type { WebUploadStatus } from '../../../src/shared/types/web-upload'
 import { createMockApi, type MockApi } from '../../utils/mock-api'
 import { withFieldChoice } from '../../../src/renderer/src/utils/import-field-rows'
 import { stripVueProxies } from '../../../src/renderer/src/utils/stripVueProxies'
@@ -40,8 +43,7 @@ interface ImportWizardVm {
   cancelError: string
   summary: BatchResult
   isVcfImport: boolean
-  isZipImport: boolean
-  zipExtractionId: string
+  state: ImportWizardState
   vcfFilePath: string
   vcfSelectedSamples: string[]
   vcfCaseNames: Map<string, string>
@@ -384,13 +386,9 @@ describe('ImportWizard IPC safety', () => {
       window.api = createMockApi()
       const wrapper = mount(ImportWizard, { global: { plugins: [createPinia(), vuetify] } })
       const vm = wrapper.vm as unknown as ImportWizardVm
-      const send = (status: string, fileIndex: number, message?: string): void => {
+      const send = (status: WebUploadStatus, fileIndex: number, message?: string): void => {
         const detail = { status, fileName: 'f', fileIndex, totalFiles: 3, loadedBytes: 0 }
-        window.dispatchEvent(
-          new CustomEvent('varlens:web-upload', {
-            detail: { ...detail, totalBytes: null, percent: null, message }
-          })
-        )
+        webUploadLink.report({ ...detail, totalBytes: null, percent: null, message })
       }
 
       send('started', 0)
@@ -409,13 +407,9 @@ describe('ImportWizard IPC safety', () => {
       const pinia = createPinia()
       const wrapper = mount(ImportWizard, { global: { plugins: [pinia, vuetify] } })
       const store = useImportStatusStore(pinia)
-      const send = (status: string, fileIndex: number): void => {
+      const send = (status: WebUploadStatus, fileIndex: number): void => {
         const detail = { status, fileName: 'f', fileIndex, totalFiles: 2, loadedBytes: 0 }
-        window.dispatchEvent(
-          new CustomEvent('varlens:web-upload', {
-            detail: { ...detail, totalBytes: null, percent: 100 }
-          })
-        )
+        webUploadLink.report({ ...detail, totalBytes: null, percent: 100 })
       }
 
       send('started', 0)
@@ -492,13 +486,100 @@ describe('ImportWizard IPC safety', () => {
       await Promise.resolve()
       expect(store.phase).toBe('importing')
 
+      const runId = startedBatchRunId(mockApi)
+      const fileDone = mockApi.batchImport.onFileComplete.mock.calls[0][0]
+      const done = { index: 0, totalFiles: 2, fileName: 'a.json', caseName: 'a' }
+      fileDone({ ...done, runId, status: 'success', caseId: 3, variantCount: 9 })
+      fileDone({ ...done, runId: 'someone-else', status: 'success', caseId: 4 })
+
       await vm.cancelImport()
       pendingStart.reject(new Error('worker stopped after cancellation'))
       await importRun
 
       expect(store.phase).toBe('cancelled')
-      expect(vm.summary.cancelled).toBe(true)
+      expect(vm.summary).toMatchObject({ cancelled: true, succeeded: 1 })
+      expect(vm.summary.details).toMatchObject([{ caseName: 'a', variantCount: 9 }])
+      expect(vm.cancelError).toBe('worker stopped after cancellation')
+      expect(wrapper.emitted('batch-import-complete')).toEqual([
+        [{ totalImported: 1, notImported: 0, unseen: true }]
+      ])
       expect(vm.step).toBe(4)
+      wrapper.unmount()
+    })
+
+    it('shows the summary of a cancelled batch the app shell heard of first', async () => {
+      const mockApi = createMockApi()
+      const pendingStart = deferred<BatchResult>()
+      mockApi.batchImport.start.mockReturnValue(pendingStart.promise)
+      window.api = mockApi
+
+      const pinia = createPinia()
+      const wrapper = mount(ImportWizard, { global: { plugins: [pinia, vuetify] } })
+      const vm = wrapper.vm as unknown as ImportWizardVm
+      const importRun = vm.startImport()
+      await Promise.resolve()
+      const base = { filePath: '/f.json', fileName: 'f.json' }
+      const result: BatchResult = {
+        succeeded: 1,
+        failed: 0,
+        skipped: 0,
+        cancelled: true,
+        details: [
+          { ...base, caseName: 'S1', status: 'success', variantCount: 4 },
+          { ...base, caseName: 'S2', status: 'cancelled' }
+        ]
+      }
+      // useShellLifecycle listens to the same event and updates the store.
+      useImportStatusStore(pinia).importComplete({ ...result, details: [] })
+      const onComplete = mockApi.batchImport.onComplete.mock.calls[0][0]
+      onComplete({ ...result, runId: startedBatchRunId(mockApi) })
+      pendingStart.resolve(result)
+      await importRun
+
+      expect(vm.step).toBe(4)
+      expect(vm.summary).toEqual(result)
+      expect(wrapper.emitted('batch-import-complete')).toEqual([
+        [{ totalImported: 1, notImported: 1, unseen: true }]
+      ])
+      wrapper.unmount()
+    })
+
+    it('shows the summary of an import cancelled in the background at the next opening, once', async () => {
+      const mockApi = createMockApi()
+      const pendingStart = deferred<{ caseId: number; variantCount: number }>()
+      mockApi.import.start
+        .mockResolvedValueOnce({ caseId: 1, variantCount: 5 })
+        .mockReturnValueOnce(pendingStart.promise)
+      window.api = mockApi
+
+      const wrapper = mount(ImportWizard, { global: { plugins: [createPinia(), vuetify] } })
+      const vm = wrapper.vm as unknown as ImportWizardVm
+      vm.show()
+      await flushPromises()
+      vm.isVcfImport = true
+      vm.vcfFilePath = '/trio.vcf'
+      vm.vcfSelectedSamples = ['S1', 'S2', 'S3']
+      const importRun = vm.startVcfImport()
+      await flushPromises()
+      vm.state.dialog.value = false
+      await flushPromises()
+
+      // The answer to a cancel from the background tasks or by an admin.
+      pendingStart.resolve({ caseId: 0, variantCount: 0 })
+      await importRun
+      expect(wrapper.emitted('batch-import-complete')).toEqual([
+        [{ totalImported: 1, notImported: 2, unseen: true }]
+      ])
+
+      vm.show()
+      await flushPromises()
+      expect(vm.step).toBe(4)
+      expect(vm.summary.details.map((d) => d.status)).toEqual(['success', 'cancelled', 'cancelled'])
+
+      vm.state.dialog.value = false
+      await flushPromises()
+      vm.show()
+      expect(vm.step).toBe(1)
       wrapper.unmount()
     })
 
@@ -534,7 +615,8 @@ describe('ImportWizard IPC safety', () => {
 
       expect(store.phase).toBe('cancelled')
       expect(vm.step).toBe(4)
-      expect(vm.summary.details).toEqual([])
+      // The old sample was imported before the cancel took effect.
+      expect(vm.summary.details).toMatchObject([{ caseName: 'Old case', status: 'success' }])
       wrapper.unmount()
     })
 
@@ -618,8 +700,8 @@ describe('ImportWizard IPC safety', () => {
       const store = useImportStatusStore(pinia)
       const vm = wrapper.vm as unknown as ImportWizardVm
 
-      vm.isZipImport = true
-      vm.zipExtractionId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+      vm.state.isZipImport.value = true
+      vm.state.zipExtractionId.value = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
       await vm.startImport()
       await flushPromises()
       expect(mockApi.batchImport.cleanupZipTemp).toHaveBeenCalledWith(
@@ -627,8 +709,8 @@ describe('ImportWizard IPC safety', () => {
       )
       store.reset()
       vm.show()
-      vm.isZipImport = true
-      vm.zipExtractionId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+      vm.state.isZipImport.value = true
+      vm.state.zipExtractionId.value = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
       const currentRun = vm.startImport()
       await Promise.resolve()
       mockApi.batchImport.cleanupZipTemp.mockClear()
@@ -694,6 +776,7 @@ describe('ImportWizard ZIP password unlock', () => {
     mockApi.batchImport.extractZip = vi.fn().mockResolvedValue({
       files: ['/tmp/varlens-zip-entry/case.json'],
       errors: [],
+      ignored: { count: 0, names: [] },
       extractionId: '11111111-1111-4111-8111-111111111111'
     })
     mockApi.batchImport.checkDuplicates = vi.fn().mockResolvedValue({
@@ -811,6 +894,22 @@ describe('ImportWizard ZIP password unlock', () => {
     expect(document.body.querySelector('.v-progress-circular')).toBeNull()
   })
 
+  it('names the archive entries that are not variant files', async () => {
+    prepareSuccessfulZipReview()
+    mockApi.batchImport.extractZip = vi.fn().mockResolvedValue({
+      files: ['/tmp/varlens-zip-entry/case.json'],
+      errors: [],
+      ignored: { count: 12, names: ['report.pdf', 'case.vcf.gz.tbi'] },
+      extractionId: '11111111-1111-4111-8111-111111111111'
+    })
+    const wrapper = mountWizard()
+    await openZipReview(wrapper)
+    expect(document.body.textContent).toContain(
+      '12 files in the archive are not importable (.vcf, .json, .gz) and were ignored: ' +
+        'report.pdf, case.vcf.gz.tbi and 10 more'
+    )
+  })
+
   it('surfaces an archive with no importable files instead of silently doing nothing', async () => {
     mockApi.batchImport.selectZip = vi.fn().mockResolvedValue({
       filePath: '/tmp/empty.zip',
@@ -819,6 +918,7 @@ describe('ImportWizard ZIP password unlock', () => {
     mockApi.batchImport.extractZip = vi.fn().mockResolvedValue({
       files: [],
       errors: [],
+      ignored: { count: 0, names: [] },
       extractionId: '11111111-1111-4111-8111-111111111111'
     })
 
@@ -938,6 +1038,7 @@ describe('ImportWizard ZIP password unlock', () => {
       .mockResolvedValueOnce({
         files: ['/tmp/current/case.json'],
         errors: [],
+        ignored: { count: 0, names: [] },
         extractionId: '22222222-2222-4222-8222-222222222222'
       })
     mockApi.batchImport.checkDuplicates = vi.fn().mockResolvedValue({
@@ -965,6 +1066,7 @@ describe('ImportWizard ZIP password unlock', () => {
     staleExtraction.resolve({
       files: ['/tmp/stale/case.json'],
       errors: [],
+      ignored: { count: 0, names: [] },
       extractionId: '11111111-1111-4111-8111-111111111111'
     })
     await flushPromises()

@@ -181,25 +181,29 @@ describe('usePanelManager', () => {
     await result.updatePanel(1, { name: 'Renamed Panel' })
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    expect((window.api as any).panels.update).toHaveBeenCalledWith({
-      id: 1,
-      name: 'Renamed Panel'
-    })
+    expect((window.api as any).panels.update).toHaveBeenCalledWith(
+      { id: 1, name: 'Renamed Panel' },
+      undefined
+    )
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     expect((window.api as any).panels.list).toHaveBeenCalled()
   })
 
-  it('deletes a panel and reloads list', async () => {
+  it('deletes a panel that was seen and reloads list', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    ;(window.api as any).panels.list.mockResolvedValue(mockPanels)
+    const [result, appInstance] = withSetup(() => usePanelManager())
+    app = appInstance
+    await result.loadPanels()
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     ;(window.api as any).panels.list.mockResolvedValue([mockPanels[1]])
 
-    const [result, appInstance] = withSetup(() => usePanelManager())
-    app = appInstance
-
-    await result.deletePanel(1)
+    await result.deletePanel(1, { updated_at: [mockPanels[0].updated_at] })
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    expect((window.api as any).panels.delete).toHaveBeenCalledWith(1)
+    expect((window.api as any).panels.delete).toHaveBeenCalledWith(1, {
+      updated_at: [mockPanels[0].updated_at]
+    })
     // List reloaded with only remaining panel
     expect(result.panels.value).toEqual([mockPanels[1]])
   })
@@ -224,7 +228,7 @@ describe('usePanelManager', () => {
     expect(result.panels.value).toHaveLength(3)
   })
 
-  it('sets genes for a panel and reloads list', async () => {
+  it('stores genes with the rest of a panel, over the ones expected, and reloads list', async () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     ;(window.api as any).panels.list.mockResolvedValue(mockPanels)
 
@@ -235,10 +239,13 @@ describe('usePanelManager', () => {
       { hgncId: 'HGNC:1100', symbol: 'BRCA1' },
       { hgncId: 'HGNC:1101', symbol: 'BRCA2' }
     ]
-    await result.setGenes(1, genes)
+    await result.updatePanel(1, { version: '2', genes }, { genes: [[]] })
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    expect((window.api as any).panels.setGenes).toHaveBeenCalledWith(1, genes)
+    expect((window.api as any).panels.update).toHaveBeenCalledWith(
+      { id: 1, version: '2', genes },
+      { genes: [[]] }
+    )
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     expect((window.api as any).panels.list).toHaveBeenCalled()
   })

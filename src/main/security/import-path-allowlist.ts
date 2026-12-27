@@ -1,4 +1,5 @@
 import { isAbsolute, resolve } from 'path'
+import { DRIVE_LIMIT_MS, onDrive } from '../services/drive/drive-files'
 import { PathAuthorityStore } from './path-authority-store'
 
 /**
@@ -17,9 +18,10 @@ const trustedImportPathEnrollmentTokens = new Set<string>()
 const MAX_TRUSTED_IMPORT_PATH_ENROLLMENT_TOKENS = 16
 const TRUSTED_IMPORT_PATH_ENROLLMENT_TOKEN_PATTERN = /^[A-Za-z0-9_-]{32,128}$/
 
-export function addAllowedImportPath(absolutePath: string): void {
+export async function addAllowedImportPath(absolutePath: string): Promise<void> {
   if (!isAbsolute(absolutePath) || resolve(absolutePath) !== absolutePath) return
-  dialogAllowedPaths.add(absolutePath)
+  const facts = await onDrive({ task: 'pathFacts', limitMs: DRIVE_LIMIT_MS }, absolutePath)
+  dialogAllowedPaths.add(absolutePath, facts)
 }
 
 export function removeAllowedImportPath(absolutePath: string): void {
@@ -47,14 +49,17 @@ export function isTrustedImportPathEnrollmentToken(token: string): boolean {
  * enrolled this session via `addAllowedImportPath` (picked through an
  * Electron file dialog, or derived from one — a file discovered inside a
  * dialog-picked folder, or a file extracted from a dialog-picked ZIP).
+ * Rejects when the drive with it does not answer.
  */
-export function isStrictlyEnrolledPath(candidate: string): boolean {
+export async function isStrictlyEnrolledPath(candidate: string): Promise<boolean> {
   if (!isAbsolute(candidate)) return false
 
   const abs = resolve(candidate)
   if (abs !== candidate) return false
 
-  return dialogAllowedPaths.isAuthorized(abs)
+  if (!dialogAllowedPaths.hasEnrollment(abs)) return false
+  const facts = await onDrive({ task: 'pathFacts', limitMs: DRIVE_LIMIT_MS }, abs)
+  return dialogAllowedPaths.isAuthorized(abs, facts)
 }
 
 /** Test-only reset helper. Do not call from production code. */

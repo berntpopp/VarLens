@@ -1,22 +1,21 @@
-import { parentPort } from 'worker_threads'
-import type { WorkerRequest, WorkerResponse } from './types'
+import { parentPort, workerData } from 'worker_threads'
+import type { StatisticsWorkerData, WorkerRequest, WorkerResponse } from './types'
+import { expandGene } from './contingency'
 import { computeGeneAssociation } from './gene-tests'
 
 if (!parentPort) throw new Error('Must be run as worker thread')
 
-// One batch per worker: with the listener gone the thread exits on its own (code 0).
-parentPort.once('message', (request: WorkerRequest) => {
+const { samples, weight_scheme } = workerData as StatisticsWorkerData
+
+// One message per batch of genes; WorkerPool ends the thread after the last one.
+parentPort.on('message', (request: WorkerRequest) => {
   if (request.type === 'run') {
-    const total = request.genes.length
-
-    for (let i = 0; i < request.genes.length; i++) {
-      const gene = request.genes[i]
-
+    for (const gene of request.genes) {
       try {
         parentPort!.postMessage({
           type: 'result',
           gene_symbol: gene.gene_symbol,
-          result: computeGeneAssociation(gene, request.weight_scheme)
+          result: computeGeneAssociation(expandGene(gene, samples), weight_scheme)
         } satisfies WorkerResponse)
       } catch (error) {
         parentPort!.postMessage({
@@ -25,11 +24,6 @@ parentPort.once('message', (request: WorkerRequest) => {
           error: error instanceof Error ? error.message : String(error)
         } satisfies WorkerResponse)
       }
-
-      parentPort!.postMessage({
-        type: 'progress',
-        progress: { completed: i + 1, total }
-      } satisfies WorkerResponse)
     }
   }
 })

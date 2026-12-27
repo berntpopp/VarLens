@@ -13,9 +13,13 @@ import {
   TranscriptInsertRowSchema,
   TranscriptVariantIdSchema
 } from '../../../shared/api/schemas/transcripts'
-import type { TranscriptsDomainContract } from '../../../shared/ipc/domains/transcripts'
+import type {
+  TranscriptsDomainContract,
+  TranscriptSwitchResult
+} from '../../../shared/ipc/domains/transcripts'
 import type { TranscriptAnnotation, TranscriptInsertRow } from '../../../shared/types/transcript'
 import { InvalidParametersError } from '../errors'
+import { expectedArgument } from '../expected-argument'
 import type { StorageSession } from '../../storage/session'
 import type { DomainHandlerDependencies, DomainHandlers } from '../../handlers-core/types'
 
@@ -32,15 +36,14 @@ export interface TranscriptsEvents {
 }
 
 /** Storage result of a switch: the IPC result plus the storage-side notice. */
-interface SwitchWriteResult {
-  success: boolean
+interface SwitchWriteResult extends TranscriptSwitchResult {
   cohortSummaryStale?: boolean
 }
 
-function reportSwitch(result: unknown, events: TranscriptsEvents): { success: boolean } {
-  const { success, cohortSummaryStale } = result as SwitchWriteResult
+function reportSwitch(result: unknown, events: TranscriptsEvents): TranscriptSwitchResult {
+  const { success, caseId, cohortSummaryStale } = result as SwitchWriteResult
   if (cohortSummaryStale === true) events.onCohortSummaryStale?.()
-  return { success }
+  return caseId === undefined ? { success } : { success, caseId }
 }
 
 export async function listTranscripts(
@@ -63,8 +66,9 @@ export async function switchTranscript(
   variantId: unknown,
   transcriptId: unknown,
   getSession: () => StorageSession,
-  events: TranscriptsEvents = {}
-): Promise<{ success: boolean }> {
+  events: TranscriptsEvents = {},
+  expected?: unknown
+): Promise<TranscriptSwitchResult> {
   const validatedVariantId = TranscriptVariantIdSchema.safeParse(variantId)
   const validatedTranscriptId = TranscriptIdSchema.safeParse(transcriptId)
   if (!validatedVariantId.success || !validatedTranscriptId.success) {
@@ -73,7 +77,8 @@ export async function switchTranscript(
   const session = getSession()
   const result = await session.getWriteExecutor().execute({
     type: 'transcripts:switch',
-    params: [validatedVariantId.data, validatedTranscriptId.data]
+    params: [validatedVariantId.data, validatedTranscriptId.data],
+    expected: expectedArgument('transcripts:switch', expected)
   })
   return reportSwitch(result, events)
 }
@@ -82,8 +87,9 @@ export async function insertAndSwitchTranscript(
   variantId: unknown,
   transcript: unknown,
   getSession: () => StorageSession,
-  events: TranscriptsEvents = {}
-): Promise<{ success: boolean }> {
+  events: TranscriptsEvents = {},
+  expected?: unknown
+): Promise<TranscriptSwitchResult> {
   const validatedVariantId = TranscriptVariantIdSchema.safeParse(variantId)
   const validatedTranscript = TranscriptInsertRowSchema.safeParse(transcript)
   if (!validatedVariantId.success || !validatedTranscript.success) {
@@ -93,7 +99,8 @@ export async function insertAndSwitchTranscript(
   const session = getSession()
   const result = await session.getWriteExecutor().execute({
     type: 'transcripts:insertAndSwitch',
-    params: [validatedVariantId.data, validatedTranscript.data as TranscriptInsertRow]
+    params: [validatedVariantId.data, validatedTranscript.data as TranscriptInsertRow],
+    expected: expectedArgument('transcripts:insertAndSwitch', expected)
   })
   return reportSwitch(result, events)
 }
@@ -104,9 +111,9 @@ export function createTranscriptsHandlers(
 ): TranscriptsHandlers {
   return {
     list: (variantId: number) => listTranscripts(variantId, deps.getSession),
-    switch: (variantId: number, transcriptId: string) =>
-      switchTranscript(variantId, transcriptId, deps.getSession, events),
-    insertAndSwitch: (variantId: number, transcript: TranscriptInsertRow) =>
-      insertAndSwitchTranscript(variantId, transcript, deps.getSession, events)
+    switch: (variantId, transcriptId, expected) =>
+      switchTranscript(variantId, transcriptId, deps.getSession, events, expected),
+    insertAndSwitch: (variantId, transcript, expected) =>
+      insertAndSwitchTranscript(variantId, transcript, deps.getSession, events, expected)
   }
 }

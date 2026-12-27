@@ -1,3 +1,4 @@
+import type { ExpectedValues } from '../../../shared/types/expected-values'
 import type { TranscriptInsertRow } from '../../../shared/types/transcript'
 import { createTranscriptsHandlers } from '../../../main/ipc/handlers/transcripts-logic'
 import { InvalidParametersError } from '../../../main/ipc/errors'
@@ -23,10 +24,14 @@ export function buildTranscriptOverrides(): Record<string, OverrideHandler> {
 
     'transcripts:switch': {
       async handle(args, _request, reply, { session }) {
-        const [variantId, transcriptId] = args
+        const [variantId, transcriptId, expected] = args
         const handlers = createTranscriptsHandlers({ getSession: () => session })
         try {
-          return await handlers.switch(variantId as number, transcriptId as string)
+          return await handlers.switch(
+            variantId as number,
+            transcriptId as string,
+            expected as ExpectedValues
+          )
         } catch (err) {
           if (err instanceof InvalidParametersError) {
             reply.code(400)
@@ -39,12 +44,13 @@ export function buildTranscriptOverrides(): Record<string, OverrideHandler> {
 
     'transcripts:insertAndSwitch': {
       async handle(args, _request, reply, { session }) {
-        const [variantId, transcript] = args
+        const [variantId, transcript, expected] = args
         const handlers = createTranscriptsHandlers({ getSession: () => session })
         try {
           return await handlers.insertAndSwitch(
             variantId as number,
-            transcript as TranscriptInsertRow
+            transcript as TranscriptInsertRow,
+            expected as ExpectedValues
           )
         } catch (err) {
           if (err instanceof InvalidParametersError) {

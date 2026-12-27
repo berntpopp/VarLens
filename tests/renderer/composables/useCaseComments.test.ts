@@ -149,13 +149,13 @@ describe('useCaseComments', () => {
     expect(comments.value.map((c) => c.id)).toEqual([99, 10])
 
     list.mockResolvedValue([comment(1, 99), comment(1, 10, 'edited')])
-    await updateComment(10, 'edited')
-    expect(update).toHaveBeenCalledWith(10, 'edited')
+    await updateComment(10, 'edited', new Set([comment(1).content]))
+    expect(update).toHaveBeenCalledWith(10, 'edited', { content: [comment(1).content] })
     expect(comments.value[1].content).toBe('edited')
 
     list.mockResolvedValue([comment(1, 99)])
-    await deleteComment(10)
-    expect(remove).toHaveBeenCalledWith(10)
+    await deleteComment(comment(1, 10, 'edited'))
+    expect(remove).toHaveBeenCalledWith(10, { content: ['edited'] })
     expect(comments.value.map((c) => c.id)).toEqual([99])
   })
 
@@ -165,7 +165,7 @@ describe('useCaseComments', () => {
     list.mockClear()
     remove.mockResolvedValue(failure)
 
-    await expect(deleteComment(10)).rejects.toMatchObject({ code: 'DB_ERROR' })
+    await expect(deleteComment(comment(1))).rejects.toMatchObject({ code: 'DB_ERROR' })
     expect(list).not.toHaveBeenCalled()
     expect(comments.value).toEqual([comment(1)])
   })
@@ -173,7 +173,8 @@ describe('useCaseComments', () => {
   it('a write still succeeds when the refetch after it fails', async () => {
     const { comments, createComment } = mountComments()
     await flushPromises()
-    list.mockResolvedValue(failure)
+    // The read before it is answered.
+    list.mockResolvedValueOnce([comment(1)]).mockResolvedValue(failure)
 
     await expect(createComment('Clinical Note', 'new')).resolves.toEqual(comment(1, 99))
     expect(comments.value).toEqual([comment(1)])

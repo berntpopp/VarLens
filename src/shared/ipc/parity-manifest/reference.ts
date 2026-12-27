@@ -48,13 +48,11 @@ export const hpoManifest = {
 } satisfies DomainManifest<'hpo'>
 
 export const myvariantManifest = {
-  fetch: sharedExempt(EGRESS_AUDITED, { capability: 'myvariantEnrichment' }),
-  clearCache: sharedWrite({ authz: 'admin', degraded: SHARED_CACHE })
+  fetch: sharedExempt(EGRESS_AUDITED, { capability: 'myvariantEnrichment' })
 } satisfies DomainManifest<'myvariant'>
 
 export const spliceaiManifest = {
-  fetch: sharedExempt(EGRESS_AUDITED, { capability: 'spliceaiEnrichment' }),
-  clearCache: sharedWrite({ authz: 'admin', degraded: SHARED_CACHE })
+  fetch: sharedExempt(EGRESS_AUDITED, { capability: 'spliceaiEnrichment' })
 } satisfies DomainManifest<'spliceai'>
 
 export const proteinManifest = {
@@ -81,7 +79,6 @@ const GENE_REF_UX = 'Hidden: the gene reference ships with the server image.'
 export const geneRefManifest = {
   info: sharedRead(),
   assemblies: sharedRead(),
-  checkUpdates: desktopOnly('geneRefUpdate', GENE_REF_UX),
   update: desktopOnly('geneRefUpdate', GENE_REF_UX)
 } satisfies DomainManifest<'geneRef'>
 

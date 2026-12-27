@@ -46,14 +46,12 @@ describe('import worker DB optimizations', () => {
     expect(indexNamesBefore).toContain('idx_vt_selected')
 
     // Drop non-essential indexes (simulating import start)
-    // Note: only tests 6 schema indexes. The 3 migration indexes
-    // (filter_covering, case_coords, gene_notnull) are not created by
+    // Note: only tests 4 schema indexes. The migration indexes
+    // (filter_covering, case_coords) are not created by
     // initializeSchema() — they require running the migration runner.
     db.exec(`
       DROP INDEX IF EXISTS idx_variants_gene;
-      DROP INDEX IF EXISTS idx_variants_pos;
       DROP INDEX IF EXISTS idx_variants_filters;
-      DROP INDEX IF EXISTS idx_variants_chr_pos_ref_alt;
       DROP INDEX IF EXISTS idx_vt_selected;
       DROP INDEX IF EXISTS idx_vt_transcript;
     `)
@@ -66,14 +64,11 @@ describe('import worker DB optimizations', () => {
 
     expect(droppedNames).not.toContain('idx_variants_gene')
     expect(droppedNames).toContain('idx_variants_case_id') // kept
-    expect(droppedNames).toContain('idx_vt_variant_id') // kept
 
     // Recreate indexes (simulating import end)
     db.exec(`
       CREATE INDEX IF NOT EXISTS idx_variants_gene ON variants(gene_symbol);
-      CREATE INDEX IF NOT EXISTS idx_variants_pos ON variants(chr, pos);
       CREATE INDEX IF NOT EXISTS idx_variants_filters ON variants(gnomad_af, cadd);
-      CREATE INDEX IF NOT EXISTS idx_variants_chr_pos_ref_alt ON variants(chr, pos, ref, alt);
       CREATE INDEX IF NOT EXISTS idx_vt_selected ON variant_transcripts(variant_id, is_selected);
       CREATE INDEX IF NOT EXISTS idx_vt_transcript ON variant_transcripts(transcript_id);
     `)

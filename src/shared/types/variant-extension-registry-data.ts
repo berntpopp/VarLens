@@ -4,7 +4,7 @@
  * This module holds the pure data + type definitions for the variant
  * extension registry so BOTH the main process and the renderer can import
  * it. SQL-emitting helpers (buildExtensionJoinClauses,
- * buildExtensionExistsClauses, translateExtensionFilter) live in
+ * buildExtensionCarrierConditions, translateExtensionFilter) live in
  * `src/main/database/variant-extension-registry.ts` which re-exports
  * everything from this module.
  *

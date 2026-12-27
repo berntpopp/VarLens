@@ -17,12 +17,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { makeVariant } from '../../utils/make-variant'
 
 import { DatabaseService } from '../../../src/main/database'
-import { AssociationDataBuilder } from '../../../src/main/database/AssociationDataBuilder'
 import { prepareStatements, streamInsertVcf } from '../../../src/main/workers/import-pipeline'
 import { POSTGRES_MIGRATIONS } from '../../../src/main/storage/postgres/migrations/definitions'
 import { PostgresMigrationRunner } from '../../../src/main/storage/postgres/migrations/PostgresMigrationRunner'
 import { PostgresCaseLifecycleRepository } from '../../../src/main/storage/postgres/PostgresCaseLifecycleRepository'
-import { PostgresAssociationDataBuilder } from '../../../src/main/storage/postgres/PostgresAssociationDataBuilder'
+import {
+  AssociationDataBuilder,
+  PostgresAssociationDataBuilder
+} from '../statistics/support/association-build'
 import { PostgresCohortSummaryRepository } from '../../../src/main/storage/postgres/PostgresCohortSummaryRepository'
 import { PostgresVariantReadRepository } from '../../../src/main/storage/postgres/PostgresVariantReadRepository'
 

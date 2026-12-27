@@ -372,6 +372,34 @@ describe('sanitizeLogMessage', () => {
     })
   })
 
+  describe('file paths', () => {
+    it.each([
+      ["ENOENT: no such file or directory, open '/data/Jane Example.vcf'", 'open'],
+      ["EPERM: operation not permitted, unlink 'C:\\\\Users\\\\x\\\\Example.db'", 'unlink'],
+      ["EACCES: permission denied, rename '/a/O'Example.db' -> '/b/O'Example.db'", 'rename']
+    ])('removes the path from %s', (message, operation) => {
+      const result = sanitizeLogMessage(message)
+      expect(result).toMatch(new RegExp(`${operation} '\\[REDACTED:PATH\\]'$`))
+      expect(result).not.toContain('Example')
+    })
+
+    it('removes the name of a file inside a ZIP archive', () => {
+      expect(
+        sanitizeLogMessage(
+          'IPC handler error: Corrupt ZIP archive entry "Example, Pat.vcf": ADM-ZIP: CRC32 mismatch'
+        )
+      ).toBe(
+        'IPC handler error: Corrupt ZIP archive entry "[REDACTED:PATH]": ADM-ZIP: CRC32 mismatch'
+      )
+    })
+
+    it('keeps quoted words that are no path', () => {
+      expect(sanitizeLogMessage("sort by 'gene' and 'pos/ref'")).toBe(
+        "sort by 'gene' and 'pos/ref'"
+      )
+    })
+  })
+
   describe('interaction with existing PHI redaction', () => {
     it('still redacts HGVS notation unchanged when no key/password present', () => {
       const result = sanitizeLogMessage('Variant c.123A>G found')

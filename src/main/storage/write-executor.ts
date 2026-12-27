@@ -7,6 +7,7 @@ import type {
 import type { MetricValue } from '../../shared/types/api'
 import type { FilterPresetCreate, FilterPresetUpdate } from '../../shared/types/filter-presets'
 import type { HpoTermFlags } from '../../shared/types/hpo-profile'
+import type { AnalysisGroupUpdates } from '../../shared/types/analysis-group-updates'
 import type { CreatePanelInput } from '../../shared/types/panels'
 import type {
   AnalysisGroupRole,
@@ -18,12 +19,13 @@ import type {
   PerCaseAnnotationUpdates,
   GlobalVariantCoords
 } from '../ipc/handlers/annotations-logic'
+import type { ExpectedValues, ExpectedValuesByVariant } from '../../shared/types/expected-values'
 import type { AuditAppendParams } from './audit-log-types'
 import type { TranscriptInsertRow } from '../../shared/types/transcript'
 import type { BuildReviewChoice } from '../../shared/types/build-review'
 import type { GenePhenotypeScore } from '../services/phenotype/hpo-similarity-db'
 
-export type StorageWriteTask =
+type WriteTask =
   /** Replace a case's stored phenotype scores (case-phenotype-scores.ts); null hash clears. */
   | {
       type: 'phenotype:replaceScores'
@@ -107,10 +109,20 @@ export type StorageWriteTask =
   | { type: 'case-metrics:delete'; params: [caseId: number, metricId: number] }
   | { type: 'panels:create'; params: [input: CreatePanelInput] }
   | {
+      type: 'panels:createWithGenes'
+      params: [input: CreatePanelInput, genes: Array<{ hgncId: string; symbol: string }>]
+    }
+  | {
       type: 'panels:update'
       params: [
         panelId: number,
-        updates: { name?: string; description?: string | null; version?: string | null }
+        updates: {
+          name?: string
+          description?: string | null
+          version?: string | null
+          /** Replaces the genes in the same transaction. */
+          genes?: Array<{ hgncId: string; symbol: string }>
+        }
       ]
     }
   | { type: 'panels:delete'; params: [panelId: number] }
@@ -140,7 +152,7 @@ export type StorageWriteTask =
     }
   | {
       type: 'analysis-groups:update'
-      params: [id: number, updates: { name?: string; description?: string | null }]
+      params: [id: number, updates: AnalysisGroupUpdates]
     }
   | { type: 'analysis-groups:delete'; params: [id: number] }
   | {
@@ -160,6 +172,13 @@ export type StorageWriteTask =
       type: 'transcripts:insertAndSwitch'
       params: [variantId: number, transcript: TranscriptInsertRow]
     }
+
+/** A write; with `expected` it is refused when something else is stored than the user has seen. */
+export type StorageWriteTask = WriteTask & {
+  expected?: ExpectedValues
+  /** For `annotations:batchUpsertPerCaseWithAudit`. */
+  expectedByVariant?: ExpectedValuesByVariant
+}
 
 export interface StorageWriteExecutor {
   execute(task: StorageWriteTask): Promise<unknown>

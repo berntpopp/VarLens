@@ -179,9 +179,14 @@ function syncPolling(): void {
 async function refresh(): Promise<void> {
   const { api } = useApiService()
   if (api?.jobs?.list === undefined) return
+  const known = jobs.value.filter(isActiveJob).map((job) => job.id)
   try {
     const list = unwrapIpcResult(await api.jobs.list())
-    if (Array.isArray(list)) for (const job of list) upsert(job)
+    if (!Array.isArray(list)) return
+    // A server restart forgets the jobs it interrupted.
+    for (const id of known) if (!list.some((job) => job.id === id)) dismiss(id)
+    for (const job of list) upsert(job)
+    syncPolling()
   } catch (error) {
     logService.warn(`Failed to refresh background jobs: ${formatError(error)}`, 'jobs')
   }

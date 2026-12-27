@@ -11,23 +11,24 @@
       style="max-width: 80px"
       @update:model-value="updateOperator"
     />
-    <v-text-field
+    <DecimalField
+      ref="field"
+      v-model:invalid="invalid"
       :model-value="value"
-      type="number"
-      density="compact"
-      variant="outlined"
-      hide-details
       placeholder="Value"
+      :integer="WHOLE_NUMBER_COLUMNS.has(key ?? '')"
+      :data-problem-key="key"
+      :aria-label="`${key ?? 'Filter'} value`"
       style="max-width: 140px"
       @update:model-value="updateValue"
     />
     <v-btn
-      v-if="modelValue !== undefined"
+      v-if="modelValue !== undefined || invalid"
       :icon="mdiClose"
       size="x-small"
       variant="text"
       density="compact"
-      :aria-label="`Clear ${meta?.key ?? 'filter'}`"
+      :aria-label="`Clear ${key ?? 'filter'}`"
       @click="clear"
     />
   </div>
@@ -54,6 +55,8 @@
  */
 import { ref, computed, watch } from 'vue'
 import { mdiClose } from '@mdi/js'
+import DecimalField from './DecimalField.vue'
+import { WHOLE_NUMBER_COLUMNS } from '../../utils/whole-number-columns'
 import type {
   ColumnFilter,
   ColumnFilterMeta,
@@ -63,11 +66,17 @@ import type {
 const props = defineProps<{
   modelValue?: ColumnFilter
   meta?: ColumnFilterMeta
+  /** The column, also known while its metadata loads. */
+  columnKey?: string
 }>()
 
 const emit = defineEmits<{
   'update:modelValue': [value: ColumnFilter | undefined]
 }>()
+
+const key = computed(() => props.columnKey ?? props.meta?.key)
+const field = ref<InstanceType<typeof DecimalField> | null>(null)
+const invalid = ref(false)
 
 const operatorItems: Array<{ value: ColumnFilterOperator; label: string }> = [
   { value: '>=', label: '≥' },
@@ -95,11 +104,11 @@ watch(
   }
 )
 
-const value = computed<number | undefined>(() => {
+const value = computed<number | null>(() => {
   const v = props.modelValue?.value
   if (typeof v === 'number') return v
   if (typeof v === 'string' && v !== '' && !Number.isNaN(Number(v))) return Number(v)
-  return undefined
+  return null
 })
 
 function updateOperator(nextOp: ColumnFilterOperator | null): void {
@@ -108,7 +117,7 @@ function updateOperator(nextOp: ColumnFilterOperator | null): void {
     return
   }
   selectedOperator.value = nextOp
-  if (value.value !== undefined) {
+  if (value.value !== null) {
     emit('update:modelValue', {
       operator: nextOp,
       value: value.value,
@@ -117,13 +126,11 @@ function updateOperator(nextOp: ColumnFilterOperator | null): void {
   }
 }
 
-function updateValue(v: string | null): void {
-  if (v === null || v === '') {
+function updateValue(num: number | null | undefined): void {
+  if (num === null || num === undefined) {
     emit('update:modelValue', undefined)
     return
   }
-  const num = Number(v)
-  if (Number.isNaN(num)) return
   emit('update:modelValue', {
     operator: selectedOperator.value,
     value: num,
@@ -132,6 +139,6 @@ function updateValue(v: string | null): void {
 }
 
 function clear(): void {
-  emit('update:modelValue', undefined)
+  field.value?.clear()
 }
 </script>

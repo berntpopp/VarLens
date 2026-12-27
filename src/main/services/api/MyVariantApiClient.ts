@@ -13,7 +13,7 @@ import Bottleneck from 'bottleneck'
 import { bareContig } from '../../../shared/utils/contig'
 import { canonicalGenomeBuildId } from '../../../shared/config/genome-builds.config'
 import { z } from 'zod'
-import { ApiCache } from './ApiCache'
+import type { ResponseCache } from './ApiCache'
 import { mainLogger } from '../MainLogger'
 import { API_CONFIG } from '../../../shared/config'
 import { apiFetch } from './http-fetch'
@@ -67,6 +67,10 @@ export function buildMyVariantHgvs(chr: string, pos: number, ref: string, alt: s
   const end = start + refBases.length - 1
   const range = start === end ? `${start}` : `${start}_${end}`
   return `chr${mvChr}:g.${range}delins${altBases}`
+}
+
+function myVariantCacheKey(assembly: 'hg38' | 'hg19', hgvs: string): string {
+  return `myvariant:${assembly}:${hgvs}`
 }
 
 /**
@@ -149,11 +153,11 @@ export interface MyVariantFetchError {
 export type MyVariantResult = MyVariantFetchResult | MyVariantFetchError
 
 export class MyVariantApiClient {
-  private cache: ApiCache
+  private cache: ResponseCache
   private limiter: Bottleneck
   private readonly baseUrl = 'https://myvariant.info/v1'
 
-  constructor(cache: ApiCache) {
+  constructor(cache: ResponseCache) {
     this.cache = cache
 
     // Courtesy rate limiting - 10 req/sec
@@ -180,30 +184,10 @@ export class MyVariantApiClient {
     assembly: 'hg38' | 'hg19' = 'hg38'
   ): Promise<MyVariantResult> {
     const hgvs = buildMyVariantHgvs(chr, pos, ref, alt)
-    const cacheKey = `myvariant:${assembly}:${hgvs}`
+    const cacheKey = myVariantCacheKey(assembly, hgvs)
 
-    // Check cache first
-    const cached = this.cache.get(cacheKey)
-    if (cached) {
-      try {
-        const data = MyVariantResponseSchema.parse(JSON.parse(cached.data))
-        return {
-          success: true,
-          scores: this.extractScores(data),
-          cacheInfo: {
-            cached: true,
-            cachedAt: cached.createdAt
-          }
-        }
-      } catch (e) {
-        // Cache corrupted, continue to fetch
-        mainLogger.warn(
-          `Corrupted myvariant cache entry for ${cacheKey}: ` +
-            (e instanceof Error ? e.message : String(e)),
-          'api'
-        )
-      }
-    }
+    const cached = await this.cachedScores(chr, pos, ref, alt, assembly)
+    if (cached !== null) return cached
 
     try {
       const rawResponse = await this.limiter.schedule(() => this.makeRequest(hgvs, assembly))
@@ -259,6 +243,10 @@ export class MyVariantApiClient {
   /**
    * Extract scores from myvariant.info response
    * Handles both single values and arrays (takes first/max as appropriate)
+   *
+   * dbNSFP lists one score and one prediction per transcript. A prediction is
+   * taken from the entry of the chosen score, or left out when the lists do
+   * not match up, so score and prediction never come from two transcripts.
    */
   extractScores(data: MyVariantResponse): MyVariantScores {
     const dbnsfp = data.dbnsfp
@@ -289,35 +277,57 @@ export class MyVariantApiClient {
       return val
     }
 
+    const predictionOf = (
+      score: number | null,
+      scores: number | number[] | undefined,
+      predictions: string | string[] | undefined
+    ): string | null => {
+      const scoreList = [scores ?? []].flat()
+      const predictionList = [predictions ?? []].flat()
+      if (score === null || scoreList.length !== predictionList.length) return null
+      return predictionList[scoreList.indexOf(score)] ?? null
+    }
+
+    // SIFT: lower is worse, so take min. PolyPhen: higher is worse, so take max.
+    const sift = dbnsfp?.sift
+    const siftScore = getMin(sift?.score)
+    const polyphen = dbnsfp?.polyphen2?.hdiv
+    const polyphenScore = getMax(polyphen?.score)
+
     return {
       revel_score: getFirst(dbnsfp?.revel?.score),
       cadd_phred: dbnsfp?.cadd?.phred ?? null,
-      // SIFT: lower is worse, so take min
-      sift_score: getMin(dbnsfp?.sift?.score),
-      sift_pred: getFirstStr(dbnsfp?.sift?.pred),
-      // PolyPhen: higher is worse, so take max
-      polyphen_score: getMax(dbnsfp?.polyphen2?.hdiv?.score),
-      polyphen_pred: getFirstStr(dbnsfp?.polyphen2?.hdiv?.pred),
+      sift_score: siftScore,
+      sift_pred: predictionOf(siftScore, sift?.score, sift?.pred),
+      polyphen_score: polyphenScore,
+      polyphen_pred: predictionOf(polyphenScore, polyphen?.score, polyphen?.pred),
       alphamissense_score: getFirst(dbnsfp?.alphamissense?.score),
       alphamissense_pred: getFirstStr(dbnsfp?.alphamissense?.pred)
     }
   }
 
-  /**
-   * Get cached response
-   */
-  getCached(cacheKey: string): { data: MyVariantResponse; createdAt: number } | null {
-    const cached = this.cache.get(cacheKey)
+  /** The stored scores of a variant, or null; same result shape as a fresh lookup. */
+  async cachedScores(
+    chr: string,
+    pos: number,
+    ref: string,
+    alt: string,
+    assembly: 'hg38' | 'hg19' = 'hg38'
+  ): Promise<MyVariantFetchResult | null> {
+    const cacheKey = myVariantCacheKey(assembly, buildMyVariantHgvs(chr, pos, ref, alt))
+    const cached = await this.cache.get(cacheKey)
     if (!cached) return null
 
     try {
       const data = MyVariantResponseSchema.parse(JSON.parse(cached.data))
-      return { data, createdAt: cached.createdAt }
+      return {
+        success: true,
+        scores: this.extractScores(data),
+        cacheInfo: { cached: true, cachedAt: cached.createdAt }
+      }
     } catch (e) {
       mainLogger.warn(
-        'Corrupted myvariant cache entry for ' +
-          cacheKey +
-          ': ' +
+        `Corrupted myvariant cache entry for ${cacheKey}: ` +
           (e instanceof Error ? e.message : String(e)),
         'api'
       )
@@ -325,7 +335,7 @@ export class MyVariantApiClient {
     }
   }
 
-  clearCache(): void {
-    this.cache.clearByPrefix('myvariant:')
+  async clearCache(): Promise<void> {
+    await this.cache.clearByPrefix('myvariant:')
   }
 }

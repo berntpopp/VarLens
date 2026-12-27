@@ -14,13 +14,13 @@
 import {
   test,
   expect,
-  _electron as electron,
   type ElectronApplication,
   type Page
 } from '@playwright/test'
 import { copyFileSync, unlinkSync, existsSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
+import { launchSeededApp, stubOpenDialog } from './helpers/seeded-app'
 
 // The large DB path — set via env var or skip the test
 const LARGE_DB_PATH = process.env.LARGE_DB
@@ -48,10 +48,7 @@ test.describe.serial('Startup performance with large database', () => {
 
     // Launch the app
     const t0 = performance.now()
-    app = await electron.launch({
-      args: ['./out/main/index.js'],
-      env: { ...process.env, NODE_ENV: 'production' }
-    })
+    app = await launchSeededApp('none')
     console.log(`[BENCH] Electron launch: ${ms(t0)}`)
 
     window = await app.firstWindow()
@@ -87,6 +84,10 @@ test.describe.serial('Startup performance with large database', () => {
   // eslint-disable-next-line no-empty-pattern
   test('opens the large database', async ({}) => {
     const t0 = performance.now()
+
+    // Only paths picked in a dialog may be opened.
+    await stubOpenDialog(app, WORK_DB_PATH)
+    await window.evaluate(async () => await window.api.database.selectFile())
 
     // Try opening via IPC and capture full error details
     const result = await window.evaluate(async (dbPath: string) => {

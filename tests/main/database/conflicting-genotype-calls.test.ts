@@ -9,7 +9,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { DatabaseService } from '../../../src/main/database'
-import { AssociationDataBuilder } from '../../../src/main/database/AssociationDataBuilder'
+import { AssociationDataBuilder } from '../statistics/support/association-build'
 import { gtCallKeySql } from '../../../src/shared/sql/genotype-dosage'
 import { genotypeCallKey } from '../../../src/shared/utils/genotype'
 import { makeVariant } from '../../utils/make-variant'
@@ -69,14 +69,6 @@ describe('conflicting duplicate genotype calls on SQLite', () => {
           conflicting_calls: 1,
           no_called_alleles: 0
         })
-
-        // The legacy per-case paths subtract and add the same call.
-        service.cohortSummary.incrementalRemove(caseId)
-        expect(service.database.prepare('SELECT 1 FROM cohort_variant_summary').get()).toBe(
-          undefined
-        )
-        service.cohortSummary.incrementalAdd(caseId)
-        expect(counts()).toEqual(expected)
       })
     }
   }

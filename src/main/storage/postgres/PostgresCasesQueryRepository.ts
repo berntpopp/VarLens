@@ -2,6 +2,7 @@ import type { Pool } from 'pg'
 
 import type { CaseWithCohorts, PaginatedResult } from '../../../shared/types/database'
 import type { ValidatedCaseSearchParams } from '../../../shared/types/ipc-schemas'
+import { escapeLikePattern } from '../../database/search/search-clause-emitter'
 import { quoteIdentifier } from './identifiers'
 import { runNamed } from './named-query'
 
@@ -48,12 +49,16 @@ export class PostgresCasesQueryRepository {
     }
 
     if (searchTerm !== undefined && searchTerm !== '') {
-      values.push(`%${searchTerm}%`)
-      whereClauses.push(`c.name ILIKE $${values.length}`)
+      values.push(`%${escapeLikePattern(searchTerm)}%`)
+      whereClauses.push(`c.name ILIKE $${values.length} ESCAPE '\\'`)
     }
 
     const orderColumn =
-      sortBy === 'name' ? 'c.name' : sortBy === 'variant_count' ? 'c.variant_count' : 'c.created_at'
+      sortBy === 'name'
+        ? 'c.name COLLATE "C"'
+        : sortBy === 'variant_count'
+          ? 'c.variant_count'
+          : 'c.created_at'
     const orderDirection = sortOrder === 'asc' ? 'ASC' : 'DESC'
     const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : ''
 

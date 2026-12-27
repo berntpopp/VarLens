@@ -1,5 +1,5 @@
 <template>
-  <div class="acmg-classification-panel">
+  <div ref="rootRef" class="acmg-classification-panel">
     <AcmgSummaryBar
       :effective-classification="effectiveClassification"
       :classification-result="classificationResult"
@@ -10,6 +10,29 @@
       @auto-suggest="handleAutoSuggest"
       @override="handleOverride"
     />
+
+    <!-- Older rules, or a class set by hand: the saved class is kept until someone decides -->
+    <v-alert
+      v-if="differingDerivedClass !== null"
+      type="info"
+      variant="tonal"
+      density="compact"
+      class="text-body-small mb-3"
+      data-testid="acmg-kept-class"
+    >
+      The saved class is {{ storedClassification ?? 'not set' }}, but by the current rules these
+      criteria give {{ differingDerivedClass }}. The saved class stays until you change a criterion,
+      its strength or the class.
+      <v-btn
+        size="small"
+        variant="text"
+        class="px-1"
+        data-testid="acmg-use-derived"
+        @click="handleUseDerived"
+      >
+        Use {{ differingDerivedClass }}
+      </v-btn>
+    </v-alert>
 
     <!-- A class set against the evidence is saved only with a reason (#567) -->
     <v-textarea
@@ -140,30 +163,17 @@
     />
 
     <!-- Confirm step: evidence edits stay a draft until applied -->
-    <div
+    <AcmgApplyBar
       v-if="pending !== null"
-      class="acmg-apply-bar d-flex align-center flex-wrap ga-2 mt-3 pa-2"
-      role="region"
-      aria-label="Unsaved ACMG changes"
-      data-testid="acmg-apply-bar"
-    >
-      <span class="text-body-small flex-grow-1">
-        <strong>Unsaved:</strong> {{ pendingSummary }}
-      </span>
-      <v-btn size="small" variant="text" data-testid="acmg-discard" @click="discardPending">
-        Discard
-      </v-btn>
-      <v-btn
-        size="small"
-        color="primary"
-        variant="flat"
-        data-testid="acmg-apply"
-        :disabled="overrideReasonMissing"
-        @click="applyPending"
-      >
-        Apply classification
-      </v-btn>
-    </div>
+      :summary="pendingSummary"
+      :class-change="classChange"
+      :conflict="conflict"
+      :can-replace="isConflictRead"
+      :incomplete="overrideReasonMissing"
+      @apply="applyPending()"
+      @replace="applyPending(true)"
+      @discard="discardPending"
+    />
 
     <!-- Asked before the selection moves off a variant with an unsaved draft -->
     <v-dialog
@@ -177,8 +187,20 @@
         <v-card-title id="acmg-leave-title">Unsaved ACMG changes</v-card-title>
         <v-card-text>
           {{ pendingSummary }} has not been applied. Apply it before leaving this variant?
+          <strong v-if="conflict !== null" v-take-lost-focus class="d-block mt-2">{{
+            conflict
+          }}</strong>
+          <strong v-if="classChange !== null" class="d-block mt-2">{{ classChange }}</strong>
         </v-card-text>
         <v-card-actions>
+          <v-btn
+            v-if="conflict !== null"
+            data-testid="acmg-leave-replace"
+            :disabled="!isConflictRead"
+            @click="answerLeave('replace')"
+          >
+            Replace with mine
+          </v-btn>
           <v-spacer />
           <v-btn data-testid="acmg-leave-cancel" @click="answerLeave('cancel')">Cancel</v-btn>
           <v-btn data-testid="acmg-leave-discard" @click="answerLeave('discard')">Discard</v-btn>
@@ -186,6 +208,7 @@
             color="primary"
             variant="flat"
             data-testid="acmg-leave-apply"
+            :disabled="conflict !== null"
             @click="answerLeave('apply')"
           >
             Apply
@@ -200,10 +223,16 @@
 import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { AppStateKey } from '../composables/useAppState'
 import {
+  describeClassChange,
+  draftAsText,
   evidenceFingerprint,
   hasMeaningfulAcmgEvidence,
   summarizeAcmgDraft
 } from '../utils/acmg/acmg-undo'
+import { useAcmgDraftConflict } from '../composables/useAcmgDraftConflict'
+import { vTakeLostFocus } from '../composables/lost-focus'
+import { useReadPause } from '../composables/useReadPause'
+import { useUnsavedText } from '../composables/useTypedText'
 import { ACMG_STRENGTH_COLORS, type AcmgClassification } from '../../../shared/config/domain.config'
 import type { AcmgCode, EvidenceStrength, AcmgEvidenceCode } from '../utils/acmg/types'
 import {
@@ -215,6 +244,7 @@ import {
 import type { VariantAnnotationData } from '../utils/acmg/acmg-suggestions'
 import { useAcmgEvidence } from '../composables/useAcmgEvidence'
 import { OVERRIDE_REASON_REQUIRED } from '../../../shared/acmg/acmg-evidence'
+import AcmgApplyBar from './acmg/AcmgApplyBar.vue'
 import AcmgSummaryBar from './acmg/AcmgSummaryBar.vue'
 import AcmgEvidenceGrid from './acmg/AcmgEvidenceGrid.vue'
 import { mdiChevronDown } from '@mdi/js'
@@ -229,8 +259,12 @@ interface AcmgDraft {
 const props = defineProps<{
   /** Current acmg_evidence JSON string from database */
   evidenceJson: string | null
+  /** The class stored with that evidence */
+  storedClassification: AcmgClassification | null
   /** Variant annotation data for auto-suggestions */
   variantData: VariantAnnotationData | null
+  /** Names the variant where the panel itself is out of sight */
+  variantLabel?: string
   /** Stable identifier for variant identity across annotation/refresh updates */
   variantKey?: string | null
   /** Persists an applied draft; the draft stays pending unless it resolves true. */
@@ -249,6 +283,7 @@ const {
   isOverride,
   overrideClassification,
   overrideReason,
+  overrideReasonMissing,
   classificationResult,
   effectiveClassification,
   toggleCode,
@@ -256,14 +291,16 @@ const {
   setCodeStrength,
   applySuggestions,
   setOverride,
-  loadState,
+  decision,
+  differingDerivedClass,
+  useDerived,
+  loadSaved,
+  loadDraft,
+  markSaved,
   serialize,
   isCodeActive,
   isCodeSuggested
 } = useAcmgEvidence()
-
-/** The server refuses such a save too (shared/acmg/acmg-evidence.ts). */
-const overrideReasonMissing = computed(() => isOverride.value && overrideReason.value.trim() === '')
 
 /** All confirmed active codes (pathogenic + benign) for the strength adjustment row */
 const activeCodes = computed((): AcmgEvidenceCode[] => [
@@ -360,6 +397,11 @@ function handleOverride(classification: AcmgClassification | null): void {
   emitChange()
 }
 
+function handleUseDerived(): void {
+  useDerived.value = true
+  emitChange()
+}
+
 /**
  * Confirm step: criterion clicks, strength changes, overrides and notes build
  * a draft; nothing is written (and no classification changes in the table)
@@ -378,7 +420,17 @@ const pendingSummary = computed(() =>
   })
 )
 
+const classChange = computed(() =>
+  describeClassChange(props.storedClassification, effectiveClassification.value)
+)
+
+const isSaving = ref(false)
+const drafted = () => (pending.value === null ? undefined : effectiveClassification.value)
+const { conflict, noteStored } = useAcmgDraftConflict(props, drafted, isSaving)
+const isConflictRead = useReadPause(() => conflict.value)
+
 function emitChange(): void {
+  if (pending.value === null) noteStored()
   const evidenceJson = serialize()
   pending.value =
     evidenceFingerprint(evidenceJson) === baselineJson
@@ -388,39 +440,56 @@ function emitChange(): void {
 
 let variantEpoch = 0
 
-async function applyPending(): Promise<void> {
+/** Also true once a save that was not answered in time turned out to be stored. */
+const isStored = (draft: AcmgDraft): boolean =>
+  draft.classification === props.storedClassification &&
+  evidenceFingerprint(draft.evidenceJson) === evidenceFingerprint(props.evidenceJson)
+
+/** `replace`: also what somebody else stored since the draft was begun. */
+async function applyPending(replace = false): Promise<void> {
   emitChange()
   const draft = pending.value
-  if (draft === null) return
+  if (draft === null || isSaving.value || (conflict.value !== null && !replace)) return
   if (overrideReasonMissing.value) {
     appState?.showSnack(OVERRIDE_REASON_REQUIRED, 'error')
     return
   }
+  const draftDecision = decision.value
+  const takesDerived = useDerived.value
   if (props.save) {
     const epochAtStart = variantEpoch
-    const saved = await props.save(draft)
+    isSaving.value = true
+    const saved = await props.save(draft).finally(() => (isSaving.value = false))
     await nextTick()
     // Another variant was opened while saving (including A -> B -> A): its state is already loaded.
     if (variantEpoch !== epochAtStart) return
-    if (!saved) {
+    if (!saved && !isStored(draft)) {
       // The failed write's rollback reloaded the saved evidence: put the draft back.
-      loadState(draft.evidenceJson)
-      pending.value = draft
-      appState?.showSnack('Failed to save ACMG classification', 'error')
-      return
+      if (pending.value === null) loadDraft(draft.evidenceJson, takesDerived)
+      pending.value ??= draft
+      return // the save has told the user why
     }
   } else {
     emit('change', draft)
   }
+  markSaved(draft.classification, draftDecision)
   baselineJson = evidenceFingerprint(draft.evidenceJson)
   pending.value = null
+  emitChange() // what was chosen or typed while saving is a new draft
 }
 
 function discardPending(): void {
   pending.value = null
-  loadState(props.evidenceJson)
+  loadSaved(props.evidenceJson, props.storedClassification)
   baselineJson = evidenceFingerprint(serialize())
 }
+
+const rootRef = ref<HTMLElement | null>(null)
+useUnsavedText(rootRef, () =>
+  pending.value === null
+    ? null
+    : draftAsText(props.variantLabel, pendingSummary.value, pending.value.evidenceJson)
+)
 
 const leavePrompt = ref(false)
 let resolveLeave: ((leave: boolean) => void) | null = null
@@ -446,15 +515,15 @@ function settleLeave(leave: boolean): void {
   resolveLeave = null
 }
 
-async function answerLeave(answer: 'apply' | 'discard' | 'cancel'): Promise<void> {
+async function answerLeave(answer: 'apply' | 'replace' | 'discard' | 'cancel'): Promise<void> {
   const resolve = resolveLeave
   if (resolve === null) return // already answered (double click)
   // Taken before the save: its evidence reload must not settle the prompt early.
   resolveLeave = null
   leavePrompt.value = false
   try {
-    if (answer === 'apply') await applyPending()
-    else if (answer === 'discard') discardPending()
+    if (answer === 'discard') discardPending()
+    else if (answer !== 'cancel') await applyPending(answer === 'replace')
   } catch {
     appState?.showSnack('Failed to save ACMG classification', 'error')
   } finally {
@@ -470,11 +539,12 @@ function onLeaveKeydown(e: KeyboardEvent): void {
   void answerLeave('cancel')
 }
 
-// Load state when evidence JSON or variant identity changes.
+// Load state when evidence JSON, stored class or variant identity changes.
 // Watching variantData ensures we reset when switching between variants
 // that both have null evidence (where evidenceJson alone wouldn't trigger).
 watch(
-  () => [props.evidenceJson, props.variantData, props.variantKey] as const,
+  () =>
+    [props.evidenceJson, props.variantData, props.variantKey, props.storedClassification] as const,
   (_, old) => {
     // Same variant (late annotation load, a save's own reload): the draft and its prompt stay.
     const isSameVariant =
@@ -487,12 +557,15 @@ watch(
     }
     if (isSameVariant) {
       emitChange()
-      if (props.evidenceJson === old[0]) return
+      if (props.evidenceJson === old[0] && props.storedClassification === old[3]) return
     }
-    const draft = isSameVariant ? pending.value : null
-    loadState(props.evidenceJson)
+    // While it is being saved, the draft is only shown as if it were stored.
+    const isDraft = pending.value !== null && (isSaving.value || !isStored(pending.value))
+    const draft = isSameVariant && isDraft ? pending.value : null
+    const takesDerived = useDerived.value
+    loadSaved(props.evidenceJson, props.storedClassification)
     baselineJson = evidenceFingerprint(serialize())
-    if (draft !== null) return loadState(draft.evidenceJson)
+    if (draft !== null) return loadDraft(draft.evidenceJson, takesDerived)
     pending.value = null
     settleLeave(true)
   },
@@ -513,11 +586,5 @@ defineExpose({
 <style scoped>
 .acmg-classification-panel {
   font-size: 0.8125rem;
-}
-
-.acmg-apply-bar {
-  border: 1px solid rgb(var(--v-theme-primary));
-  border-radius: 4px;
-  background: color-mix(in srgb, rgb(var(--v-theme-primary)) 8%, rgb(var(--v-theme-surface)));
 }
 </style>

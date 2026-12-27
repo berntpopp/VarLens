@@ -1,8 +1,10 @@
 import { wrapHandler } from '../errorHandler'
+import { PanelUpdateSchema } from '../../../shared/api/schemas/panels'
+import { expectedArgument } from '../expected-argument'
+import { InvalidParametersError } from '../errors'
 import type { HandlerDependencies } from '../types'
 import {
   PanelCreateSchema,
-  PanelUpdateSchema,
   PanelGenesSchema,
   PanelActivateSchema,
   PanelDeactivateSchema,
@@ -17,13 +19,14 @@ import {
   StringDbGenerateSchema,
   PanelExportBedSchema
 } from '../../../shared/types/ipc-schemas'
+import { identifierProblem } from '../../../shared/api/schemas/identifier'
 import { mainLogger } from '../../services/MainLogger'
 import { getGeneReferenceDb } from '../../database/geneReferenceLoader'
 import { PanelAppClient } from '../../services/api/PanelAppClient'
 import { StringDbClient } from '../../services/api/StringDbClient'
 import { dialog } from 'electron'
-import { writeFile } from 'fs/promises'
 import { assertNotDatabaseFile } from '../../security/database-path-allowlist'
+import { onDriveWhileItAnswers } from '../../services/drive/drive-watch'
 import {
   listPanels,
   getPanelWithGenes,
@@ -31,8 +34,7 @@ import {
   getActivePanelsForCase,
   validateSymbols,
   autocomplete,
-  searchPanelApp,
-  generateBedContent
+  searchPanelApp
 } from './panels-logic'
 import {
   importPanelAppForSession,
@@ -43,7 +45,7 @@ import {
 /**
  * Panel and gene reference IPC handlers
  */
-export function registerPanelHandlers({ ipcMain, getDb, getDbManager }: HandlerDependencies): void {
+export function registerPanelHandlers({ ipcMain, getDbManager }: HandlerDependencies): void {
   // ============================================================
   // Panel CRUD
   // ============================================================
@@ -80,7 +82,7 @@ export function registerPanelHandlers({ ipcMain, getDb, getDbManager }: HandlerD
     })
   })
 
-  ipcMain.handle('panels:update', async (_event, params: unknown) => {
+  ipcMain.handle('panels:update', async (_event, params: unknown, expected: unknown) => {
     return wrapHandler(async () => {
       const validated = PanelUpdateSchema.safeParse(params)
       if (!validated.success) {
@@ -95,15 +97,17 @@ export function registerPanelHandlers({ ipcMain, getDb, getDbManager }: HandlerD
           {
             name: validated.data.name,
             description: validated.data.description,
-            version: validated.data.version
+            version: validated.data.version,
+            genes: validated.data.genes
           }
-        ]
+        ],
+        expected: expectedArgument('panels:update', expected)
       })
       return result
     })
   })
 
-  ipcMain.handle('panels:delete', async (_event, id: unknown) => {
+  ipcMain.handle('panels:delete', async (_event, id: unknown, expected: unknown) => {
     return wrapHandler(async () => {
       const validated = PanelIdSchema.safeParse(id)
       if (!validated.success) {
@@ -111,7 +115,11 @@ export function registerPanelHandlers({ ipcMain, getDb, getDbManager }: HandlerD
         throw new Error('Invalid panel ID')
       }
       const session = getDbManager().getCurrentSession()
-      await session.getWriteExecutor().execute({ type: 'panels:delete', params: [validated.data] })
+      await session.getWriteExecutor().execute({
+        type: 'panels:delete',
+        params: [validated.data],
+        expected: expectedArgument('panels:delete', expected)
+      })
       return { success: true }
     })
   })
@@ -135,17 +143,21 @@ export function registerPanelHandlers({ ipcMain, getDb, getDbManager }: HandlerD
   // Panel Genes
   // ============================================================
 
-  ipcMain.handle('panels:setGenes', async (_event, params: unknown) => {
+  ipcMain.handle('panels:setGenes', async (_event, params: unknown, expected: unknown) => {
     return wrapHandler(async () => {
       const validated = PanelGenesSchema.safeParse(params)
       if (!validated.success) {
         mainLogger.error(`Invalid panels:setGenes params: ${validated.error.message}`, 'panels')
-        throw new Error('Invalid panel genes parameters')
+        throw new InvalidParametersError(
+          'Invalid panel genes parameters',
+          identifierProblem(validated.error)
+        )
       }
       const session = getDbManager().getCurrentSession()
       await session.getWriteExecutor().execute({
         type: 'panels:setGenes',
-        params: [validated.data.panelId, validated.data.genes]
+        params: [validated.data.panelId, validated.data.genes],
+        expected: expectedArgument('panels:setGenes', expected)
       })
       return { success: true }
     })
@@ -331,10 +343,7 @@ export function registerPanelHandlers({ ipcMain, getDb, getDbManager }: HandlerD
       // Generate BED content (pure logic)
       const geneRef = getGeneReferenceDb()
       const session = getDbManager().getCurrentSession()
-      const bed =
-        session.capabilities.backend === 'postgres'
-          ? await generateBedContentForSession(session, panelId, assembly, paddingBp, geneRef)
-          : generateBedContent(panelId, assembly, paddingBp, getDb, geneRef)
+      const bed = await generateBedContentForSession(session, panelId, assembly, paddingBp, geneRef)
 
       // Show save dialog (Electron-specific, stays in handler)
       const { canceled, filePath } = await dialog.showSaveDialog({
@@ -349,13 +358,13 @@ export function registerPanelHandlers({ ipcMain, getDb, getDbManager }: HandlerD
       if (canceled || !filePath) {
         return { success: false, path: undefined, cancelled: true }
       }
-      assertNotDatabaseFile(filePath, getDbManager)
+      await assertNotDatabaseFile(filePath, getDbManager)
 
       // Write BED file (I/O stays in handler)
-      await writeFile(filePath, bed.lines.join('\n') + '\n', 'utf-8')
+      await onDriveWhileItAnswers('writeTextFile', filePath, bed.lines.join('\n') + '\n')
 
       mainLogger.info(
-        `Exported BED file for panel "${bed.panelName}" (${bed.geneCount} genes) to ${filePath}`,
+        `Exported BED file for panel "${bed.panelName}" (${bed.geneCount} genes)`,
         'panels'
       )
 

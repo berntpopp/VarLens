@@ -8,11 +8,8 @@ import {
 } from '../../main/services/api/schemas/protein-response'
 import { HpoAutocompleteResponseSchema } from '../../main/services/api/schemas/hpo-response'
 import { normalizeChromosome } from '../../main/services/api/VepApiClient'
-import {
-  VepResponseSchema,
-  type VepResponse,
-  type VepTranscriptConsequence
-} from '../../main/services/api/schemas/vep-response'
+import { VepResponseSchema } from '../../main/services/api/schemas/vep-response'
+import { selectPreferredVepTranscript } from '../../shared/utils/vep-transcript'
 import type {
   GeneStructureResult,
   ProteinDomain,
@@ -82,7 +79,7 @@ export function buildVepFixtureResponse(
       cached: false,
       cachedAt: null
     },
-    preferredTranscript: selectPreferredTranscript(data),
+    preferredTranscript: selectPreferredVepTranscript(data[0]?.transcript_consequences ?? []),
     allTranscripts: data[0]?.transcript_consequences ?? []
   }
 }
@@ -170,16 +167,6 @@ export function buildGeneStructureFixtureResponse(geneSymbol: string): GeneStruc
     },
     cacheInfo: { cached: false }
   }
-}
-
-function selectPreferredTranscript(data: VepResponse): VepTranscriptConsequence | null {
-  const transcripts = data[0]?.transcript_consequences
-  if (!transcripts || transcripts.length === 0) return null
-  return (
-    transcripts.find((transcript) => transcript.mane_select !== undefined) ??
-    transcripts.find((transcript) => transcript.canonical === 1) ??
-    transcripts[0]
-  )
 }
 
 function extractDomains(

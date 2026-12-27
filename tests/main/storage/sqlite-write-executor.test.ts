@@ -46,6 +46,16 @@ describe('SqliteWriteExecutor', () => {
     expect(databaseService.metadata.deleteCaseExternalId).toHaveBeenCalledWith(1, 'MRN')
   })
 
+  it('refuses a bare case delete, which would leave the cohort summary wrong', async () => {
+    const deleteCase = vi.fn()
+    const executor = new SqliteWriteExecutor({ cases: { deleteCase } } as never)
+
+    await expect(executor.execute({ type: 'cases:delete', params: [1] })).rejects.toThrow(
+      'not a SQLite write task'
+    )
+    expect(deleteCase).not.toHaveBeenCalled()
+  })
+
   it('rejects audit metadata instead of silently dropping it', async () => {
     const databaseService = {
       auditLog: {

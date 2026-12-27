@@ -105,8 +105,14 @@ describe('case-comments preload domain behavior', () => {
       'Interpretation',
       'New interpretation'
     )
-    expect(invoke).toHaveBeenNthCalledWith(3, 'case-comments:update', 2, 'Lab result updated')
-    expect(invoke).toHaveBeenNthCalledWith(4, 'case-comments:delete', 2)
+    expect(invoke).toHaveBeenNthCalledWith(
+      3,
+      'case-comments:update',
+      2,
+      'Lab result updated',
+      undefined
+    )
+    expect(invoke).toHaveBeenNthCalledWith(4, 'case-comments:delete', 2, undefined)
   })
 
   it('preload index preserves case-comments transport results when exposing window.api', async () => {
@@ -168,6 +174,6 @@ describe('case-comments preload domain behavior', () => {
 
     expect(invoke).toHaveBeenCalledWith('case-comments:list', 5)
     expect(invoke).toHaveBeenCalledWith('case-comments:create', 5, 'Clinical Note', 'Test comment')
-    expect(invoke).toHaveBeenCalledWith('case-comments:delete', 1)
+    expect(invoke).toHaveBeenCalledWith('case-comments:delete', 1, undefined)
   })
 })

@@ -8,6 +8,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { withSetup } from '../../utils/test-helpers'
 import { createMockApi } from '../../utils/mock-api'
 import { useAssociation } from '@renderer/composables/useAssociation'
+import { UNGROUPED_CONSEQUENCE_TERMS } from '@renderer/utils/filters/offeredValues'
 import { ErrorCode } from '../../../src/shared/types/errors'
 import { installCapabilities } from '../helpers/capabilities'
 
@@ -63,6 +64,20 @@ describe('useAssociation', () => {
       code: ErrorCode.DB_ERROR,
       userMessage: 'Could not run association'
     })
+  })
+
+  it('resumeAssociation is silent while nothing was found, and reports what then fails', async () => {
+    const failure = { code: ErrorCode.FORBIDDEN, message: 'no', userMessage: 'Not allowed.' }
+    window.api.cohort.resumeAssociation.mockResolvedValueOnce(failure)
+    const [result, appInstance] = withSetup(() => useAssociation())
+    app = appInstance
+    await expect(result.resumeAssociation(vi.fn())).resolves.toBeNull()
+
+    window.api.cohort.resumeAssociation.mockImplementationOnce(async (onFound) => {
+      onFound({ config: {} as never, progress: { completed: 0, total: 0 } })
+      return failure
+    })
+    await expect(result.resumeAssociation(vi.fn())).rejects.toMatchObject(failure)
   })
 
   it('cancelAssociation calls api.cohort.cancelAssociation', () => {
@@ -171,7 +186,8 @@ describe('useAssociation', () => {
           affected_status: 'affected',
           sex: 'male',
           cohort_ids: [20],
-          genome_build: 'GRCh38'
+          genome_build: 'GRCh38',
+          created_at: 2
         },
         {
           id: 2,
@@ -179,7 +195,8 @@ describe('useAssociation', () => {
           affected_status: 'unaffected',
           sex: 'female',
           cohort_ids: [10],
-          genome_build: 'GRCh37'
+          genome_build: 'GRCh37',
+          created_at: 1
         }
       ],
       total_count: 2
@@ -197,6 +214,8 @@ describe('useAssociation', () => {
     expect((window.api.cases as any).query).toHaveBeenCalledWith({
       limit: 1000,
       offset: 0,
+      sort_by: 'name',
+      sort_order: 'asc',
       _count_needed: false
     })
     expect(window.api.caseMetadata.getFullMetadata).not.toHaveBeenCalled()
@@ -222,5 +241,60 @@ describe('useAssociation', () => {
       { id: 10, name: 'Controls' },
       { id: 20, name: 'Cases' }
     ])
+  })
+
+  it('loads every case of a database with more than one page of cases', async () => {
+    const stored = Array.from({ length: 2500 }, (_, i) => ({
+      id: i + 1,
+      name: `case${String(i).padStart(5, '0')}`,
+      created_at: 1000 + (i % 3)
+    }))
+    const query = vi.fn(({ limit, offset }: { limit: number; offset: number }) => {
+      // A case imported while loading shifts the later pages by one row.
+      const from = offset === 0 ? 0 : offset - 1
+      return Promise.resolve({ data: stored.slice(from, from + limit), total_count: 2500 })
+    })
+    Object.assign(window.api.cases, { query })
+    window.api.caseMetadata.listCohorts.mockResolvedValue([])
+
+    const [result, appInstance] = withSetup(() => useAssociation())
+    app = appInstance
+    const { cases } = await result.loadCasesWithMetadata()
+    expect(cases).toHaveLength(2500)
+    expect(new Set(cases.map((c) => c.id)).size).toBe(2500)
+    // Newest first, as before.
+    expect(cases[0]!.id % 3).toBe(0)
+  })
+
+  it('offers the single terms of the stored consequences', async () => {
+    const getColumnMeta = vi.fn().mockResolvedValue([
+      { key: 'consequence', dataType: 'text', distinctCount: 1, distinctValues: ['HIGH'] },
+      {
+        key: 'func',
+        dataType: 'text',
+        distinctCount: 2,
+        distinctValues: ['missense_variant&splice_region_variant', 'missense_variant']
+      }
+    ])
+    Object.assign(window.api.cohort, { getColumnMeta })
+    const [result, appInstance] = withSetup(() => useAssociation())
+    app = appInstance
+    expect(await result.loadConsequenceTerms()).toEqual([
+      'missense_variant',
+      'splice_region_variant'
+    ])
+  })
+
+  it('offers the standard terms when the metadata lists none or fails', async () => {
+    const [result, appInstance] = withSetup(() => useAssociation())
+    app = appInstance
+    const getColumnMeta = vi
+      .fn()
+      .mockResolvedValueOnce([{ key: 'func', dataType: 'text', distinctCount: 51 }])
+      .mockRejectedValue(new Error('no metadata'))
+    Object.assign(window.api.cohort, { getColumnMeta })
+    // The list of the filter drawers.
+    expect(await result.loadConsequenceTerms()).toEqual(UNGROUPED_CONSEQUENCE_TERMS)
+    expect(await result.loadConsequenceTerms()).toEqual(UNGROUPED_CONSEQUENCE_TERMS)
   })
 })

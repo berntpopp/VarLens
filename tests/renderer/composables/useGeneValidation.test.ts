@@ -200,17 +200,19 @@ describe('useGeneValidation', () => {
       expect(result.validationResults.value).toEqual([])
     })
 
-    it('handles validation error gracefully', async () => {
+    it('rejects when the check fails and keeps the shown results', async () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      ;(window.api as any).panels.validateSymbols.mockRejectedValue(new Error('DB error'))
+      const validate = (window.api as any).panels.validateSymbols
+      const known = [{ input: 'TP53', status: 'approved', symbol: 'TP53', hgncId: 'HGNC:11998' }]
+      validate.mockResolvedValueOnce(known).mockRejectedValueOnce(new Error('DB error'))
 
       const [result, appInstance] = withSetup(() => useGeneValidation())
       app = appInstance
 
-      const returned = await result.validateSymbols(['BRCA1'])
+      await result.validateSymbols(['TP53'])
+      await expect(result.validateSymbols(['BRCA1'])).rejects.toThrow('DB error')
 
-      expect(returned).toEqual([])
-      expect(result.validationResults.value).toEqual([])
+      expect(result.validationResults.value).toEqual(known)
       expect(result.validating.value).toBe(false)
       expect(logService.error).toHaveBeenCalledWith(
         expect.stringContaining('Failed to validate gene symbols:'),

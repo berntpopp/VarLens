@@ -43,6 +43,35 @@ describe('web dispatcher: auto-route argument schemas', () => {
     expect(Object.keys(AUTO_ROUTE_ARG_SCHEMAS).filter((key) => !served.has(key))).toEqual([])
   })
 
+  const tooLong = 'x'.repeat(201)
+
+  test.each<[string, unknown[], string]>([
+    ['case-metadata/assignHpoTerm', [1, tooLong, 'Seizure'], 'The HPO ID'],
+    ['case-metadata/upsertExternalId', [1, tooLong, 'A1'], 'The type of the external ID'],
+    ['panels/setGenes', [1, [{ hgncId: tooLong, symbol: 'BRCA1' }]], 'The HGNC ID of a gene']
+  ])('%s refuses an identifier Postgres cannot index and says which', async (path, args, name) => {
+    const { response, writeExecute } = await call(path, args)
+
+    expect(response.statusCode).toBe(400)
+    expect(response.json()).toMatchObject({
+      code: 'INVALID_PARAMETERS',
+      userMessage: `${name} is too long. It can have at most 200 characters.`
+    })
+    expect(writeExecute).not.toHaveBeenCalled()
+  })
+
+  test.each<[string, unknown[]]>([
+    ['case-metadata/removeHpoTerm', [1, tooLong]],
+    ['case-metadata/deleteExternalId', [1, tooLong]],
+    // Saved filter views are stored as an external ID value, which has no index.
+    ['case-metadata/upsertExternalId', [1, 'varlens.case-filter-snapshot', 'x'.repeat(5000)]]
+  ])('%s still accepts long text where nothing limits it', async (path, args) => {
+    const { response, writeExecute } = await call(path, args)
+
+    expect(response.statusCode).toBe(200)
+    expect(writeExecute).toHaveBeenCalledWith({ type: path.replace('/', ':'), params: args })
+  })
+
   test.each<[string, unknown[]]>([
     ['case-metadata/get', [{}]],
     ['case-metadata/get', [-1]],
@@ -100,9 +129,6 @@ describe('web dispatcher: auto-route argument schemas', () => {
     ['cases:resolveBuildReviews', [[{ caseId: 7, build: 'GRCh37' }]]],
     ['case-metadata:get', [7]],
     ['case-metadata:listCohorts', []],
-    ['case-metadata:getCohortByName', ['Epilepsy trios']],
-    ['case-metadata:getCaseCohorts', [7]],
-    ['case-metadata:getHpoTerms', [7]],
     ['case-metadata:getDataInfo', [7]],
     ['case-metadata:listExternalIds', [7]],
     ['case-metadata:distinctHpoTerms', []],
@@ -150,7 +176,6 @@ describe('web dispatcher: auto-route argument schemas', () => {
     ['tags:removeVariantTag', [7, 1234, 5]],
     ['tags:setVariantTags', [7, 1234, [5, 6]]],
     ['annotations:getPerCase', [7, 1234]],
-    ['annotations:deletePerCase', [7, 1234]],
     [
       'annotations:batchGet',
       [7, [{ chr: 'chr17', pos: 43045712, ref: 'T', alt: 'C', variantId: 1234 }]]
@@ -228,6 +253,15 @@ describe('web dispatcher: auto-route argument schemas', () => {
       type: 'tags:create',
       params: ['Reviewed', '#00ff00']
     })
+  })
+
+  test.each([
+    ['panels/setGenes', [1, [{ hgncId: 'HGNC:1100', symbol: 'BRCA1' }]]],
+    ['panels/activate', [1, 2, 5000]],
+    ['panels/deactivate', [1, 2]],
+    ['panels/delete', [1]]
+  ])('%s answers success, as its contract says', async (method, args) => {
+    expect((await call(method, args)).response.json()).toEqual({ success: true })
   })
 
   test('an omitted or null optional argument gets the desktop default', async () => {

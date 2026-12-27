@@ -31,9 +31,9 @@ vi.mock('../../../../src/main/ipc/handlers/export-logic', () => ({
   cancelActiveExport: vi.fn()
 }))
 
-vi.mock('../../../../src/main/ipc/handlers/panels-logic', async (importOriginal) => ({
+vi.mock('../../../../src/main/ipc/handlers/panels-session', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  generateBedContent: mocks.generateBedContent
+  generateBedContentForSession: mocks.generateBedContent
 }))
 
 vi.mock('../../../../src/main/database/geneReferenceLoader', () => ({
@@ -91,7 +91,7 @@ describe('export save-path database guard', () => {
       writeFileSync(out, 'xlsx')
       return { success: true, filePath: out }
     })
-    mocks.generateBedContent.mockReturnValue({
+    mocks.generateBedContent.mockResolvedValue({
       panelName: 'P',
       geneCount: 1,
       lines: ['chr1\t1\t2']

@@ -61,6 +61,7 @@ describe('migrated modules hold no cache of their own', () => {
   it('keeps only the active-preset UI state at module level in the preset store', () => {
     const source = readFileSync(resolve(RENDERER, 'composables/useFilterPresetStore.ts'), 'utf8')
     const moduleState = source.match(/^(?:const|let) \w+/gm) ?? []
-    expect(moduleState).toEqual(['const activeByScope'])
+    // And who changed the list last: no copy of anything in it.
+    expect(moduleState).toEqual(['const activeByScope', 'let isChangedElsewhere'])
   })
 })

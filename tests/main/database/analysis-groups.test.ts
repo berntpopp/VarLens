@@ -62,6 +62,15 @@ describe('AnalysisGroupRepository', () => {
     expect(result!.id).toBe(group.id)
   })
 
+  it('getGroupForCase returns the oldest group of a case in several', () => {
+    const c1 = service.cases.createCase('proband', '/a.json', 100)
+    const older = service.analysisGroups.createGroup('FAM_A')
+    const newer = service.analysisGroups.createGroup('FAM_B')
+    service.analysisGroups.addMember(newer.id, c1, 'proband')
+    service.analysisGroups.addMember(older.id, c1, 'proband')
+    expect(service.analysisGroups.getGroupForCase(c1)?.name).toBe('FAM_A')
+  })
+
   it('getGroupForCase returns null for unassigned case', () => {
     const c1 = service.cases.createCase('lonely', '/a.json', 100)
     expect(service.analysisGroups.getGroupForCase(c1)).toBeNull()

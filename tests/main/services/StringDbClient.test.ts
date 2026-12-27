@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { ErrorCode } from '../../../src/shared/types/errors'
 import { StringDbClient } from '../../../src/main/services/api/StringDbClient'
 
 // Mock MainLogger
@@ -147,17 +148,24 @@ describe('StringDbClient', () => {
     ).rejects.toThrow('StringDB API error: 500')
   })
 
-  it('returns empty array for non-array response', async () => {
-    fetchSpy.mockResolvedValueOnce(
-      new Response(JSON.stringify({ error: 'invalid input' }), { status: 200 })
-    )
+  // Reporting "no partners" would create a panel of the seed genes alone.
+  it.each([
+    ['a changed API', async () => new Response('{"error":"x"}'), /cannot read/],
+    ['an HTTP error', async () => new Response('', { status: 503 }), /HTTP 503/],
+    [
+      'a timeout',
+      async () => Promise.reject(new DOMException('aborted', 'AbortError')),
+      /did not answer in time/
+    ]
+  ])('fails with a message for the user on %s', async (_name, respond, userMessage) => {
+    fetchSpy.mockImplementation(respond)
 
-    const result = await client.getInteractionPartners(['FAKE_GENE'], {
-      requiredScore: 400,
-      networkType: 'physical'
+    await expect(
+      client.getInteractionPartners(['BRCA1'], { requiredScore: 400, networkType: 'physical' })
+    ).rejects.toMatchObject({
+      code: ErrorCode.UNAVAILABLE_UPSTREAM,
+      userMessage: expect.stringMatching(userMessage)
     })
-
-    expect(result).toEqual([])
   })
 
   it('handles case-insensitive seed gene exclusion', async () => {

@@ -547,7 +547,6 @@ describe('Schema Migrations', () => {
         .prepare("SELECT name FROM sqlite_master WHERE type='index' AND name LIKE 'idx_vt_%'")
         .all() as { name: string }[]
       const indexNames = indexes.map((i) => i.name)
-      expect(indexNames).toContain('idx_vt_variant_id')
       expect(indexNames).toContain('idx_vt_selected')
       expect(indexNames).toContain('idx_vt_transcript')
       db.close()
@@ -571,17 +570,6 @@ describe('Schema Migrations', () => {
       const indexes = service.database
         .prepare(
           "SELECT name FROM sqlite_master WHERE type='index' AND name = 'idx_variants_case_coords'"
-        )
-        .all()
-      expect(indexes).toHaveLength(1)
-      service.close()
-    })
-
-    it('creates partial index on gene_symbol for gene burden', () => {
-      const service = new DatabaseService(':memory:')
-      const indexes = service.database
-        .prepare(
-          "SELECT name FROM sqlite_master WHERE type='index' AND name = 'idx_variants_gene_notnull'"
         )
         .all()
       expect(indexes).toHaveLength(1)
@@ -1025,9 +1013,10 @@ describe('Schema Migrations', () => {
         .prepare("SELECT name FROM sqlite_master WHERE type='index'")
         .all() as Array<{ name: string }>
       const names = new Set(indexes.map((i) => i.name))
-      expect(names.has('idx_variants_type')).toBe(true)
       expect(names.has('idx_variants_type_case')).toBe(true)
-      expect(names.has('idx_variants_end_pos')).toBe(true)
+      // v63: nothing read it, and it would hold every deletion.
+      expect(names.has('idx_variants_end_pos')).toBe(false)
+      expect(names.has('idx_cvs_long_span')).toBe(true)
       expect(names.has('idx_cnv_copy_number')).toBe(true)
       expect(names.has('idx_str_repeat_id')).toBe(true)
       expect(names.has('idx_cvs_type_build')).toBe(true)
@@ -1167,12 +1156,33 @@ describe('migration v26 - FTS5 for extension tables', () => {
     expect(hit).toBeUndefined()
   })
 
-  it('backfills existing extension rows when v26 applies', () => {
-    // beforeEach runs all migrations on an empty DB, so the backfill is trivially
-    // tested by the insert tests above. A stronger test would roll migrations
-    // forward in two phases and insert rows between phases; for now, the insert
-    // tests cover the trigger path (which is the same INSERT SQL the backfill uses).
-    expect(true).toBe(true)
+  it('backfills extension rows stored before v26', () => {
+    // A v25 database: extension rows, but no FTS tables or triggers over them.
+    for (const table of ['variant_sv', 'variant_str']) {
+      for (const suffix of ['ai', 'au', 'ad']) db.exec(`DROP TRIGGER ${table}_fts_${suffix}`)
+      db.exec(`DROP TABLE ${table}_fts`)
+    }
+    db.exec(`
+      INSERT INTO cases (id, name, file_path, file_size, variant_count, created_at)
+        VALUES (1, 'v25', '/x', 1, 2, 0);
+      INSERT INTO variants (id, case_id, chr, pos, ref, alt, variant_type)
+        VALUES (7, 1, '1', 100, 'N', '<DEL>', 'sv'), (8, 1, '4', 200, 'C', '<STR>', 'str');
+      INSERT INTO variant_sv (variant_id, event_id, mate_id) VALUES (7, 'DELEVENT', 'MATEONE');
+      INSERT INTO variant_str (variant_id, repeat_id, disease) VALUES (8, 'HTTREPEAT', 'Huntington');
+      PRAGMA user_version = 25;
+    `)
+
+    runMigrations(db)
+
+    const match = (table: string, term: string): unknown[] =>
+      db.prepare(`SELECT rowid FROM ${table} WHERE ${table} MATCH ?`).pluck().all(term)
+    expect(match('variant_sv_fts', 'DELEVENT')).toEqual([7])
+    expect(match('variant_sv_fts', 'MATEONE')).toEqual([7])
+    expect(match('variant_str_fts', 'HTTREPEAT')).toEqual([8])
+    expect(match('variant_str_fts', 'Huntington')).toEqual([8])
+    // The triggers created after the backfill keep the backfilled rows current.
+    db.prepare('DELETE FROM variant_sv WHERE variant_id = 7').run()
+    expect(match('variant_sv_fts', 'DELEVENT')).toEqual([])
   })
 })
 

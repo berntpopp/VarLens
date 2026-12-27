@@ -69,14 +69,15 @@ describe('gene-lists preload domain behavior', () => {
 
     expect(invoke).toHaveBeenNthCalledWith(1, 'gene-lists:list')
     expect(invoke).toHaveBeenNthCalledWith(2, 'gene-lists:create', 'New List', 'A new gene list')
-    expect(invoke).toHaveBeenNthCalledWith(3, 'gene-lists:delete', 1)
+    expect(invoke).toHaveBeenNthCalledWith(3, 'gene-lists:delete', 1, undefined)
     expect(invoke).toHaveBeenNthCalledWith(4, 'gene-lists:getGenes', 1)
-    expect(invoke).toHaveBeenNthCalledWith(5, 'gene-lists:setGenes', 2, [
-      'EGFR',
-      'KRAS',
-      'MYC',
-      'ALK'
-    ])
+    expect(invoke).toHaveBeenNthCalledWith(
+      5,
+      'gene-lists:setGenes',
+      2,
+      ['EGFR', 'KRAS', 'MYC', 'ALK'],
+      undefined
+    )
   })
 
   it('preload index preserves gene-lists transport results when exposing window.api', async () => {
@@ -148,7 +149,7 @@ describe('gene-lists preload domain behavior', () => {
 
     expect(invoke).toHaveBeenCalledWith('gene-lists:list')
     expect(invoke).toHaveBeenCalledWith('gene-lists:create', 'Test', undefined)
-    expect(invoke).toHaveBeenCalledWith('gene-lists:delete', 1)
+    expect(invoke).toHaveBeenCalledWith('gene-lists:delete', 1, undefined)
     expect(invoke).toHaveBeenCalledWith('gene-lists:getGenes', 1)
   })
 })

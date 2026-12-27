@@ -1,14 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, toRef, watch } from 'vue'
 import type { VepTranscriptConsequence } from '../../../shared/types/vep'
-import type { TranscriptInsertRow } from '../../../shared/types/transcript'
 import { useTranscripts } from '../composables/useTranscripts'
 import { getImpactColor } from '../composables/useTableColors'
-import {
-  mergeTranscripts,
-  normalizeTranscriptId,
-  type UnifiedTranscriptRow
-} from '../utils/mergeTranscripts'
+import { mergeTranscripts, type UnifiedTranscriptRow } from '../utils/mergeTranscripts'
+import { vepCompletes, vepTranscriptToStore } from '../utils/vepTranscriptRow'
 import { formatHgvs } from '../utils/formatters'
 import { EMPTY_VALUE_PLACEHOLDER } from '../config/displayConfig'
 import IconButton from './common/IconButton.vue'
@@ -33,9 +29,13 @@ const props = defineProps<{
   variantId: number | null
   vepTranscripts: VepTranscriptConsequence[]
   vepLoading: boolean
+  /** Why the last VEP request failed; null when it did not. */
+  vepError?: string | null
   mode: 'case' | 'cohort'
   variantChr?: string
   variantPos?: number
+  /** The transcript that the variant is shown with. */
+  variantTranscript?: string | null
   variantRef?: string
   variantAlt?: string
   fetchVep?: (chr: string, pos: number, ref: string, alt: string) => Promise<void>
@@ -52,9 +52,10 @@ const variantIdRef = toRef(props, 'variantId')
 const {
   transcripts: dbTranscripts,
   loading: dbLoading,
+  error: transcriptError,
   switchTranscript,
   insertAndSwitch
-} = useTranscripts(variantIdRef)
+} = useTranscripts(variantIdRef, () => props.variantTranscript)
 
 // Merged transcript list
 const mergedRows = computed(() =>
@@ -70,6 +71,9 @@ const hasTranscripts = computed(() => mergedRows.value.length > 0)
 
 const tableExpanded = ref(false)
 const vepFetched = ref(false)
+const vepFailure = computed(() =>
+  vepFetched.value && !props.vepLoading ? (props.vepError ?? null) : null
+)
 const canFetchVep = computed(
   () =>
     props.fetchVep !== undefined &&
@@ -78,7 +82,7 @@ const canFetchVep = computed(
     props.variantRef !== undefined &&
     props.variantAlt !== undefined &&
     !props.vepLoading &&
-    !vepFetched.value
+    (!vepFetched.value || vepFailure.value !== null)
 )
 
 // Reset VEP state when variant changes
@@ -148,32 +152,24 @@ function consequenceTooltip(row: UnifiedTranscriptRow): string | null {
   return null
 }
 
-/**
- * Map a VEP transcript to TranscriptInsertRow for DB insertion.
- */
-function vepToInsertRow(vep: VepTranscriptConsequence): TranscriptInsertRow {
-  return {
-    transcript_id: normalizeTranscriptId(vep.transcript_id),
-    gene_symbol: vep.gene_symbol ?? null,
-    consequence: vep.impact ?? null,
-    func: vep.consequence_terms.length > 0 ? vep.consequence_terms.join(', ') : null,
-    cdna: null,
-    aa_change: null,
-    hpo_sim_score: null,
-    moi: null,
-    is_selected: 0
-  }
+/** Why a row cannot be taken over, or null when it can. */
+function useBlockedReason(row: UnifiedTranscriptRow): string | null {
+  if (row._dbRow !== null || row._vepRow === null) return null
+  if (vepTranscriptToStore(row._vepRow) !== null) return null
+  return 'VEP gives no cDNA (HGVS) description for this transcript, so using it would leave the variant without cDNA and protein change.'
 }
 
 async function handleUse(row: UnifiedTranscriptRow): Promise<void> {
-  let success = false
+  const { _dbRow: db, _vepRow: vep } = row
+  // A VEP-only transcript is stored first; a stored one without HGVS is completed.
+  const toStore =
+    vep !== null && (db === null || vepCompletes(db, vep)) ? vepTranscriptToStore(vep) : null
 
-  if (row._dbRow !== null) {
-    // DB transcript — use existing switch
-    success = await switchTranscript(row._dbRow.transcript_id)
-  } else if (row._vepRow !== null) {
-    // VEP-only transcript — insert then switch
-    success = await insertAndSwitch(vepToInsertRow(row._vepRow))
+  let success = false
+  if (toStore !== null) {
+    success = await insertAndSwitch(toStore)
+  } else if (db !== null) {
+    success = await switchTranscript(db.transcript_id)
   }
 
   if (success) {
@@ -198,10 +194,10 @@ async function handleUse(row: UnifiedTranscriptRow): Promise<void> {
         :prepend-icon="mdiCloudDownload"
         @click="handleFetchVep"
       >
-        Fetch VEP
+        {{ vepFailure === null ? 'Fetch VEP' : 'Retry VEP' }}
       </v-btn>
       <v-chip
-        v-if="vepFetched && !vepLoading && vepTranscripts.length > 0"
+        v-if="vepFetched && !vepLoading && vepFailure === null && vepTranscripts.length > 0"
         size="x-small"
         color="info"
         variant="outlined"
@@ -229,6 +225,27 @@ async function handleUse(row: UnifiedTranscriptRow): Promise<void> {
     >
       {{ fetchVepUnavailableReason }}
     </div>
+
+    <v-alert
+      v-if="vepFailure !== null"
+      type="warning"
+      variant="tonal"
+      density="compact"
+      class="ma-2"
+      data-testid="vep-error"
+    >
+      VEP annotation failed: {{ vepFailure }}
+    </v-alert>
+    <v-alert
+      v-if="transcriptError !== null"
+      type="error"
+      variant="tonal"
+      density="compact"
+      class="ma-2"
+      data-testid="transcript-error"
+    >
+      {{ transcriptError }}
+    </v-alert>
 
     <v-progress-linear v-if="isLoading" indeterminate color="primary" />
 
@@ -306,15 +323,28 @@ async function handleUse(row: UnifiedTranscriptRow): Promise<void> {
             <v-chip v-if="item.is_selected" size="x-small" color="primary" label> Selected </v-chip>
             <v-chip v-if="item.is_mane_select" size="x-small" color="success" label> MANE </v-chip>
             <v-chip v-if="item.is_canonical" size="x-small" color="muted" label> Canonical </v-chip>
-            <v-btn
+            <v-tooltip
               v-if="mode === 'case' && !item.is_selected"
-              size="x-small"
-              variant="text"
-              color="primary"
-              @click="handleUse(item)"
+              :text="useBlockedReason(item) ?? ''"
+              :disabled="useBlockedReason(item) === null"
+              max-width="320"
             >
-              Use
-            </v-btn>
+              <template #activator="{ props: tooltipProps }">
+                <!-- aria-disabled, not disabled: the reason must stay reachable by hover and focus -->
+                <v-btn
+                  v-bind="tooltipProps"
+                  size="x-small"
+                  variant="text"
+                  color="primary"
+                  :class="{ 'use-blocked': useBlockedReason(item) !== null }"
+                  :aria-disabled="useBlockedReason(item) !== null ? 'true' : undefined"
+                  :aria-description="useBlockedReason(item) ?? undefined"
+                  @click="handleUse(item)"
+                >
+                  Use
+                </v-btn>
+              </template>
+            </v-tooltip>
           </div>
         </template>
       </v-data-table>
@@ -326,6 +356,11 @@ async function handleUse(row: UnifiedTranscriptRow): Promise<void> {
 .section-heading {
   font: inherit;
   margin: 0;
+}
+
+.use-blocked {
+  opacity: var(--v-disabled-opacity);
+  cursor: not-allowed;
 }
 
 .transcript-table :deep(th) {

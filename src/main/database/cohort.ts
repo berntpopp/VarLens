@@ -29,13 +29,29 @@ import {
 import { booleanSearchSql } from '../../shared/utils/boolean-search'
 import { emitTerm } from './search/cohort-search-emitter'
 import { buildBaseWhere, type BaseFilterInput } from './variant-where-builder'
-import { buildExtensionExistsClauses } from './variant-extension-registry'
 import {
-  cohortInfoExistsClauses,
+  buildExtensionCarrierConditions,
+  VARIANT_EXTENSION_REGISTRY
+} from './variant-extension-registry'
+import {
+  CARRIER_ROW,
+  cohortCarrierWhere,
+  cohortPageLookup,
+  type CarrierLookup,
+  type CohortCarrierWhere
+} from '../../shared/sql/cohort-carrier-filter-sql'
+import {
+  carrierInfoConditions,
   cohortUnreviewedHotClause
 } from '../../shared/sql/cohort-info-filter-sql'
 import { cohortOrderByClause } from '../../shared/sql/chromosome-order'
 import { cohortCarriersSql } from '../../shared/sql/cohort-call-sql'
+import {
+  readableCompoundHetIndex,
+  readCompoundHetPage,
+  registerBitAggregates
+} from './compound-het-index'
+import { type CompoundHetIndexRead } from '../../shared/sql/compound-het-window-sql'
 import { readUniqueVariantCount } from './cohort-unique-variant-count'
 import { SUMMARY_CONTENT_STAMP_KEY } from '../../shared/sql/cohort-summary-rebuild'
 import { cohortVariantKey } from '../../shared/utils/cohort-variant-key'
@@ -52,9 +68,10 @@ import {
   cohortPhenotypePageSql,
   PHENOTYPE_SCORE_KEY
 } from '../../shared/sql/phenotype-score-sql'
+import { COHORT_PANEL_INTERVAL_CONDITION } from './cohort-panel-interval-sql'
 import {
   COHORT_BUILD_TOTALS_JOIN,
-  COHORT_FREQUENCY_SQL,
+  COHORT_LISTING_COLUMNS,
   COHORT_SUMMARY_WITH_FREQUENCY_FROM,
   cohortSortExpression
 } from './cohort-frequency-sql'
@@ -73,29 +90,6 @@ const NUMERIC_COLUMNS = new Set(['pos', 'carrier_count', 'cohort_frequency', 'he
 
 const GET_CARRIERS_SQL = cohortCarriersSql('sqlite')
 
-/**
- * Rows of `cvs` overlapping any region of one JSON parameter, i.e.
- * `chr = c AND pos <= end AND COALESCE(end_pos, pos) >= start` (a spanning
- * SV/CNV that covers a region counts — parity with the PG cohort query).
- * Region-driven, in two index ranges per region: rows starting inside it, then
- * spanning rows that start before it (idx_cvs_end_pos). Seeking `pos <= end`
- * alone walks half a chromosome per region; an OR chain is no faster and
- * throws beyond ~1000 regions (expression depth, #491).
- */
-export const COHORT_PANEL_INTERVAL_CONDITION = `cvs.rowid IN (
-  WITH iv(chr, s, e) AS MATERIALIZED (
-    SELECT value ->> 'chr', value ->> 'start', value ->> 'end' FROM json_each(?))
-  SELECT pv.rowid FROM iv CROSS JOIN cohort_variant_summary pv
-    WHERE pv.chr = iv.chr AND pv.pos BETWEEN iv.s AND iv.e AND COALESCE(pv.end_pos, pv.pos) >= iv.s
-  UNION ALL
-  SELECT pv.rowid FROM iv CROSS JOIN cohort_variant_summary pv
-    WHERE pv.chr = iv.chr AND pv.end_pos >= iv.s AND pv.pos < iv.s)`
-
-/**
- * CohortService class
- *
- * Provides cohort-level aggregation queries reading from summary tables.
- */
 /** A coordinate annotated in several builds (v52 copies, #577) counts once. */
 const ANNOTATION_LOCUS = "chr || ':' || pos || ':' || ref || ':' || alt"
 
@@ -107,6 +101,7 @@ export class CohortService {
   constructor(db: Database.Database) {
     this.db = db
     this.statementCache = new Map()
+    registerBitAggregates(db)
   }
 
   private getStatement(sql: string): Statement {
@@ -123,22 +118,27 @@ export class CohortService {
   }
 
   /** Build the WHERE clause and bound parameters for a cohort search. */
-  private buildWhereClause(params: CohortSearchParams): {
+  private buildWhereClause(
+    params: CohortSearchParams,
+    lookup: CarrierLookup,
+    step?: CompoundHetIndexRead['step']
+  ): {
     whereClause: string
     paramsArray: (string | number)[]
     needsBuildTotals: boolean
+    carriers: CohortCarrierWhere
   } {
     const whereConditions: string[] = []
     const paramsArray: (string | number)[] = []
 
-    if (params.search_term !== undefined && params.search_term !== '') {
+    if (params.search_term !== undefined && params.search_term.trim() !== '') {
       whereConditions.push(
         booleanSearchSql(
           params.search_term.trim(),
           (t) => emitTerm(t, paramsArray),
           (e) =>
             mainLogger.warn(
-              'Malformed boolean search expression, falling back to single-term: ' +
+              'Malformed boolean search expression, falling back to plain words: ' +
                 (e instanceof Error ? e.message : String(e)),
               'CohortService'
             )
@@ -164,21 +164,15 @@ export class CohortService {
       }
     }
 
-    // Preserve legacy > 0 / >= 0 guards on gnomad_af_max and cadd_min (gnomad_af_max=0 is a no-op).
     const baseInput: BaseFilterInput = {
-      gnomad_af_max:
-        params.gnomad_af_max !== undefined && params.gnomad_af_max > 0
-          ? params.gnomad_af_max
-          : undefined,
+      // 0 keeps the variants gnomAD has not seen, as in the case view.
+      gnomad_af_max: params.gnomad_af_max,
       cadd_min: params.cadd_min !== undefined && params.cadd_min >= 0 ? params.cadd_min : undefined,
       consequences: params.consequences,
       clinvars: params.clinvars,
       funcs: params.funcs,
       gene_symbol: params.gene_symbol,
       max_internal_af: params.max_internal_af,
-      starred_only: params.starred_only,
-      has_comment: params.has_comment,
-      acmg_classifications: params.acmg_classifications,
       carrier_count_min: params.carrier_count_min,
       carrier_count_max: params.carrier_count_max,
       variant_type: params.variant_type,
@@ -196,33 +190,52 @@ export class CohortService {
       whereConditions.push(cohortUnreviewedHotClause('cvs', 'sqlite'))
     }
 
-    if (columnFilters !== undefined) {
-      const ext = buildExtensionExistsClauses(columnFilters, 'cvs')
-      if (ext.whereClause !== '') {
-        whereConditions.push(ext.whereClause)
-        paramsArray.push(...ext.params)
-      }
-      whereConditions.push(
-        ...cohortInfoExistsClauses(
-          columnFilters,
-          'cvs',
-          'sqlite',
-          (v) => (paramsArray.push(v), '?')
-        )
-      )
+    const ext = buildExtensionCarrierConditions(columnFilters ?? {}, CARRIER_ROW)
+    if (ext.types.length === 1) {
+      const { variantTypeValue } = VARIANT_EXTENSION_REGISTRY[ext.types[0]]
+      whereConditions.push(`cvs.variant_type = '${variantTypeValue}'`)
     }
 
+    const index = readableCompoundHetIndex(this.db, params.inheritance_modes)
+    // Last: it repeats the conditions above, with their values, for the compound-het modes.
+    const bind = (value: string | number): string => (paramsArray.push(value), '?')
+    const summaryConditions = [...whereConditions]
+    const summaryValues = [...paramsArray]
+    const carriers = cohortCarrierWhere(
+      params,
+      {
+        dialect: 'sqlite',
+        table: (name) => name,
+        bind,
+        rowConditions: () => {
+          paramsArray.push(...ext.params)
+          return [
+            ...ext.conditions,
+            ...carrierInfoConditions(columnFilters, CARRIER_ROW, 'sqlite', bind)
+          ]
+        },
+        summaryRows: () => {
+          paramsArray.push(...summaryValues)
+          const join = base.needsBuildTotals ? COHORT_BUILD_TOTALS_JOIN : ''
+          return { from: `cohort_variant_summary cvs ${join}`, conditions: summaryConditions }
+        },
+        compoundHet: index && { ...index, step }
+      },
+      lookup,
+      summaryConditions.length > 0
+    )
+    whereConditions.push(...carriers.conditions)
+
     const whereClause = whereConditions.length > 0 ? `WHERE ${whereConditions.join(' AND ')}` : ''
-    return { whereClause, paramsArray, needsBuildTotals: base.needsBuildTotals }
+    return { whereClause, paramsArray, needsBuildTotals: base.needsBuildTotals, carriers }
   }
 
-  /** Aggregated cohort variants from the pre-computed summary table. */
-  getCohortVariants(
+  /** The listing of a cohort search, in its sort order; binds LIMIT and OFFSET last. */
+  private buildListing(
     params: CohortSearchParams,
-    options?: { skipEnrichment?: boolean }
-  ): CohortPaginatedResult {
-    const limit = params.limit ?? 50
-    const offset = params.offset ?? 0
+    lookup: CarrierLookup,
+    step?: CompoundHetIndexRead['step']
+  ) {
     const validatedSortKey =
       params.sort_by !== undefined && SORTABLE_COLUMNS[params.sort_by] !== undefined
         ? params.sort_by
@@ -234,34 +247,7 @@ export class CohortService {
       params.variant_type
     )
     const sortOrder = params.sort_order ?? 'desc'
-
-    // Total case count across builds (the `total_cases` column of every row)
-    const totalCases = (
-      this.db
-        .prepare("SELECT COUNT(*) as count FROM cases WHERE import_status = 'ready'")
-        .get() as {
-        count: number
-      }
-    ).count
-
-    if (totalCases === 0) {
-      return { data: [], total_count: 0 }
-    }
-
-    const { whereClause, paramsArray, needsBuildTotals } = this.buildWhereClause(params)
-
-    // Count query (only when filters change, not on page/sort change)
-    let totalCount = 0
-    if (params._count_needed !== false) {
-      const countSql = `
-        SELECT COUNT(*) as count
-        FROM cohort_variant_summary cvs
-        ${needsBuildTotals ? COHORT_BUILD_TOTALS_JOIN : ''}
-        ${whereClause}
-      `
-      const countResult = this.db.prepare(countSql).get(...paramsArray) as { count: number }
-      totalCount = countResult.count
-    }
+    const { whereClause, paramsArray } = this.buildWhereClause(params, lookup, step)
 
     // Build ORDER BY — use PK columns as tiebreaker instead of variant_key
     // Normalize at the sink rather than trusting sortOrder's upstream
@@ -282,30 +268,7 @@ export class CohortService {
     // Data query — no window function, LIMIT benefits from early termination
     const sql = `
       SELECT
-        cvs.chr,
-        cvs.pos,
-        cvs.ref,
-        cvs.alt,
-        cvs.gene_symbol,
-        cvs.cdna,
-        cvs.aa_change,
-        cvs.carrier_count,
-        COALESCE(bt.total, 0) AS total_cases,
-        ${COHORT_FREQUENCY_SQL} AS cohort_frequency,
-        cvs.het_count,
-        cvs.hom_count,
-        cvs.variant_type,
-        cvs.genome_build,
-        cvs.consequence,
-        cvs.func,
-        cvs.clinvar,
-        cvs.gnomad_af,
-        cvs.cadd AS cadd_phred,
-        cvs.transcript,
-        cvs.omim_mim_number AS omim_id,
-        cvs.end_pos,
-        cvs.sv_type,
-        cvs.sv_length${
+        ${step === 'window' ? 'cvs.rowid AS summary_id,' : ''}${COHORT_LISTING_COLUMNS}${
           keyset !== null
             ? `,
         ${SQLITE_KEYSET_EXTRA_COLUMNS}`
@@ -317,15 +280,62 @@ export class CohortService {
       ${orderByClause}
       LIMIT ? OFFSET ?
     `
+    return { sql, paramsArray, keyset }
+  }
 
-    const stmt = this.getStatement(sql)
-    const seeking = keyset?.seeking === true
-    const bound: unknown[] = [...paramsArray, limit, seeking ? 0 : offset]
-    if (seeking && keyset !== null) bound.push(keyset.seekBindings)
-    const results = stmt.all(...bound) as CohortVariant[]
+  /** Rows a cohort search matches, over all pages. */
+  countCohortVariants(params: CohortSearchParams): number {
+    const { whereClause, paramsArray, needsBuildTotals, carriers } = this.buildWhereClause(
+      params,
+      'carriers'
+    )
+    const countSql =
+      carriers.matches !== null
+        ? `SELECT COUNT(*) as count FROM ${carriers.matches}`
+        : `
+      SELECT COUNT(*) as count
+      FROM cohort_variant_summary cvs
+      ${needsBuildTotals ? COHORT_BUILD_TOTALS_JOIN : ''}
+      ${whereClause}
+    `
+    return (this.db.prepare(countSql).get(...paramsArray) as { count: number }).count
+  }
+
+  /** The first `maxRows` matching rows from one statement (exports); page fields are ignored. */
+  *iterateCohortVariants(params: CohortSearchParams, maxRows: number): Generator<CohortVariant> {
+    const { sql, paramsArray } = this.buildListing({ ...params, cursor: undefined }, 'carriers')
+    yield* this.db.prepare(sql).iterate(...paramsArray, maxRows, 0) as Iterable<CohortVariant>
+  }
+
+  /** Aggregated cohort variants from the pre-computed summary table. */
+  getCohortVariants(params: CohortSearchParams): CohortPaginatedResult {
+    // The compound-het index is probed, counted and read as of one moment.
+    return this.db.transaction(() => this.readCohortVariants(params))()
+  }
+
+  private readCohortVariants(params: CohortSearchParams): CohortPaginatedResult {
+    const limit = params.limit ?? 50
+    const offset = params.offset ?? 0
+    const readyCase = "SELECT 1 FROM cases WHERE import_status = 'ready' LIMIT 1"
+    if (this.db.prepare(readyCase).get() === undefined) return { data: [], total_count: 0 }
+
+    // Count only when filters change, not on page/sort change
+    const totalCount = params._count_needed !== false ? this.countCohortVariants(params) : 0
+    const indexed = readableCompoundHetIndex(this.db, params.inheritance_modes) !== null
+    const lookup = cohortPageLookup(params, 'sqlite', indexed)
+    const read = (count: number, from: number, step?: CompoundHetIndexRead['step']) => {
+      const { sql, paramsArray, keyset } = this.buildListing(params, lookup, step)
+      const seeking = keyset?.seeking === true
+      const bound: unknown[] = [...paramsArray, count, seeking ? 0 : from]
+      if (seeking && keyset !== null) bound.push(keyset.seekBindings)
+      return { rows: this.getStatement(sql).all(...bound) as CohortVariant[], keyset }
+    }
+    const sample = () => this.buildWhereClause(params, 'carriers', 'sample')
+    const page = indexed ? readCompoundHetPage(this.db, params, read, sample) : undefined
+    const { rows: results, keyset } = page ?? read(limit, offset)
     // Built here, not read: the stored variant_key is the four-field form (#503).
     for (const row of results) row.variant_key = cohortVariantKey(row)
-    if (results.length > 0 && options?.skipEnrichment !== true) {
+    if (results.length > 0) {
       const positions = idListParam('sqlite', pagePositions(results))
       const hits = this.getStatement(cohortTagIdsSql('sqlite')).all(positions)
       attachCohortTagIds(results, hits as Parameters<typeof attachCohortTagIds>[1])
@@ -343,9 +353,6 @@ export class CohortService {
     }
   }
 
-  /**
-   * Get cohort summary statistics
-   */
   getCohortSummary(): CohortSummary {
     // Total cases and maintained per-case variant counts (#551, #560, #618).
     // Only zero-count cases touch `variants` via `idx_variants_case_id` (for

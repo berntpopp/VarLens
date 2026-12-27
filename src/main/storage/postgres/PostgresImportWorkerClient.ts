@@ -1,6 +1,7 @@
 import { Worker, type ResourceLimits } from 'node:worker_threads'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { keepAsStuck } from '../../services/drive/stuck-threads'
 import { mainLogger } from '../../services/MainLogger'
 import { tryResolveGeneRefDbPath } from '../../database/geneReferenceLoader'
 import { importWorkerResourceLimits } from '../../workers/import-worker-limits'
@@ -67,6 +68,8 @@ export class PostgresImportWorkerClient {
       })
     }
 
+    // A read of a file on a drive that does not answer keeps it, whatever is done.
+    this.worker.once('exit', keepAsStuck())
     this.worker.on('message', (msg: PostgresImportWorkerOutboundMessage) => {
       switch (msg.type) {
         case 'progress':

@@ -6,7 +6,6 @@ export function createMyvariantApi(): MyvariantDomainContract {
     fetch: (chr, pos, ref, alt, genomeBuild) =>
       genomeBuild !== undefined
         ? ipcRenderer.invoke('myvariant:fetch', chr, pos, ref, alt, genomeBuild)
-        : ipcRenderer.invoke('myvariant:fetch', chr, pos, ref, alt),
-    clearCache: () => ipcRenderer.invoke('myvariant:clearCache')
+        : ipcRenderer.invoke('myvariant:fetch', chr, pos, ref, alt)
   }
 }

@@ -50,6 +50,8 @@ describe('buildSummaryQueryParts', () => {
       '%BRCA1%',
       'HIGH',
       'MODERATE',
+      // Once for the whole text, once for the single terms.
+      'missense_variant',
       'missense_variant',
       'Pathogenic',
       0.01,
@@ -118,7 +120,7 @@ describe('buildSummaryQueryParts', () => {
     expect(where).not.toContain('COUNT(')
   })
 
-  it('maps annotation flags to stored boolean/text columns', () => {
+  it('narrows by the stored annotation flags', () => {
     const params: CohortSearchParams = {
       starred_only: true,
       has_comment: true,
@@ -131,8 +133,9 @@ describe('buildSummaryQueryParts', () => {
     expect(result.unavailable).toBe(false)
     expect(where).toContain('cvs.has_star')
     expect(where).toContain('cvs.has_comment')
-    expect(where).toContain('cvs.acmg_best IN (')
-    expect(result.parts.values).toEqual(['pathogenic', 'likely_pathogenic'])
+    // The best class is not enough: a carrier may have another of the selected ones.
+    expect(where).toContain('cvs.acmg_best IS NOT NULL')
+    expect(new Set(result.parts.values)).toEqual(new Set(['pathogenic', 'likely_pathogenic']))
   })
 
   it('builds the genomic-coordinate search match on cvs', () => {
@@ -144,15 +147,24 @@ describe('buildSummaryQueryParts', () => {
     expect(result.parts.values).toEqual(['chr17', '17', 43044295])
   })
 
-  it('builds the gene/consequence/OMIM ILIKE search on cvs', () => {
+  it('searches gene, impact, OMIM number, consequence terms and transcript on cvs', () => {
     const result = buildSummaryQueryParts({ search_term: 'BRCA' }, TOTAL_CASES)
     const where = result.parts.whereParts.join(' ')
 
-    expect(where).toContain('cvs.gene_symbol ILIKE')
-    expect(where).toContain('cvs.consequence ILIKE')
-    expect(where).toContain('cvs.omim_mim_number ILIKE')
-    // Mirrors the live builder: one bound param per ILIKE branch.
-    expect(result.parts.values).toEqual(['%BRCA%', '%BRCA%', '%BRCA%'])
+    for (const column of ['gene_symbol', 'consequence', 'omim_mim_number', 'func', 'transcript']) {
+      expect(where).toContain(`COALESCE(cvs.${column}, '')`)
+    }
+    expect(result.parts.values).toEqual(['%brca%'])
+  })
+
+  // A space matches any character, so also the line break between joined columns.
+  it.each(['stop gained', 'MÜLLER'])('compares each column on its own with %s', (term) => {
+    const { whereParts, values } = buildSummaryQueryParts(
+      { search_term: `"${term}"` },
+      TOTAL_CASES
+    ).parts
+    expect(whereParts.join(' ')).toContain('cvs.consequence ILIKE $1')
+    expect(values).toEqual([`%${term.replace(' ', '_')}%`])
   })
 
   it.each(['c.1_2del', 'p.Val600Glu'])(

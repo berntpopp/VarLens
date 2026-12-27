@@ -113,7 +113,7 @@ function translateRule(rule: DslFilterRule, result: TranslationResult): void {
     filter.includeEmpty = def.rangeExcludesEmpty !== true
   }
   // Each build stores its own contig spelling: `chr:1` means chr1 or 1.
-  // ponytail: `chr != 1` stays a single-spelling comparison (no NOT IN operator).
+  // `chr != 1` is expanded by the backends (column-filters.ts): there is no NOT IN operator.
   if (isChromosome(column) && backendOp === '=') {
     setFilter(
       result,

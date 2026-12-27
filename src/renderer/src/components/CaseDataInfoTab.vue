@@ -49,6 +49,8 @@
           clearable
           placeholder="e.g. Exome, Genome, Panel"
           @update:model-value="onPlatformChange"
+          @update:menu="onMenu('platform', $event)"
+          @blur="savePlatformNow"
         />
       </v-col>
       <v-col cols="6">
@@ -64,11 +66,18 @@
       </v-col>
     </v-row>
 
+    <DataInfoConflicts
+      :conflicts="shownConflicts"
+      :fields="['platform', 'platform_details']"
+      @replace="replaceConflict"
+      @keep="keepStored"
+    />
+
     <!-- External IDs -->
     <ExternalIdsEditor
       :external-ids="externalIds"
       :id-type-suggestions="idTypeSuggestions"
-      @add="addExternalId"
+      :add="addExternalId"
       @delete="deleteExternalId"
     />
 
@@ -82,7 +91,15 @@
       :region-file-items="regionFileItems"
       @save="save"
       @open-gene-list-editor="openGeneListEditor"
+      @menu="onMenu"
       @open-region-file-import="openRegionFileImport"
+    />
+
+    <DataInfoConflicts
+      :conflicts="shownConflicts"
+      :fields="['af_filter', 'quality_filter', 'gene_list_id', 'region_file_id']"
+      @replace="replaceConflict"
+      @keep="keepStored"
     />
 
     <!-- Notes -->
@@ -102,6 +119,13 @@
       @blur="save"
     />
 
+    <DataInfoConflicts
+      :conflicts="shownConflicts"
+      :fields="['data_notes']"
+      @replace="replaceConflict"
+      @keep="keepStored"
+    />
+
     <!-- Gene List Editor Dialog -->
     <GeneListEditorDialog
       v-model="geneListDialog"
@@ -118,6 +142,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
+import DataInfoConflicts from './case-data-info/DataInfoConflicts.vue'
 import { useQuery } from '@pinia/colada'
 import ExternalIdsEditor from './case-data-info/ExternalIdsEditor.vue'
 import GeneListEditorDialog from './case-data-info/GeneListEditorDialog.vue'
@@ -125,14 +150,19 @@ import PrefilteringSection from './case-data-info/PrefilteringSection.vue'
 import KeptFieldsList from './case-data-info/KeptFieldsList.vue'
 import RegionFileImportDialog from './case-data-info/RegionFileImportDialog.vue'
 import { mdiChip, mdiFileImportOutline, mdiNoteTextOutline } from '@mdi/js'
-import { logService } from '../services/LogService'
-import { formatErrorMessage } from '../../../shared/errors/format-error-message'
-import { unwrapIpcResult } from '../../../shared/types/errors'
+import { useReadValue } from '../composables/read-values'
+import { notSaved, unwrapSaved } from '../composables/refused-saves'
+import { expectedOf, type SeenComments } from '../composables/useCommentDraft'
+import { useDataInfoForm, type DataInfoField } from '../composables/useDataInfoForm'
+import { useSaveErrorSnack } from '../composables/useSaveErrorSnack'
+import type { IpcResult } from '../../../shared/types/errors'
+import type { CaseExternalId } from '../../../shared/types/api'
 import { isInternalCaseExternalIdType } from '../../../shared/filters/case-filter-snapshot'
 import { caseDataInfoQuery } from '../queries/case-data-info'
 import { queryApi } from '../queries/gate'
 import { refetchAfterWrite } from '../queries/invalidation'
 import { queryKeys } from '../queries/keys'
+import { openDatabaseCheck } from '../stores/databaseStore'
 
 const props = defineProps<{
   caseId: number
@@ -166,16 +196,24 @@ const platformSuggestions = computed(() =>
 const geneLists = computed<GeneListItem[]>(() => loaded.value?.geneLists ?? [])
 const regionFiles = computed<RegionFileItem[]>(() => loaded.value?.regionFiles ?? [])
 
-// The edit form: filled once per case from the first result, then owned by
-// the user. A later refetch updates the lists above but never these fields.
-const formCaseId = ref<number | null>(null)
-const platform = ref<string | null>(null)
-const platformDetails = ref('')
-const afFilter = ref('')
-const qualityFilter = ref('')
-const dataNotes = ref('')
-const selectedGeneListId = ref<number | null>(null)
-const selectedRegionFileId = ref<number | null>(null)
+const {
+  platform,
+  platformDetails,
+  afFilter,
+  qualityFilter,
+  dataNotes,
+  selectedGeneListId,
+  selectedRegionFileId,
+  conflicts,
+  isReady: isFormReady,
+  onMenu,
+  save: saveForm,
+  keepStored,
+  replaceStored
+} = useDataInfoForm(
+  () => props.caseId,
+  () => loaded.value?.dataInfo
+)
 
 const geneListDialog = ref(false)
 const editGeneListId = ref<number | null>(null)
@@ -205,88 +243,85 @@ function cancelPlatformDebounce(): void {
 }
 
 watch(
-  [() => props.caseId, loaded],
-  ([caseId, result], [previousCaseId]) => {
-    if (caseId !== previousCaseId) {
-      cancelPlatformDebounce()
-      formCaseId.value = null
-      geneListDialog.value = false
-      editGeneListId.value = null
-      regionFileDialog.value = false
-      dialogCaseId.value = null
-    }
-    if (formCaseId.value === caseId) return
-    const info = result?.dataInfo
-    platform.value = info?.platform ?? null
-    platformDetails.value = info?.platform_details ?? ''
-    afFilter.value = info?.af_filter ?? ''
-    qualityFilter.value = info?.quality_filter ?? ''
-    dataNotes.value = info?.data_notes ?? ''
-    selectedGeneListId.value = info?.gene_list_id ?? null
-    selectedRegionFileId.value = info?.region_file_id ?? null
-    if (result !== undefined) formCaseId.value = caseId
-  },
-  { immediate: true }
+  () => props.caseId,
+  () => {
+    cancelPlatformDebounce()
+    geneListDialog.value = false
+    editGeneListId.value = null
+    regionFileDialog.value = false
+    dialogCaseId.value = null
+  }
 )
 
-/** The form holds the current case's data; nothing may be written before. */
-function isFormReady(caseId: number = props.caseId): boolean {
-  return formCaseId.value === caseId && props.caseId === caseId
-}
+const reportSaveError = useSaveErrorSnack('case-data-info')
 
-function warn(action: string, error: unknown): void {
-  logService.warn(
-    `Failed to ${action}: ${formatErrorMessage(error, 'Unknown error')}`,
-    'case-data-info'
-  )
-}
+const reportFormError = (e: unknown): void => reportSaveError('save the data info', e)
+const save = (): Promise<void> => saveForm().catch(reportFormError)
+const replaceConflict = (field: DataInfoField): Promise<void> =>
+  replaceStored(field).catch(reportFormError)
 
-async function save(): Promise<void> {
+/** A stored value in words: gene lists and region files are stored by id. */
+function nameOf(field: DataInfoField, stored: string | null): string | null {
+  const items = { gene_list_id: geneListItems.value, region_file_id: regionFileItems.value }
+  if (field !== 'gene_list_id' && field !== 'region_file_id') return stored
+  return items[field].find((item) => String(item.value) === stored)?.text ?? stored
+}
+const shownConflicts = computed(() =>
+  conflicts.value.map(({ field, stored }) => ({ field, stored: nameOf(field, stored) }))
+)
+
+const shownIds = useReadValue(
+  () => loaded.value?.externalIds,
+  () => props.caseId
+)
+/** The user stored this ID of the type. */
+const ownId = (idType: string, idValue: string): void =>
+  shownIds.own((ids) => [
+    ...ids.filter((item) => item.id_type !== idType),
+    { id_type: idType, id_value: idValue } as CaseExternalId
+  ])
+
+/** Run an external-id write for the current case, then refetch its data. True when written. */
+async function writeExternalId(
+  action: string,
+  /** Shown when somebody else changed it: nothing was written then. */
+  refusal: string,
+  run: (caseId: number) => Promise<IpcResult<unknown>>,
+  onSaved = (): void => {}
+): Promise<boolean> {
   const caseId = props.caseId
-  if (!isFormReady(caseId)) return
-  try {
-    const platformVal =
-      typeof platform.value === 'string' && platform.value.trim() !== ''
-        ? platform.value.trim()
-        : null
-    unwrapIpcResult(
-      await queryApi().caseMetadata.upsertDataInfo(caseId, {
-        platform: platformVal,
-        platform_details: platformDetails.value || null,
-        af_filter: afFilter.value || null,
-        quality_filter: qualityFilter.value || null,
-        data_notes: dataNotes.value || null,
-        gene_list_id: selectedGeneListId.value,
-        region_file_id: selectedRegionFileId.value
-      })
-    )
-  } catch (e) {
-    warn('save case data info', e)
-  }
-}
-
-/** Run an external-id write for the current case, then refetch its data. */
-async function writeExternalId(action: string, run: (caseId: number) => Promise<unknown>) {
-  const caseId = props.caseId
-  if (!isFormReady(caseId)) return
+  if (!isFormReady(caseId)) return false
   const key = queryKeys.caseDataInfo(caseId)
   try {
-    unwrapIpcResult(await run(caseId))
+    await unwrapSaved(await run(caseId), refusal, () => refetchAfterWrite(key))
+    if (caseId === props.caseId) onSaved()
     await refetchAfterWrite(key)
+    return true
   } catch (e) {
-    warn(action, e)
+    reportSaveError(action, e)
+    return false
   }
 }
 
-function addExternalId(idType: string, idValue: string): Promise<void> {
-  return writeExternalId('add external ID', (caseId) =>
-    queryApi().caseMetadata.upsertExternalId(caseId, idType, idValue)
+/** Replaces an ID of this type only if it is a `seen` one. */
+function addExternalId(idType: string, idValue: string, seen: SeenComments): Promise<boolean> {
+  const expected = { id_value: expectedOf(seen) }
+  return writeExternalId(
+    'add the external ID',
+    notSaved('ID of this type'),
+    (caseId) => queryApi().caseMetadata.upsertExternalId(caseId, idType, idValue, expected),
+    () => ownId(idType, idValue)
   )
 }
 
-function deleteExternalId(idType: string): Promise<void> {
-  return writeExternalId('delete external ID', (caseId) =>
-    queryApi().caseMetadata.deleteExternalId(caseId, idType)
+function deleteExternalId(idType: string): Promise<boolean> {
+  const shown = shownIds.read()?.find((item) => item.id_type === idType)
+  // None: it has just come, and is refused as well.
+  const expected = { id_value: [shown?.id_value ?? null] }
+  return writeExternalId(
+    'delete the external ID',
+    'It was changed meanwhile. Check it and delete it again.',
+    (caseId) => queryApi().caseMetadata.deleteExternalId(caseId, idType, expected)
   )
 }
 
@@ -299,6 +334,13 @@ function onPlatformChange(): void {
     platformDebounce = null
     if (caseId === props.caseId) void save()
   }, 500)
+}
+
+/** Left before the pause: saved at once, or it would be lost with the tab. */
+function savePlatformNow(): void {
+  if (platformDebounce === null) return
+  cancelPlatformDebounce()
+  void save()
 }
 
 function openGeneListEditor(): void {
@@ -322,8 +364,9 @@ async function applyDialogResult(select: () => void): Promise<void> {
   const caseId = dialogCaseId.value
   if (caseId === null || !isFormReady(caseId)) return
   dialogCaseId.value = null
+  const isSameDatabase = openDatabaseCheck()
   await refetchAfterWrite(queryKeys.caseDataInfo(caseId))
-  if (!isFormReady(caseId)) return
+  if (!isSameDatabase() || !isFormReady(caseId)) return
   select()
   await save()
 }

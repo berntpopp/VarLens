@@ -43,13 +43,16 @@
       <v-expansion-panels variant="accordion" class="mb-2">
         <v-expansion-panel title="Variant Filters" eager>
           <v-expansion-panel-text eager>
-            <!-- Impact preset chips -->
+            <!-- The chips select by impact level, the stored impact column of every variant.
+                 Which consequence terms belong to a level is the annotator's decision; the
+                 consequence selection is a separate filter on top of it. -->
             <div class="d-flex align-center mb-3">
               <span class="text-body-2 text-medium-emphasis mr-2">Impact:</span>
-              <v-chip-group v-model="selectedImpactPresets" multiple>
+              <v-chip-group v-model="filters.consequences" multiple>
                 <v-chip
-                  v-for="preset in impactPresets"
+                  v-for="preset in IMPACT_PRESETS"
                   :key="preset.value"
+                  :value="preset.value"
                   :color="preset.color"
                   variant="outlined"
                   filter
@@ -61,65 +64,12 @@
             </div>
 
             <v-row dense>
-              <!-- gnomAD AF with presets -->
               <v-col cols="4">
-                <div class="d-flex align-center mb-1">
-                  <span class="text-body-2 text-medium-emphasis mr-2">Max gnomAD AF:</span>
-                  <v-chip-group v-model="selectedAfPreset" class="flex-grow-0">
-                    <v-chip
-                      v-for="preset in afPresets"
-                      :key="preset.value"
-                      size="x-small"
-                      variant="outlined"
-                      filter
-                    >
-                      {{ preset.label }}
-                    </v-chip>
-                  </v-chip-group>
-                </div>
-                <v-text-field
-                  :model-value="filters.maxGnomadAf"
-                  type="number"
-                  :min="0"
-                  :max="1"
-                  :step="0.001"
-                  density="compact"
-                  variant="outlined"
-                  hide-details
-                  clearable
-                  placeholder="e.g. 0.01"
-                  @update:model-value="onMaxGnomadAfInput"
-                />
+                <GnomadAfField v-model="filters.maxGnomadAf" />
               </v-col>
 
-              <!-- CADD with presets -->
               <v-col cols="4">
-                <div class="d-flex align-center mb-1">
-                  <span class="text-body-2 text-medium-emphasis mr-2">Min CADD:</span>
-                  <v-chip-group v-model="selectedCaddPreset" class="flex-grow-0">
-                    <v-chip
-                      v-for="preset in caddPresets"
-                      :key="preset.value"
-                      size="x-small"
-                      variant="outlined"
-                      filter
-                    >
-                      {{ preset.label }}
-                    </v-chip>
-                  </v-chip-group>
-                </div>
-                <v-text-field
-                  :model-value="filters.minCadd"
-                  type="number"
-                  :min="0"
-                  :max="60"
-                  density="compact"
-                  variant="outlined"
-                  hide-details
-                  clearable
-                  placeholder="e.g. 20"
-                  @update:model-value="onMinCaddInput"
-                />
+                <CaddField v-model="filters.minCadd" />
               </v-col>
 
               <!-- Consequences with GroupedMultiSelect -->
@@ -129,7 +79,8 @@
                 </div>
                 <GroupedMultiSelect
                   v-model:model-value="filters.funcs"
-                  :config="consequenceGroupConfig"
+                  :config="consequenceGroups"
+                  :available-values="consequenceTerms"
                   label="Consequences"
                   :icon="mdiFilterVariant"
                 />
@@ -189,15 +140,19 @@
             hide-details
             inline
           >
-            <v-radio label="Fisher's exact" value="fisher" />
-            <v-radio label="Logistic burden" value="logistic_burden" />
+            <v-radio
+              v-for="test in PRIMARY_TESTS"
+              :key="test.value"
+              :label="test.label"
+              :value="test.value"
+            />
           </v-radio-group>
         </v-col>
         <v-col cols="4">
           <v-select
             v-model="weightScheme"
             label="Weight scheme"
-            :items="weightOptions"
+            :items="WEIGHT_SCHEMES"
             item-title="label"
             item-value="value"
             density="compact"
@@ -235,6 +190,7 @@
         Group B: {{ groupBIds.length }}
       </v-chip>
       <v-spacer />
+      <InvalidNumberFields :fields="numberForm.invalid.value" />
       <v-btn
         color="primary"
         variant="elevated"
@@ -250,17 +206,24 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
+import { ref, computed } from 'vue'
 import GroupBuilder from './GroupBuilder.vue'
 import GroupedMultiSelect from '../GroupedMultiSelect.vue'
+import CaddField from '../filters/CaddField.vue'
 import ExtensionColumnFilters from '../filters/ExtensionColumnFilters.vue'
 import FilterTypeNarrowingChip from '../filters/FilterTypeNarrowingChip.vue'
-import { createFilters } from '../../composables/useFilters'
-import { buildIpcParams } from '../../utils/filters'
-import { consequenceGroups, getGroupValues } from '../../config/filterGroups'
+import GnomadAfField from '../filters/GnomadAfField.vue'
+import InvalidNumberFields from '../filters/InvalidNumberFields.vue'
+import { useNumberForm } from '../../composables/useNumberForm'
+import { parseGeneList } from '../../utils/association-filters'
+import { burdenFilterState, PRIMARY_TESTS, WEIGHT_SCHEMES } from '../../utils/association-settings'
+import { buildIpcParams, IMPACT_PRESETS } from '../../utils/filters'
+import { consequenceGroups } from '../../config/filterGroups'
 import { mdiChevronDown, mdiChevronUp, mdiDna, mdiFilterVariant, mdiPlay } from '@mdi/js'
-import type { FilterIpcParams } from '../../../../shared/types/filters'
+import { createFilterState } from '../../../../shared/filters/filterDefaults'
+import type { FilterIpcParams, FilterState } from '../../../../shared/types/filters'
 import type { ColumnFiltersParam } from '../../../../shared/types/column-filters'
+import type { BurdenSettings } from '../../../../shared/types/association-api'
 
 interface CaseInfo {
   id: number
@@ -275,163 +238,36 @@ interface CohortGroup {
   name: string
 }
 
-defineProps<{
+const props = defineProps<{
   allCases: CaseInfo[]
   cohortGroups: CohortGroup[]
+  /** Consequence terms to offer besides those of the filter groups. */
+  consequenceTerms?: string[]
   running?: boolean
   hasResults?: boolean
   /** Capability reason when association tests are unavailable (Run disabled). */
   unavailableReason?: string | null
 }>()
 
-/**
- * Burden-analysis config emitted on Run.
- *
- * `filters` is the shared FilterIpcParams shape (same contract as Paths 1/2)
- * with a panel-specific `gene_list` field merged in — the shared FilterState
- * only has a single `geneSymbol` substring, so the textarea-parsed gene list
- * is attached to the IPC payload inside handleRun() instead of living on the
- * FilterState type.
- */
-const emit = defineEmits<{
-  run: [
-    config: {
-      groupA_ids: number[]
-      groupB_ids: number[]
-      primary_test: string
-      weight_scheme: string
-      covariates: string[]
-      filters: FilterIpcParams & { gene_list?: string[] }
-      max_threads: number
-    }
-  ]
-}>()
+const emit = defineEmits<{ run: [config: BurdenSettings] }>()
 
-// Panel-local shared FilterState instance (NOT the case-view instance).
-// createFilters() builds a fresh FilterState with its own maxGnomadAf/minCadd/
-// consequences/columnFilters refs; useFilters() is the inject-based consumer
-// variant and would throw here because this panel has no provider.
-//
-// We expose `filters` for the template + watchers, and use the panel's own
-// index-based preset chip refs (below) rather than the composable's
-// value-based preset refs because v-chip-group binds by index.
-const { filters } = createFilters()
+// Panel-local FilterState (NOT the case-view instance).
+const filters = ref<FilterState>(createFilterState())
+const numberForm = useNumberForm()
 
 const collapsed = ref(false)
 const groupAIds = ref<number[]>([])
 const groupBIds = ref<number[]>([])
-const primaryTest = ref('fisher')
-const weightScheme = ref('uniform')
+const primaryTest = ref<BurdenSettings['primary_test']>('fisher')
+const weightScheme = ref<BurdenSettings['weight_scheme']>('uniform')
 const selectedCovariates = ref<string[]>([])
 const geneListText = ref('')
-
-// Impact presets (panel-specific UX — maps HIGH/MOD/LOW chips to the SO
-// consequence arrays that live on the shared filters.value.funcs field).
-const impactPresets = [
-  { label: 'HIGH', value: 'HIGH', color: 'error' },
-  { label: 'MOD', value: 'MODERATE', color: 'warning' },
-  { label: 'LOW', value: 'LOW', color: 'info' }
-]
-
-// Map impact levels to consequence groups
-const impactToConsequences: Record<string, string[]> = {
-  HIGH: [...getGroupValues(consequenceGroups, 'truncating')],
-  MODERATE: [
-    ...getGroupValues(consequenceGroups, 'missense_inframe'),
-    ...getGroupValues(consequenceGroups, 'splice_region')
-  ],
-  LOW: [...getGroupValues(consequenceGroups, 'synonymous')]
-}
-
-const selectedImpactPresets = ref<number[]>([])
-
-// Impact preset chips → shared filters.funcs.
-// Rebuild the preset-derived portion from the currently-selected chips on
-// every change: we strip every consequence that belongs to ANY impact
-// preset, then add back consequences for the currently-selected presets.
-// This preserves manual consequence selections (from GroupedMultiSelect)
-// that don't overlap any preset, while correctly handling deselection —
-// clicking HIGH off after HIGH+MOD now leaves only MOD consequences in
-// place, and deselecting all chips removes all preset-derived consequences.
-const allPresetConsequences = (() => {
-  const set = new Set<string>()
-  for (const preset of impactPresets) {
-    for (const v of impactToConsequences[preset.value] ?? []) set.add(v)
-  }
-  return set
-})()
-watch(selectedImpactPresets, (indices) => {
-  // Start from current consequences minus anything that belongs to a preset
-  // (preserves non-preset manual selections)
-  const next = new Set<string>(filters.value.funcs.filter((c) => !allPresetConsequences.has(c)))
-  // Add back consequences for currently-selected presets
-  for (const idx of indices) {
-    const preset = impactPresets[idx]
-    for (const v of impactToConsequences[preset.value] ?? []) next.add(v)
-  }
-  filters.value.funcs = [...next]
-})
-
-// gnomAD AF presets
-const afPresets = [
-  { label: '1%', value: 0.01 },
-  { label: '0.1%', value: 0.001 },
-  { label: '0.01%', value: 0.0001 }
-]
-
-const selectedAfPreset = ref<number | undefined>(undefined)
-
-// AF preset chip → shared filters.maxGnomadAf.
-// Deselecting a chip clears the filter (null) so presets behave as a
-// single-select mode switch. Users who want to keep a manual value
-// should not toggle a preset chip afterwards.
-watch(selectedAfPreset, (idx) => {
-  if (idx !== undefined && idx >= 0 && idx < afPresets.length) {
-    filters.value.maxGnomadAf = afPresets[idx].value
-  } else {
-    filters.value.maxGnomadAf = null
-  }
-})
-
-// CADD presets
-const caddPresets = [
-  { label: '15', value: 15 },
-  { label: '20', value: 20 },
-  { label: '25', value: 25 }
-]
-
-const selectedCaddPreset = ref<number | undefined>(undefined)
-
-// CADD preset chip → shared filters.minCadd.
-// Same deselect-clears semantic as the AF preset watcher above.
-watch(selectedCaddPreset, (idx) => {
-  if (idx !== undefined && idx >= 0 && idx < caddPresets.length) {
-    filters.value.minCadd = caddPresets[idx].value
-  } else {
-    filters.value.minCadd = null
-  }
-})
-
-// Consequence group config
-const consequenceGroupConfig = consequenceGroups
-
-const weightOptions = [
-  { label: 'Uniform (equal)', value: 'uniform' },
-  { label: 'Beta(MAF; 1, 25)', value: 'beta_maf' },
-  { label: 'Beta(MAF) x CADD', value: 'beta_maf_cadd' }
-]
 
 const covariateOptions = ['sex', 'age']
 
 // Parse gene list from textarea — stays panel-local because the shared
 // FilterState has a single `geneSymbol` substring field, not a list.
-const parsedGeneList = computed(() => {
-  if (!geneListText.value.trim()) return []
-  return geneListText.value
-    .split(/[\n,;]+/)
-    .map((g) => g.trim().toUpperCase())
-    .filter((g) => g.length > 0)
-})
+const parsedGeneList = computed(() => parseGeneList(geneListText.value))
 
 const overlapCount = computed(() => {
   const setA = new Set(groupAIds.value)
@@ -439,7 +275,11 @@ const overlapCount = computed(() => {
 })
 
 const canRun = computed(
-  () => groupAIds.value.length > 0 && groupBIds.value.length > 0 && overlapCount.value === 0
+  () =>
+    groupAIds.value.length > 0 &&
+    groupBIds.value.length > 0 &&
+    overlapCount.value === 0 &&
+    numberForm.invalid.value.length === 0
 )
 
 // Scope for ExtensionColumnFilters — the metadata scope covers the union of
@@ -449,30 +289,6 @@ const canRun = computed(
 const scopeCaseIds = computed<number[]>(() => [
   ...new Set<number>([...groupAIds.value, ...groupBIds.value])
 ])
-
-/**
- * Handle numeric input for `filters.maxGnomadAf`. The shared FilterState
- * stores this as `number | null` (null = "not set"); the v-text-field emits
- * string | null from `@update:model-value`, so we coerce to a number when
- * it's a valid non-empty string and otherwise clear to null.
- */
-function onMaxGnomadAfInput(value: string | number | null | undefined): void {
-  if (value === null || value === undefined || value === '') {
-    filters.value.maxGnomadAf = null
-    return
-  }
-  const num = typeof value === 'number' ? value : Number(value)
-  filters.value.maxGnomadAf = Number.isNaN(num) ? null : num
-}
-
-function onMinCaddInput(value: string | number | null | undefined): void {
-  if (value === null || value === undefined || value === '') {
-    filters.value.minCadd = null
-    return
-  }
-  const num = typeof value === 'number' ? value : Number(value)
-  filters.value.minCadd = Number.isNaN(num) ? null : num
-}
 
 /**
  * Extension column filters update — assign the new dictionary to the shared
@@ -496,47 +312,63 @@ function handleClearTypeFilter(typeKey: string): void {
   filters.value.columnFilters = next
 }
 
-function handleRun(): void {
+/**
+ * The analysis that the form describes now.
+ *
+ * `filters` is the shared FilterIpcParams shape (same contract as Paths 1/2)
+ * with a panel-specific `gene_list` field merged in — the shared FilterState
+ * only has a single `geneSymbol` substring, so the textarea-parsed gene list
+ * is attached here instead of living on the FilterState type.
+ */
+function currentSettings(): BurdenSettings {
   // buildIpcParams serializes FilterState → FilterIpcParams (camelCase →
   // snake_case, drops empty/null values, clones arrays for IPC transport).
   // It covers gnomad_af_max, cadd_min, consequences, column_filters, etc.
-  const ipcFilters: FilterIpcParams & { gene_list?: string[] } = buildIpcParams(filters.value)
-
-  // gene_list is panel-local (see parsedGeneList); merge it into the IPC
-  // payload here because it's not part of the shared FilterState contract.
-  if (parsedGeneList.value.length > 0) {
-    ipcFilters.gene_list = [...parsedGeneList.value]
-  }
-
-  emit('run', {
+  const ipcFilters: FilterIpcParams & { gene_list?: string[] } = buildIpcParams({
+    // Read field by field: buildIpcParams works on the raw object, which `settings` cannot follow.
+    ...filters.value
+  })
+  if (parsedGeneList.value.length > 0) ipcFilters.gene_list = [...parsedGeneList.value]
+  return {
     groupA_ids: [...groupAIds.value],
     groupB_ids: [...groupBIds.value],
     primary_test: primaryTest.value,
     weight_scheme: weightScheme.value,
     covariates: [...selectedCovariates.value],
-    filters: ipcFilters,
+    filters: ipcFilters as BurdenSettings['filters'],
     max_threads: 4
-  })
+  }
+}
+const settings = computed(currentSettings)
+
+function handleRun(): void {
+  emit('run', currentSettings())
+}
+
+/** Shows the settings of an earlier analysis. Cases deleted since then cannot be selected. */
+function restore(config: BurdenSettings): void {
+  const stored = new Set(props.allCases.map((c) => c.id))
+  groupAIds.value = config.groupA_ids.filter((id) => stored.has(id))
+  groupBIds.value = config.groupB_ids.filter((id) => stored.has(id))
+  primaryTest.value = config.primary_test
+  weightScheme.value = config.weight_scheme
+  selectedCovariates.value = [...config.covariates]
+  filters.value = burdenFilterState(config.filters)
+  geneListText.value = (config.filters.gene_list ?? []).join('\n')
 }
 
 // Expose internals for tests (see tests/renderer/components/association/*).
 //
 // WARNING for future test authors: writing directly to `filters.value.*`
-// (e.g. `wrapper.vm.filters.maxGnomadAf = 0.05`) bypasses the panel's input
-// sanitization handlers (`onMaxGnomadAfInput`, `onMaxCaddInput`, etc.) that
-// normalize empty strings, clamp ranges, and reconcile mutually exclusive
-// preset chips. For user-flow-like tests, prefer driving the actual
-// `v-text-field` inputs (`wrapper.find('input[aria-label="..."]').setValue(...)`)
-// or invoking the corresponding `on*Input` handlers directly. Bypassing the
-// handlers can leave `filters` in a state the user cannot actually reach
-// through the UI, masking bugs and producing false-positive green tests.
+// (e.g. `wrapper.vm.filters.maxGnomadAf = 5`) bypasses the parsing and the
+// limits of the fields (DecimalField.vue), so `filters` can hold a value no
+// user can enter. For user-flow-like tests, type into the actual inputs.
 defineExpose({
+  restore,
+  settings,
   groupAIds,
   groupBIds,
   filters,
-  selectedImpactPresets,
-  selectedAfPreset,
-  selectedCaddPreset,
   geneListText,
   handleRun,
   handleClearTypeFilter,

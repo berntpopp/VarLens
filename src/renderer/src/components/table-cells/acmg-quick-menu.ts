@@ -10,7 +10,11 @@ import { inject, provide, type InjectionKey } from 'vue'
 import type { AcmgClassification } from '../../../../shared/config/domain.config'
 import type { Variant } from '../../../../shared/types/api'
 import type { CohortVariant } from '../../../../shared/types/cohort'
+import type { ShownAnnotation } from '../../composables/annotation-cache'
 import { useSharedMenu, type SharedMenu } from './shared-menu'
+
+/** A class picked in the menu, and what the row showed when it opened: only that is replaced. */
+export type AcmgPick = [classification: AcmgClassification | null, shown?: ShownAnnotation]
 
 export interface AcmgMenuRequest {
   /** Classification currently shown for the row (highlighted in the menu). */

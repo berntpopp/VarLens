@@ -1017,7 +1017,7 @@ describe.skipIf(!RUN)('cohort_summary_state lifecycle — C2 + C1', () => {
     await seedVariant({ caseId: caseA, chr: '1', pos: 100, ref: 'A', alt: 'T', gtNum: '0/1' })
 
     await withClient((client) =>
-      repo.incrementalAdd({ schema, client: client as never, caseId: caseA, genomeBuild: 'GRCh38' })
+      repo.incrementalAdd({ schema, client: client as never, caseId: caseA })
     )
 
     const after = await stateRow()

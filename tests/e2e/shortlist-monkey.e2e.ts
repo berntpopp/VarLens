@@ -32,17 +32,16 @@
 import {
   test,
   expect,
-  _electron as electron,
   type ElectronApplication,
   type Page
 } from '@playwright/test'
-import { existsSync, mkdirSync, readdirSync, writeFileSync, rmSync } from 'fs'
-import { join, resolve } from 'path'
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'fs'
+import { join } from 'path'
+import { enrollImportPaths, launchSeededApp } from './helpers/seeded-app'
 
 const DATA_DIR = process.env.SHORTLIST_MONKEY_DATA_DIR ?? ''
 const SCRATCH = '/tmp/varlens-monkey-test'
 const SHOTS = join(SCRATCH, 'screenshots')
-const USER_DATA = join(SCRATCH, 'userdata')
 const ERROR_LOG = join(SCRATCH, 'console-errors.txt')
 const REPORT = join(SCRATCH, 'report.md')
 
@@ -86,7 +85,6 @@ function flushReport(status: string): void {
     `Status: ${status}`,
     `Timestamp: ${new Date().toISOString()}`,
     `Data dir: ${DATA_DIR || '(unset)'}`,
-    `User data dir: ${USER_DATA}`,
     '',
     '## Trace',
     '',
@@ -133,29 +131,14 @@ test.beforeAll(async () => {
   }
 
   mkdirSync(SHOTS, { recursive: true })
-  mkdirSync(USER_DATA, { recursive: true })
-
-  // Wipe any prior session's DB so the fresh run starts empty.
-  try {
-    for (const entry of readdirSync(USER_DATA)) {
-      rmSync(join(USER_DATA, entry), { recursive: true, force: true })
-    }
-  } catch {
-    // fresh dir is fine
-  }
 
   consoleErrors.length = 0
   reportLines.length = 0
-  log(`Launching Electron with user-data-dir=${USER_DATA}`)
+  log('Launching Electron on a throwaway profile')
 
-  app = await electron.launch({
-    args: [resolve('./out/main/index.js'), `--user-data-dir=${USER_DATA}`],
-    env: {
-      ...process.env,
-      NODE_ENV: 'production'
-    }
-  })
+  app = await launchSeededApp('database', { defaultCaseTab: 'shortlist' })
   window = await app.firstWindow()
+  await enrollImportPaths(app, window, [SNV_VCF, SV_VCF, CNV_VCF, STR_VCF])
   window.on('console', (msg) => {
     if (msg.type() === 'error') {
       consoleErrors.push(msg.text())
@@ -176,12 +159,12 @@ test.beforeAll(async () => {
 })
 
 test.afterAll(async () => {
-  if (app !== undefined) {
-    try {
-      await app.close()
-    } catch (e) {
-      log(`afterAll: app.close() threw ${e instanceof Error ? e.message : String(e)}`)
-    }
+  // Skipped for want of data: nothing was started, and there is nothing to report.
+  if (app === undefined) return
+  try {
+    await app.close()
+  } catch (e) {
+    log(`afterAll: app.close() threw ${e instanceof Error ? e.message : String(e)}`)
   }
   flushReport('COMPLETE')
 })
@@ -465,7 +448,7 @@ test('Phase 7: open-in-tab from an SV row, then return to Shortlist', async () =
     svRowIdx = 0
   }
 
-  const menuBtn = rows.nth(svRowIdx).locator('.mdi-dots-vertical').first()
+  const menuBtn = rows.nth(svRowIdx).getByRole('button', { name: 'Variant actions' })
   const menuCount = await menuBtn.count()
   if (menuCount === 0) {
     log('Phase 7: SKIPPED — kebab menu not found in row')

@@ -111,13 +111,16 @@ describe('security audit fixes (F-14, F-15, F-16, F-37, F-52)', () => {
         }
       } as unknown as Electron.IpcMain
 
+      const session = { capabilities: { backend: 'sqlite' } }
+      const whenReopened = vi.fn(async () => undefined)
       const fakeDbManager = {
-        getCurrentSessionOrNull: () => ({ capabilities: { backend: 'sqlite' } })
-      } as never
+        getCurrentSessionOrNull: vi.fn(() => session as typeof session | null),
+        whenReopened
+      }
 
       const gated = gateIpcMainOnDesktopAuth(
         fakeIpcMain,
-        () => fakeDbManager,
+        () => fakeDbManager as never,
         () => db
       )
       gated.handle('cases:list', async () => ['case-1'])
@@ -148,6 +151,38 @@ describe('security audit fixes (F-14, F-15, F-16, F-37, F-52)', () => {
       // 4. Admin can do everything
       db.setCurrentUser({ id: admin.id, username: admin.username, role: admin.role })
       expect(await handlers.get('cases:deleteAll')!({})).toBe('deleted')
+
+      // Closed while the account was looked up, to be opened again encrypted: it waits.
+      fakeDbManager.getCurrentSessionOrNull.mockReturnValueOnce(session).mockReturnValueOnce(null)
+      expect(await handlers.get('cases:deleteAll')!({})).toBe('deleted')
+      expect(whenReopened).toHaveBeenCalledOnce()
+
+      // The drive with the accounts does not answer: only what needs no database goes on.
+      const { getUser } = db.auth
+      db.auth.getUser = () => {
+        throw new Error('the drive does not answer')
+      }
+      gated.handle('jobs:cancel', async () => 'cancelled')
+      expect(await handlers.get('jobs:cancel')!({})).toBe('cancelled')
+      expect(isIpcError(await handlers.get('cases:deleteAll')!({}))).toBe(true)
+      db.auth.getUser = getUser
+
+      // It may hang: a cancel does not even ask, and opening another database not for long.
+      let hasAsked = false
+      const offThread = db.offThread
+      db.offThread = {
+        read: () => {
+          hasAsked = true
+          return new Promise<never>(() => undefined)
+        },
+        write: () => new Promise<never>(() => undefined)
+      }
+      expect(await handlers.get('jobs:cancel')!({})).toBe('cancelled')
+      expect(hasAsked).toBe(false)
+      gated.handle('database:open', async () => 'opened')
+      expect(await handlers.get('database:open')!({})).toBe('opened')
+      expect(hasAsked).toBe(true)
+      db.offThread = offThread
 
       // 5. Deactivated user is blocked even from auth:changePassword, and in-session
       // role demotion takes effect immediately without logout

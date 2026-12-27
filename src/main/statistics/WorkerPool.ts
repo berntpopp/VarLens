@@ -2,9 +2,13 @@ import { Worker } from 'worker_threads'
 import { resolve } from 'path'
 import os from 'os'
 import { mainLogger } from '../services/MainLogger'
+import { failedGeneAssociation } from './gene-tests'
 import type {
-  GeneContingencyData,
+  AssociationBatch,
+  AssociationRunInfo,
   GeneAssociationResult,
+  PackedGene,
+  StatisticsWorkerData,
   WeightScheme,
   WorkerRequest,
   WorkerResponse
@@ -22,85 +26,104 @@ export class WorkerPool {
     this.workerPath = workerPath
   }
 
+  /**
+   * Test every gene of `batches`, which has at least one batch. Always ends `batches`. The results
+   * come in the order in which they were finished; finalizeAssociationResults sorts them.
+   */
   async run(
-    genes: GeneContingencyData[],
+    batches: AsyncGenerator<AssociationBatch>,
     weightScheme: WeightScheme,
     onProgress?: (completed: number, total: number) => void
-  ): Promise<GeneAssociationResult[]> {
+  ): Promise<{ info: AssociationRunInfo; results: GeneAssociationResult[] }> {
     this.aborted = false
+    try {
+      const first = (await batches.next()).value as AssociationBatch
+      const total = first.info.total_genes
+      const numWorkers = total < 20 ? Math.min(1, total) : Math.min(this.maxThreads, total)
+      const results: GeneAssociationResult[] = []
 
-    if (genes.length === 0) return []
+      let waiting: AssociationBatch | undefined = first
+      const take = async (): Promise<PackedGene[] | undefined> => {
+        let batch = waiting
+        waiting = undefined
+        batch ??= (await batches.next()).value as AssociationBatch | undefined
+        return batch?.genes
+      }
 
-    const numWorkers = genes.length < 20 ? 1 : Math.min(this.maxThreads, genes.length)
-    const batches = splitIntoBatches(genes, numWorkers)
-    const results: GeneAssociationResult[] = []
-    let totalCompleted = 0
-
-    const workerPromises = batches.map((batch) => {
-      return new Promise<GeneAssociationResult[]>((resolveWorker, rejectWorker) => {
-        if (this.aborted) {
-          resolveWorker([])
-          return
-        }
-
-        const worker = new Worker(this.workerPath)
-        this.live.add(worker)
-        const batchResults: GeneAssociationResult[] = []
-
-        worker.on('message', (msg: WorkerResponse) => {
-          if (this.aborted) {
-            worker.terminate()
-            resolveWorker(batchResults)
-            return
-          }
-
-          if (msg.type === 'result' && msg.result) {
-            batchResults.push(msg.result)
-          } else if (msg.type === 'progress' && msg.progress) {
-            totalCompleted++
-            onProgress?.(totalCompleted, genes.length)
-          } else if (msg.type === 'error') {
-            mainLogger.error(`Worker error for gene ${msg.gene_symbol}: ${msg.error}`, 'statistics')
-          }
-        })
-
-        worker.on('error', (err) => rejectWorker(err))
-        worker.on('exit', (code) => {
-          this.live.delete(worker)
-          // A crash must not pass for a finished batch; terminate() on abort exits non-zero too.
-          if (code !== 0 && !this.aborted) {
-            rejectWorker(new Error(`Statistics worker exited with code ${code}`))
-          } else {
-            resolveWorker(batchResults)
-          }
-        })
-
-        worker.postMessage({
-          type: 'run',
-          genes: batch,
-          weight_scheme: weightScheme
-        } satisfies WorkerRequest)
-      })
-    })
-
-    const batchResults = await Promise.all(workerPromises)
-    for (const batch of batchResults) {
-      results.push(...batch)
+      const workerData = { samples: first.info.samples, weight_scheme: weightScheme }
+      await Promise.all(
+        Array.from({ length: numWorkers }, () =>
+          this.runWorker(workerData, take, (result) => {
+            results.push(result)
+            onProgress?.(results.length, total)
+          })
+        )
+      )
+      return { info: first.info, results }
+    } finally {
+      // One failed worker ends the run: the others must not go on without a receiver.
+      for (const worker of this.live) void worker.terminate()
+      await batches.return(undefined)
     }
+  }
 
-    return results
+  /** One thread that tests batches until `take` has no more, or the run is aborted. */
+  private async runWorker(
+    workerData: StatisticsWorkerData,
+    take: () => Promise<PackedGene[] | undefined>,
+    onResult: (result: GeneAssociationResult) => void
+  ): Promise<void> {
+    if (this.aborted) return
+    const worker = new Worker(this.workerPath, { workerData })
+    this.live.add(worker)
+    const stopped = new Promise<never>((_resolve, reject) => {
+      worker.on('error', reject)
+      // A crash must not pass for a finished batch; terminate() on abort exits non-zero too.
+      worker.on('exit', (code) => reject(new Error(`Statistics worker exited with code ${code}`)))
+    })
+    stopped.catch(() => undefined)
+
+    try {
+      for (;;) {
+        const genes = await Promise.race([take(), stopped])
+        if (genes === undefined || this.aborted) return
+        await Promise.race([this.testBatch(worker, genes, onResult), stopped])
+      }
+    } catch (error) {
+      if (!this.aborted) throw error
+    } finally {
+      this.live.delete(worker)
+      await worker.terminate()
+    }
+  }
+
+  private testBatch(
+    worker: Worker,
+    genes: PackedGene[],
+    onResult: (result: GeneAssociationResult) => void
+  ): Promise<void> {
+    return new Promise((resolveBatch) => {
+      // Results come in the order of the genes, one per gene.
+      let tested = 0
+      const onMessage = (msg: WorkerResponse): void => {
+        if (this.aborted) return
+        if (msg.type === 'error') {
+          mainLogger.error(`Worker error for gene ${msg.gene_symbol}: ${msg.error}`, 'statistics')
+        }
+        onResult(msg.result ?? failedGeneAssociation(genes[tested]))
+        tested++
+        if (tested === genes.length) {
+          worker.off('message', onMessage)
+          resolveBatch()
+        }
+      }
+      worker.on('message', onMessage)
+      worker.postMessage({ type: 'run', genes } satisfies WorkerRequest)
+    })
   }
 
   abort(): void {
     this.aborted = true
     for (const worker of this.live) void worker.terminate()
   }
-}
-
-function splitIntoBatches<T>(items: T[], numBatches: number): T[][] {
-  const batches: T[][] = Array.from({ length: numBatches }, () => [])
-  for (let i = 0; i < items.length; i++) {
-    batches[i % numBatches].push(items[i])
-  }
-  return batches
 }

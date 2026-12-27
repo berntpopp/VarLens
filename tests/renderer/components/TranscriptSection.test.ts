@@ -14,7 +14,7 @@
  *      VariantDetailsPanel.vue passing `variant-id: null` in cohort mode) renders
  *      identical chip + func semantics via the same shared component.
  */
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createQueryPinia, queryPlugins } from '../helpers/with-queries'
 import { createVuetify } from 'vuetify'
@@ -143,5 +143,143 @@ describe('TranscriptSection', () => {
 
     const tooltip = wrapper.findComponent({ name: 'VTooltip' })
     expect(tooltip.props('text')).toBe('missense_variant')
+  })
+
+  describe('taking over a VEP transcript', () => {
+    async function mountWithVep(
+      vepTranscripts: VepTranscriptConsequence[],
+      dbRows = [makeDbTranscript()]
+    ) {
+      window.api.transcripts.list.mockResolvedValue(dbRows)
+      window.api.transcripts.insertAndSwitch.mockResolvedValue({ success: true })
+      window.api.transcripts.switch.mockResolvedValue({ success: true })
+      const wrapper = mount(TranscriptSection, {
+        props: { variantId: 1, vepTranscripts, vepLoading: false, mode: 'case' as const },
+        global: { plugins: [vuetify, ...queryPlugins(createQueryPinia())] }
+      })
+      await flushPromises()
+      const use = wrapper.findAll('button').find((button) => button.text() === 'Use')!
+      return { wrapper, use }
+    }
+
+    it('stores its HGVS and leaves the gene-level values to the storage layer', async () => {
+      const { wrapper, use } = await mountWithVep([
+        makeVepTranscript({
+          consequence_terms: ['missense_variant', 'splice_region_variant'],
+          hgvsc: 'ENST00000222222.4:c.5A>G',
+          hgvsp: 'ENSP00000111111.1:p.Lys2Arg'
+        })
+      ])
+
+      await use.trigger('click')
+      await flushPromises()
+
+      expect(window.api.transcripts.insertAndSwitch).toHaveBeenCalledWith(
+        1,
+        {
+          transcript_id: 'ENST00000222222',
+          gene_symbol: 'BRCA1',
+          consequence: 'MODERATE',
+          func: 'missense_variant&splice_region_variant',
+          cdna: 'ENST00000222222.4:c.5A>G',
+          aa_change: 'ENSP00000111111.1:p.Lys2Arg',
+          hpo_sim_score: null,
+          moi: null,
+          is_selected: 0
+        },
+        { transcript: ['ENST00000357654'] }
+      )
+      expect(wrapper.emitted('transcript-switched')).toHaveLength(1)
+    })
+
+    it('refuses, with the reason, when VEP gives no cDNA description', async () => {
+      const { wrapper, use } = await mountWithVep([makeVepTranscript()])
+
+      expect(use.attributes('aria-disabled')).toBe('true')
+      expect(use.attributes('aria-description')).toContain('no cDNA (HGVS) description')
+      await use.trigger('click')
+      await flushPromises()
+
+      expect(window.api.transcripts.insertAndSwitch).not.toHaveBeenCalled()
+      expect(window.api.transcripts.switch).not.toHaveBeenCalled()
+      expect(wrapper.emitted('transcript-switched')).toBeUndefined()
+    })
+
+    it('completes a row that an earlier version stored without HGVS', async () => {
+      const { use } = await mountWithVep(
+        [makeVepTranscript({ hgvsc: 'ENST00000222222.4:c.5A>G' })],
+        [
+          makeDbTranscript(),
+          makeDbTranscript({
+            id: 2,
+            transcript_id: 'ENST00000222222',
+            cdna: null,
+            aa_change: null,
+            is_selected: false
+          })
+        ]
+      )
+
+      await use.trigger('click')
+      await flushPromises()
+
+      expect(window.api.transcripts.insertAndSwitch).toHaveBeenCalledWith(
+        1,
+        expect.objectContaining({
+          transcript_id: 'ENST00000222222',
+          cdna: 'ENST00000222222.4:c.5A>G'
+        }),
+        { transcript: ['ENST00000357654'] }
+      )
+    })
+
+    it('shows why a switch failed', async () => {
+      const { wrapper, use } = await mountWithVep([
+        makeVepTranscript({ hgvsc: 'ENST00000222222.4:c.5A>G' })
+      ])
+      window.api.transcripts.insertAndSwitch.mockResolvedValue({
+        code: 'DB_ERROR',
+        message: 'locked',
+        userMessage: 'The database is busy.'
+      })
+
+      await use.trigger('click')
+      await flushPromises()
+
+      expect(wrapper.get('[data-testid="transcript-error"]').text()).toContain('busy')
+      expect(wrapper.emitted('transcript-switched')).toBeUndefined()
+    })
+  })
+
+  it('shows a failed VEP request and lets the user retry it', async () => {
+    const fetchVep = vi.fn().mockResolvedValue(undefined)
+    const wrapper = mount(TranscriptSection, {
+      props: {
+        variantId: null,
+        vepTranscripts: [],
+        vepLoading: false,
+        vepError: null as string | null,
+        mode: 'cohort' as const,
+        variantChr: '17',
+        variantPos: 1,
+        variantRef: 'A',
+        variantAlt: 'G',
+        fetchVep
+      },
+      global: { plugins: [vuetify, ...queryPlugins(createQueryPinia())] }
+    })
+    const button = (text: string) => wrapper.findAll('button').find((b) => b.text() === text)
+
+    await button('Fetch VEP')!.trigger('click')
+    expect(button('Fetch VEP')).toBeUndefined()
+
+    await wrapper.setProps({ vepError: 'VEP API error: 503' })
+    expect(wrapper.get('[data-testid="vep-error"]').text()).toContain('VEP API error: 503')
+    await button('Retry VEP')!.trigger('click')
+    expect(fetchVep).toHaveBeenCalledTimes(2)
+
+    await wrapper.setProps({ vepError: null })
+    expect(wrapper.find('[data-testid="vep-error"]').exists()).toBe(false)
+    expect(button('Retry VEP')).toBeUndefined()
   })
 })

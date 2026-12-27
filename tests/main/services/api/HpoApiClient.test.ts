@@ -145,18 +145,18 @@ describe('HpoApiClient', () => {
     await client.search('tremor')
 
     // Get from cache
-    const cached = client.getCached('tremor', 20)
+    const cached = await client.getCached('tremor', 20)
 
     expect(cached).toEqual([{ id: 'HP:0001337', name: 'Tremor' }])
   })
 
-  it('getCached returns null for uncached query', () => {
-    const cached = client.getCached('notcached', 20)
+  it('getCached returns null for uncached query', async () => {
+    const cached = await client.getCached('notcached', 20)
     expect(cached).toBeNull()
   })
 
-  it('getCached returns empty array for short query', () => {
-    const cached = client.getCached('x', 20)
+  it('getCached returns empty array for short query', async () => {
+    const cached = await client.getCached('x', 20)
     expect(cached).toEqual([])
   })
 
@@ -176,15 +176,15 @@ describe('HpoApiClient', () => {
     await client.search('query2')
 
     // Verify cached
-    expect(client.getCached('query1', 20)).not.toBeNull()
-    expect(client.getCached('query2', 20)).not.toBeNull()
+    expect(await client.getCached('query1', 20)).not.toBeNull()
+    expect(await client.getCached('query2', 20)).not.toBeNull()
 
     // Clear cache
-    client.clearCache()
+    await client.clearCache()
 
     // Verify cleared
-    expect(client.getCached('query1', 20)).toBeNull()
-    expect(client.getCached('query2', 20)).toBeNull()
+    expect(await client.getCached('query1', 20)).toBeNull()
+    expect(await client.getCached('query2', 20)).toBeNull()
   })
 
   it('handles API error response', async () => {

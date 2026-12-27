@@ -33,7 +33,7 @@ vi.mock('../../../../src/renderer/src/composables/useApiService', () => ({
 vi.mock('../../../../src/renderer/src/composables/useAnnotations', () => ({
   useAnnotations: () => ({
     loadAnnotationsBatch: vi.fn(),
-    invalidateAnnotationGeneration: vi.fn(),
+    build: () => null,
     clearCache: vi.fn()
   })
 }))
@@ -72,7 +72,7 @@ describe('useVariantData and a stale cohort summary (#555)', () => {
 
   it('says the summary is stale and reloads a carrier-filtered query once it is fresh', async () => {
     const data = setup({ carrier_count_max: 1 })
-    await data.loadVariants()
+    await data.loadCachedPage()
     await flushPromises()
     expect(data.summaryStale.value).toBe(true)
     const before = queryMock.mock.calls.length
@@ -85,7 +85,7 @@ describe('useVariantData and a stale cohort summary (#555)', () => {
 
   it('does not reload a query that uses no summary figure', async () => {
     const data = setup({ variant_type: 'snv' })
-    await data.loadVariants()
+    await data.loadCachedPage()
     await flushPromises()
     const before = queryMock.mock.calls.length
     emitRebuilt({ is_stale: false })

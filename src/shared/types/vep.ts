@@ -16,6 +16,10 @@ export interface VepTranscriptConsequence {
   impact?: 'HIGH' | 'MODERATE' | 'LOW' | 'MODIFIER'
   mane_select?: string
   canonical?: number
+  /** Coding HGVS as VEP writes it: with accession and percent-escapes (see decodeVepHgvs). */
+  hgvsc?: string
+  /** Protein HGVS, same notation; absent for non-coding consequences. */
+  hgvsp?: string
   biotype?: string
   source?: string
   cadd_phred?: number

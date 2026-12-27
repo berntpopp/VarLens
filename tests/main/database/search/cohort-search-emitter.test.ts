@@ -3,6 +3,9 @@ import { describe, it, expect } from 'vitest'
 import { emitCohortSearch } from '../../../../src/main/database/search/cohort-search-emitter'
 import { tokenize, parse } from '../../../../src/shared/utils/boolean-search'
 
+/** One pattern per searched column: gene, impact, OMIM number, consequence terms, transcript. */
+const perColumn = (pattern: string): string[] => Array.from({ length: 5 }, () => pattern)
+
 function emit(input: string) {
   return emitCohortSearch(parse(tokenize(input)))
 }
@@ -11,26 +14,26 @@ describe('emitCohortSearch', () => {
   it('emits LIKE conditions for single term', () => {
     const { sql, params } = emit('BRCA1')
     expect(sql).toContain('LIKE ?')
-    expect(params).toEqual(['%BRCA1%', '%BRCA1%', '%BRCA1%'])
+    expect(params).toEqual(perColumn('%BRCA1%'))
   })
 
   it('emits AND between two terms', () => {
     const { sql, params } = emit('BRCA1 AND TP53')
     expect(sql).toContain('AND')
-    expect(params).toEqual(['%BRCA1%', '%BRCA1%', '%BRCA1%', '%TP53%', '%TP53%', '%TP53%'])
+    expect(params).toEqual([...perColumn('%BRCA1%'), ...perColumn('%TP53%')])
   })
 
   it('emits OR between two terms', () => {
     const { sql, params } = emit('BRCA1 OR TP53')
     expect(sql).toContain('OR')
-    expect(params).toEqual(['%BRCA1%', '%BRCA1%', '%BRCA1%', '%TP53%', '%TP53%', '%TP53%'])
+    expect(params).toEqual([...perColumn('%BRCA1%'), ...perColumn('%TP53%')])
   })
 
   it('emits NOT correctly for A OR NOT B', () => {
     const { sql, params } = emit('BRCA1 OR NOT TP53')
     expect(sql).toContain('OR')
     expect(sql).toContain('NOT')
-    expect(params).toEqual(['%BRCA1%', '%BRCA1%', '%BRCA1%', '%TP53%', '%TP53%', '%TP53%'])
+    expect(params).toEqual([...perColumn('%BRCA1%'), ...perColumn('%TP53%')])
     // The bug: old code emitted "OR AND NOT" — verify it's gone
     expect(sql).not.toMatch(/OR\s+AND\s+NOT/)
   })
@@ -74,7 +77,8 @@ describe('emitCohortSearch', () => {
   it('takes _, % and backslash in a general term literally', () => {
     const db = new Database(':memory:')
     try {
-      db.exec(`CREATE TABLE cvs (gene_symbol TEXT, consequence TEXT, omim_mim_number TEXT);
+      db.exec(`CREATE TABLE cvs (gene_symbol TEXT, consequence TEXT, omim_mim_number TEXT,
+                                 func TEXT, transcript TEXT);
                INSERT INTO cvs (gene_symbol) VALUES ('A_B'), ('AXB'), ('P%Q'), ('a\\b'), ('ab')`)
       const found = (term: string): unknown[] => {
         const { sql, params } = emit(term)

@@ -51,8 +51,6 @@ function makeOptions(
     availableTags: computed<Tag[]>(() => []),
     resetPresets: vi.fn(),
     onResetSort: vi.fn(),
-    selectedAfPreset: ref<number | null>(null),
-    selectedCaddPreset: ref<number | null>(null),
     ...overrides
   }
 }
@@ -193,6 +191,16 @@ describe('useFilterComputed', () => {
       expect(freqFilter!.value).toBe('1.00%')
     })
 
+    it('names inheritance modes as the drawer and the cohort chip do', () => {
+      const [result, appInstance] = withSetup(() => {
+        const filters = ref(makeFilters({ inheritanceModes: ['de_novo', 'compound_het'] }))
+        return useFilterComputed(makeOptions(filters))
+      })
+      app = appInstance
+      const chip = result.activeFiltersList.value.find((f) => f.id === 'inheritance')
+      expect(chip?.value).toBe('DN, CH')
+    })
+
     it('includes tag filter with names from available tags', () => {
       const mockTags: Tag[] = [
         { id: 1, name: 'Review', color: '#ff0000', created_at: 0, updated_at: 0 },
@@ -284,17 +292,15 @@ describe('useFilterComputed', () => {
       expect(result.filters.value.tagIds).toEqual([])
     })
 
-    it('clears frequency filter and resets AF preset', () => {
-      const selectedAfPreset = ref<number | null>(0.01)
+    it('clears frequency filter', () => {
       const [result, appInstance] = withSetup(() => {
         const filters = ref(makeFilters({ maxGnomadAf: 0.01 }))
-        const opts = makeOptions(filters, { selectedAfPreset })
-        return { ...useFilterComputed(opts), filters }
+        return { ...useFilterComputed(makeOptions(filters)), filters }
       })
       app = appInstance
 
       result.clearFilter('frequency')
-      expect(selectedAfPreset.value).toBeNull()
+      expect(result.filters.value.maxGnomadAf).toBeNull()
     })
 
     it('clears only the named shared field', () => {

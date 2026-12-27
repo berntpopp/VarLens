@@ -24,10 +24,6 @@ const totals = new Map<string, PhaseTotals>()
 let runStartNs: bigint | null = null
 let runLabel: string | null = null
 
-export function profileEnabled(): boolean {
-  return ENABLED
-}
-
 export function profileStart(label: string): void {
   if (!ENABLED) return
   totals.clear()
@@ -44,21 +40,6 @@ export async function profilePhase<T>(phase: string, fn: () => Promise<T>): Prom
   const start = process.hrtime.bigint()
   try {
     return await fn()
-  } finally {
-    const elapsedMs = Number(process.hrtime.bigint() - start) / 1_000_000
-    const cur = totals.get(phase) ?? { ms: 0, count: 0 }
-    cur.ms += elapsedMs
-    cur.count += 1
-    totals.set(phase, cur)
-  }
-}
-
-/** Like profilePhase but for synchronous work (e.g., encoder cost). */
-export function profilePhaseSync<T>(phase: string, fn: () => T): T {
-  if (!ENABLED) return fn()
-  const start = process.hrtime.bigint()
-  try {
-    return fn()
   } finally {
     const elapsedMs = Number(process.hrtime.bigint() - start) / 1_000_000
     const cur = totals.get(phase) ?? { ms: 0, count: 0 }

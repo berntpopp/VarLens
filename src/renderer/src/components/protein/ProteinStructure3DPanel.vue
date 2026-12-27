@@ -101,6 +101,11 @@ const clinvarCounts = computed(() => {
   return counts
 })
 
+/** Something the filter chips can show; while true they must stay reachable. */
+const hasVariants = computed(
+  () => missenseVariants.value.length > 0 || Object.keys(clinvarCounts.value).length > 0
+)
+
 /** Filtered variants passed to the 3D viewer based on toggle state */
 const filteredUserVariants = computed(() => (showUserVariants.value ? props.variants : []))
 
@@ -166,13 +171,8 @@ function onClinvarClick(cv: ClinVarVariant): void {
         />
       </div>
 
-      <!-- Variant sidebar (when variants or ClinVar exist) -->
-      <div
-        v-if="
-          (missenseVariants.length > 0 || filteredClinvarVariants.length > 0) && structureLoaded
-        "
-        class="variant-sidebar"
-      >
+      <!-- Variant sidebar: depends on the data, not on what the chips leave visible -->
+      <div v-if="hasVariants && structureLoaded" class="variant-sidebar">
         <!-- Filter chips -->
         <div class="sidebar-header pa-2">
           <!-- User variant toggle -->
@@ -289,6 +289,16 @@ function onClinvarClick(cv: ClinVarVariant): void {
             </v-list-item>
           </v-list>
         </template>
+
+        <p
+          v-if="
+            filteredClinvarVariants.length === 0 &&
+            (missenseVariants.length === 0 || !showUserVariants)
+          "
+          class="text-body-2 text-medium-emphasis pa-2"
+        >
+          No variants match the filter.
+        </p>
       </div>
     </div>
   </v-theme-provider>

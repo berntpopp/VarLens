@@ -25,6 +25,24 @@ describe('hosted gate contracts', () => {
     expect(job(build, 'ci')).toContain('node scripts/ci/workflow-policy.mjs aggregate')
   })
 
+  test('superseded PR runs are cancelled, but every push to main keeps its own Build run', () => {
+    // release.yml refuses a SHA without a successful Build run. GitHub keeps one
+    // pending run per concurrency group, so main pushes must not share a group.
+    const block = workflow('build').split('\nconcurrency:\n')[1]?.split('\n\n')[0] ?? ''
+    expect(block).toContain(
+      "group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}"
+    )
+    expect(block).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}")
+  })
+
+  test('core flows run on the built app before anything is packaged', () => {
+    const steps = job(workflow('build'), 'package')
+    const at = (text: string) => steps.indexOf(text)
+    expect(at('run: make core-flow-gates')).toBeGreaterThan(at('npx electron-vite build'))
+    expect(at('run: make core-flow-gates')).toBeLessThan(at('npx electron-builder --'))
+    expect(read('Makefile')).toContain('playwright test tests/e2e/core-flows.e2e.ts')
+  })
+
   test('ready PRs retain all platform installers and main retains coverage', () => {
     const build = workflow('build')
     for (const os of ['ubuntu-latest', 'windows-latest', 'macos-latest'])

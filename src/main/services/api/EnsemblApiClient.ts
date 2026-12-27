@@ -12,7 +12,7 @@
  */
 
 import Bottleneck from 'bottleneck'
-import { ApiCache } from './ApiCache'
+import type { ResponseCache } from './ApiCache'
 import { EnsemblGeneLookupSchema, EnsemblTranscriptLookupSchema } from './schemas/protein-response'
 import type { GeneStructureResult, ProteinApiError } from '../../../shared/types/protein'
 import { mainLogger } from '../MainLogger'
@@ -29,12 +29,12 @@ const sleep = (ms: number, deadline: AbortSignal): Promise<void> =>
   })
 
 export class EnsemblApiClient {
-  private cache: ApiCache | null
+  private cache: ResponseCache | null
   private limiter: Bottleneck
   private readonly baseUrl = 'https://rest.ensembl.org'
   private readonly cacheTtlDays = 90
 
-  constructor(cache: ApiCache | null) {
+  constructor(cache: ResponseCache | null) {
     this.cache = cache
 
     this.limiter = new Bottleneck({
@@ -74,7 +74,7 @@ export class EnsemblApiClient {
     }
 
     // Check cache first
-    const cached = this.cache?.get(cacheKey)
+    const cached = await this.cache?.get(cacheKey)
     if (cached) {
       try {
         const raw = EnsemblGeneLookupSchema.parse(JSON.parse(cached.data))
@@ -248,7 +248,7 @@ export class EnsemblApiClient {
   /**
    * Clear all cached Ensembl responses
    */
-  clearCache(): void {
-    this.cache?.clearByPrefix('ensembl:')
+  async clearCache(): Promise<void> {
+    await this.cache?.clearByPrefix('ensembl:')
   }
 }

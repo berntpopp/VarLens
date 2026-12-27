@@ -22,7 +22,9 @@ export const FUSE_BASELINE = {
   [FuseV1Options.EnableEmbeddedAsarIntegrityValidation]: true,
   [FuseV1Options.OnlyLoadAppFromAsar]: true,
   [FuseV1Options.LoadBrowserProcessSpecificV8Snapshot]: false,
-  [FuseV1Options.GrantFileProtocolExtraPrivileges]: true,
+  // The renderer is served from app:// (src/main/security/app-protocol.ts), so no
+  // page needs file:// to read other local files.
+  [FuseV1Options.GrantFileProtocolExtraPrivileges]: false,
   // Electron 43 is the first release whose fuse wire exposes this fuse (the
   // wire grew from 8 to 9 entries), so `strictlyRequireAllFuses` now demands
   // an explicit value. Electron ships it enabled; the pristine 43.3.0 binary

@@ -1,60 +1,48 @@
-import {
-  importDataReport,
-  resetUnrankedClinvar,
-  takeUnrankedClinvar,
-  unrankedClinvarLogLine
-} from '../import/unranked-clinvar'
-import { resetAfOutOfRange, takeAfOutOfRange } from '../import/af-out-of-range'
-import { resetAmbiguousCsqSites, takeAmbiguousCsqSites } from '../import/vcf/vcf-csq-allele'
+import { resetImportDataReport, takeImportDataReport } from '../import/import-data-report'
+import { emptyReplacementError, noteRowSkipped, takeImportWarnings } from '../import/import-outcome'
 import { parentPort, workerData } from 'worker_threads'
 import type { Database as DatabaseType } from 'better-sqlite3-multiple-ciphers'
-import { statSync } from 'node:fs'
 import { basename } from 'node:path'
 
-import type { WorkerMessage, MainMessage } from '../../shared/types/import-worker'
-import { DATABASE_CONFIG, IMPORT_MESSAGES } from '../../shared/config'
+import type { ImportDataReport } from '../../shared/types/import'
+import type {
+  FileImportRequest,
+  WorkerMessage,
+  MainMessage
+} from '../../shared/types/import-worker'
+import { DATABASE_CONFIG } from '../../shared/config'
 import { replacementCaseName } from '../../shared/utils/case-name'
 import { detectFormat } from '../import/format-detection'
+import { abandonSources, isAbandoned, resetSources, sourceStats } from '../import/source-file'
 import { loadImportFilters } from '../import/vcf/import-filters'
 import { parseVcfHeader } from '../import/vcf/vcf-header-parser'
 import { resolveImportGenomeBuild } from '../import/vcf/resolve-genome-build'
 import { resolveVcfSelectedSampleColumn } from '../import/vcf/vcf-line-parser'
 import { resolveBatchSize } from '../import/bounded-batcher'
-import {
-  openImportSummarySession,
-  clearImportSession,
-  isImportSessionOpen,
-  type ImportSummarySession
-} from '../database/cohort-summary-case-add'
+import { clearImportSession, type ImportSummarySession } from '../database/cohort-summary-case-add'
 import { SET_IMPORT_SESSION_OPEN_SQL } from '../database/cohort-summary-case-add-sql'
-import {
-  checkpointBetweenFiles,
-  checkpointWal,
-  openWorkerDatabase,
-  restoreFts,
-  rebuildCohortSummary
-} from './worker-db'
+import { checkpointBetweenFiles, checkpointWal, openWorkerDatabase, restoreFts } from './worker-db'
+import { runWithWriteLock } from './write-lock'
+import { startImportSession } from './import-session-start'
 import {
   finalizeInterruptedImportFts,
   postTerminalMessageAfterCleanup,
   type ImportFtsFinalizationState
 } from './import-finalization'
-import {
-  DROP_INDEXES,
-  RECREATE_INDEXES,
-  keepsIndexesForSession,
-  prepareStatements
-} from './import-pipeline'
+import { RECREATE_INDEXES, sessionIndexesMissing } from './import-index-sql'
+import { prepareStatements } from './import-pipeline'
 import { appendFileToCase, streamFileIntoCase } from './import-append'
 import { FieldProfileResolver } from '../../shared/utils/import-field-profile'
-import { ftsTriggersComplete, tearDownFtsTriggers } from '../database/fts-trigger-management'
-import { discardInterruptedImports, hasInterruptedImports } from './import-recovery'
+import { ftsTriggersComplete } from '../database/fts-trigger-management'
 import { ImportSkipTracker } from './import-skip-tracker'
 import { classifyWorkerError } from '../storage/import-worker-errors'
 
 export interface ImportWorkerPort {
   postMessage: (message: WorkerMessage) => void
 }
+
+/** How long the last checkpoint of a cancelled import waits for readers and writers. */
+const CANCELLED_CHECKPOINT_WAIT_MS = 500
 
 let cancelled = false
 // Resolved on the main thread (Electron's `app` is absent here), as for db-worker.
@@ -67,6 +55,7 @@ export async function runImportSession(
 ): Promise<void> {
   let db: DatabaseType | null = null
   let terminalMessage: WorkerMessage | undefined
+  let sessionStarted = false
   const ftsFinalizationState: ImportFtsFinalizationState = {
     ftsTriggersDropped: false,
     ftsRebuilt: false
@@ -81,83 +70,78 @@ export async function runImportSession(
     const summaryRef: { session?: ImportSummarySession } = {}
     const stmts = prepareStatements(db, () => summaryRef.session?.keepSessionOpen())
 
-    // Recovery, before anything is counted or dropped: what interrupted
-    // imports left behind goes (import-recovery.ts) — the case a dead worker
-    // was filling, named by the main process, and every case that was never
-    // published. The FTS triggers, still up, take its rows out of the index.
-    const ftsTriggersLive = ftsTriggersComplete(db)
-    const priorRecoveryNeeded = hasInterruptedImports(db) || isImportSessionOpen(db)
-
-    discardInterruptedImports(
-      db,
-      msg.discardCaseIds ?? [],
-      (caseId) => void stmts.deleteCase.run(caseId)
-    )
-
-    // FTS row triggers are retained on clean incremental sessions (#612).
-    // A bulk load relative to what is stored (import-index-sql.ts) drops
-    // the non-essential indexes and rebuilds both at the end. A small session
-    // with prior recovery or discarded cases keeps indexes but drops triggers
-    // and indexes above the watermark (#559). Clean small imports keep triggers
-    // live so rows are indexed incrementally.
-    const storedCases = (db.prepare('SELECT COUNT(*) AS c FROM cases').get() as { c: number }).c
-    const keepIndexes = keepsIndexesForSession(storedCases, msg.files.length)
-    const keepsFtsTriggersForSession =
-      keepIndexes &&
-      !priorRecoveryNeeded &&
-      (msg.discardCaseIds ?? []).length === 0 &&
-      ftsTriggersLive
-
-    let ftsWatermark: number | null = null
-    if (keepsFtsTriggersForSession) {
-      ftsFinalizationState.ftsTriggersDropped = false
-    } else {
-      ftsWatermark = keepIndexes && ftsTriggersLive ? maxVariantId(db) : null
-      tearDownFtsTriggers(db)
-      ftsFinalizationState.ftsTriggersDropped = true
-    }
-
-    if (!keepIndexes) db.exec(DROP_INDEXES)
-
-    // The cohort summary stays exact after every file instead of going stale
-    // for the session (cohort-summary-case-add.ts). A crashed worker may have
-    // published its file before dying, so a recovery session rebuilds once
-    // first.
     const workerDb = db
-    const summary = openImportSummarySession(workerDb, {
-      forceRebuild: (msg.discardCaseIds ?? []).length > 0,
-      rebuild: () => rebuildCohortSummary(workerDb),
-      onWarning: (warning) => console.warn(`[import-worker] ${warning}`),
-      onStale: () => {
-        // Best effort: the flag in the database is what counts.
-        try {
-          port.postMessage({ type: 'summary-stale' })
-        } catch (e) {
-          console.warn(
-            '[import-worker] Failed to report the stale cohort summary:',
-            e instanceof Error ? e.message : String(e)
-          )
+    const started = await runWithWriteLock(
+      workerDb,
+      () =>
+        startImportSession(workerDb, {
+          fileCount: msg.files.length,
+          discardCaseIds: msg.discardCaseIds ?? [],
+          deleteCase: (caseId) => void stmts.deleteCase.run(caseId),
+          onSummaryStale: () => reportStaleSummary(port)
+        }),
+      // A recovery run (no files) has nothing to cancel.
+      { isCancelled: () => msg.files.length > 0 && isCancelled() }
+    )
+    if (!started.done) {
+      // Cancelled while another job held the write lock: nothing was touched.
+      terminalMessage = {
+        type: 'complete',
+        results: {
+          succeeded: 0,
+          failed: 0,
+          skipped: 0,
+          cancelled: true,
+          details: msg.files.map(cancelledResult)
         }
       }
-    })
+      return
+    }
+    sessionStarted = true
+    const { summary, keepIndexes, keepsFtsTriggers } = started.value
+    let { ftsWatermark } = started.value
     summaryRef.session = summary
+    ftsFinalizationState.ftsTriggersDropped = !keepsFtsTriggers
+
+    /** A step of a file: not run (false) once the user cancelled. */
+    const write = async (work: () => void): Promise<boolean> =>
+      (await runWithWriteLock(workerDb, work, { isCancelled })).done
+    // Tidying up waits for the lock even after a cancel, but only briefly when
+    // the next session or start can do it as well (import-recovery.ts): a case
+    // never published is hidden. Dropped indexes and triggers must come back.
+    let tidyUntil: number | undefined
+    const tidy = async (work: () => void): Promise<boolean> => {
+      let tried = false // a free lock is used however long the tidying takes
+      const giveUp = (): boolean => {
+        if (!isCancelled() || !keepIndexes || !keepsFtsTriggers) return false
+        tidyUntil ??= Date.now() + DATABASE_CONFIG.BUSY_TIMEOUT_MS
+        const isOver = tried && Date.now() >= tidyUntil
+        tried = true
+        return isOver
+      }
+      return (await runWithWriteLock(workerDb, work, { isCancelled: giveUp })).done
+    }
+    /** A step of the session end: the imported cases count, whatever becomes of it. */
+    const finishStep = (work: () => void): Promise<boolean> =>
+      tidy(work).catch((e: unknown) => {
+        console.warn('[import-worker] Failed to finish the import session:', String(e))
+        return false
+      })
 
     const totalFiles = msg.files.length
     const importedInBatch = new Set<string>()
-    const results: Array<{
-      filePath: string
-      fileName: string
-      caseName: string
-      status: 'success' | 'failed' | 'skipped'
-      variantCount?: number
-      error?: string
-      errorCode?: string
-      userMessage?: string
-      unrankedClinvar?: string[]
-      /** Variants whose gnomAD AF lies outside [0, 1] (stored as imported). */
-      afOutOfRange?: number
-      csqAmbiguousSites?: number
-    }> = []
+    const results: Array<
+      ImportDataReport & {
+        filePath: string
+        fileName: string
+        caseName: string
+        status: 'success' | 'failed' | 'skipped' | 'cancelled'
+        variantCount?: number
+        error?: string
+        errorCode?: string
+        userMessage?: string
+      }
+    > = []
     let succeeded = 0
     let failed = 0
     let skipped = 0
@@ -165,25 +149,13 @@ export async function runImportSession(
 
     for (let fileIndex = 0; fileIndex < totalFiles; fileIndex++) {
       if (isCancelled()) {
-        for (let j = fileIndex; j < totalFiles; j++) {
-          const f = msg.files[j]
-          results.push({
-            filePath: f.filePath,
-            fileName: basename(f.filePath),
-            caseName: f.caseName,
-            status: 'skipped',
-            error: 'Cancelled by user'
-          })
-          skipped++
-        }
+        results.push(...msg.files.slice(fileIndex).map(cancelledResult))
         break
       }
 
       const file = msg.files[fileIndex]
-      resetUnrankedClinvar()
-      resetAfOutOfRange()
-      resetAmbiguousCsqSites()
-      const fileName = basename(file.filePath)
+      resetImportDataReport()
+      const fileName = file.displayName ?? basename(file.filePath)
       const startTime = Date.now()
       const skipTracker = new ImportSkipTracker()
       const onProgress = (count: number): void => {
@@ -204,41 +176,16 @@ export async function runImportSession(
         }
       }
       const onSkip = (reason: string): void => {
+        noteRowSkipped(reason)
         if (skipTracker.record(reason)) {
-          console.warn(`[import-worker] Record skipped in ${fileName}:`, reason)
+          console.warn(`[import-worker] Record skipped in file ${fileIndex + 1}:`, reason)
         }
       }
-      const skipCancelled = (): void => {
-        results.push({
-          filePath: file.filePath,
-          fileName,
-          caseName: file.caseName,
-          status: 'skipped',
-          error: 'Cancelled by user'
-        })
-        skipped++
-      }
+      const skipCancelled = (): void => void results.push(cancelledResult(file))
       /** Tell the main process the file is in: only then does it count as imported. */
       const reportImported = (caseId: number, variantCount: number): void => {
         checkpointBetweenFiles(workerDb)
-        // Worker thread: no structured logger (documented console exception).
-        const unrankedClinvar = takeUnrankedClinvar()
-        if (unrankedClinvar !== undefined) {
-          console.warn(`[import-worker] ${unrankedClinvarLogLine(file.caseName, unrankedClinvar)}`)
-        }
-        const afOutOfRange = takeAfOutOfRange()
-        if (afOutOfRange !== undefined) {
-          console.warn(
-            `[import-worker] ${file.caseName}: ${IMPORT_MESSAGES.afOutOfRange(afOutOfRange)}`
-          )
-        }
-        const csqAmbiguousSites = takeAmbiguousCsqSites()
-        if (csqAmbiguousSites !== undefined) {
-          console.warn(
-            `[import-worker] ${file.caseName}: ${IMPORT_MESSAGES.csqAmbiguousSites(csqAmbiguousSites)}`
-          )
-        }
-        const extra = importDataReport({ unrankedClinvar, afOutOfRange, csqAmbiguousSites })
+        const extra = takeImportDataReport('import-worker', variantCount)
         port.postMessage({
           type: 'file-complete',
           fileIndex,
@@ -291,7 +238,7 @@ export async function runImportSession(
           continue
         }
         // Validate file existence and accessibility before touching database or deleting existing case (F02)
-        const fileStat = statSync(file.filePath)
+        const fileStat = await sourceStats(file.filePath)
         if (!fileStat.isFile()) {
           throw new Error(`File is not a regular file: ${file.filePath}`)
         }
@@ -324,7 +271,7 @@ export async function runImportSession(
           }
         }
 
-        const formatInfo = await detectFormat(file.filePath)
+        const formatInfo = await detectFormat(file.filePath, file.vcfSelectedSamples?.[0])
         // Before any case is created: a file without a usable build fails here.
         const genomeBuild = await resolveImportGenomeBuild({
           filePath: file.filePath,
@@ -333,15 +280,24 @@ export async function runImportSession(
           fallback: file.fallbackGenomeBuild
         })
         // Create case record
-        const caseResult = stmts.insertCase.run(
-          // cases.name is UNIQUE: a replacement is filled under a temporary name.
-          existing ? replacementCaseName(file.caseName, existing.id) : file.caseName,
-          file.filePath,
-          fileSize,
-          Date.now(),
-          genomeBuild
+        const caseResult = await runWithWriteLock(
+          workerDb,
+          () =>
+            stmts.insertCase.run(
+              // cases.name is UNIQUE: a replacement is filled under a temporary name.
+              existing ? replacementCaseName(file.caseName, existing.id) : file.caseName,
+              file.filePath,
+              fileSize,
+              Date.now(),
+              genomeBuild
+            ),
+          { isCancelled }
         )
-        const caseId = Number(caseResult.lastInsertRowid)
+        if (!caseResult.done) {
+          skipCancelled()
+          continue
+        }
+        const caseId = Number(caseResult.value.lastInsertRowid)
         port.postMessage({
           type: 'case-started',
           fileIndex,
@@ -368,45 +324,41 @@ export async function runImportSession(
           )
 
           const fields = new FieldProfileResolver(file.fieldProfile)
-          try {
-            variantCount = await streamFileIntoCase({
-              file,
-              formatInfo,
-              caseId,
-              batchSize,
-              stmts,
-              isCancelled,
-              onProgress,
-              onSkip,
-              vcfFilters,
-              fields,
-              geneRefDbPath
-            })
-          } finally {
+          variantCount = await streamFileIntoCase({
+            file,
+            formatInfo,
+            caseId,
+            batchSize,
+            stmts,
+            isCancelled,
+            onProgress,
+            onSkip,
+            vcfFilters,
+            fields,
+            geneRefDbPath
+          })
+
+          // A file that yields nothing (wrong sample, no genotypes, header only)
+          // is no replacement: the catch below drops the empty case instead.
+          if (existing && variantCount === 0 && !isCancelled())
+            throw emptyReplacementError(file.caseName, takeImportWarnings(0))
+
+          // The file's rows are committed: publish the case before anyone is
+          // told the file is done. ONE transaction: its cohort-summary state
+          // (merged, or flagged stale) and the flip from 'provisional' to
+          // 'ready'. Crash recovery deletes a provisional case without touching
+          // the summary, so a provisional case must have contributed nothing.
+          const isPublished = await write(() => {
             stmts.finishBulkInsert(caseId, variantCount)
-          }
-
-          if (isCancelled()) {
-            // Cancelled mid-file: the case holds only part of its file. Remove
-            // it rather than reporting a truncated case as a successful import.
-            summary.discardCase(() => stmts.deleteCase.run(caseId))
-            skipCancelled()
-            continue
-          }
-
-          // Insert data_info provenance
-          try {
-            stmts.insertDataInfo.run(caseId, fileName, formatInfo.format, fields.dictionary())
-          } catch (e) {
-            console.warn(
-              '[import-worker] Failed to insert data_info provenance:',
-              e instanceof Error ? e.message : String(e)
-            )
-          }
-
-          // The file's rows are committed and it was not cancelled: publish
-          // the case before anyone is told the file is done.
-          publishCase(db, () => {
+            try {
+              const source = basename(file.filePath)
+              stmts.insertDataInfo.run(caseId, source, formatInfo.format, fields.dictionary())
+            } catch (e) {
+              console.warn(
+                '[import-worker] Failed to insert data_info provenance:',
+                e instanceof Error ? e.message : String(e)
+              )
+            }
             if (existing) {
               // In the publishing transaction: the old case goes, with its
               // summary contribution, only if the new one arrives.
@@ -417,6 +369,13 @@ export async function runImportSession(
             }
             summary.addCase(caseId, totalFiles - fileIndex - 1)
           })
+          if (!isPublished) {
+            // Cancelled: the case may hold only part of its file. Remove it
+            // rather than reporting a truncated case as a successful import.
+            await tidy(() => summary.discardCase(() => stmts.deleteCase.run(caseId)))
+            skipCancelled()
+            continue
+          }
           published = true
           reportImported(caseId, variantCount)
           importedInBatch.add(file.caseName)
@@ -426,11 +385,16 @@ export async function runImportSession(
           if (published && existing) throw importError
           // The case goes, and with it everything it already contributed.
           const deleteCase = (): void => void stmts.deleteCase.run(caseId)
-          if (published) summary.replaceCase(caseId, deleteCase)
-          else summary.discardCase(deleteCase)
+          await tidy(() =>
+            published ? summary.replaceCase(caseId, deleteCase) : summary.discardCase(deleteCase)
+          )
           throw importError
         }
       } catch (error) {
+        if (isAbandoned(error)) {
+          skipCancelled()
+          continue
+        }
         const errorMsg = error instanceof Error ? error.message : String(error)
         const errorStack = error instanceof Error ? error.stack : undefined
 
@@ -459,24 +423,28 @@ export async function runImportSession(
     // Indexes first: rebuildFts runs the global ANALYZE, and sqlite_stat1 only
     // gets rows for indexes that exist at that moment.
     sendProgress(port, totalFiles, totalFiles, '', 99, 'finalizing', 0, 0)
-    recreateSessionIndexes(db)
+    await finishStep(() => recreateSessionIndexes(workerDb))
     checkpointWal(db)
     let ftsRebuilt = false
-    if (keepsFtsTriggersForSession && ftsTriggersComplete(db)) {
-      try {
-        db.exec('ANALYZE')
-      } catch (e) {
-        console.warn('[import-worker] Failed to ANALYZE:', String(e))
+    const ftsStepDone = await finishStep(() => {
+      if (keepsFtsTriggers && ftsTriggersComplete(workerDb)) {
+        try {
+          workerDb.exec('ANALYZE')
+        } catch (e) {
+          console.warn('[import-worker] Failed to ANALYZE:', String(e))
+        }
+        ftsRebuilt = true
+      } else {
+        ftsRebuilt = restoreFts(workerDb, ftsWatermark)
       }
-      ftsRebuilt = true
-    } else {
-      ftsRebuilt = restoreFts(db, ftsWatermark)
-    }
+    })
     checkpointWal(db)
-    ftsFinalizationState.ftsRebuilt = ftsRebuilt
-    summary.finish(false)
-    if (ftsRebuilt) clearImportSession(db)
-    else db.exec(SET_IMPORT_SESSION_OPEN_SQL)
+    ftsFinalizationState.ftsRebuilt = ftsStepDone && ftsRebuilt
+    await finishStep(() => {
+      summary.finish(false)
+      if (ftsFinalizationState.ftsRebuilt) clearImportSession(workerDb)
+      else workerDb.exec(SET_IMPORT_SESSION_OPEN_SQL)
+    })
 
     const completeMsg: WorkerMessage = {
       type: 'complete',
@@ -496,22 +464,12 @@ export async function runImportSession(
       ...(errorCode !== undefined ? { errorCode, userMessage } : {})
     }
   } finally {
+    if (db !== null && sessionStarted)
+      await restoreAfterSession(db, ftsFinalizationState, isCancelled())
     postTerminalMessageAfterCleanup(
       terminalMessage,
       () => {
         if (db) {
-          // Safety net for error/cancel paths: a no-op after an orderly end.
-          // Before the FTS finalizer, whose ANALYZE must see the indexes.
-          recreateSessionIndexes(db)
-          finalizeInterruptedImportFts(db, ftsFinalizationState)
-          try {
-            db.pragma('wal_checkpoint(TRUNCATE)')
-          } catch (e) {
-            console.warn(
-              '[import-worker] Failed to truncate WAL checkpoint:',
-              e instanceof Error ? e.message : String(e)
-            )
-          }
           try {
             db.pragma('synchronous = NORMAL')
             db.pragma('wal_autocheckpoint = 1000')
@@ -542,28 +500,69 @@ if (parentPort) {
   port.on('message', async (msg: MainMessage) => {
     if (msg.type === 'cancel') {
       cancelled = true
+      abandonSources()
       return
     }
 
     if (msg.type === 'start') {
       cancelled = false
+      resetSources()
       await runImportSession(msg, port, () => cancelled)
     }
   })
 }
 
 /**
- * Publish an imported case in ONE transaction: its cohort-summary state
- * (merged, or flagged stale) and the flip from 'provisional' to 'ready'.
- * Crash recovery deletes a provisional case without touching the summary, so
- * a provisional case must have contributed nothing. A throw rolls it all back.
+ * Safety net for an import that failed or was cancelled: what the session
+ * dropped comes back. A no-op after an orderly end. Never throws.
  */
-function publishCase(db: DatabaseType, publishInSummary: () => void): void {
-  db.transaction(publishInSummary).immediate()
+async function restoreAfterSession(
+  db: DatabaseType,
+  state: ImportFtsFinalizationState,
+  isCancelled: boolean
+): Promise<void> {
+  try {
+    if (sessionIndexesMissing(db) || (state.ftsTriggersDropped && !state.ftsRebuilt)) {
+      await runWithWriteLock(db, () => {
+        // Before the FTS finalizer, whose ANALYZE must see the indexes.
+        recreateSessionIndexes(db)
+        finalizeInterruptedImportFts(db, state)
+      })
+    }
+    if (isCancelled) db.pragma(`busy_timeout = ${CANCELLED_CHECKPOINT_WAIT_MS}`)
+    db.pragma('wal_checkpoint(TRUNCATE)')
+  } catch (e) {
+    console.warn(
+      '[import-worker] Failed to restore the database after the import:',
+      e instanceof Error ? e.message : String(e)
+    )
+  }
 }
 
-function maxVariantId(db: DatabaseType): number {
-  return (db.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM variants').get() as { id: number }).id
+/** Best effort: the flag in the database is what counts. */
+function reportStaleSummary(port: ImportWorkerPort): void {
+  try {
+    port.postMessage({ type: 'summary-stale' })
+  } catch (e) {
+    console.warn(
+      '[import-worker] Failed to report the stale cohort summary:',
+      e instanceof Error ? e.message : String(e)
+    )
+  }
+}
+
+function cancelledResult(file: FileImportRequest): {
+  filePath: string
+  fileName: string
+  caseName: string
+  status: 'cancelled'
+} {
+  return {
+    filePath: file.filePath,
+    fileName: file.displayName ?? basename(file.filePath),
+    caseName: file.caseName,
+    status: 'cancelled'
+  }
 }
 
 /** Recreate the indexes dropped for the bulk insert (idempotent, best-effort). */

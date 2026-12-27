@@ -5,6 +5,7 @@ import type {
   MainMessage,
   FileImportRequest
 } from '../../shared/types/import-worker'
+import { keepAsStuck } from '../services/drive/stuck-threads'
 import { mainLogger } from '../services/MainLogger'
 import { tryResolveGeneRefDbPath } from '../database/geneReferenceLoader'
 import { describeWorkerCrash } from '../storage/import-worker-errors'
@@ -137,6 +138,8 @@ export class ImportWorkerClient {
       workerData: { geneRefDbPath: tryResolveGeneRefDbPath() }
     })
     this.worker = worker
+    // A read of a file on a drive that does not answer keeps it, whatever is done.
+    worker.once('exit', keepAsStuck())
     worker.on('exit', (code) => {
       // Only the current worker may clear the slot: a crashed worker's exit
       // arrives after its recovery run has taken the slot over.

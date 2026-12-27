@@ -116,28 +116,6 @@ describe('gene-ref IPC handlers', () => {
     })
   })
 
-  describe('gene-ref:check-updates', () => {
-    it('disables needsUpdate and canUpdate when app is packaged', async () => {
-      Object.defineProperty(app, 'isPackaged', { value: true, configurable: true })
-      vi.mocked(existsSync).mockReturnValue(true)
-
-      const handler = ipc.handlers.get('gene-ref:check-updates')!
-      const result = (await handler({})) as { canUpdate: boolean; needsUpdate: boolean }
-      expect(result.canUpdate).toBe(false)
-      expect(result.needsUpdate).toBe(false)
-    })
-
-    it('allows needsUpdate when unpackaged, script exists, and age > 90 days', async () => {
-      Object.defineProperty(app, 'isPackaged', { value: false, configurable: true })
-      vi.mocked(existsSync).mockReturnValue(true)
-
-      const handler = ipc.handlers.get('gene-ref:check-updates')!
-      const result = (await handler({})) as { canUpdate: boolean; needsUpdate: boolean }
-      expect(result.canUpdate).toBe(true)
-      expect(result.needsUpdate).toBe(true)
-    })
-  })
-
   describe('gene-ref:update', () => {
     it('refuses to update when app is packaged without invoking execFile', async () => {
       Object.defineProperty(app, 'isPackaged', { value: true, configurable: true })

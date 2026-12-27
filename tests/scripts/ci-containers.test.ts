@@ -9,7 +9,7 @@ const temporary: string[] = []
 afterEach(async () => {
   await Promise.all(temporary.splice(0).map((path) => rm(path, { recursive: true, force: true })))
 })
-import { createContainerServices } from '../../scripts/ci/containers.mjs'
+import { createContainerServices, POSTGRES_IMAGE } from '../../scripts/ci/containers.mjs'
 import { containerScope } from '../../scripts/ci/container-lifecycle.mjs'
 import { createScratch } from '../../scripts/ci/scratch.mjs'
 
@@ -98,9 +98,9 @@ describe('disposable CI containers', () => {
     expect(first.env.VARLENS_PG_URL).not.toContain('secret-developer-db')
     const runs = calls.filter((call) => call.args[0] === 'run')
     expect(runs).toHaveLength(2)
-    expect(runs[0].args).toContain('postgres:16')
+    expect(runs[0].args).toContain(POSTGRES_IMAGE)
     // WAL shares the 1 GiB data tmpfs; the PG16 default max_wal_size (1 GB) can fill it.
-    expect(runs[0].args.slice(runs[0].args.indexOf('postgres:16') + 1)).toEqual([
+    expect(runs[0].args.slice(runs[0].args.indexOf(POSTGRES_IMAGE) + 1)).toEqual([
       '-c',
       'max_wal_size=256MB'
     ])

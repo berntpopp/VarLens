@@ -13,10 +13,32 @@
         <v-icon start :icon="mdiSkipNext" />
         Skipped: {{ summary.skipped }}
       </v-chip>
+      <v-chip v-if="notImported.length > 0" color="secondary" variant="outlined">
+        <v-icon start :icon="mdiCancel" />
+        {{ CANCELLED_IMPORT_COPY.notImported }}: {{ notImported.length }}
+      </v-chip>
     </div>
 
-    <v-alert v-if="summary.cancelled" type="info" class="mb-4">
-      Import was cancelled. {{ summary.succeeded }} files were imported before cancellation.
+    <v-alert
+      v-if="summary.cancelled"
+      type="info"
+      variant="tonal"
+      class="mb-4"
+      data-testid="import-cancelled"
+    >
+      <div>
+        {{ CANCELLED_IMPORT_COPY.title }}
+        <template v-if="imported.length === 0">{{ CANCELLED_IMPORT_COPY.nothing }}</template>
+        <template v-else-if="notImported.length === 0">
+          {{ CANCELLED_IMPORT_COPY.tooLate }}
+        </template>
+      </div>
+      <div v-if="imported.length > 0">
+        <strong>{{ CANCELLED_IMPORT_COPY.imported }}:</strong> {{ nameList(imported) }}
+      </div>
+      <div v-if="notImported.length > 0">
+        <strong>{{ CANCELLED_IMPORT_COPY.notImported }}:</strong> {{ nameList(notImported) }}
+      </div>
     </v-alert>
 
     <!-- ClinVar values the severity configuration does not know: imported and
@@ -50,6 +72,12 @@
               size="small"
               :icon="mdiAlertCircle"
             />
+            <v-icon
+              v-else-if="detail.status === 'cancelled'"
+              color="secondary"
+              size="small"
+              :icon="mdiCancel"
+            />
             <v-icon v-else color="secondary" size="small" :icon="mdiSkipNext" />
             <span>{{ detail.fileName }}</span>
             <span v-if="detail.variantCount !== undefined" class="text-body-small ml-2">
@@ -65,6 +93,11 @@
           <div v-else-if="detail.status === 'failed'">
             <strong>Error:</strong> {{ detail.error }}
           </div>
+          <div v-else-if="detail.status === 'cancelled'">
+            <strong>{{ CANCELLED_IMPORT_COPY.notImported }}:</strong> {{ nameOf(detail) }} ({{
+              CANCELLED_IMPORT_COPY.reason
+            }})
+          </div>
           <div v-else><strong>Reason:</strong> {{ detail.error ?? 'Skipped' }}</div>
         </v-expansion-panel-text>
       </v-expansion-panel>
@@ -74,13 +107,20 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { BatchResult } from '../../../../shared/types/api'
+import type { BatchFileDetail, BatchResult } from '../../../../shared/types/api'
+import { CANCELLED_IMPORT_COPY } from '../../config/importConfig'
+import { listNames } from '../import/batch-status'
 import { importDataNotices } from '../../utils/unranked-clinvar'
-import { mdiAlertCircle, mdiCheckCircle, mdiSkipNext } from '@mdi/js'
+import { mdiAlertCircle, mdiCancel, mdiCheckCircle, mdiSkipNext } from '@mdi/js'
 
 const props = defineProps<{
   summary: BatchResult
 }>()
+
+const imported = computed(() => props.summary.details.filter((d) => d.status === 'success'))
+const notImported = computed(() => props.summary.details.filter((d) => d.status === 'cancelled'))
+const nameOf = (detail: BatchFileDetail): string => detail.caseName ?? detail.fileName
+const nameList = (details: BatchFileDetail[]): string => listNames(details.map(nameOf))
 
 /** One compact warning per data warning of a file (unranked ClinVar values, gnomAD AF range). */
 const dataNotices = computed(() =>

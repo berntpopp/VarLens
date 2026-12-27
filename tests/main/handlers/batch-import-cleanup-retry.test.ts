@@ -9,6 +9,9 @@ const cleanupState = vi.hoisted(() => ({
 vi.mock('../../../src/main/import/zip-worker-client', () => ({
   extractZipOffThread: async (zipPath: string) => {
     if (zipPath === 'broken.zip') throw new Error('archive decode failed')
+    if (zipPath === 'partial.zip') {
+      return { extractedFiles: [], errors: ['Mustermann_Erika.vcf: write failed'], totalEntries: 1 }
+    }
     return { extractedFiles: [], errors: [], totalEntries: 0 }
   },
   testZipPasswordOffThread: async () => false
@@ -31,6 +34,7 @@ vi.mock('../../../src/main/import', () => ({
   }
 }))
 
+import { errorForLog, errorStackForLog } from '../../../src/main/ipc/error-for-log'
 import { cleanupZipTemp, extractZip } from '../../../src/main/ipc/handlers/batch-import-logic'
 
 describe('batch-import orphaned ZIP cleanup', () => {
@@ -43,5 +47,15 @@ describe('batch-import orphaned ZIP cleanup', () => {
     expect(cleanupState.calls).toBe(2)
     cleanupZipTemp(next.extractionId)
     expect(cleanupState.calls).toBe(3)
+  })
+
+  it('names the entry to the user but not in the log when the cleanup fails too', async () => {
+    cleanupState.failNext = true
+
+    const error: unknown = await extractZip('partial.zip').catch((e: unknown) => e)
+
+    expect((error as Error).message).toMatch(/Mustermann_Erika.*cleanup also failed/)
+    expect(errorForLog(error)).not.toContain('Mustermann')
+    expect(errorStackForLog(error)).not.toContain('Mustermann')
   })
 })

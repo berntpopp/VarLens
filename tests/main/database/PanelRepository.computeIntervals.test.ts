@@ -9,7 +9,10 @@ import {
   mergeOverlappingIntervals
 } from '../../../src/main/database/PanelRepository'
 import { GeneReferenceDb } from '../../../src/main/database/GeneReferenceDb'
-import { PanelRegionsUnavailableError } from '../../../src/shared/filters/panel-intervals'
+import {
+  PanelNotFoundError,
+  PanelRegionsUnavailableError
+} from '../../../src/shared/filters/panel-intervals'
 
 describe('PanelRepository.computeIntervals', () => {
   let caseDb: InstanceType<typeof Database>
@@ -161,6 +164,17 @@ describe('PanelRepository.computeIntervals', () => {
     expect(() => repo.computeIntervals([panel.id], 'FAKE_ASSEMBLY', 0, geneRefDb)).toThrow(
       PanelRegionsUnavailableError
     )
+  })
+
+  it('throws when a requested panel was deleted, alone or next to an existing one', () => {
+    const kept = repo.createPanel({ name: 'Kept', source: 'manual' })
+    repo.setGenes(kept.id, [{ hgncId: 'HGNC:1100', symbol: 'BRCA1' }])
+    const deleted = repo.createPanel({ name: 'Deleted', source: 'manual' })
+    repo.deletePanel(deleted.id)
+
+    for (const ids of [[deleted.id], [kept.id, deleted.id]]) {
+      expect(() => repo.computeIntervals(ids, 'GRCh38', 0, geneRefDb)).toThrow(PanelNotFoundError)
+    }
   })
 
   // ── Multiple panels (union) ─────────────────────────────────

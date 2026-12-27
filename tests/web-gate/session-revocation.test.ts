@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { buildAuthOverrides } from '../../src/web/server/routes/auth'
@@ -76,17 +76,16 @@ describe('SessionRevocations fail-closed persistence', () => {
     }
   })
 
-  it('throws on startup if revocations file is unreadable (EACCES)', () => {
+  // Failures that file modes cannot express: root reads and writes regardless of them.
+  it('throws on startup if the revocations file cannot be read', () => {
     const dir = mkdtempSync(join(tmpdir(), 'varlens-revoc-unreadable-'))
     const filePath = join(dir, 'revocations.json')
     try {
-      writeFileSync(filePath, JSON.stringify({ sid1: Date.now() + 10000 }))
-      chmodSync(filePath, 0o000)
+      mkdirSync(filePath)
       expect(() => new SessionRevocations(60_000, 10, Date.now, filePath)).toThrow(
         /Failed to load revoked sessions/
       )
     } finally {
-      chmodSync(filePath, 0o600)
       rmSync(dir, { recursive: true, force: true })
     }
   })
@@ -96,11 +95,11 @@ describe('SessionRevocations fail-closed persistence', () => {
     const filePath = join(dir, 'revocations.json')
     try {
       const revocations = new SessionRevocations(60_000, 10, Date.now, filePath)
-      // Make directory read-only so write fails
-      chmodSync(dir, 0o500)
+      // A non-empty directory in the file's place: the write is refused at the rename.
+      mkdirSync(join(filePath, 'occupied'), { recursive: true })
       expect(() => revocations.revoke('sid-fail')).toThrow(/Failed to persist revoked sessions/)
+      expect(readdirSync(dir)).toEqual(['revocations.json'])
     } finally {
-      chmodSync(dir, 0o700)
       rmSync(dir, { recursive: true, force: true })
     }
   })

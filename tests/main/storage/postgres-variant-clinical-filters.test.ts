@@ -339,7 +339,7 @@ describe('PostgreSQL clinical variant filters', () => {
       25
     )
 
-    const subquery = calls[0].slice(calls[0].indexOf('SELECT qv.gene_symbol'))
+    const subquery = calls[0].slice(calls[0].indexOf('AS long_genes'))
     expect(subquery).toContain('v.gnomad_af <= $')
     expect(paramsByCall[0].filter((p) => p === 0.01)).toHaveLength(1)
   })

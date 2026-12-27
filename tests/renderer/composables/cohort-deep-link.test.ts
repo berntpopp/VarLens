@@ -4,6 +4,7 @@ import { nextTick, ref } from 'vue'
 import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import { createAppState } from '../../../src/renderer/src/composables/useAppState'
 import { useShellLifecycle } from '../../../src/renderer/src/composables/useShellLifecycle'
+import { useDatabaseStore } from '../../../src/renderer/src/stores/databaseStore'
 import { useShellNavigation } from '../../../src/renderer/src/composables/useShellNavigation'
 
 vi.mock('../../../src/renderer/src/queries/invalidation', () => ({
@@ -26,10 +27,14 @@ function makeRouter(): Router {
 /** The shell as App.vue wires it: app state + route sync + database lifecycle. */
 function mountShell(router: Router): {
   state: ReturnType<typeof createAppState>
-  databasePath: ReturnType<typeof ref<string | null>>
+  openDatabase: (path: string | null) => void
 } {
   const state = createAppState()
-  const databasePath = ref<string | null>(null)
+  const database = useDatabaseStore()
+  const openDatabase = (path: string | null): void => {
+    database.currentPath = path
+    database.revision++
+  }
   useShellNavigation({
     activeTab: state.activeTab,
     sidebarOpen: state.sidebarOpen,
@@ -42,7 +47,6 @@ function mountShell(router: Router): {
   })
   useShellLifecycle({
     api: undefined,
-    currentDatabasePath: databasePath,
     currentDatabaseName: ref('VarLens'),
     incrementDataGeneration: state.incrementDataGeneration,
     resetForDatabaseSwitch: state.resetForDatabaseSwitch,
@@ -50,9 +54,9 @@ function mountShell(router: Router): {
     selectCase: state.selectCase,
     caseListRef: ref(null),
     dialogHostRef: ref(null),
-    importStore: { importComplete: vi.fn() } as never
+    importStore: { importComplete: vi.fn(), reset: vi.fn() } as never
   })
-  return { state, databasePath }
+  return { state, openDatabase }
 }
 
 async function settle(): Promise<void> {
@@ -68,7 +72,7 @@ describe('cohort deep link', () => {
 
   it('stays on /cohort, query included, when the database path first resolves', async () => {
     const router = makeRouter()
-    const { state, databasePath } = mountShell(router)
+    const { state, openDatabase } = mountShell(router)
 
     // Direct load / reload of the cohort URL …
     await router.push('/cohort?f=abc&sort=gene_symbol')
@@ -76,7 +80,7 @@ describe('cohort deep link', () => {
     expect(state.activeTab.value).toBe('cohort')
 
     // … then the already-open database reports its path (async at startup).
-    databasePath.value = 'workspace'
+    openDatabase('workspace')
     await settle()
 
     expect(router.currentRoute.value.path).toBe('/cohort')
@@ -86,12 +90,12 @@ describe('cohort deep link', () => {
 
   it('still resets the case context when the database path first resolves', async () => {
     const router = makeRouter()
-    const { state, databasePath } = mountShell(router)
+    const { state, openDatabase } = mountShell(router)
     await router.push('/cohort')
     await settle()
     const generation = state.dataGeneration.value
 
-    databasePath.value = 'workspace'
+    openDatabase('workspace')
     await settle()
 
     expect(state.dataGeneration.value).toBe(generation + 1)
@@ -99,14 +103,14 @@ describe('cohort deep link', () => {
 
   it('returns to the case view when switching from one database to another', async () => {
     const router = makeRouter()
-    const { state, databasePath } = mountShell(router)
-    databasePath.value = '/data/a.db'
+    const { state, openDatabase } = mountShell(router)
+    openDatabase('/data/a.db')
     await settle()
     await router.push('/cohort')
     await settle()
     expect(state.activeTab.value).toBe('cohort')
 
-    databasePath.value = '/data/b.db'
+    openDatabase('/data/b.db')
     await settle()
 
     expect(state.activeTab.value).toBe('case')
@@ -115,13 +119,13 @@ describe('cohort deep link', () => {
 
   it('returns to the case view when the database is closed', async () => {
     const router = makeRouter()
-    const { state, databasePath } = mountShell(router)
-    databasePath.value = '/data/a.db'
+    const { state, openDatabase } = mountShell(router)
+    openDatabase('/data/a.db')
     await settle()
     await router.push('/cohort')
     await settle()
 
-    databasePath.value = null
+    openDatabase(null)
     await settle()
 
     expect(state.activeTab.value).toBe('case')

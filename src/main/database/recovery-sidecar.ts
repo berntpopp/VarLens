@@ -112,8 +112,14 @@ function readBoundedSidecar(sidecarPath: string): string | null {
  * live, then best-effort fsyncs the containing directory after the rename --
  * a crash between "file exists" and "bytes durable" must never be able to
  * leave the portable recovery wrap unrecoverable. See `fs-durability.ts`.
+ *
+ * When `beforeRename` throws, there is no sidecar.
  */
-export function writeRecoverySidecar(dbPath: string, passWrap: PassphraseWrap): void {
+export function writeRecoverySidecar(
+  dbPath: string,
+  passWrap: PassphraseWrap,
+  beforeRename: () => void = () => undefined
+): void {
   const sidecarPath = recoverySidecarPathFor(dbPath)
   mkdirSync(dirname(sidecarPath), { recursive: true })
 
@@ -122,6 +128,12 @@ export function writeRecoverySidecar(dbPath: string, passWrap: PassphraseWrap): 
   const tmpPath = `${sidecarPath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`
   writeFileSync(tmpPath, json, { encoding: 'utf-8', mode: 0o600 })
   fsyncFile(tmpPath)
+  try {
+    beforeRename()
+  } catch (error) {
+    unlinkSync(tmpPath)
+    throw error
+  }
   renameSync(tmpPath, sidecarPath)
   fsyncContainingDirectory(sidecarPath)
 }

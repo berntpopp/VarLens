@@ -148,7 +148,7 @@ describe('PostgresShortlistService', () => {
   it('rethrows a refused panel filter as-is and aggregates other failures', async () => {
     const make = (error: Error): PostgresShortlistService =>
       new PostgresShortlistService({
-        pool: { query: vi.fn() } as never,
+        pool: { query: vi.fn().mockResolvedValue({ rows: [] }) } as never,
         schema: 'public',
         filterPresets: { getPreset: vi.fn() },
         rows: {

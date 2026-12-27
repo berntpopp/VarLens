@@ -8,6 +8,7 @@
 import type { DatabaseService } from '../../database/DatabaseService'
 import type { DbPool } from '../../database/DbPool'
 import type { AcmgClassification } from '../../database/types'
+import type { ExpectedValues, ExpectedValuesByVariant } from '../../../shared/types/expected-values'
 import type { AnnotationChangeEvent } from '../../../shared/types/api'
 import type { StorageSession } from '../../storage/session'
 
@@ -156,16 +157,27 @@ export async function batchGetAnnotations(
  * Exported so it is the single source of truth — web route and desktop
  * handler both import from here rather than duplicating the logic.
  */
-export function detectAnnotationChangeKind(updates: {
+export function annotationChangeKinds(updates: {
   starred?: unknown
   acmg_classification?: unknown
   acmg_evidence?: unknown
-}): AnnotationChangeEvent['kind'] {
-  if (updates.starred !== undefined) return 'star'
-  if (updates.acmg_classification !== undefined) return 'acmg'
-  if (updates.acmg_evidence !== undefined) return 'evidence'
-  return 'comment'
+  global_comment?: unknown
+  per_case_comment?: unknown
+}): AnnotationChangeEvent['kind'][] {
+  const kinds: AnnotationChangeEvent['kind'][] = []
+  if (updates.starred !== undefined) kinds.push('star')
+  if (updates.acmg_classification !== undefined) kinds.push('acmg')
+  else if (updates.acmg_evidence !== undefined) kinds.push('evidence')
+  if (updates.global_comment !== undefined || updates.per_case_comment !== undefined) {
+    kinds.push('comment')
+  }
+  return kinds
 }
+
+/** The first of them, for the desktop: its windows load a list again for any kind. */
+export const detectAnnotationChangeKind = (
+  updates: Parameters<typeof annotationChangeKinds>[0]
+): AnnotationChangeEvent['kind'] => annotationChangeKinds(updates)[0] ?? 'comment'
 
 /**
  * Upsert a global annotation via a StorageSession write executor.
@@ -175,11 +187,29 @@ export function detectAnnotationChangeKind(updates: {
 export async function upsertGlobalAnnotationViaSession(
   coords: GlobalVariantCoords,
   updates: GlobalAnnotationUpdates,
-  getSession: () => StorageSession
+  getSession: () => StorageSession,
+  expected?: ExpectedValues
 ): Promise<unknown> {
   return getSession()
     .getWriteExecutor()
-    .execute({ type: 'annotations:upsertGlobalWithAudit', params: [coords, updates] })
+    .execute({ type: 'annotations:upsertGlobalWithAudit', params: [coords, updates], expected })
+}
+
+/** Upsert a per-case annotation via a StorageSession write executor. */
+export async function upsertPerCaseAnnotationViaSession(
+  caseId: number,
+  variantId: number,
+  updates: PerCaseAnnotationUpdates,
+  getSession: () => StorageSession,
+  expected?: ExpectedValues
+): Promise<unknown> {
+  return getSession()
+    .getWriteExecutor()
+    .execute({
+      type: 'annotations:upsertPerCaseWithAudit',
+      params: [caseId, variantId, updates],
+      expected
+    })
 }
 
 /**
@@ -193,17 +223,39 @@ export async function upsertPerCaseAnnotationWithEvent(
   variantId: number,
   updates: PerCaseAnnotationUpdates,
   getSession: () => StorageSession,
-  onChange: (e: AnnotationChangeEvent) => void
+  onChange: (e: AnnotationChangeEvent) => void,
+  expected?: ExpectedValues
 ): Promise<unknown> {
-  const result = await getSession()
-    .getWriteExecutor()
-    .execute({ type: 'annotations:upsertPerCaseWithAudit', params: [caseId, variantId, updates] })
+  const result = await upsertPerCaseAnnotationViaSession(
+    caseId,
+    variantId,
+    updates,
+    getSession,
+    expected
+  )
   onChange({ caseId, variantId, kind: detectAnnotationChangeKind(updates) })
   return result
 }
 
 export interface BatchPerCaseAnnotationUpdates extends PerCaseAnnotationUpdates {
   tag_id?: number
+}
+
+/** Batch upsert per-case annotations via a StorageSession write executor. */
+export async function batchUpsertPerCaseAnnotationViaSession(
+  caseId: number,
+  variantIds: number[],
+  updates: BatchPerCaseAnnotationUpdates,
+  getSession: () => StorageSession,
+  expectedByVariant?: ExpectedValuesByVariant
+): Promise<{ updatedCount: number }> {
+  return (await getSession()
+    .getWriteExecutor()
+    .execute({
+      type: 'annotations:batchUpsertPerCaseWithAudit',
+      params: [caseId, variantIds, updates],
+      expectedByVariant
+    })) as { updatedCount: number }
 }
 
 /**
@@ -215,14 +267,16 @@ export async function batchUpsertPerCaseAnnotationWithEvent(
   variantIds: number[],
   updates: BatchPerCaseAnnotationUpdates,
   getSession: () => StorageSession,
-  onChange: (e: AnnotationChangeEvent) => void
+  onChange: (e: AnnotationChangeEvent) => void,
+  expectedByVariant?: ExpectedValuesByVariant
 ): Promise<{ updatedCount: number }> {
-  const result = (await getSession()
-    .getWriteExecutor()
-    .execute({
-      type: 'annotations:batchUpsertPerCaseWithAudit',
-      params: [caseId, variantIds, updates]
-    })) as { updatedCount: number }
+  const result = await batchUpsertPerCaseAnnotationViaSession(
+    caseId,
+    variantIds,
+    updates,
+    getSession,
+    expectedByVariant
+  )
   onChange({ caseId, variantId: variantIds[0], kind: detectAnnotationChangeKind(updates) })
   return result
 }

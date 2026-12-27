@@ -10,7 +10,8 @@ import {
   serializeAuditContractMetadata,
   serializeAuditContractValue
 } from '../../../shared/audit/audit-contract'
-import { toNumber } from './identifiers'
+import { auditEntityKey, auditEntityKeys } from './audit-entity-key'
+import { toNullableString, toNumber } from './row-values'
 
 /**
  * The audit trail lives in the shared `varlens_audit` schema (migration
@@ -23,10 +24,6 @@ import { toNumber } from './identifiers'
 const AUDIT_TABLE = 'varlens_audit."audit_log"'
 
 type AuditRow = Record<string, unknown>
-
-function toNullableString(value: unknown): string | null {
-  return value === null || value === undefined ? null : String(value)
-}
 
 function toAuditLogEntry(row: AuditRow): AuditLogEntry {
   return {
@@ -53,22 +50,19 @@ export class PostgresAuditLogRepository {
   ): Promise<AuditLogEntry[]> {
     const limit = Math.min(Math.max(1, Math.trunc(options?.limit ?? 500)), 1000)
     const entityTypes = options?.entityTypes
-    const hasTypes = entityTypes !== undefined && entityTypes.length > 0
+    const { whereSql, values } = this.buildWhere({ entity_key: entityKey })
+    const types =
+      entityTypes !== undefined && entityTypes.length > 0
+        ? ` AND entity_type = ANY($${values.push([...entityTypes])}::text[])`
+        : ''
     const result = await this.pool.query<AuditRow>(
-      hasTypes
-        ? `SELECT * FROM (
-             SELECT * FROM ${AUDIT_TABLE}
-             WHERE project_schema = $1 AND entity_key = $2 AND entity_type = ANY($3::text[])
-             ORDER BY created_at DESC, id DESC
-             LIMIT ${limit}
-           ) sub ORDER BY created_at ASC, id ASC`
-        : `SELECT * FROM (
-             SELECT * FROM ${AUDIT_TABLE}
-             WHERE project_schema = $1 AND entity_key = $2
-             ORDER BY created_at DESC, id DESC
-             LIMIT ${limit}
-           ) sub ORDER BY created_at ASC, id ASC`,
-      hasTypes ? [this.projectSchema, entityKey, [...entityTypes]] : [this.projectSchema, entityKey]
+      `SELECT * FROM (
+         SELECT * FROM ${AUDIT_TABLE}
+         ${whereSql}${types}
+         ORDER BY created_at DESC, id DESC
+         LIMIT ${limit}
+       ) sub ORDER BY created_at ASC, id ASC`,
+      values
     )
     return result.rows.map(toAuditLogEntry)
   }
@@ -110,7 +104,7 @@ export class PostgresAuditLogRepository {
         this.projectSchema,
         params.action_type,
         params.entity_type,
-        params.entity_key,
+        auditEntityKey(params.entity_key),
         serializeAuditContractValue(params.old_value),
         serializeAuditContractValue(params.new_value),
         params.user_name ?? null,
@@ -136,7 +130,7 @@ export class PostgresAuditLogRepository {
         this.projectSchema,
         row.action_type,
         row.entity_type,
-        row.entity_key,
+        auditEntityKey(row.entity_key),
         serializeAuditContractValue(row.old_value),
         serializeAuditContractValue(row.new_value),
         row.user_name ?? null,
@@ -167,7 +161,9 @@ export class PostgresAuditLogRepository {
     where.push(`project_schema = ${add(this.projectSchema)}`)
     if (params.action_type !== undefined) where.push(`action_type = ${add(params.action_type)}`)
     if (params.entity_type !== undefined) where.push(`entity_type = ${add(params.entity_type)}`)
-    if (params.entity_key !== undefined) where.push(`entity_key = ${add(params.entity_key)}`)
+    if (params.entity_key !== undefined) {
+      where.push(`entity_key IN (${auditEntityKeys(params.entity_key).map(add).join(', ')})`)
+    }
     if (params.from_timestamp !== undefined) {
       where.push(`created_at >= ${add(params.from_timestamp)}`)
     }

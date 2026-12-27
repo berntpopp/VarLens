@@ -6,7 +6,8 @@ export function createCaseCommentsApi(): CaseCommentsDomainContract {
     list: (caseId) => ipcRenderer.invoke('case-comments:list', caseId),
     create: (caseId, category, content) =>
       ipcRenderer.invoke('case-comments:create', caseId, category, content),
-    update: (commentId, content) => ipcRenderer.invoke('case-comments:update', commentId, content),
-    delete: (commentId) => ipcRenderer.invoke('case-comments:delete', commentId)
+    update: (commentId, content, expected) =>
+      ipcRenderer.invoke('case-comments:update', commentId, content, expected),
+    delete: (commentId, expected) => ipcRenderer.invoke('case-comments:delete', commentId, expected)
   }
 }

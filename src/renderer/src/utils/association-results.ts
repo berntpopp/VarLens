@@ -3,12 +3,21 @@
  * excluded sites of a gene, and the TSV export.
  */
 import { escapeDelimitedCell } from '../../../shared/utils/delimited-text'
-import { ASSOCIATION_TESTED_TEXT, untestedGeneReason } from '../../../shared/config/domain.config'
+import {
+  ASSOCIATION_GENE_FAILED,
+  ASSOCIATION_TESTED_TEXT,
+  ASSOCIATION_WARNING_TEXT,
+  untestedGeneReason
+} from '../../../shared/config/domain.config'
 
 /** Shown with every result and written into every export. VarLens stores no callability. */
 export const BURDEN_REFERENCE_NOTE =
   'Samples without a stored call are treated as reference. ' +
   'Use data called and filtered the same way for both groups.'
+
+/** The method behind Burden β, SE and p, shown and exported with every result. */
+export const BURDEN_METHOD_NOTE =
+  'Burden β, SE and p are from Firth logistic regression; p is the penalised likelihood-ratio test.'
 
 /** Sites left out of a gene, per reason (SiteExclusionCounts in src/main/statistics/types.ts). */
 export interface SitesExcluded {
@@ -38,9 +47,8 @@ export interface AssociationResultRow {
     p_value: number | null
     beta: number | null
     se: number | null
-    ci_lower: number | null
-    ci_upper: number | null
-    used_firth: boolean
+    wald_ci_lower: number | null
+    wald_ci_upper: number | null
     warning?: string
   }
   q_value: number | null
@@ -71,6 +79,20 @@ export function nonAutosomalNote(count: number): string | null {
     : `${count} qualifying variants were left out because they are not on chromosomes 1-22.`
 }
 
+/** Why a gene has no burden p-value; null when it has one. */
+export function missingBurdenReason(fit: AssociationResultRow['logistic_burden']): string | null {
+  if (fit.p_value !== null || fit.warning === undefined) return null
+  return ASSOCIATION_WARNING_TEXT[fit.warning] ?? fit.warning
+}
+
+/** What happened to a gene, for the export. */
+function geneStatus(r: AssociationResultRow): string {
+  if (!isTestedGene(r)) return untestedGeneReason(r.sites_excluded)
+  return r.logistic_burden.warning === ASSOCIATION_GENE_FAILED
+    ? ASSOCIATION_WARNING_TEXT[ASSOCIATION_GENE_FAILED]
+    : ASSOCIATION_TESTED_TEXT
+}
+
 const TSV_HEADER = [
   'Gene',
   'Variants',
@@ -90,7 +112,7 @@ const TSV_HEADER = [
   'Status'
 ]
 
-/** The results as TSV. `#` comment lines first: the stated assumption, then the non-autosomal count. */
+/** The results as TSV. `#` comment lines first: the stated assumption and method, then the non-autosomal count. */
 export function buildAssociationTsv(
   results: AssociationResultRow[],
   nonAutosomalVariants = 0
@@ -112,10 +134,14 @@ export function buildAssociationTsv(
       r.sites_excluded.missing_call,
       r.sites_excluded.conflicting_calls,
       r.sites_excluded.no_called_alleles,
-      isTestedGene(r) ? ASSOCIATION_TESTED_TEXT : untestedGeneReason(r.sites_excluded)
+      geneStatus(r)
     ].join('\t')
   )
   const skipped = nonAutosomalNote(nonAutosomalVariants)
-  const comments = [BURDEN_REFERENCE_NOTE, ...(skipped === null ? [] : [skipped])]
+  const comments = [
+    BURDEN_REFERENCE_NOTE,
+    BURDEN_METHOD_NOTE,
+    ...(skipped === null ? [] : [skipped])
+  ]
   return [...comments.map((line) => `# ${line}`), TSV_HEADER.join('\t'), ...rows].join('\n')
 }

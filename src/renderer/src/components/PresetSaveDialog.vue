@@ -2,11 +2,12 @@
   <v-dialog
     :model-value="modelValue"
     max-width="400"
-    @update:model-value="emit('update:modelValue', $event)"
+    @update:model-value="mayClose() && emit('update:modelValue', $event)"
   >
     <v-card>
       <v-card-title class="text-h6">Save Filter Preset</v-card-title>
-      <v-card-text>
+      <!-- The dialog closes after the save: nothing typed meanwhile would be kept. -->
+      <v-card-text :inert="saving">
         <v-text-field
           v-model="name"
           label="Preset name"
@@ -28,7 +29,9 @@
       </v-card-text>
       <v-card-actions>
         <v-spacer />
-        <v-btn variant="text" @click="emit('update:modelValue', false)">Cancel</v-btn>
+        <v-btn variant="text" :disabled="saving" @click="emit('update:modelValue', false)">
+          Cancel
+        </v-btn>
         <v-btn
           color="primary"
           variant="flat"
@@ -45,6 +48,7 @@
 
 <script setup lang="ts">
 import { ref, watch } from 'vue'
+import { useDialogClose } from '../composables/useDialogClose'
 
 const props = defineProps<{
   modelValue: boolean
@@ -62,6 +66,10 @@ const emit = defineEmits<{
 const name = ref('')
 const description = ref('')
 const errorMessage = ref('')
+const mayClose = useDialogClose({
+  isSaving: () => props.saving === true,
+  isDirty: () => name.value.trim() !== '' || description.value.trim() !== ''
+})
 
 const rules = {
   required: (v: string) => !!v.trim() || 'Name is required',
@@ -81,7 +89,7 @@ watch(
 )
 
 function save(): void {
-  if (!name.value.trim()) return
+  if (!name.value.trim() || props.saving === true) return
   errorMessage.value = ''
   emit('save', {
     name: name.value.trim(),

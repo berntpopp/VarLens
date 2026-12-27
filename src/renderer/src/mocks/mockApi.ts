@@ -6,8 +6,9 @@
  * for rapid UI/UX iteration.
  */
 
+import { mockAssociationApi } from './associationMock'
 import type { WindowAPI, CommentCategory } from '../../../shared/types/api'
-import type { StorageCapabilities } from '../../../shared/types/storage-capabilities'
+import { MOCK_SQLITE_CAPABILITIES } from './storageCapabilitiesMock'
 import { mockReferenceServicesApi } from './referenceServicesMock'
 import { mockHpoDataApi } from './hpoDataMock'
 import { mockPanelResolutionStatus } from './panelResolutionMock'
@@ -26,6 +27,8 @@ import { resolveHpoTermFlags } from '../../../shared/utils/hpo-term-flags'
 import { mockCases } from './fixtures/cases'
 import { mockVariants, mockFilterOptions } from './fixtures/variants'
 
+export { MOCK_SQLITE_CAPABILITIES }
+
 // Mutable state for interactive development
 let cases = [...mockCases]
 let variants = [...mockVariants]
@@ -43,71 +46,6 @@ export function resetMockData(): void {
   cases = [...mockCases]
   variants = [...mockVariants]
   resetMockPresets()
-}
-
-export const MOCK_SQLITE_CAPABILITIES: StorageCapabilities = {
-  backend: 'sqlite',
-  workspace: {
-    localFileLifecycle: true,
-    hostedConnectionLifecycle: false,
-    encryptionAtRest: true,
-    migrations: true,
-    healthDiagnostics: true
-  },
-  cases: {
-    list: true,
-    query: true,
-    deleteOne: true,
-    deleteMany: true,
-    deleteAll: true,
-    overview: true
-  },
-  imports: {
-    json: true,
-    vcf: true,
-    multiFileVcf: true,
-    bedFilters: true,
-    cancellation: true
-  },
-  variants: {
-    query: true,
-    searchQuery: true,
-    legacySearch: true,
-    filterOptions: true,
-    columnMeta: true,
-    typeCounts: true,
-    typesPresent: true,
-    geneSymbols: true,
-    panelFilters: true,
-    tagFilters: true,
-    commentFilters: true,
-    acmgFilters: true,
-    annotationFilters: true,
-    inheritanceFilters: true,
-    analysisGroupFilters: true,
-    phasingFilters: true
-  },
-  workflow: {
-    tags: true,
-    annotations: true,
-    caseComments: true,
-    caseMetrics: true,
-    filterPresets: true,
-    panels: true,
-    geneLists: true,
-    regionFiles: true,
-    analysisGroups: true,
-    auditLog: true
-  },
-  cohort: {
-    query: true,
-    summary: true,
-    rebuild: true,
-    carriers: true,
-    geneBurden: true,
-    columnMeta: true
-  },
-  export: { variants: true, cohort: true, streaming: true }
 }
 
 export const mockApi: WindowAPI = {
@@ -290,21 +228,14 @@ export const mockApi: WindowAPI = {
       fileSize: 1000
     }),
     jsonPreview: async () => ({ format: 'columnar' as const, variantsScanned: 0, fields: [] }),
-    vcfMultiPreview: async () => ({
-      files: [],
-      siblingBedFiles: [],
-      suggestedCaseName: 'MockCase'
-    }),
+    vcfMultiPreview: async () => ({ files: [], siblingBedFiles: [], suggestedCaseName: 'Mock' }),
     onProgress: () => () => {},
     cancel: async () => {}
   },
   system: {
     getVersion: async () => ({ app: '0.6.0-mock', electron: 'browser-mode' }),
-    getUserDataPath: async () => '/mock/user/data',
     getCpuCount: async () => 4,
     setWorkerThreads: async () => {},
-    getWorkerThreads: async () => 0,
-    getLogFilePath: async () => '/mock/logs/main.log',
     getCapabilities: async () =>
       computeCapabilityDocument({
         runtime: 'desktop',
@@ -326,7 +257,6 @@ export const mockApi: WindowAPI = {
     },
     updateDomains: async () => {}
   },
-
   database: {
     selectFile: async () => '/mock/database.db',
     selectSaveLocation: async () => '/mock/new-database.db',
@@ -334,10 +264,12 @@ export const mockApi: WindowAPI = {
       success: true,
       info: { path: '/mock/database.db', name: 'Mock Database', encrypted: false }
     }),
-    create: async () => ({
-      success: true,
-      info: { path: '/mock/new-database.db', name: 'New Mock Database', encrypted: false }
-    }),
+    create: async () => ({ success: true, info: { path: '/n.db', name: 'New', encrypted: false } }),
+    finishWrites: async () => true,
+    viewsReplaced: async () => undefined,
+    cancelSwitch: async () => undefined,
+    onDriveState: () => () => {},
+    onQuit: () => () => {},
     rekey: async () => ({ success: true }),
     migrateToEncrypted: async () => ({ success: true }),
     deletePlaintextBackup: async () => ({ success: true }),
@@ -357,9 +289,7 @@ export const mockApi: WindowAPI = {
     postgresProfileRemove: async () => ({ success: true }),
     postgresProfileTest: async () => ({ ok: false, schema: '' }),
     postgresProfileOpen: async () => ({ success: true }),
-    recentList: async () => [
-      { path: '/mock/database.db', name: 'Mock Database', lastOpened: Date.now() }
-    ],
+    recentList: async () => [{ path: '/mock/database.db', name: 'Mock', lastOpened: Date.now() }],
     getOverview: async () => {
       const casesList = cases.map((c) => ({
         id: c.id,
@@ -393,7 +323,12 @@ export const mockApi: WindowAPI = {
     onFileComplete: () => () => {},
     selectZip: async () => null,
     testZipPassword: async () => ({ success: false }),
-    extractZip: async () => ({ files: [], errors: [], extractionId: 'mock-extraction-id' }),
+    extractZip: async () => ({
+      files: [],
+      errors: [],
+      extractionId: 'mock-extraction-id',
+      ignored: { count: 0, names: [] }
+    }),
     cleanupZipTemp: async (_extractionId: string) => {}
   },
 
@@ -711,17 +646,8 @@ export const mockApi: WindowAPI = {
       is_stale: false,
       last_rebuilt_at: Math.floor(Date.now() / 1000)
     }),
-    rebuildSummary: async () => {},
     onSummaryRebuilt: () => () => {},
-    runAssociation: async () => ({
-      results: [],
-      warnings: [],
-      non_autosomal_variants: 0,
-      elapsed_ms: 0,
-      primary_test: 'fisher'
-    }),
-    cancelAssociation: async () => {},
-    onAssociationProgress: () => () => {}
+    ...mockAssociationApi
   },
 
   annotations: {
@@ -740,7 +666,6 @@ export const mockApi: WindowAPI = {
       created_at: Date.now(),
       updated_at: Date.now()
     }),
-    deleteGlobal: async () => {},
     getPerCase: async () => null,
     upsertPerCase: async (caseId, variantId, updates) => ({
       id: 1,
@@ -756,7 +681,6 @@ export const mockApi: WindowAPI = {
     batchUpsertPerCase: async (_caseId, variantIds) => ({
       updatedCount: variantIds.length
     }),
-    deletePerCase: async () => {},
     getForVariant: async () => ({ global: null, perCase: null }),
     batchGet: async () => ({})
   },
@@ -788,8 +712,7 @@ export const mockApi: WindowAPI = {
       success: false as const,
       error: 'Mock mode - MyVariant not available',
       offline: true
-    }),
-    clearCache: async () => ({ success: true })
+    })
   },
 
   spliceai: {
@@ -797,8 +720,7 @@ export const mockApi: WindowAPI = {
       success: false as const,
       error: 'Mock mode - SpliceAI not available',
       offline: true
-    }),
-    clearCache: async () => ({ success: true })
+    })
   },
 
   caseMetadata: {
@@ -837,12 +759,9 @@ export const mockApi: WindowAPI = {
       created_at: Date.now()
     }),
     deleteCohort: async () => {},
-    getCohortByName: async () => null,
-    getCaseCohorts: async () => [],
     assignCohort: async () => {},
     removeCohort: async () => {},
     setCohorts: async () => {},
-    getHpoTerms: async () => [],
     assignHpoTerm: async (caseId, hpoId, hpoLabel, flags) => ({
       id: 1,
       case_id: caseId,
@@ -883,7 +802,8 @@ export const mockApi: WindowAPI = {
     deleteExternalId: async () => {},
     distinctHpoTerms: async () => [],
     distinctPlatforms: async () => [],
-    distinctExternalIdTypes: async () => []
+    distinctExternalIdTypes: async () => [],
+    onChanged: () => () => {}
   },
 
   caseComments: {
@@ -909,12 +829,7 @@ export const mockApi: WindowAPI = {
 
   caseMetrics: {
     listDefinitions: async () => [],
-    createDefinition: async (
-      name: string,
-      valueType: 'numeric' | 'text' | 'date',
-      unit: string,
-      category: string
-    ) => ({
+    createDefinition: async (name, valueType, unit, category) => ({
       id: 1,
       name,
       value_type: valueType,
@@ -1058,7 +973,7 @@ export const mockApi: WindowAPI = {
     resolutionStatus: mockPanelResolutionStatus,
     validateSymbols: async () => [],
     autocomplete: async () => [],
-    searchPanelApp: async () => [],
+    searchPanelApp: async () => ({ results: [], failures: [] }),
     importPanelApp: async () => ({
       id: 1,
       name: 'Imported Panel',
@@ -1093,11 +1008,6 @@ export const mockApi: WindowAPI = {
       builtAt: 0
     }),
     assemblies: async () => [],
-    checkUpdates: async () => ({
-      currentBuiltAt: 0,
-      daysSinceBuilt: 0,
-      needsUpdate: false
-    }),
     update: async () => ({ success: true, message: 'Updated' })
   },
 

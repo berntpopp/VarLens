@@ -1,3 +1,4 @@
+import { Client } from 'pg'
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -174,6 +175,15 @@ describe('buildPostgresPoolConfig', () => {
     expect(buildPostgresPoolConfig(config!).keepAlive).toBe(true)
   })
 
+  it('sends no startup options: PgBouncer refuses them, and they would replace PGOPTIONS', () => {
+    const config = getPostgresStorageConfig({
+      VARLENS_PG_URL: 'postgres://varlens:secret@127.0.0.1:55432/varlens_dev'
+    })!
+
+    expect(buildPostgresPoolConfig(config)).not.toHaveProperty('options')
+    expect(buildPostgresClientConfig(config)).not.toHaveProperty('options')
+  })
+
   it('rejects ssl mode prefer until fallback semantics are implemented correctly', () => {
     const config = getPostgresStorageConfig({
       VARLENS_PG_URL: 'postgres://varlens:secret@127.0.0.1:55432/varlens_dev',
@@ -185,6 +195,30 @@ describe('buildPostgresPoolConfig', () => {
 })
 
 describe('buildPostgresStorageConfigFromProfile', () => {
+  const profile = {
+    id: 'profile-1',
+    name: 'Lab PG',
+    host: 'db.example.org',
+    port: 5432,
+    database: 'varlens',
+    username: 'varlens_app',
+    schema: 'public',
+    sslMode: 'disable' as const,
+    poolMax: 3,
+    connectionTimeoutMillis: 4000,
+    statementTimeoutMs: 25000,
+    lockTimeoutMs: 2000,
+    idleInTransactionSessionTimeoutMs: 9000,
+    caCertificateConfigured: false
+  }
+  const clientFor = (changes: Partial<typeof profile>, password = 'secret'): Client =>
+    new Client({
+      connectionString: buildPostgresStorageConfigFromProfile(
+        { ...profile, ...changes },
+        { password }
+      ).url
+    })
+
   it('builds a pg config with secret material only from the secret input', () => {
     const config = buildPostgresStorageConfigFromProfile(
       {
@@ -218,6 +252,45 @@ describe('buildPostgresStorageConfigFromProfile', () => {
       idleInTransactionSessionTimeoutMs: 9000
     })
     expect(config.url).toContain('varlens_app:secret@db.example.org:5432/varlens')
+  })
+
+  it.each(['p%41ss', '100%', 'a@b:c/d?e#f', 'ü ß', "'"])(
+    'hands the password %s to the driver unchanged',
+    (password) => {
+      const client = clientFor({ username: password }, password)
+      expect([client.user, client.password]).toEqual([password, password])
+    }
+  )
+
+  it.each(['db%41', '50%', '%25', 'my db', 'a/b', 'a&b=c@d:e', 'é', "o'x"])(
+    'hands the database name %s to the driver unchanged',
+    (database) => {
+      expect(clientFor({ database }).database).toBe(database)
+    }
+  )
+
+  it.each(['a?b', 'a#b', '..'])(
+    'refuses the database name %s, which no URL carries',
+    (database) => {
+      expect(() => clientFor({ database })).toThrow('Unsupported PostgreSQL database name')
+    }
+  )
+
+  it.each([
+    ['::1', '::1'],
+    ['[::1]', '::1'],
+    ['2001:db8::7', '2001:db8::7'],
+    ['10.0.0.1', '10.0.0.1'],
+    ['h\u00f6st.example.org', 'h\u00f6st.example.org'],
+    ['/var/run/postgresql', '/var/run/postgresql'],
+    ['db.example.org/other', 'db.example.org/other']
+  ])('hands the host %s to the driver, never localhost', (host, expected) => {
+    const client = clientFor({ host })
+    expect([client.host, client.port, client.database]).toEqual([expected, 5432, 'varlens'])
+  })
+
+  it('refuses a host the URL cannot carry', () => {
+    expect(() => clientFor({ host: 'fe80::1%eth0' })).toThrow('Invalid PostgreSQL host')
   })
 })
 

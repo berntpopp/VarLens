@@ -72,6 +72,15 @@ function sanitizeAuditField(key: string, value: unknown): unknown {
       return value === true || value === 1 ? 1 : 0
     case 'tag_id':
       return typeof value === 'number' ? value : String(value)
+    // What a web API call acted on. Row ids identify a case without naming it;
+    // anything but an id under these keys is dropped. An overwriting import adds
+    // the case it replaced, and the deletion of that case the one that came instead.
+    case 'case_id':
+    case 'variant_id':
+    case 'object_id':
+    case 'replaced_case_id':
+    case 'replacement_case_id':
+      return Number.isSafeInteger(value) && (value as number) > 0 ? value : undefined
     case 'role':
       return normalizeUserRole(value) ?? 'unknown'
     case 'genome_build':

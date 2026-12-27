@@ -31,7 +31,7 @@ function makeTempDir(): string {
 }
 
 describe('checkDuplicateFiles', () => {
-  it('throws on a DB lookup failure instead of returning a false "no duplicates" result', () => {
+  it('throws on a DB lookup failure instead of returning a false "no duplicates" result', async () => {
     const brokenDb = {
       cases: {
         getExistingCaseNames: () => {
@@ -40,12 +40,12 @@ describe('checkDuplicateFiles', () => {
       }
     } as unknown as DatabaseService
 
-    expect(() => logic.checkDuplicateFiles(() => brokenDb, ['/data/a.json'])).toThrow(
+    await expect(logic.checkDuplicateFiles(() => brokenDb, ['/data/a.json'])).rejects.toThrow(
       'database is locked'
     )
   })
 
-  it('asks the DB for the pre-".vcf"-stripping name too and reports that case as the duplicate', () => {
+  it('asks the DB for the pre-".vcf"-stripping name too and reports that case as the duplicate', async () => {
     const asked: string[][] = []
     const db = {
       cases: {
@@ -56,7 +56,7 @@ describe('checkDuplicateFiles', () => {
       }
     } as unknown as DatabaseService
 
-    const result = logic.checkDuplicateFiles(
+    const result = await logic.checkDuplicateFiles(
       () => db,
       ['/data/SIM-0001.vcf.gz', '/data/SIM-0002.vcf.gz']
     )
@@ -71,14 +71,14 @@ describe('checkDuplicateFiles', () => {
     ])
   })
 
-  it('preserves the legitimate outcome: a real DB lookup with no duplicates returns an empty result', () => {
+  it('preserves the legitimate outcome: a real DB lookup with no duplicates returns an empty result', async () => {
     const workingDb = {
       cases: {
         getExistingCaseNames: () => new Set<string>()
       }
     } as unknown as DatabaseService
 
-    const result = logic.checkDuplicateFiles(() => workingDb, ['/data/a.json'])
+    const result = await logic.checkDuplicateFiles(() => workingDb, ['/data/a.json'])
 
     expect(result).toEqual({
       files: [{ filePath: '/data/a.json', fileName: 'a.json', caseName: 'a', isDuplicate: false }],

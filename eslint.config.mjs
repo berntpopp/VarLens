@@ -12,6 +12,29 @@ import globals from 'globals'
 // https://prettier.io/docs/integrating-with-linters and
 // https://typescript-eslint.io/troubleshooting/typed-linting/performance/
 
+// Process boundaries. Each layer lists what it must not import; code two layers
+// need belongs in src/shared/. A later `no-restricted-imports` replaces an
+// earlier one, so a file set with extra bans passes them here as well.
+const layers = (names, message, extra = {}) => ({
+  'no-restricted-imports': [
+    'error',
+    {
+      paths: extra.paths ?? [],
+      patterns: [
+        // Also `../../src/main/x`, which leaves src/ and comes back in.
+        { regex: `(^|/)(\\.\\.|src|src/web)/(${names.join('|')})(/|$)`, message },
+        ...(extra.patterns ?? [])
+      ]
+    }
+  ]
+})
+const noElectron = (message) => ({
+  paths: [{ name: 'electron', message }],
+  patterns: [{ group: ['electron/*', '@electron/*'], message }]
+})
+const MAIN_LAYERS = ['renderer', 'preload', 'web']
+const MAIN_MESSAGE = 'Main must not import from renderer, preload or web. Use src/shared/.'
+
 export default [
   {
     ignores: [
@@ -100,22 +123,49 @@ export default [
       '@typescript-eslint/no-unsafe-argument': 'off'
     }
   },
-  // Ban renderer -> main process imports
+  // Process boundaries (see `layers` above)
   {
     files: ['src/renderer/**/*.{ts,tsx,vue}'],
-    rules: {
-      'no-restricted-imports': [
-        'error',
-        {
-          patterns: [
-            {
-              group: ['**/main/**'],
-              message: 'Renderer must not import from main process. Use src/shared/ re-exports.'
-            }
-          ]
-        }
-      ]
-    }
+    rules: layers(
+      ['main', 'preload', 'web'],
+      'Renderer must not import from main, preload or web. Use src/shared/ re-exports.',
+      noElectron('Renderer reaches Electron only through window.api.')
+    )
+  },
+  {
+    files: ['src/shared/**/*.ts'],
+    rules: layers(
+      ['main', 'renderer', 'preload', 'web'],
+      'Shared code runs in every process and must not import from one of them.',
+      noElectron('Shared code also runs on the web and must not import electron.')
+    )
+  },
+  {
+    files: ['src/preload/**/*.ts'],
+    rules: layers(
+      ['main', 'renderer', 'web'],
+      'Preload must not import from main, renderer or web. Use src/shared/.'
+    )
+  },
+  {
+    files: ['src/main/**/*.ts'],
+    rules: layers(MAIN_LAYERS, MAIN_MESSAGE)
+  },
+  {
+    files: ['src/web/server/**/*.ts', 'src/web/auth/**/*.ts'],
+    rules: layers(
+      ['renderer', 'preload', 'client'],
+      'The web server must not import from renderer, preload or the web client.',
+      noElectron('The web server runs without Electron.')
+    )
+  },
+  {
+    files: ['src/web/client/**/*.ts'],
+    rules: layers(
+      ['main', 'preload', 'server', 'auth'],
+      'The web client runs in the browser and must not import main or server code.',
+      noElectron('The web client runs in the browser.')
+    )
   },
   // Ban raw window.api access (enforce useApiService) and ad-hoc IPC error checks
   {
@@ -149,25 +199,13 @@ export default [
       'src/main/platform/platform-port.ts'
     ],
     rules: {
-      'no-restricted-imports': [
-        'error',
-        {
-          paths: [
-            {
-              name: 'electron',
-              message:
-                'Shared handler logic must not import electron. Keep handlers transport-neutral.'
-            }
-          ],
-          patterns: [
-            {
-              group: ['electron/*', '@electron/*'],
-              message:
-                'Shared handler logic must not import electron subpaths. Keep handlers transport-neutral.'
-            }
-          ]
-        }
-      ],
+      ...layers(
+        MAIN_LAYERS,
+        MAIN_MESSAGE,
+        noElectron(
+          'Shared handler logic must not import electron. Keep handlers transport-neutral.'
+        )
+      ),
       'no-restricted-syntax': [
         'error',
         {

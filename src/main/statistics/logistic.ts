@@ -1,419 +1,245 @@
 import { jStat } from 'jstat'
 
-export interface LogisticResult {
+import { buildDesign, type Design } from './design'
+
+export interface FirthFit {
+  /** Log odds ratio per unit of the burden score. */
   beta: number
+  /** From the inverse Fisher information at the estimate. */
   se: number
+  /** Penalised likelihood-ratio test of beta = 0. */
   p_value: number
-  ci_lower: number
-  ci_upper: number
-  converged: boolean
-  bse_max: number
+  /** beta +/- 1.96 se. Not the inversion of the test: it can include 0 although p < 0.05. */
+  wald_ci_lower: number
+  wald_ci_upper: number
 }
 
-/**
- * Standard logistic regression via IRLS.
- * Returns the coefficient for the first predictor (burden).
- */
-export function logisticRegression(
-  burden: number[],
-  y: number[],
-  covariates?: number[][]
-): LogisticResult {
-  const n = burden.length
+/** Column of the burden in the design matrix. */
+const BURDEN = 1
+/** Converged when no coefficient moves by more than this, relative to 1 + the largest. */
+const TOLERANCE = 1e-8
 
-  // Build design matrix X = [1, burden, covariates...]
-  const p = 1 + 1 + (covariates ? covariates[0].length : 0) // intercept + burden + covariates
-  const X: number[][] = []
+/** The model at one coefficient vector. */
+interface ModelState {
+  beta: Float64Array
+  /** Fitted probabilities. */
+  mu: Float64Array
+  /** mu * (1 - mu). */
+  weights: Float64Array
+  /** Inverse of the Fisher information X'WX, row-major p x p. */
+  covariance: Float64Array
+  /** Log-likelihood + 0.5 * log|X'WX|. */
+  penalizedLogLik: number
+}
+
+/** Null when the information matrix is not positive definite at `beta`. */
+function evaluateModel(design: Design, y: number[], beta: Float64Array): ModelState | null {
+  const { X, n, p } = design
+  const mu = new Float64Array(n)
+  const weights = new Float64Array(n)
+  const information = new Float64Array(p * p)
+  let logLik = 0
   for (let i = 0; i < n; i++) {
-    const row = [1, burden[i]]
-    if (covariates) {
-      row.push(...covariates[i])
-    }
-    X.push(row)
-  }
-
-  // Initialize beta = zeros
-  const beta = new Array(p).fill(0)
-  let converged = false
-  const maxIter = 25
-  const tol = 1e-8
-
-  for (let iter = 0; iter < maxIter; iter++) {
-    // mu = sigmoid(X * beta)
-    const mu = new Array(n)
-    for (let i = 0; i < n; i++) {
-      let eta = 0
-      for (let j = 0; j < p; j++) eta += X[i][j] * beta[j]
-      mu[i] = 1 / (1 + Math.exp(-eta))
-      // Clip to avoid numerical issues
-      mu[i] = Math.max(1e-10, Math.min(1 - 1e-10, mu[i]))
-    }
-
-    // W = mu * (1 - mu) diagonal weights
-    const W = mu.map((m: number) => m * (1 - m))
-
-    // X^T W X (p x p matrix)
-    const XtWX = matMul_XtWX(X, W, n, p)
-
-    // X^T (y - mu)
-    const XtYmu = new Array(p).fill(0)
-    for (let j = 0; j < p; j++) {
-      for (let i = 0; i < n; i++) {
-        XtYmu[j] += X[i][j] * (y[i] - mu[i])
-      }
-    }
-
-    // Solve XtWX * delta = XtYmu
-    const XtWX_inv = invertMatrix(XtWX, p)
-    if (!XtWX_inv) {
-      return {
-        beta: 0,
-        se: Infinity,
-        p_value: 1,
-        ci_lower: -Infinity,
-        ci_upper: Infinity,
-        converged: false,
-        bse_max: Infinity
-      }
-    }
-
-    const delta = matVecMul(XtWX_inv, XtYmu, p)
-
-    // Check convergence
-    let maxDelta = 0
-    for (let j = 0; j < p; j++) {
-      maxDelta = Math.max(maxDelta, Math.abs(delta[j]))
-    }
-
-    for (let j = 0; j < p; j++) beta[j] += delta[j]
-
-    if (maxDelta < tol) {
-      converged = true
-      break
-    }
-  }
-
-  // Compute SE from final Fisher info (X^T W X)^(-1)
-  const muFinal = new Array(n)
-  for (let i = 0; i < n; i++) {
+    const row = i * p
     let eta = 0
-    for (let j = 0; j < p; j++) eta += X[i][j] * beta[j]
-    muFinal[i] = 1 / (1 + Math.exp(-eta))
-    muFinal[i] = Math.max(1e-10, Math.min(1 - 1e-10, muFinal[i]))
-  }
-  const Wfinal = muFinal.map((m: number) => m * (1 - m))
-  const XtWX_final = matMul_XtWX(X, Wfinal, n, p)
-  const cov = invertMatrix(XtWX_final, p)
-
-  if (!cov) {
-    return {
-      beta: beta[1],
-      se: Infinity,
-      p_value: 1,
-      ci_lower: -Infinity,
-      ci_upper: Infinity,
-      converged,
-      bse_max: Infinity
+    for (let j = 0; j < p; j++) eta += X[row + j] * beta[j]
+    // Tail terms from exp(-|eta|): neither 1 - mu nor log(mu) loses digits.
+    const small = Math.exp(-Math.abs(eta))
+    mu[i] = eta >= 0 ? 1 / (1 + small) : small / (1 + small)
+    weights[i] = small / (1 + small) ** 2
+    logLik += y[i] * eta - Math.max(eta, 0) - Math.log1p(small)
+    for (let j = 0; j < p; j++) {
+      const wx = weights[i] * X[row + j]
+      for (let k = 0; k <= j; k++) information[j * p + k] += wx * X[row + k]
     }
   }
-
-  const ses = new Array(p)
-  let bse_max = 0
-  for (let j = 0; j < p; j++) {
-    ses[j] = Math.sqrt(Math.max(0, cov[j][j]))
-    bse_max = Math.max(bse_max, ses[j])
-  }
-
-  const burdenBeta = beta[1]
-  const burdenSe = ses[1]
-  const z = burdenBeta / burdenSe
-  const pValue = twoSidedNormalP(z)
-
-  return {
-    beta: burdenBeta,
-    se: burdenSe,
-    p_value: pValue,
-    ci_lower: burdenBeta - 1.96 * burdenSe,
-    ci_upper: burdenBeta + 1.96 * burdenSe,
-    converged,
-    bse_max
-  }
+  const inverted = invertPositiveDefinite(information, p)
+  if (inverted === null) return null
+  const penalizedLogLik = logLik + 0.5 * inverted.logDet
+  return { beta, mu, weights, covariance: inverted.inverse, penalizedLogLik }
 }
 
 /**
- * Firth penalized logistic regression.
- * Modifies the score function with the hat matrix diagonal to handle
- * separation and small-sample bias.
+ * Maximise the Firth penalised likelihood over the coefficients `free`; the others stay 0.
+ * The penalty is always that of the full model, so fits with and without the burden are
+ * comparable (Heinze & Schemper 2002; R logistf). Null when it does not converge.
+ */
+function fitFirth(design: Design, y: number[], free: number[]): ModelState | null {
+  const { X, n, p } = design
+  const maxIter = 100
+  const maxHalvings = 25
+
+  let state = evaluateModel(design, y, new Float64Array(p))
+  if (state === null) return null
+  let maxStep = 5.0
+  for (let iter = 0; iter < maxIter; iter++) {
+    const { mu, weights, covariance } = state
+    // Modified score X'(y - mu + h * (0.5 - mu)), h = hat matrix diagonal of the full model.
+    const score = new Float64Array(p)
+    const curvature = new Float64Array(n)
+    for (let i = 0; i < n; i++) {
+      const row = i * p
+      let h = 0
+      for (let j = 0; j < p; j++) {
+        for (let k = 0; k < p; k++) h += X[row + j] * covariance[j * p + k] * X[row + k]
+      }
+      h *= weights[i]
+      const residual = y[i] - mu[i] + h * (0.5 - mu[i])
+      for (const j of free) score[j] += X[row + j] * residual
+      // Derivative of the residual with h held fixed. Without h the step is up to twice too
+      // long for a gene with one carrier, and the iteration swings around the solution.
+      curvature[i] = weights[i] * (1 + h)
+    }
+
+    const step = freeStep(design, curvature, score, free)
+    if (step === null) return null
+    const largest = maxAbs(step)
+    if (largest < TOLERANCE * (1 + maxAbs(state.beta))) return state
+
+    // Step halving keeps the penalised likelihood from falling (as logistf does).
+    let scale = Math.min(1, maxStep / largest)
+    let accepted: ModelState | null = null
+    for (let halving = 0; halving < maxHalvings && accepted === null; halving++, scale /= 2) {
+      const factor = scale
+      const tried = evaluateModel(
+        design,
+        y,
+        state.beta.map((value, j) => value + factor * step[j])
+      )
+      if (tried !== null && tried.penalizedLogLik >= state.penalizedLogLik - 1e-10) accepted = tried
+    }
+    if (accepted === null) return null
+    const gain = accepted.penalizedLogLik - state.penalizedLogLik
+    state = accepted
+    // Rounding can stall the steps just above the tolerance; the likelihood is final by then.
+    if (gain < 1e-10 && largest < 1e-3 * (1 + maxAbs(state.beta))) return state
+    // Very uneven burdens can put the maximum hundreds of steps away.
+    if (largest > maxStep) maxStep *= 2
+  }
+  return null
+}
+
+/** Newton step for the free coefficients: inverse of their block of X' diag(curvature) X. */
+function freeStep(
+  { X, n, p }: Design,
+  curvature: Float64Array,
+  score: Float64Array,
+  free: number[]
+): Float64Array | null {
+  const m = free.length
+  const block = new Float64Array(m * m)
+  for (let i = 0; i < n; i++) {
+    for (let a = 0; a < m; a++) {
+      const wx = curvature[i] * X[i * p + free[a]]
+      for (let b = 0; b <= a; b++) block[a * m + b] += wx * X[i * p + free[b]]
+    }
+  }
+  const inverted = invertPositiveDefinite(block, m)
+  if (inverted === null) return null
+  const freeSteps = multiply(
+    inverted.inverse,
+    Float64Array.from(free, (j) => score[j]),
+    m
+  )
+  const step = new Float64Array(p)
+  free.forEach((j, a) => (step[j] = freeSteps[a]))
+  return step
+}
+
+/**
+ * Logistic regression with Firth's penalty: finite estimates also when carriers occur in one
+ * group only. Returns the first predictor (burden), or null when a fit does not converge.
+ *
+ * The p-value is the penalised likelihood-ratio test, as in R logistf. A Wald test would not
+ * do: the SE grows with beta, which hides the strongest effects.
  */
 export function firthLogisticRegression(
   burden: number[],
   y: number[],
   covariates?: number[][]
-): LogisticResult {
-  const n = burden.length
-  const p = 1 + 1 + (covariates ? covariates[0].length : 0)
-  const X: number[][] = []
-  for (let i = 0; i < n; i++) {
-    const row = [1, burden[i]]
-    if (covariates) row.push(...covariates[i])
-    X.push(row)
-  }
+): FirthFit | null {
+  const design = buildDesign(burden, covariates)
+  if (design === null) return null
+  const all = Array.from({ length: design.p }, (_, j) => j)
+  const full = fitFirth(design, y, all)
+  if (full === null) return null
+  const withoutBurden = fitFirth(
+    design,
+    y,
+    all.filter((j) => j !== BURDEN)
+  )
+  if (withoutBurden === null) return null
 
-  let beta = new Array(p).fill(0)
-  let converged = false
-  const maxIter = 100
-  const maxStep = 5.0
-  const tol = 1e-8
-
-  for (let iter = 0; iter < maxIter; iter++) {
-    const mu = new Array(n)
-    for (let i = 0; i < n; i++) {
-      let eta = 0
-      for (let j = 0; j < p; j++) eta += X[i][j] * beta[j]
-      mu[i] = 1 / (1 + Math.exp(-eta))
-      mu[i] = Math.max(1e-10, Math.min(1 - 1e-10, mu[i]))
-    }
-
-    const W = mu.map((m: number) => m * (1 - m))
-    const I = matMul_XtWX(X, W, n, p)
-    const I_inv = invertMatrix(I, p)
-    if (!I_inv) {
-      return {
-        beta: 0,
-        se: Infinity,
-        p_value: 1,
-        ci_lower: -Infinity,
-        ci_upper: Infinity,
-        converged: false,
-        bse_max: Infinity
-      }
-    }
-
-    // Hat matrix diagonal h_i = x_i^T I^(-1) x_i * w_i
-    const h = new Array(n)
-    for (let i = 0; i < n; i++) {
-      let val = 0
-      for (let j = 0; j < p; j++) {
-        for (let k = 0; k < p; k++) {
-          val += X[i][j] * I_inv[j][k] * X[i][k]
-        }
-      }
-      h[i] = val * W[i]
-    }
-
-    // Modified score: U* = X^T (y - mu + h * (0.5 - mu))
-    const Ustar = new Array(p).fill(0)
-    for (let j = 0; j < p; j++) {
-      for (let i = 0; i < n; i++) {
-        Ustar[j] += X[i][j] * (y[i] - mu[i] + h[i] * (0.5 - mu[i]))
-      }
-    }
-
-    const delta = matVecMul(I_inv, Ustar, p)
-    let rawMax = 0
-    for (let j = 0; j < p; j++) rawMax = Math.max(rawMax, Math.abs(delta[j]))
-    if (rawMax > maxStep) {
-      const scale = maxStep / rawMax
-      for (let j = 0; j < p; j++) delta[j] *= scale
-    }
-
-    // Step halving on Firth penalized log-likelihood (Heinze/Ploner logistf)
-    const currentPenLL = firthPenalizedLogLik(X, y, beta, n, p)
-    let step = 1.0
-    let accepted = false
-    for (let halving = 0; halving < 25; halving++) {
-      const betaTry = beta.map((b: number, j: number) => b + step * delta[j])
-      if (betaTry.every(isFinite)) {
-        const tryPenLL = firthPenalizedLogLik(X, y, betaTry, n, p)
-        if (isFinite(tryPenLL) && (!isFinite(currentPenLL) || tryPenLL >= currentPenLL - 1e-10)) {
-          beta = betaTry
-          accepted = true
-          break
-        }
-      }
-      step *= 0.5
-    }
-
-    let maxDelta = 0
-    for (let j = 0; j < p; j++) maxDelta = Math.max(maxDelta, Math.abs(step * delta[j]))
-
-    if (rawMax < tol || (accepted && maxDelta < tol)) {
-      converged = true
-      break
-    }
-    if (!accepted) {
-      break
-    }
-  }
-
-  // Compute SE
-  const muFinal = new Array(n)
-  for (let i = 0; i < n; i++) {
-    let eta = 0
-    for (let j = 0; j < p; j++) eta += X[i][j] * beta[j]
-    muFinal[i] = 1 / (1 + Math.exp(-eta))
-    muFinal[i] = Math.max(1e-10, Math.min(1 - 1e-10, muFinal[i]))
-  }
-  const Wfinal = muFinal.map((m: number) => m * (1 - m))
-  const I_final = matMul_XtWX(X, Wfinal, n, p)
-  const cov = invertMatrix(I_final, p)
-
-  if (!cov) {
-    return {
-      beta: beta[1],
-      se: Infinity,
-      p_value: 1,
-      ci_lower: -Infinity,
-      ci_upper: Infinity,
-      converged,
-      bse_max: Infinity
-    }
-  }
-
-  const ses = new Array(p)
-  let bse_max = 0
-  for (let j = 0; j < p; j++) {
-    ses[j] = Math.sqrt(Math.max(0, cov[j][j]))
-    bse_max = Math.max(bse_max, ses[j])
-  }
-
-  const burdenBeta = beta[1]
-  const burdenSe = ses[1]
-  const z = burdenBeta / burdenSe
-  const pValue = twoSidedNormalP(z)
-
+  const beta = full.beta[BURDEN] / design.burdenScale
+  const se = Math.sqrt(full.covariance[BURDEN * design.p + BURDEN]) / design.burdenScale
+  const ratio = Math.max(0, 2 * (full.penalizedLogLik - withoutBurden.penalizedLogLik))
   return {
-    beta: burdenBeta,
-    se: burdenSe,
-    p_value: pValue,
-    ci_lower: burdenBeta - 1.96 * burdenSe,
-    ci_upper: burdenBeta + 1.96 * burdenSe,
-    converged,
-    bse_max
+    beta,
+    se,
+    // Chi-square with one degree of freedom: the two-sided normal tail at its square root.
+    p_value: twoSidedNormalP(Math.sqrt(ratio)),
+    wald_ci_lower: beta - 1.96 * se,
+    wald_ci_upper: beta + 1.96 * se
   }
 }
 
-// Helper: X^T W X where W is diagonal
-function matMul_XtWX(X: number[][], W: number[], n: number, p: number): number[][] {
-  const result: number[][] = Array.from({ length: p }, () => new Array(p).fill(0))
-  for (let j = 0; j < p; j++) {
-    for (let k = j; k < p; k++) {
-      let sum = 0
-      for (let i = 0; i < n; i++) {
-        sum += X[i][j] * W[i] * X[i][k]
-      }
-      result[j][k] = sum
-      result[k][j] = sum
-    }
+function maxAbs(values: Float64Array): number {
+  let largest = 0
+  for (const value of values) {
+    if (Number.isNaN(value)) return NaN
+    largest = Math.max(largest, Math.abs(value))
   }
-  return result
+  return largest
 }
 
-// Helper: matrix-vector multiplication
-function matVecMul(A: number[][], v: number[], p: number): number[] {
-  const result = new Array(p).fill(0)
+/** Row-major p x p matrix times vector. */
+function multiply(A: Float64Array, v: Float64Array, p: number): Float64Array {
+  const result = new Float64Array(p)
   for (let i = 0; i < p; i++) {
-    for (let j = 0; j < p; j++) {
-      result[i] += A[i][j] * v[j]
-    }
+    for (let j = 0; j < p; j++) result[i] += A[i * p + j] * v[j]
   }
   return result
 }
 
-// Helper: invert a p x p matrix using Gauss-Jordan elimination
-function invertMatrix(mat: number[][], p: number): number[][] | null {
-  // Create augmented matrix [mat | I]
-  const aug: number[][] = Array.from({ length: p }, (_, i) => {
-    const row = new Array(2 * p).fill(0)
-    for (let j = 0; j < p; j++) row[j] = mat[i][j]
-    row[p + i] = 1
-    return row
-  })
-
-  for (let col = 0; col < p; col++) {
-    // Partial pivoting
-    let maxVal = Math.abs(aug[col][col])
-    let maxRow = col
-    for (let row = col + 1; row < p; row++) {
-      if (Math.abs(aug[row][col]) > maxVal) {
-        maxVal = Math.abs(aug[row][col])
-        maxRow = row
-      }
-    }
-    if (maxVal < 1e-15) return null
-
-    if (maxRow !== col) {
-      const tmp = aug[col]
-      aug[col] = aug[maxRow]
-      aug[maxRow] = tmp
-    }
-
-    const pivot = aug[col][col]
-    for (let j = 0; j < 2 * p; j++) aug[col][j] /= pivot
-
-    for (let row = 0; row < p; row++) {
-      if (row === col) continue
-      const factor = aug[row][col]
-      for (let j = 0; j < 2 * p; j++) {
-        aug[row][j] -= factor * aug[col][j]
-      }
-    }
-  }
-
-  return aug.map((row) => row.slice(p))
-}
-
-/** Log-determinant of a symmetric positive-definite p x p matrix via Gaussian elimination. */
-function logDetMatrix(mat: number[][], p: number): number {
-  const m = mat.map((row) => row.slice())
-  let logDet = 0
-  for (let col = 0; col < p; col++) {
-    let maxVal = Math.abs(m[col][col])
-    let maxRow = col
-    for (let row = col + 1; row < p; row++) {
-      if (Math.abs(m[row][col]) > maxVal) {
-        maxVal = Math.abs(m[row][col])
-        maxRow = row
-      }
-    }
-    if (maxVal < 1e-300) return -Infinity
-    if (maxRow !== col) {
-      const tmp = m[col]
-      m[col] = m[maxRow]
-      m[maxRow] = tmp
-    }
-    const pivot = m[col][col]
-    logDet += Math.log(Math.abs(pivot))
-    for (let row = col + 1; row < p; row++) {
-      const factor = m[row][col] / pivot
-      for (let j = col + 1; j < p; j++) {
-        m[row][j] -= factor * m[col][j]
-      }
-    }
-  }
-  return logDet
-}
-
-/** Firth penalized log-likelihood: l(beta) + 0.5 * log|I(beta)|. */
-function firthPenalizedLogLik(
-  X: number[][],
-  y: number[],
-  beta: number[],
-  n: number,
+/**
+ * Inverse and log-determinant of a symmetric positive-definite p x p matrix by Cholesky
+ * decomposition. Reads the lower triangle. Null when the matrix is singular or not finite.
+ */
+function invertPositiveDefinite(
+  A: Float64Array,
   p: number
-): number {
-  let ll = 0
-  const W = new Array<number>(n)
-  for (let i = 0; i < n; i++) {
-    let eta = 0
-    for (let j = 0; j < p; j++) eta += X[i][j] * beta[j]
-    const mu = Math.max(1e-15, Math.min(1 - 1e-15, 1 / (1 + Math.exp(-eta))))
-    ll += y[i] * Math.log(mu) + (1 - y[i]) * Math.log(1 - mu)
-    W[i] = mu * (1 - mu)
+): { inverse: Float64Array; logDet: number } | null {
+  const L = new Float64Array(p * p)
+  let logDet = 0
+  for (let j = 0; j < p; j++) {
+    let pivot = A[j * p + j]
+    for (let k = 0; k < j; k++) pivot -= L[j * p + k] ** 2
+    if (!(pivot > 1e-14 * A[j * p + j]) || pivot === Infinity) return null
+    L[j * p + j] = Math.sqrt(pivot)
+    logDet += Math.log(pivot)
+    for (let i = j + 1; i < p; i++) {
+      let sum = A[i * p + j]
+      for (let k = 0; k < j; k++) sum -= L[i * p + k] * L[j * p + k]
+      L[i * p + j] = sum / L[j * p + j]
+    }
   }
-  const I = matMul_XtWX(X, W, n, p)
-  const ld = logDetMatrix(I, p)
-  return isFinite(ld) ? ll + 0.5 * ld : -Infinity
+  const inverse = new Float64Array(p * p)
+  for (let column = 0; column < p; column++) {
+    // Solve L L' x = unit vector: forward, then backward substitution.
+    const x = new Float64Array(p)
+    for (let i = 0; i < p; i++) {
+      let sum = i === column ? 1 : 0
+      for (let k = 0; k < i; k++) sum -= L[i * p + k] * x[k]
+      x[i] = sum / L[i * p + i]
+    }
+    for (let i = p - 1; i >= 0; i--) {
+      let sum = x[i]
+      for (let k = i + 1; k < p; k++) sum -= L[k * p + i] * x[k]
+      x[i] = sum / L[i * p + i]
+    }
+    for (let i = 0; i < p; i++) inverse[i * p + column] = x[i]
+  }
+  return { inverse, logDet }
 }
 
 /**

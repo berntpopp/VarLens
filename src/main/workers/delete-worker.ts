@@ -15,7 +15,9 @@ import Database from 'better-sqlite3-multiple-ciphers'
 import type { Database as DatabaseType } from 'better-sqlite3-multiple-ciphers'
 import { DATABASE_CONFIG } from '../../shared/config'
 import type { CaseDeletePhase } from '../../shared/types/case-delete-job'
+import { ensureSecondaryFtsTriggers } from '../database/fts-trigger-management'
 import { createFTSTriggers } from '../database/schema'
+import { applyMmapSize } from '../database/mmap-size'
 import { assertNotHexLiteralKey } from '../database/sqlcipher-key-guard'
 import { MARK_STALE_SQL } from '../../shared/sql/cohort-summary-rebuild'
 import { rebuildCohortSummaryCancellable } from './cancellable-summary-rebuild'
@@ -24,6 +26,7 @@ import {
   listAllCaseIds,
   openSummaryRemovalForDelete
 } from './delete-operations'
+import { runWithWriteLock } from './write-lock'
 import type { DeleteWorkerRequest, DeleteWorkerResponse } from './delete-worker-protocol'
 
 export type { DeleteWorkerRequest, DeleteWorkerResponse } from './delete-worker-protocol'
@@ -58,14 +61,29 @@ async function runDelete(msg: Extract<DeleteWorkerRequest, { type: 'start' }>): 
     const deletingAll = msg.mode === 'all'
     const ids = deletingAll ? listAllCaseIds(db) : (msg.ids ?? [])
 
-    // FTS stays incremental: the row triggers delete each variant's index
-    // entries as its case cascades away (no global 'rebuild', audit D-1).
-    db.exec(createFTSTriggers)
-    // Single/batch deletes patch the cohort summary per case inside the
-    // delete transaction; delete-all, an already-stale summary and an open
-    // import session fall back to one (cancellable) full rebuild at the end.
-    const summary = openSummaryRemovalForDelete(db, deletingAll)
-    if (summary === null) markCohortSummaryStale(db)
+    const workerDb = db
+    const prepared = await runWithWriteLock(
+      workerDb,
+      () => {
+        // FTS stays incremental: the row triggers delete each variant's index
+        // entries as its case cascades away (no global 'rebuild', audit D-1).
+        workerDb.exec(createFTSTriggers)
+        ensureSecondaryFtsTriggers(workerDb)
+        // Single/batch deletes patch the cohort summary per case inside the
+        // delete transaction; delete-all, an already-stale summary and an open
+        // import session fall back to one (cancellable) full rebuild at the end.
+        const removal = openSummaryRemovalForDelete(workerDb, deletingAll)
+        if (removal === null) markCohortSummaryStale(workerDb)
+        return removal
+      },
+      { isCancelled: () => cancelled }
+    )
+    if (!prepared.done) {
+      // Cancelled while another job held the write lock: nothing was deleted.
+      post({ type: 'complete', deleted: 0, cancelled: true, summaryStale: false })
+      return
+    }
+    const summary = prepared.value
 
     const result = await deleteCasesIncrementally(db, ids, {
       summary,
@@ -133,7 +151,7 @@ function openDatabase(dbPath: string, encryptionKey?: string): DatabaseType {
     assertNotHexLiteralKey(encryptionKey)
   }
 
-  const db = new Database(dbPath)
+  const db = new Database(dbPath, { fileMustExist: true })
 
   if (encryptionKey !== undefined && encryptionKey !== '') {
     const safeKey = encryptionKey.split("'").join("''")
@@ -147,7 +165,7 @@ function openDatabase(dbPath: string, encryptionKey?: string): DatabaseType {
   db.pragma(`cache_size = ${DATABASE_CONFIG.CACHE_SIZE_KB}`)
   const isEncrypted = encryptionKey !== undefined && encryptionKey !== ''
   db.pragma(isEncrypted ? 'temp_store = MEMORY' : 'temp_store = DEFAULT')
-  db.pragma(`mmap_size = ${DATABASE_CONFIG.MMAP_SIZE_BYTES}`)
+  applyMmapSize(db)
   db.pragma('journal_size_limit = 67108864')
 
   return db

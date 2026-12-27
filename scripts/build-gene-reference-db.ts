@@ -11,6 +11,7 @@
 import Database from 'better-sqlite3-multiple-ciphers'
 import { mkdirSync, existsSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
+import { moveParGenesToX } from './gene-reference-par'
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -335,6 +336,7 @@ async function main(): Promise<void> {
   console.log(
     `  Inserted ${coordCount} coordinate entries (skipped ${coordSkipped} with unknown HGNC IDs)`
   )
+  console.log(`  Moved ${moveParGenesToX(db)} pseudoautosomal gene rows from chrY to chrX`)
 
   // 9. Create FTS5 indexes
   console.log('Creating FTS5 indexes...')

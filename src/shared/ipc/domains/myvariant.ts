@@ -9,5 +9,4 @@ export interface MyvariantDomainContract {
     alt: string,
     genomeBuild?: string
   ) => Promise<IpcResult<MyVariantFetchResult>>
-  clearCache: () => Promise<IpcResult<{ success: boolean }>>
 }

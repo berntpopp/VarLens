@@ -136,6 +136,44 @@ describe('refreshNewestRows', () => {
 
   it('handles an empty server list', async () => {
     const result = await refresh([{ id: 1 }], 1, server([]))
-    expect(result).toEqual({ rows: [{ id: 1 }], total: 0 })
+    expect(result).toEqual({ rows: [], total: 0 })
+  })
+
+  it.each([
+    ['the oldest case', descending(5, 1), descending(5, 2), 5],
+    [
+      'a case far down the loaded window',
+      descending(150, 1),
+      [...descending(150, 21), ...descending(19, 1)],
+      300
+    ],
+    ['the last loaded cases', descending(120, 1), descending(120, 11), 300],
+    ['everything that was loaded', descending(60, 1), [], 300]
+  ])('drops %s after a deletion', async (_name, loaded, left, total) => {
+    // Older cases that were never loaded follow below the loaded window.
+    const older = descending(0, loaded.length - total + 1)
+    const list = server([...left, ...older])
+    const result = await refresh(
+      loaded.map((id) => ({ id })),
+      total,
+      list
+    )
+    const ids = result.rows.map((row) => row.id)
+    expect(ids.filter((id) => id > 0)).toEqual(left)
+    expect(ids).toEqual(list.ids.slice(0, ids.length))
+    expect(ids.length).toBeGreaterThan(0)
+    // Only as far as the loaded window reaches, plus the page that shows its end.
+    expect(list.calls.length).toBeLessThanOrEqual(5)
+  })
+
+  it('reads on until each changed row was read again', async () => {
+    const existing = descending(160, 1).map((id) => ({ id }))
+    const list = server(descending(160, 1))
+    const args = { existing, previousTotal: 160, pageSize: PAGE_SIZE, fetchPage: list.fetchPage }
+    await refreshNewestRows({ ...args, changed: new Set([75]) })
+    expect(list.calls).toEqual([0, 50])
+    list.calls.length = 0
+    await refreshNewestRows({ ...args, changed: 'all' })
+    expect(list.calls).toEqual([0, 50, 100, 150])
   })
 })

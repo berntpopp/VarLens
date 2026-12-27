@@ -1,4 +1,12 @@
 import { VEP_CSQ_VALUE_ESCAPES } from '../../../shared/config/vep.config'
+import {
+  MISSING_NUMBER,
+  parseFiniteFloat,
+  readSourceNumber,
+  type LostNumber
+} from '../numeric-value'
+
+export { parseFiniteFloat }
 
 const CSQ_ESCAPE_PATTERN = /%(?:3B|3D|2C|7C|20|25)/gi
 
@@ -6,16 +14,6 @@ const CSQ_ESCAPE_PATTERN = /%(?:3B|3D|2C|7C|20|25)/gi
 export function decodeCsqValue(value: string): string {
   if (!value.includes('%')) return value
   return value.replace(CSQ_ESCAPE_PATTERN, (escape) => VEP_CSQ_VALUE_ESCAPES[escape.toUpperCase()])
-}
-
-export function parseFiniteFloat(raw: unknown): number | null {
-  if (raw == null) return null
-  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null
-  if (typeof raw !== 'string') return null
-  const trimmed = raw.trim()
-  if (trimmed === '' || trimmed === '.') return null
-  const n = Number(trimmed)
-  return Number.isFinite(n) ? n : null
 }
 
 export interface CsqFieldIndices {
@@ -68,7 +66,9 @@ export function parseCsqEntry(parts: string[], csqFieldNames: string[]): Map<str
 
 export function extractFromCsq(source: { fields?: Map<string, string> } | null | undefined): {
   gnomadAf: number | null
+  gnomadAfLost?: LostNumber
   cadd: number | null
+  caddLost?: LostNumber
   clinvar: string | null
   vepClinSig: string | null
 } {
@@ -77,17 +77,25 @@ export function extractFromCsq(source: { fields?: Map<string, string> } | null |
     return raw === undefined || raw === '' || raw === '.' ? null : raw
   }
 
-  const afE = parseFiniteFloat(getField('gnomADe_AF'))
-  const afG = parseFiniteFloat(getField('gnomADg_AF'))
-  const afAny = parseFiniteFloat(getField('gnomAD_AF'))
-  const gnomadAf = afE ?? afG ?? afAny ?? null
-  const cadd = parseFiniteFloat(getField('CADD_PHRED'))
+  // Exome before genome before the older combined field: the first readable one
+  // decides. One whose values disagree counts as such, so the frequency is empty:
+  // another source's clear value would look like the answer.
+  const frequencies = ['gnomADe_AF', 'gnomADg_AF', 'gnomAD_AF'].map((name) =>
+    readSourceNumber(getField(name), 'frequency')
+  )
+  const gnomadAf =
+    frequencies.find(({ value, lost }) => value !== null || lost === 'unclear') ??
+    frequencies.find(({ lost }) => lost !== undefined) ??
+    MISSING_NUMBER
+  const cadd = readSourceNumber(getField('CADD_PHRED'), 'score')
   const clinvar = getField('ClinVar_CLNSIG')
   const vepClinSig = getField('CLIN_SIG')
 
   return {
-    gnomadAf,
-    cadd,
+    gnomadAf: gnomadAf.value,
+    gnomadAfLost: gnomadAf.lost,
+    cadd: cadd.value,
+    caddLost: cadd.lost,
     clinvar,
     vepClinSig
   }

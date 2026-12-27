@@ -12,7 +12,7 @@
  */
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { apiFetch } from '../src/main/services/api/http-fetch'
+import { apiFetchUpTo } from '../src/main/services/api/http-fetch'
 import { buildHpoFromFiles } from '../src/main/services/phenotype/hpo-build-worker-client'
 import { updateHpoData } from '../src/main/services/phenotype/hpo-data-update'
 import { HPO_DATA_CONFIG } from '../src/shared/config/hpo-data.config'
@@ -29,7 +29,7 @@ export async function buildHpoDbCli(
   const fromEnv = env[HPO_DATA_CONFIG.envPath]?.trim()
   const dbPath = resolve(values.out ?? (fromEnv || HPO_DATA_CONFIG.dbFileName))
   return updateHpoData({
-    fetch: apiFetch,
+    fetch: apiFetchUpTo(HPO_DATA_CONFIG.maxDownloadBytes),
     isOnline: () => true,
     dbPath,
     tag: values.tag,

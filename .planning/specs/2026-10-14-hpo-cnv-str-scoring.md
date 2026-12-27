@@ -95,7 +95,7 @@ Builder change, the only one that touches the existing disease tables:
 Notation:
 - The case's v2 result gives S(g) ∈ [0, 1] for each of the G indexed genes, the best disease d*(g), and `sorted`, the ascending gene scores. S(d) is known for every indexed disease.
 - A CNV c has interval [a, b] in the case build. b is `end_pos`, else `pos + |sv_length|`.
-- Its type is DEL or DUP. It comes from `sv_type`, else from the copy number against the reference CN: 2, or 1 on chrX/chrY outside the PARs in a male.
+- Its type is DEL or DUP. It comes from `sv_type`, else from the copy number against the reference CN: 2, or 1 on chrX/chrY outside the PARs in a male and 0 on chrY in a female; a call that crosses a PAR boundary counts as PAR when at least half of it lies there.
 - G(c) is the set of the CNV's genes that are in the phenotype index. n_c = |G(c)|, counting only genes with weight w > 0.
   - **Annotated (CSQ present):** the distinct `variant_transcripts.gene_symbol` values of the row. They are fetched in one batched query per Stage-1 page of CNV rows, with the same query shape on both backends.
   - **Fallback (no CSQ, e.g. > 10 Mb before #4):** gene-interval overlap of [a, b] from `gene_reference.db`.

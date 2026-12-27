@@ -20,6 +20,7 @@ export function isEmptyScope(scope: QueryScope): boolean {
 }
 
 const VARIANT_TAGS = 'variant-tags'
+const TRANSCRIPTS = 'transcripts'
 
 function root() {
   return ['db', useDatabaseStore().revision] as const
@@ -42,7 +43,7 @@ export const queryKeys = {
   filterPresets: () => [...root(), 'filter-presets'] as const,
   caseIds: () => [...root(), 'case-ids'] as const,
   caseBuilds: () => [...root(), 'case-builds'] as const,
-  transcripts: (variantId: number) => [...root(), 'variant', variantId, 'transcripts'] as const,
+  transcripts: (variantId: number) => [...root(), 'variant', variantId, TRANSCRIPTS] as const,
   protein: (kind: 'mapping' | 'gene-structure' | 'domains' | 'structure', id: string) =>
     [...root(), 'protein', kind, id] as const,
   proteinRoot: () => [...root(), 'protein'] as const,
@@ -63,5 +64,9 @@ export const queryKeys = {
   typesPresent: (scope: QueryScope) => [...scopeKey(scope), 'types-present'] as const,
   columnMeta: (scope: QueryScope, columnKey: string) =>
     [...scopeKey(scope), 'column-meta', columnKey] as const,
+  /** `caseId` null: of any case. */
+  isCaseData: (key: EntryKey, caseId: number | null, data: string) =>
+    key[2] === 'case' && key[4] === data && (caseId === null || key[3] === caseId),
+  isTranscripts: (key: EntryKey) => key[2] === 'variant' && key[4] === TRANSCRIPTS,
   isVariantTags: (key: EntryKey) => key[key.length - 2] === VARIANT_TAGS
 }

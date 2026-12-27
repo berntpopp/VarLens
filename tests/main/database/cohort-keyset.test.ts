@@ -12,6 +12,8 @@ import { DatabaseService } from '../../../src/main/database'
 import { COHORT_KEYSET_INDEX } from '../../../src/shared/sql/cohort-keyset'
 import { cohortOrderByClause } from '../../../src/shared/sql/chromosome-order'
 import type { CohortSearchParams, CohortVariant } from '../../../src/shared/types/cohort'
+import { CohortSearchParamsSchema } from '../../../src/shared/types/ipc-schemas'
+import { randomBases } from '../../utils/random-bases'
 
 const CONTIGS = ['10', 'X', '2', 'MT', '1', 'GL000220.1', '22']
 
@@ -101,6 +103,31 @@ describe('SQLite cohort keyset paging', () => {
 
   it('works together with filters', () => {
     expect(pageAll(4, { carrier_count_min: 2 })).toEqual(referenceOrder({ carrier_count_min: 2 }))
+  })
+
+  it('issues no cursor the request schema refuses, and pages on by OFFSET', () => {
+    const insert = service.database.prepare(
+      `INSERT INTO variants (case_id, chr, pos, ref, alt, gene_symbol, gt_num)
+       VALUES (1, '3', ?, 'A', ?, 'GENE', '0/1')`
+    )
+    for (const [pos, length] of [100, 1_000, 1_500, 3_000, 40_000].entries()) {
+      insert.run(pos, `A${randomBases(length, pos)}`)
+    }
+    service.cohortSummary.rebuild()
+
+    const expected = referenceOrder()
+    const paged: string[] = []
+    let withoutCursor = 0
+    let cursor: string | undefined
+    for (let offset = 0; offset < expected.length; offset++) {
+      const request = CohortSearchParamsSchema.parse({ limit: 1, offset, cursor })
+      const page = service.cohort.getCohortVariants(request)
+      paged.push(...page.data.map(key))
+      cursor = page.next_cursor
+      if (cursor === undefined) withoutCursor++
+    }
+    expect(paged).toEqual(expected)
+    expect(withoutCursor).toBe(3)
   })
 
   it('ignores a cursor minted for another filter set (OFFSET fallback)', () => {

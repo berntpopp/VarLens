@@ -44,8 +44,8 @@ const ipcError = {
 describe('useVepEnrichment', () => {
   const hosts: Array<{ unmount: () => void }> = []
 
-  function useVepEnrichment() {
-    const host = withQueries(useEnrichment)
+  function useVepEnrichment(options?: Parameters<typeof useEnrichment>[0]) {
+    const host = withQueries(() => useEnrichment(options))
     hosts.push(host)
     return host.result
   }
@@ -64,6 +64,48 @@ describe('useVepEnrichment', () => {
     mockVepFetch.mockResolvedValue(successVepResult)
     mockMyvariantFetch.mockResolvedValue(successMyvariantResult)
     mockSpliceaiFetch.mockResolvedValue(successSpliceaiResult)
+  })
+
+  it('asks again when the same variant is requested after a failure', async () => {
+    const enrichment = useVepEnrichment()
+    mockVepFetch.mockResolvedValueOnce({ success: false, error: 'HTTP 503', offline: false })
+    await enrichment.fetchVep('1', 12345, 'A', 'G', 'GRCh38')
+    expect(enrichment.vepError.value).toBe('HTTP 503')
+
+    mockVepFetch.mockResolvedValueOnce(ipcError)
+    await enrichment.fetchVep('1', 12345, 'A', 'G', 'GRCh38')
+    expect(enrichment.vepError.value).toContain('Transport failed')
+
+    await enrichment.fetchVep('1', 12345, 'A', 'G', 'GRCh38')
+    expect(mockVepFetch).toHaveBeenCalledTimes(3)
+    expect(enrichment.vepError.value).toBeNull()
+    expect(enrichment.mostSevereConsequence.value).toBe('missense_variant')
+  })
+
+  it("prefers a transcript of the variant's own gene over a neighbour's MANE Select", async () => {
+    // MUTYH 1:45331556: VEP lists the downstream gene HPDL first, with its MANE transcript.
+    const neighbour = {
+      transcript_id: 'ENST00000334815',
+      gene_symbol: 'HPDL',
+      consequence_terms: ['downstream_gene_variant'],
+      mane_select: 'NM_032756.4'
+    }
+    const own = {
+      transcript_id: 'ENST00000456914',
+      gene_symbol: 'MUTYH',
+      consequence_terms: ['missense_variant'],
+      canonical: 1
+    }
+    mockVepFetch.mockResolvedValue({
+      ...successVepResult,
+      preferredTranscript: neighbour,
+      allTranscripts: [neighbour, own]
+    })
+    const enrichment = useVepEnrichment({ geneSymbol: () => 'mutyh' })
+
+    await enrichment.fetchVep('1', 45331556, 'C', 'T', 'GRCh38')
+
+    expect(enrichment.preferredTranscript.value).toEqual(own)
   })
 
   it('clearData resets all enrichment state', async () => {

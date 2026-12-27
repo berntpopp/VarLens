@@ -29,20 +29,48 @@
  * Spec: .planning/specs/2026-04-11-unified-shortlist-ranked-view-design.md (§6)
  */
 
-import { ref, shallowRef, markRaw, watch, onBeforeUnmount, type Ref } from 'vue'
-import { useFilterPresetStore } from './useFilterPresetStore'
+import { computed, inject, ref, shallowRef, markRaw, watch, onBeforeUnmount, type Ref } from 'vue'
+import { AppStateKey } from './useAppState'
+import { arePresetsChangedElsewhere, useFilterPresetStore } from './useFilterPresetStore'
 import { useApiService } from './useApiService'
 import { useSettingsStore } from '../stores/settingsStore'
 import { phenotypeChange } from './phenotypeChanges'
 import { shortlistConfigOf } from './useShortlistRankingEditor'
 import { rulesetUsesHpoResnik } from '../../../shared/dsl/evaluate'
 import { logService } from '../services/LogService'
-import { isIpcError, unwrapIpcResult } from '../../../shared/types/errors'
-import type { ShortlistResult } from '../../../shared/types/shortlist'
+import { unwrapIpcResult } from '../../../shared/types/errors'
+import { formatError } from '../utils/ipc-result'
+import type { ShortlistConfig, ShortlistResult } from '../../../shared/types/shortlist'
 import type { AnnotationChangeEvent } from '../../../shared/types/api'
+import type { FilterState } from '../../../shared/types/filters'
+import { buildVariantFilterFromState } from '../utils/filters/filterSerialization'
+import { readsChange, readsOf, type Read } from './list-reads'
+import { familiesRead, useChangesElsewhere } from './useChangesElsewhere'
+import { followTranscripts, withTranscript } from '../queries/transcript-use'
+
+const gatesOf = (config: ShortlistConfig): Array<Partial<FilterState>> => [
+  config.baseFilters ?? {}, // a stored ranking may lack it
+  ...Object.values(config.perTypeOverrides ?? {})
+]
+
+/** Such a change can add, remove or reorder rows of this ranking. */
+function rankingReads(
+  config: ShortlistConfig | null,
+  { kind, global }: AnnotationChangeEvent
+): boolean {
+  if (config === null) return false
+  const ownRow = new Set<Read>(['transcript']) // every ranking scores the impact
+  if (config.rankConfig.pinStarredTop === true) ownRow.add('star')
+  if (global === undefined && readsChange(ownRow, { kind }, false)) return true
+  return gatesOf(config).some((gate) => {
+    const request = buildVariantFilterFromState(gate as FilterState, [])
+    return readsChange(readsOf(request), { kind, global }, request.annotation_scope === 'all')
+  })
+}
 
 export function useShortlistQuery(caseId: Ref<number>) {
   const presetStore = useFilterPresetStore()
+  const appState = inject(AppStateKey, null)
   const { api } = useApiService()
 
   // Defensive: make sure the shared preset store is populated. `FilterToolbar`
@@ -80,13 +108,49 @@ export function useShortlistQuery(caseId: Ref<number>) {
   let nextRequestId = 0
   let activeRequestId = 0
 
+  function currentConfig(): ShortlistConfig | null {
+    const preset = shortlistPresets.value.find((p) => p.id === selectedPresetId.value)
+    return preset === undefined ? null : shortlistConfigOf(preset)
+  }
+
+  // Changed elsewhere: the ranking stays until it is refreshed. Changed here:
+  // the subscription further down.
+  const { isOutOfDate, markUpToDate } = useChangesElsewhere({
+    caseId: () => caseId.value,
+    dependsOn: (event) => rankingReads(currentConfig(), event),
+    filteredBy: () => {
+      const config = currentConfig()
+      const gates = config === null ? [] : gatesOf(config)
+      const modes = gates.flatMap((gate) => gate.inheritanceModes ?? [])
+      return {
+        panels: gates.flatMap((gate) => gate.activePanelIds ?? []),
+        families: gates.flatMap((gate) => familiesRead(gate.analysisGroupId, modes))
+      }
+    }
+  })
+
+  followTranscripts({
+    isShown: (variantId) => result.value?.rows.some((row) => row.id === variantId) === true,
+    show: (variantId, fields) => {
+      if (result.value === null) return
+      const rows = withTranscript(result.value.rows, variantId, fields).map((row) => markRaw(row))
+      result.value = { ...result.value, rows }
+    }
+  })
+
   /**
    * Run the shortlist query for the current `selectedPresetId` + `caseId`.
-   * No-op when `selectedPresetId` has not been assigned yet.
+   * Without a selected preset there is no result.
    */
   async function fetch(): Promise<void> {
     const presetId = selectedPresetId.value
-    if (presetId == null) return
+    if (presetId == null) {
+      // No ranking left: drop its rows, and any answer still on the way.
+      activeRequestId = ++nextRequestId
+      result.value = null
+      loading.value = false
+      return
+    }
     if (api === undefined) return
 
     const currentCaseId = caseId.value
@@ -95,6 +159,7 @@ export function useShortlistQuery(caseId: Ref<number>) {
 
     loading.value = true
     error.value = null
+    markUpToDate()
     try {
       const envelope = unwrapIpcResult(
         await api.variants.shortlist({
@@ -115,11 +180,7 @@ export function useShortlistQuery(caseId: Ref<number>) {
       )
     } catch (e) {
       if (requestId !== activeRequestId) return
-      error.value = isIpcError(e)
-        ? new Error(e.userMessage ?? e.message)
-        : e instanceof Error
-          ? e
-          : new Error(String(e))
+      error.value = e instanceof Error ? e : new Error(formatError(e))
       result.value = null
       logService.error(`shortlist fetch failed: ${error.value.message}`, 'shortlist.fetch')
     } finally {
@@ -129,11 +190,23 @@ export function useShortlistQuery(caseId: Ref<number>) {
     }
   }
 
-  // Re-fetch when the selected preset id or the case id changes. `immediate`
-  // is intentionally false — the auto-select watcher below will assign
-  // `selectedPresetId` on first run, which in turn wakes this watcher.
+  /** The ranking the result was computed with, so an edited one is noticed. */
+  const selectedConfig = computed(() => {
+    const preset = shortlistPresets.value.find((p) => p.id === selectedPresetId.value)
+    return preset === undefined ? null : JSON.stringify(preset.filterJson)
+  })
+
+  // Re-fetch when the selected preset (id or saved content) or the case id
+  // changes. `immediate` is intentionally false — the auto-select watcher below
+  // assigns `selectedPresetId` on first run, which in turn wakes this watcher.
   let previousCaseId: number | null = caseId.value
-  watch([selectedPresetId, caseId], () => {
+  watch([selectedPresetId, selectedConfig, caseId], ([presetId], [previousPresetId]) => {
+    // Somebody else edited the ranking on screen: its rows stay until it is refreshed.
+    const isSameList = presetId === previousPresetId && caseId.value === previousCaseId
+    if (isSameList && result.value !== null && arePresetsChangedElsewhere()) {
+      isOutOfDate.value = true
+      return
+    }
     if (caseId.value !== previousCaseId) {
       previousCaseId = caseId.value
       result.value = null
@@ -141,28 +214,37 @@ export function useShortlistQuery(caseId: Ref<number>) {
     void fetch()
   })
 
-  // hpo_resnik inputs changed: HPO data installed, or this case's HPO terms edited
-  // (the latter only matters when the selected ranking reads hpo_resnik).
+  // Score inputs changed: HPO data installed, or this case's sex (CNV and STR scores) or
+  // HPO terms edited (the latter only matters when the selected ranking reads hpo_resnik).
   watch(phenotypeChange, (change) => {
-    if (change === null) return
-    if (change.caseId === null) return void fetch()
-    const preset = shortlistPresets.value.find((p) => p.id === selectedPresetId.value)
-    const ruleset = preset ? shortlistConfigOf(preset)?.rankConfig?.ruleset : undefined
-    if (change.caseId === caseId.value && rulesetUsesHpoResnik(ruleset)) void fetch()
+    if (change === null || (change.caseId ?? caseId.value) !== caseId.value) return
+    if (change.caseId !== null && change.input === 'hpo') {
+      if (!rulesetUsesHpoResnik(currentConfig()?.rankConfig?.ruleset)) return
+    }
+    if (change.elsewhere) isOutOfDate.value = true
+    else void fetch()
   })
 
   // Auto-select the default ranking (Settings → Shortlist ranking), else the
   // first shortlist preset, when they load (async). Runs with `immediate: true`
   // so the initial render path doesn't wait for a preset store round-trip
-  // before kicking off the fetch pipeline.
+  // before kicking off the fetch pipeline. The same choice is made again when
+  // the selected ranking was deleted or hidden.
   const settings = useSettingsStore()
   watch(
     shortlistPresets,
     (presets) => {
-      if (selectedPresetId.value == null && presets.length > 0) {
-        const preferred = presets.find((p) => p.id === settings.defaultShortlistPresetId)
-        selectedPresetId.value = (preferred ?? presets[0]).id
+      if (presets.some((p) => p.id === selectedPresetId.value)) return
+      const preferred = presets.find((p) => p.id === settings.defaultShortlistPresetId)
+      const next = preferred ?? presets[0]
+      if (selectedPresetId.value !== null && presets.length > 0 && arePresetsChangedElsewhere()) {
+        appState?.showSnack(
+          `The selected ranking no longer exists or is hidden. "${next.name}" is shown now.`,
+          'warning',
+          { timeout: -1 }
+        )
       }
+      selectedPresetId.value = next?.id ?? null
     },
     { immediate: true }
   )
@@ -179,7 +261,8 @@ export function useShortlistQuery(caseId: Ref<number>) {
   const unsubscribeAnnotations: () => void =
     api !== undefined
       ? api.variants.onAnnotationChanged((ev: AnnotationChangeEvent) => {
-          if (ev.caseId === caseId.value) {
+          // Tags neither rank nor pin.
+          if (ev.elsewhere !== true && ev.caseId === caseId.value && ev.kind !== 'tag') {
             void fetch()
           }
         })
@@ -203,6 +286,7 @@ export function useShortlistQuery(caseId: Ref<number>) {
     loading,
     error,
     refresh,
+    isOutOfDate,
     presetsLoading
   }
 }

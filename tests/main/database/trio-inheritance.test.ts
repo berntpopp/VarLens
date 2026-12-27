@@ -116,6 +116,56 @@ describe('Trio inheritance filters', () => {
     })
   })
 
+  describe('de_novo without both parents in the group', () => {
+    const deNovo = (members: Array<[number, 'proband' | 'father' | 'mother']>): number[] => {
+      const group = service.analysisGroups.createGroup('PARTIAL', 'family').id
+      for (const [id, role] of members) service.analysisGroups.addMember(group, id, role, 'unknown')
+      return service.variants
+        .getVariants(
+          { case_id: probandId, inheritance_modes: ['de_novo'], analysis_group_id: group },
+          50,
+          0
+        )
+        .data.map((v) => v.pos)
+    }
+
+    beforeEach(() => {
+      service.variants.insertVariantsBatch(probandId, [
+        makeVariant({ gt_num: '0/1', pos: 100 }), // de novo
+        makeVariant({ gt_num: '0/1', pos: 200 }), // from the father
+        makeVariant({ gt_num: '0/1', pos: 300 }) // from the mother
+      ])
+      service.variants.insertVariantsBatch(fatherId, [makeVariant({ gt_num: '0/1', pos: 200 })])
+      service.variants.insertVariantsBatch(motherId, [makeVariant({ gt_num: '0/1', pos: 300 })])
+    })
+
+    it('matches no row, so an inherited variant is never shown as de novo', () => {
+      expect(deNovo([[probandId, 'proband']])).toEqual([])
+      expect(
+        deNovo([
+          [probandId, 'proband'],
+          [motherId, 'mother']
+        ])
+      ).toEqual([])
+      expect(
+        deNovo([
+          [probandId, 'proband'],
+          [fatherId, 'father']
+        ])
+      ).toEqual([])
+    })
+
+    it('matches the de novo variant with both', () => {
+      expect(
+        deNovo([
+          [probandId, 'proband'],
+          [fatherId, 'father'],
+          [motherId, 'mother']
+        ])
+      ).toEqual([100])
+    })
+  })
+
   describe('autosomal_recessive', () => {
     it('finds hom variants where parents are not hom', () => {
       service.variants.insertVariantsBatch(probandId, [

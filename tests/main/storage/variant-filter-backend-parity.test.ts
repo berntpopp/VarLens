@@ -138,8 +138,7 @@ describe.skipIf(!RUN)('variant filter backend parity — issue #447', () => {
         await summaryRepo.incrementalAdd({
           schema,
           client: client as never,
-          caseId,
-          genomeBuild: fixture.genomeBuild
+          caseId
         })
         await client.query('COMMIT')
       } finally {
@@ -262,7 +261,7 @@ describe.skipIf(!RUN)('variant filter backend parity — issue #447', () => {
       'desktop export': outcome(async () => {
         const prepared = await prepareVariantExport(() => sqlite, sqliteCaseId, sqliteFilter())
         if (!('compiled' in prepared)) throw new Error(prepared.error ?? 'export refused')
-        const rows = sqlite.db
+        const rows = sqlite.database
           .prepare(prepared.compiled.sql)
           .all(...(prepared.compiled.parameters as unknown[])) as ParityFixtureVariant[]
         expect(prepared.count).toBe(rows.length)
@@ -288,9 +287,9 @@ describe.skipIf(!RUN)('variant filter backend parity — issue #447', () => {
     const pgParams = (): CohortSearchParams => structuredClone(withPanels(base, pgPanels()))
     return {
       'desktop cohort': outcome(() => {
-        const repos = (sqlite as unknown as { _repos: Repositories })._repos
+        const repos = (sqlite as unknown as { open: { repos: Repositories } }).open.repos
         const result = dispatchTask(
-          { db: sqlite.db, repos, geneRefDb: geneRef as unknown as GeneReferenceDb },
+          { db: sqlite.database, repos, geneRefDb: geneRef as unknown as GeneReferenceDb },
           {
             type: 'cohort:variants',
             params: [structuredClone(withPanels(base, sqlitePanels()))]
@@ -416,6 +415,36 @@ describe.skipIf(!RUN)('variant filter backend parity — issue #447', () => {
     // Together with a panel that does resolve, only the resolved regions restrict.
     const both = { active_panel_ids: [1, 2], panel_padding_bp: 5000 }
     await expectAll(casePaths(1, both), ok([B.sharedHom, B.padding]))
+  }, 120_000)
+
+  it('a panel that does not exist is refused on every path (deleted while active)', async () => {
+    const DELETED = 987_654
+    const gone = { errorMatching: new RegExp(`^Active gene panel\\(s\\) not found: ${DELETED}$`) }
+    const saved = [sqliteEmptyPanelId, pgEmptyPanelId]
+    ;[sqliteEmptyPanelId, pgEmptyPanelId] = [DELETED, DELETED]
+    try {
+      for (const ids of [[2], [1, 2]]) {
+        await expectAll(casePaths(0, { active_panel_ids: ids }), gone)
+        await expectAll(cohortPaths({ active_panel_ids: ids, genome_build: 'GRCh38' }), gone)
+      }
+      await expectAll(shortlistPaths(0, { activePanelIds: [2] }), gone)
+    } finally {
+      ;[sqliteEmptyPanelId, pgEmptyPanelId] = saved
+    }
+  }, 120_000)
+
+  it('NOT searches keep variants without a gene on every path', async () => {
+    const notOther = A_ALL.filter((v) => v !== A.otherChr)
+    await expectAll(casePaths(0, { search_query: 'NOT OTHER' }), ok(notOther))
+    await expectAll(casePaths(0, { search_query: 'NOT p.Val600Glu' }), ok(A_ALL))
+    await expectAll(
+      cohortPaths({ search_term: 'NOT OTHER', genome_build: 'GRCh38' }),
+      ok([...notOther, B.padding, B.unrelated])
+    )
+    await expectAll(
+      cohortPaths({ search_term: 'NOT (OTHER OR p.Val600Glu)', genome_build: 'GRCh38' }),
+      ok([...notOther, B.padding, B.unrelated])
+    )
   }, 120_000)
 
   it('a panel with SOME unmapped genes still filters, and both backends name the same unmapped genes', async () => {
@@ -576,10 +605,10 @@ describe.skipIf(!RUN)('variant filter backend parity — issue #447', () => {
       )
     })
     const cohortFrequencies = async (genomeBuild: string) => {
-      const repos = (sqlite as unknown as { _repos: Repositories })._repos
+      const repos = (sqlite as unknown as { open: { repos: Repositories } }).open.repos
       const params = { genome_build: genomeBuild, limit: 1000, offset: 0 }
       const desktop = dispatchTask(
-        { db: sqlite.db, repos, geneRefDb: geneRef as unknown as GeneReferenceDb },
+        { db: sqlite.database, repos, geneRefDb: geneRef as unknown as GeneReferenceDb },
         { type: 'cohort:variants', params: [params] } as never
       ) as { data: Array<Record<string, unknown>> }
       const web = await new PostgresCohortRepository(pool, schema).queryVariants(params)
@@ -636,7 +665,9 @@ describe.skipIf(!RUN)('variant filter backend parity — issue #447', () => {
     // any path returns.
     const where = `chr = '${A.inGene.chr}' AND pos = ${A.inGene.pos} AND genome_build = 'GRCh38'`
     const setStored = async (value: string): Promise<void> => {
-      sqlite.db.exec(`UPDATE cohort_variant_summary SET cohort_frequency = ${value} WHERE ${where}`)
+      sqlite.database.exec(
+        `UPDATE cohort_variant_summary SET cohort_frequency = ${value} WHERE ${where}`
+      )
       await pool.query(
         `UPDATE "${schema}".cohort_variant_summary SET cohort_frequency = ${value} WHERE ${where}`
       )
@@ -765,6 +796,15 @@ describe.skipIf(!RUN)('variant filter backend parity — issue #447', () => {
     )
     await expectAll(
       cohortPaths({ ...grch38, column_filters: { chr: { operator: '!=', value: '7' } } }),
+      ok([A.otherChr, B.unrelated])
+    )
+    // The other spelling of the contig excludes the same rows
+    await expectAll(
+      casePaths(0, { column_filters: { chr: { operator: '!=', value: 'chr7' } } }),
+      ok([A.otherChr])
+    )
+    await expectAll(
+      cohortPaths({ ...grch38, column_filters: { chr: { operator: '!=', value: 'chr7' } } }),
       ok([A.otherChr, B.unrelated])
     )
 
@@ -966,7 +1006,7 @@ describe.skipIf(!RUN)('variant filter backend parity — issue #447', () => {
 
     const star = `INSERT INTO case_variant_annotations (case_id, variant_id, starred, created_at, updated_at)`
     const where = `chr = '${A.otherChr.chr}' AND pos = ${A.otherChr.pos}`
-    sqlite.db.exec(
+    sqlite.database.exec(
       `${star} SELECT case_id, id, 1, 0, 0 FROM variants WHERE case_id = ${sqliteCaseIds[0]} AND ${where}`
     )
     await pool.query(
@@ -979,7 +1019,7 @@ describe.skipIf(!RUN)('variant filter backend parity — issue #447', () => {
     try {
       await expectAll(shortlistPaths(0, { starredOnly: true }), ok([A.otherChr]))
     } finally {
-      sqlite.db.exec('DELETE FROM case_variant_annotations')
+      sqlite.database.exec('DELETE FROM case_variant_annotations')
       await pool.query(`DELETE FROM "${schema}".case_variant_annotations`)
     }
   }, 120_000)

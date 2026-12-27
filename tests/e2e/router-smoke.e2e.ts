@@ -2,16 +2,11 @@
  * E2E smoke test for Vue Router integration.
  * Verifies the app launches with router and basic navigation works.
  */
-import { test, expect, _electron as electron, type ElectronApplication } from '@playwright/test'
+import { test, expect, type ElectronApplication } from '@playwright/test'
+import { launchSeededApp } from './helpers/seeded-app'
 
 function launchApp(): Promise<ElectronApplication> {
-  return electron.launch({
-    args: ['./out/main/index.js'],
-    env: {
-      ...process.env,
-      NODE_ENV: 'production'
-    }
-  })
+  return launchSeededApp('none')
 }
 
 // eslint-disable-next-line no-empty-pattern

@@ -6,9 +6,9 @@ import type { Variant } from '../../../../src/shared/types/api'
 const mockVariants = ref<Variant[]>([])
 const mockColumnFilters = ref<Record<string, unknown>>({})
 const loadAnnotationsBatchSpy = vi.fn()
-const invalidateAnnotationGenerationSpy = vi.fn()
+const annotationBuild = ref<string | null>(null)
 const clearAnnotationCacheSpy = vi.fn()
-const invalidateAndReloadSpy = vi.fn()
+const reloadForFilterChangeSpy = vi.fn()
 const cancelDebounceSpy = vi.fn()
 const querySpy = vi.fn().mockResolvedValue({ data: [], total_count: 0, unfiltered_count: 0 })
 let headerColumnFilters: Record<string, unknown> | undefined
@@ -27,7 +27,7 @@ vi.mock('../../../../src/renderer/src/composables/useApiService', () => ({
 vi.mock('../../../../src/renderer/src/composables/useAnnotations', () => ({
   useAnnotations: () => ({
     loadAnnotationsBatch: loadAnnotationsBatchSpy,
-    invalidateAnnotationGeneration: invalidateAnnotationGenerationSpy,
+    build: () => annotationBuild.value,
     clearCache: clearAnnotationCacheSpy
   })
 }))
@@ -61,8 +61,8 @@ vi.mock('../../../../src/renderer/src/composables/useOffsetPagination', () => ({
     items: mockVariants,
     totalCount: ref(0),
     loading: ref(false),
-    loadPage: vi.fn(),
-    invalidateAndReload: invalidateAndReloadSpy,
+    loadCachedPage: vi.fn(),
+    reloadForFilterChange: reloadForFilterChangeSpy,
     resetSort: vi.fn(),
     resetState: vi.fn()
   })
@@ -87,9 +87,8 @@ describe('useVariantData hidden-work gating', () => {
     mockVariants.value = []
     mockColumnFilters.value = {}
     loadAnnotationsBatchSpy.mockReset()
-    invalidateAnnotationGenerationSpy.mockReset()
     clearAnnotationCacheSpy.mockReset()
-    invalidateAndReloadSpy.mockReset()
+    reloadForFilterChangeSpy.mockReset()
     cancelDebounceSpy.mockReset()
   })
 
@@ -139,6 +138,26 @@ describe('useVariantData hidden-work gating', () => {
     expect(loadAnnotationsBatchSpy).toHaveBeenCalledWith(1, [makeVariant(2)])
   })
 
+  // The list of cases, which knows the build, may arrive after the rows (#577).
+  it('loads the annotations again once the genome build of the case is known', async () => {
+    annotationBuild.value = null
+    const [, appInstance] = withSetup(() =>
+      useVariantData({
+        caseId: ref(1),
+        filters: ref({}),
+        active: computed(() => true),
+        onCountsUpdate: vi.fn(),
+        onSortUpdate: vi.fn()
+      })
+    )
+    app = appInstance
+    mockVariants.value = [makeVariant(3)]
+    await nextTick()
+    annotationBuild.value = 'GRCh38'
+    await nextTick()
+    expect(loadAnnotationsBatchSpy).toHaveBeenCalledTimes(2)
+  })
+
   // #485: the export reuses buildQueryFilters, so it must be what the table sends.
   it('builds the same filters for the export as for the table query', async () => {
     headerColumnFilters = { cadd_phred: { operator: '>=', value: 25 } }
@@ -173,6 +192,24 @@ describe('useVariantData hidden-work gating', () => {
     headerColumnFilters = undefined
   })
 
+  it('counts with the case and the filters of the rows, not with those chosen meanwhile', async () => {
+    querySpy.mockClear()
+    const caseId = ref(1)
+    const filters = ref({ cadd_min: 2 })
+    const [, appInstance] = withSetup(() =>
+      useVariantData({ caseId, filters, onCountsUpdate: vi.fn(), onSortUpdate: vi.fn() })
+    )
+    app = appInstance
+    const page = fetchPage({ offset: 0, limit: 10, sortBy: [] }) as Promise<{
+      count: () => Promise<number>
+    }>
+    filters.value.cadd_min = 25
+    caseId.value = 2
+    await (await page).count()
+
+    expect(querySpy.mock.lastCall).toEqual([1, { cadd_min: 2 }, 0, 0])
+  })
+
   it('does not trigger a duplicate reload when switching cases with active column filters', async () => {
     const caseId = ref(1)
     mockColumnFilters.value = { gene_symbol: { operator: '=', value: 'BRCA1' } }
@@ -191,7 +228,7 @@ describe('useVariantData hidden-work gating', () => {
     // Re-apply an active column filter on case 1 after initial mount cleared it.
     mockColumnFilters.value = { gene_symbol: { operator: '=', value: 'BRCA1' } }
     await nextTick()
-    invalidateAndReloadSpy.mockReset()
+    reloadForFilterChangeSpy.mockReset()
     cancelDebounceSpy.mockReset()
 
     // Switch to case 2: must cancel pending debounce and issue only one reload.
@@ -200,6 +237,6 @@ describe('useVariantData hidden-work gating', () => {
     await nextTick()
 
     expect(cancelDebounceSpy).toHaveBeenCalledTimes(1)
-    expect(invalidateAndReloadSpy).toHaveBeenCalledTimes(1)
+    expect(reloadForFilterChangeSpy).toHaveBeenCalledTimes(1)
   })
 })

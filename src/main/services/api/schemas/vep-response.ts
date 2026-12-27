@@ -26,6 +26,10 @@ export const VepTranscriptConsequenceSchema = z.object({
   mane_select: z.string().optional(),
   /** Canonical transcript flag (1 = canonical, 0 or missing = non-canonical) */
   canonical: z.number().optional(),
+  /** Coding HGVS with accession, percent-escaped (e.g., ENST00000269305.9:c.215C>G) */
+  hgvsc: z.string().optional(),
+  /** Protein HGVS with accession, percent-escaped (e.g., ENSP00000269305.4:p.Pro72Arg) */
+  hgvsp: z.string().optional(),
   /** Biotype (e.g., protein_coding, lincRNA) */
   biotype: z.string().optional(),
   /** Transcript source: "Ensembl" or "RefSeq" (present when merged=1) */

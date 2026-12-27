@@ -4,7 +4,7 @@
       <div ref="topScrollbarInnerRef" class="top-scrollbar-inner"></div>
     </div>
 
-    <QueryErrorAlert :error="loadError" :stale="variants.length > 0" @retry="loadVariants" />
+    <QueryErrorAlert :error="loadError" :stale="variants.length > 0" @retry="refetchCurrentPage" />
     <TableLoadIndicator :active="showStale" :message="liveMessage" />
     <SummaryStaleNotice :stale="summaryStale" />
     <v-data-table-server
@@ -16,6 +16,7 @@
       :items="renderRows"
       :item-value="rowKey"
       :items-length="totalCount"
+      :page-text="pageText"
       :loading="firstLoad"
       :items-per-page-options="pageSizeOptions"
       :aria-busy="ariaBusy"
@@ -26,7 +27,7 @@
       class="elevation-1 variant-table--sticky"
       :class="{ 'table--stale': showStale, 'variant-table--selectable': canBulkWrite }"
       :row-props="getRowProps"
-      @update:options="loadVariants"
+      @update:options="loadCachedPage"
       @click:row="handleRowClick"
     >
       <template #[`header.data-table-select`]>
@@ -98,7 +99,7 @@
           :variant="item"
           tag-source="case"
           @star-toggle="annotationDialogsRef?.handleStarToggle(item)"
-          @acmg-select="(c) => annotationDialogsRef?.handleQuickAcmgSelect(item, c)"
+          @acmg-select="(...pick) => annotationDialogsRef?.handleQuickAcmgSelect(item, ...pick)"
           @acmg-evidence-click="annotationDialogsRef?.openAcmgEvidenceDialog(item)"
           @comment-click="annotationDialogsRef?.openCommentDialog(item)"
         />
@@ -211,6 +212,10 @@
       <!-- First-load skeleton only; refetches keep rows (stale-while-revalidate) -->
       <template #loading><TableSkeletonRows :rows="Math.min(itemsPerPage, 15)" /></template>
 
+      <template #[`footer.prepend`]
+        ><ChangedElsewhereNotice :out-of-date="isOutOfDate" @refresh="refetchCurrentPage"
+      /></template>
+
       <!-- Empty state: each active filter, removable in one click (#568) -->
       <template #no-data>
         <FilterEmptyState
@@ -228,6 +233,7 @@
       v-if="canBulkWrite"
       :selected-count="bulkSelection.selectedCount.value"
       :is-executing="bulkSelection.isExecuting.value"
+      :shown-classes="bulkSelection.shownClasses"
       @apply="bulkSelection.applyBulkTriage"
       @clear="bulkSelection.clearSelection"
     />
@@ -236,21 +242,21 @@
       :case-id="caseId"
       :annotation-scope="annotationScope"
       :annotation-actions="annotationActions"
-      @changed="handleAnnotationChanged"
+      @changed="annotationSaved"
     />
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, toRef, watch, nextTick, inject } from 'vue'
-import { onMounted, onUnmounted, onActivated, onDeactivated } from 'vue'
-import type { AnnotationChangeEvent, Variant, VariantFilter } from '../../../shared/types/api'
+import { onMounted, onActivated, onDeactivated } from 'vue'
+import type { Variant, VariantFilter } from '../../../shared/types/api'
 import type { AnnotationScope } from '../../../shared/types/annotations'
 import type { ColumnFilterMeta } from '../../../shared/types/column-filters'
 import type { ActiveFilter } from '../../../shared/types/filters'
 import { buildColumnFilterChips } from '../utils/filters/activeFilters'
 import { useColumnFilterMeta } from '../composables/useColumnFilterMeta'
-import { useAnnotations, annotationCache } from '../composables/useAnnotations'
+import { useAnnotations } from '../composables/useAnnotations'
 import { useAcmgUndo } from '../composables/useAcmgUndo'
 import { useVariantRowViewModel, type LinkConfig } from './variant-table/useVariantRowViewModel'
 import { useVariantRenderRows } from './variant-table/useVariantRenderRows'
@@ -273,6 +279,7 @@ import AnnotationDialogs from './AnnotationDialogs.vue'
 import BulkTriageActionBar from './variant-table/BulkTriageActionBar.vue'
 import TableLoadIndicator from './table-state/TableLoadIndicator.vue'
 import SummaryStaleNotice from './table-state/SummaryStaleNotice.vue'
+import ChangedElsewhereNotice from './table-state/ChangedElsewhereNotice.vue'
 import QueryErrorAlert from './table-state/QueryErrorAlert.vue'
 import TableSkeletonRows from './table-state/TableSkeletonRows.vue'
 import PhenotypeScoreCell from './variant-table/PhenotypeScoreCell.vue'
@@ -289,12 +296,11 @@ import GenotypeCell from './variant-table/GenotypeCell.vue'
 import FamilyMemberCell from './variant-table/FamilyMemberCell.vue'
 import TranscriptCell from './variant-table/TranscriptCell.vue'
 import * as phenotype from './variant-table/usePhenotypeColumn'
-import { useVariantData } from './variant-table/useVariantData'
+import { useVariantData, type VariantCounts } from './variant-table/useVariantData'
 import { useApiService } from '../composables/useApiService'
 import { useBulkTriageSelection } from '../composables/useBulkTriageSelection'
 import { useDetailsLiveSync } from '../composables/useDetailsLiveSync'
 import { AppStateKey } from '../composables/useAppState'
-import { isWebRuntime } from '../utils/runtime-mode'
 import {
   PositionCell,
   AlleleCell,
@@ -332,7 +338,7 @@ const props = withDefaults(defineProps<Props>(), {
 })
 
 const emit = defineEmits<{
-  'update:counts': [counts: { filtered: number; total: number }]
+  'update:counts': [counts: VariantCounts]
   'update:hasSort': [hasSort: boolean]
   'row-click': [variant: Variant]
   deselect: []
@@ -346,7 +352,6 @@ const tagQuickMenu = provideTagQuickMenu()
 const tableWorkActive = computed(() => props.interactive && viewActive.value)
 const { api } = useApiService()
 const appState = inject(AppStateKey, null)
-let cleanupAnnotationChanged: (() => void) | null = null
 
 const caseIdGetter = () => props.caseId
 const familyMembers = useFamilyMembers(() => props.filters.analysis_group_id, caseIdGetter, api)
@@ -373,21 +378,25 @@ const variantData = useVariantData({
   active: tableWorkActive,
   columnMeta: computed(() => props.columnMeta ?? []),
   onCountsUpdate: (counts) => emit('update:counts', counts),
-  onSortUpdate: (hasSort) => emit('update:hasSort', hasSort)
+  onSortUpdate: (hasSort) => emit('update:hasSort', hasSort),
+  isRowInUse: () => acmgQuickMenu.open.value || tagQuickMenu.open.value
 })
 const {
   variants,
   totalCount,
+  countState,
   loading,
   loadError,
   summaryStale,
+  isOutOfDate,
+  annotationSaved,
   page,
   itemsPerPage,
   sortBy,
   itemsPerPageOptions,
   selectedVariantId,
-  loadVariants,
-  reloadCurrentPage,
+  loadCachedPage,
+  refetchCurrentPage,
   buildQueryFilters,
   resetSort,
   getRowProps,
@@ -401,7 +410,7 @@ const {
   getFilter,
   getColumnFiltersParam
 } = variantData
-const phenotypeRefreshing = phenotype.usePhenotypeRefresh(caseIdGetter, reloadCurrentPage)
+const phenotypeRefreshing = phenotype.usePhenotypeRefresh(caseIdGetter, refetchCurrentPage)
 const canBulkWrite = computed(() => canWrite.value && props.annotationScope !== 'all')
 watch(canBulkWrite, (can) => {
   if (!can) bulkSelection.clearSelection()
@@ -415,7 +424,7 @@ const bulkSelection = useBulkTriageSelection<Variant>({
   items: () => variants.value,
   getItemId: (v) => v.id,
   caseId: toRef(props, 'caseId'),
-  onTriageApplied: () => reloadCurrentPage()
+  onTriageApplied: () => refetchCurrentPage()
 })
 
 // Page size incl. "Auto (fit)": as many rows as fit the visible table body
@@ -429,10 +438,8 @@ const { tableItemsPerPage, pageSizeOptions } = useAutoPageSize({
 })
 
 // Loading presentation: skeleton on first load only, dim + bar on refetch
-const { firstLoad, showStale, ariaBusy, liveMessage, resetFirstLoad } = useTableLoadingState({
-  loading,
-  totalCount
-})
+const { firstLoad, showStale, ariaBusy, liveMessage, pageText, resetFirstLoad } =
+  useTableLoadingState({ loading, totalCount, countState })
 watch(() => props.caseId, resetFirstLoad)
 
 // Column metadata map + filter modes (shared composable)
@@ -447,21 +454,9 @@ const linkConfig = computed<Record<string, LinkConfig>>(() =>
 )
 
 // Precomputed row view models: annotation + link state per variant key
-const { rowViewModels } = useVariantRowViewModel(variants, annotationCache, linkConfig)
+const { rowViewModels } = useVariantRowViewModel(variants, annotationActions, linkConfig)
 const { renderRows } = useVariantRenderRows(variants, rowViewModels)
 const { rowKey } = useResultSetKeys(() => renderRows.value, 'id') // fresh <tr>s per result set
-
-const hasAnnotationBackedFilters = computed(
-  () =>
-    props.filters.starred_only === true ||
-    props.filters.has_comment === true ||
-    (props.filters.acmg_classifications?.length ?? 0) > 0
-)
-
-function handleAnnotationChanged(): void {
-  if (!isWebRuntime() || !hasAnnotationBackedFilters.value) return
-  void loadVariants()
-}
 
 // Column active filter chips for the toolbar
 const columnActiveFilters = computed<ActiveFilter[]>(() => {
@@ -628,13 +623,6 @@ watch(selectedIndex, async (newIndex) => {
 
 // Setup scroll sync after mount
 onMounted(async () => {
-  if (isWebRuntime() && api?.variants.onAnnotationChanged !== undefined) {
-    cleanupAnnotationChanged = api.variants.onAnnotationChanged((event: AnnotationChangeEvent) => {
-      if (event.caseId !== props.caseId || !hasAnnotationBackedFilters.value) return
-      handleAnnotationChanged()
-    })
-  }
-
   await nextTick()
   const tableEl = dataTableRef.value?.$el as HTMLElement | undefined
   if (tableEl) {
@@ -643,13 +631,9 @@ onMounted(async () => {
   }
 })
 
-onUnmounted(() => {
-  cleanupAnnotationChanged?.()
-})
-
 defineExpose({
   resetSort,
-  refresh: loadVariants,
+  refresh: refetchCurrentPage,
   buildQueryFilters,
   columns: computed(() => headers.value.map(({ key, title, width }) => ({ key, title, width }))),
   hasColumnFilters,

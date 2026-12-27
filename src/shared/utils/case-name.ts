@@ -4,6 +4,9 @@
  * renderer's live preview, so the duplicate rule can never drift between them.
  */
 
+/** The longest case name the import accepts. */
+export const MAX_CASE_NAME_LENGTH = 255
+
 /** Trailing extensions removed from a file name, outermost first. */
 const TRAILING_EXTENSIONS = ['.gz', '.json', '.vcf'] as const
 
@@ -25,6 +28,16 @@ export function deriveCaseName(fileName: string, stripText?: string): string {
   let name = fileName
   for (const extension of TRAILING_EXTENSIONS) name = stripTrailingExtension(name, extension)
   return removeStripText(name, stripText)
+}
+
+/** Default case name of one sample of a JSON file with several: the sample's name, as for a VCF. */
+export function sampleCaseName(sample: string, stripText?: string): string {
+  return removeStripText(sample, stripText).trim()
+}
+
+/** How an import names one sample of a file in its progress and summary. */
+export function sampleFileLabel(fileName: string, sample: string): string {
+  return `${fileName} (${sample.trim() === '' ? 'unnamed sample' : sample})`
 }
 
 /**

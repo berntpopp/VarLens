@@ -355,12 +355,12 @@ describe('DatabaseService', () => {
   })
 
   describe('rekey', () => {
-    it("rejects new password starting with x'", () => {
-      expect(() => service.rekey("x'0102'")).toThrow(/hex-literal/i)
+    it("rejects new password starting with x'", async () => {
+      await expect(service.rekey("x'0102'")).rejects.toThrow(/hex-literal/i)
     })
 
-    it("rejects new password starting with X'", () => {
-      expect(() => service.rekey("X'aabbcc'")).toThrow(/hex-literal/i)
+    it("rejects new password starting with X'", async () => {
+      await expect(service.rekey("X'aabbcc'")).rejects.toThrow(/hex-literal/i)
     })
   })
 

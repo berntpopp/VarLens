@@ -73,9 +73,27 @@
           </v-list-item>
         </v-list>
 
+        <!-- Regions that could not be searched: the list above is incomplete -->
+        <v-alert
+          v-if="searchFailures.length > 0 && !selectedPanel"
+          type="warning"
+          variant="tonal"
+          density="compact"
+          class="mb-3"
+        >
+          <div v-for="failure in searchFailures" :key="failure.region">{{ failure.message }}</div>
+          <div>Its panels are missing from this search.</div>
+        </v-alert>
+
         <!-- No results message -->
         <div
-          v-if="searchKeyword && !searching && searchResults.length === 0 && hasSearched"
+          v-if="
+            searchKeyword &&
+            !searching &&
+            searchResults.length === 0 &&
+            searchFailures.length === 0 &&
+            hasSearched
+          "
           class="text-center text-medium-emphasis py-4"
         >
           No panels found matching "{{ searchKeyword }}".
@@ -147,8 +165,9 @@ import { ref, watch, onUnmounted } from 'vue'
 import { mdiClose, mdiMagnify } from '@mdi/js'
 import { useApiService } from '../../composables/useApiService'
 import { useCapabilityStore } from '../../stores/capabilityStore'
-import type { PanelAppSearchResult } from '../../../../shared/types/api'
-import { isIpcError, unwrapIpcResult } from '../../../../shared/types/errors'
+import type { PanelAppSearchResponse, PanelAppSearchResult } from '../../../../shared/types/api'
+import { unwrapIpcResult } from '../../../../shared/types/errors'
+import { formatError } from '../../utils/ipc-result'
 
 const props = defineProps<{
   modelValue: boolean
@@ -175,6 +194,7 @@ const region = ref<'uk' | 'aus' | 'both'>('both')
 const searching = ref(false)
 const hasSearched = ref(false)
 const searchResults = ref<PanelAppSearchResult[]>([])
+const searchFailures = ref<PanelAppSearchResponse['failures']>([])
 
 // Selection state
 const selectedPanel = ref<PanelAppSearchResult | null>(null)
@@ -198,6 +218,7 @@ watch(
     // Clear selection on new search
     selectedPanel.value = null
     errorMessage.value = ''
+    searchFailures.value = []
 
     if (searchTimeout !== null) clearTimeout(searchTimeout)
     const keyword = searchKeyword.value?.trim()
@@ -222,6 +243,7 @@ watch(
       searchKeyword.value = ''
       region.value = 'both'
       searchResults.value = []
+      searchFailures.value = []
       selectedPanel.value = null
       confidenceThreshold.value = 'green'
       errorMessage.value = ''
@@ -236,12 +258,15 @@ async function doSearch(keyword: string): Promise<void> {
   searching.value = true
   errorMessage.value = ''
   try {
-    searchResults.value = unwrapIpcResult(await api.panels.searchPanelApp(keyword, region.value))
+    const found = unwrapIpcResult(await api.panels.searchPanelApp(keyword, region.value))
+    searchResults.value = found.results
+    searchFailures.value = found.failures
     hasSearched.value = true
   } catch (e) {
-    errorMessage.value =
-      e instanceof Error ? e.message : isIpcError(e) ? (e.userMessage ?? e.message) : String(e)
+    errorMessage.value = formatError(e)
     searchResults.value = []
+    searchFailures.value = []
+    hasSearched.value = false
   } finally {
     searching.value = false
   }
@@ -268,8 +293,7 @@ async function doImport(): Promise<void> {
     emit('imported')
     close()
   } catch (e) {
-    errorMessage.value =
-      e instanceof Error ? e.message : isIpcError(e) ? (e.userMessage ?? e.message) : String(e)
+    errorMessage.value = formatError(e)
   } finally {
     importing.value = false
   }

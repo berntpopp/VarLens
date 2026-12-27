@@ -149,7 +149,7 @@ describe('App.vue', () => {
     expect(useShellNavigationSpy).toHaveBeenCalledTimes(1)
     expect(useShellLifecycleSpy).toHaveBeenCalledTimes(1)
     expect(useShellNavigationSpy.mock.calls[0]?.[0]).toHaveProperty('router')
-    expect(useShellLifecycleSpy.mock.calls[0]?.[0]).toHaveProperty('currentDatabasePath')
+    expect(useShellLifecycleSpy.mock.calls[0]?.[0]).toHaveProperty('currentDatabaseName')
     expect(useShellLifecycleSpy.mock.calls[0]?.[0]).toHaveProperty('api')
     expect(useShellLifecycleSpy.mock.calls[0]?.[0]).toHaveProperty('importStore')
   })
@@ -260,6 +260,15 @@ describe('App.vue', () => {
       expect(guard).not.toHaveBeenCalled()
       expect(state.selectedCaseId.value).toBeNull()
       expect(state.panelOpen.value).toBe(false)
+    })
+
+    it('tells the views that data changed when a deletion is settled, not when it starts', async () => {
+      const { caseList } = await mountWithDraft(Promise.resolve(true))
+      const before = state.dataGeneration.value
+      caseList.vm.$emit('case-deleted', 1)
+      expect(state.dataGeneration.value).toBe(before)
+      caseList.vm.$emit('deletion-settled')
+      expect(state.dataGeneration.value).toBe(before + 1)
     })
 
     it('Cancel puts the sidebar highlight back on the open case', async () => {

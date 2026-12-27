@@ -3,16 +3,11 @@
  * Verifies preset labels, section headers, value previews,
  * and active filter bar improvements.
  */
-import { test, expect, _electron as electron, type ElectronApplication } from '@playwright/test'
+import { test, expect, type ElectronApplication } from '@playwright/test'
+import { launchSeededApp } from './helpers/seeded-app'
 
 function launchApp(): Promise<ElectronApplication> {
-  return electron.launch({
-    args: ['./out/main/index.js'],
-    env: {
-      ...process.env,
-      NODE_ENV: 'production'
-    }
-  })
+  return launchSeededApp('cases')
 }
 
 // eslint-disable-next-line no-empty-pattern
@@ -112,10 +107,6 @@ test('filter drawer shows section headers and directional preset labels', async 
     // Verify active filter bar is visible with improved styling
     const filterBar = window.locator('.applied-filters-bar')
     await expect(filterBar).toBeVisible({ timeout: 5000 })
-
-    // Verify filter icon is present (replaced "Active:" text)
-    const filterIcon = filterBar.locator('.mdi-filter-check')
-    await expect(filterIcon).toBeVisible()
 
     // Verify chip shows 'AF' label with '<= 1.00%' value
     // Note: '<=' may render as '≤' in text content

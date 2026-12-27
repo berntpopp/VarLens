@@ -71,7 +71,6 @@ describe.skipIf(!RUN)('cohort_summary migration — Sprint A C1', () => {
     for (const expected of [
       'idx_cvs_carrier',
       'idx_cvs_filters',
-      'idx_cvs_covering_common',
       'idx_cvs_gene_covering',
       'idx_cvs_type_build'
     ]) {
@@ -79,6 +78,8 @@ describe.skipIf(!RUN)('cohort_summary migration — Sprint A C1', () => {
     }
     // 0022: cohort frequency is derived at read time, so nothing indexes it.
     expect(indexNames).not.toContain('idx_cvs_cohort_freq')
+    // 0043: impact filters read impact_rank, so nothing used this one.
+    expect(indexNames).not.toContain('idx_cvs_covering_common')
   }, 60_000)
 
   it('leaves free space on the counter tables so their updates stay heap-only (0024)', async () => {
@@ -254,24 +255,19 @@ describe.skipIf(!RUN)('cohort_summary migration — Sprint A C1', () => {
     expect(res.rows[0].stale_reason).toBe('migration_initial_existing_data')
   }, 60_000)
 
-  it('PK includes variant_type AND genome_build (Codex finding 1)', async () => {
+  it('the unique key includes variant_type AND genome_build (Codex finding 1)', async () => {
     await new PostgresMigrationRunner(pool, schema, POSTGRES_MIGRATIONS).migrate()
-
-    const pkRes = await probe.query<{ column_name: string }>(
-      `SELECT kcu.column_name
-         FROM information_schema.table_constraints tc
-         JOIN information_schema.key_column_usage kcu
-           USING (constraint_schema, constraint_name)
-        WHERE tc.table_schema = $1
-          AND tc.table_name = 'cohort_variant_summary'
-          AND tc.constraint_type = 'PRIMARY KEY'`,
-      [schema]
-    )
-    const pkCols = pkRes.rows.map((r) => r.column_name)
-    expect(pkCols).toEqual(
-      expect.arrayContaining(['chr', 'pos', 'ref', 'alt', 'variant_type', 'genome_build'])
-    )
-    expect(pkCols).toHaveLength(6)
+    const insert = (variantType: string, build: string): Promise<unknown> =>
+      probe.query(
+        `INSERT INTO "${schema}".cohort_variant_summary
+           (chr, pos, ref, alt, variant_type, genome_build)
+         VALUES ('9', 1, 'A', 'T', $1, $2)`,
+        [variantType, build]
+      )
+    await insert('snv', 'GRCh38')
+    await insert('indel', 'GRCh38')
+    await insert('snv', 'GRCh37')
+    await expect(insert('snv', 'GRCh38')).rejects.toThrow(/cohort_variant_summary_key/)
   }, 60_000)
 })
 

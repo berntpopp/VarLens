@@ -176,13 +176,13 @@ describe('postgres dialect', () => {
 describe('cohortOrderByClause', () => {
   it('uses the natural genomic tiebreaker after the primary sort', () => {
     expect(cohortOrderByClause('carrier_count', 'cvs.carrier_count', 'desc', 'cvs')).toBe(
-      `ORDER BY cvs.carrier_count DESC NULLS LAST, ${chrRankSql('cvs.chr')} ASC, cvs.chr ASC, cvs.pos ASC, cvs.ref ASC, cvs.alt ASC`
+      `ORDER BY cvs.carrier_count DESC NULLS LAST, ${chrRankSql('cvs.chr')} ASC, cvs.chr ASC, cvs.pos ASC, cvs.ref ASC, cvs.alt ASC, cvs.variant_type ASC, cvs.genome_build ASC`
     )
   })
 
   it('sorts by natural chromosome order for sort_by=chr', () => {
     expect(cohortOrderByClause('chr', 'chr', 'desc')).toBe(
-      `ORDER BY ${chrRankSql('chr')} DESC, chr DESC, pos ASC, ref ASC, alt ASC`
+      `ORDER BY ${chrRankSql('chr')} DESC, chr DESC, pos ASC, ref ASC, alt ASC, variant_type ASC, genome_build ASC`
     )
   })
 })

@@ -19,10 +19,7 @@ function createSession(writeExecute = vi.fn(), readExecute = vi.fn()): StorageSe
 
 describe('panels session helpers', () => {
   it('imports a PanelApp panel through storage session executors', async () => {
-    const writeExecute = vi
-      .fn()
-      .mockResolvedValueOnce({ id: 7, name: 'Inherited cancer' })
-      .mockResolvedValueOnce(undefined)
+    const writeExecute = vi.fn().mockResolvedValueOnce({ id: 7, name: 'Inherited cancer' })
     const readExecute = vi.fn().mockResolvedValueOnce([{ hgnc_id: 'HGNC:1100', symbol: 'BRCA1' }])
     const geneRef = {
       validateSymbols: vi.fn().mockReturnValue([
@@ -53,7 +50,7 @@ describe('panels session helpers', () => {
     expect(client.getPanel).toHaveBeenCalledWith(42, 'uk')
     expect(geneRef.validateSymbols).toHaveBeenCalledWith(['BRCA1'])
     expect(writeExecute).toHaveBeenNthCalledWith(1, {
-      type: 'panels:create',
+      type: 'panels:createWithGenes',
       params: [
         expect.objectContaining({
           name: 'Inherited cancer (PanelApp UK)',
@@ -65,13 +62,11 @@ describe('panels session helpers', () => {
             filtered_genes: 1,
             resolved_genes: 1
           })
-        })
+        }),
+        [{ hgncId: 'HGNC:1100', symbol: 'BRCA1' }]
       ]
     })
-    expect(writeExecute).toHaveBeenNthCalledWith(2, {
-      type: 'panels:setGenes',
-      params: [7, [{ hgncId: 'HGNC:1100', symbol: 'BRCA1' }]]
-    })
+    expect(writeExecute).toHaveBeenCalledTimes(1)
     expect(readExecute).toHaveBeenCalledWith({ type: 'panels:getGenes', params: [7] })
     expect(result).toEqual({
       id: 7,
@@ -81,10 +76,7 @@ describe('panels session helpers', () => {
   })
 
   it('generates a StringDB panel through storage session executors', async () => {
-    const writeExecute = vi
-      .fn()
-      .mockResolvedValueOnce({ id: 9, name: 'Custom network' })
-      .mockResolvedValueOnce(undefined)
+    const writeExecute = vi.fn().mockResolvedValueOnce({ id: 9, name: 'Custom network' })
     const readExecute = vi.fn().mockResolvedValueOnce([
       { hgnc_id: 'HGNC:1100', symbol: 'BRCA1' },
       { hgnc_id: 'HGNC:1101', symbol: 'BRCA2' }
@@ -117,7 +109,7 @@ describe('panels session helpers', () => {
     })
     expect(geneRef.validateSymbols).toHaveBeenCalledWith(['BRCA1', 'BRCA2'])
     expect(writeExecute).toHaveBeenNthCalledWith(1, {
-      type: 'panels:create',
+      type: 'panels:createWithGenes',
       params: [
         expect.objectContaining({
           name: 'Custom network',
@@ -128,19 +120,14 @@ describe('panels session helpers', () => {
             network_type: 'physical',
             partners_found: 1
           })
-        })
-      ]
-    })
-    expect(writeExecute).toHaveBeenNthCalledWith(2, {
-      type: 'panels:setGenes',
-      params: [
-        9,
+        }),
         [
           { hgncId: 'HGNC:1100', symbol: 'BRCA1' },
           { hgncId: 'HGNC:1101', symbol: 'BRCA2' }
         ]
       ]
     })
+    expect(writeExecute).toHaveBeenCalledTimes(1)
     expect(readExecute).toHaveBeenCalledWith({ type: 'panels:getGenes', params: [9] })
     expect(result).toEqual({
       id: 9,

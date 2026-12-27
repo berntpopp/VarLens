@@ -1,5 +1,7 @@
 import { z } from 'zod'
 import type { DuplicateChoice } from '../../types/api'
+import { JSON_SAMPLE_LIMITS } from '../../config/import.config'
+import { MAX_CASE_NAME_LENGTH } from '../../utils/case-name'
 import { GenomeBuildIdSchema, ImportFieldProfileSchema } from './import-schemas'
 
 /**
@@ -33,9 +35,20 @@ export const BatchImportCheckDuplicatesParamsSchema = z.tuple([
   z.boolean().optional()
 ])
 
-/** Options for every file of a batch. */
+const BatchSampleChoiceSchema = z
+  .object({
+    filePath: NonBlankFilePathSchema,
+    // May be blank: a file can hold a sample without a name.
+    sample: z.string().max(JSON_SAMPLE_LIMITS.nameBytes),
+    caseName: nonBlankString(MAX_CASE_NAME_LENGTH)
+  })
+  .strict()
+
 export const BatchImportOptionsSchema = z
-  .object({ fieldProfile: ImportFieldProfileSchema.optional() })
+  .object({
+    fieldProfile: ImportFieldProfileSchema.optional(),
+    samples: z.array(BatchSampleChoiceSchema).max(JSON_SAMPLE_LIMITS.count).optional()
+  })
   .strict()
   .optional()
 

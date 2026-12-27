@@ -13,28 +13,46 @@
  */
 import { computed, ref, watch, type Ref } from 'vue'
 import { useDelayedFlag, type DelayedFlagOptions } from './useDelayedFlag'
+import type { CountState } from './useOffsetPagination'
 
 export interface TableLoadingStateOptions extends DelayedFlagOptions {
   loading: Ref<boolean>
   totalCount: Ref<number | null | undefined>
+  /** Of a paged table, whose total arrives after its rows, or not at all. */
+  countState?: Ref<CountState | undefined>
   /** Noun used in the live-region announcement, e.g. "variants". */
   noun?: string
 }
 
+export const COUNT_UNAVAILABLE = 'Count not available'
+
 export function useTableLoadingState(options: TableLoadingStateOptions) {
-  const { loading, totalCount, noun = 'variants', ...delays } = options
+  const { loading, totalCount, countState, noun = 'variants', ...delays } = options
   const hasLoaded = ref(false)
   const liveMessage = ref('')
 
-  watch(loading, (now, before) => {
-    if (before === true && now === false) {
-      hasLoaded.value = true
-      const total = totalCount.value
+  const announce = (): void => {
+    const total = totalCount.value
+    if (countState?.value === 'unavailable') liveMessage.value = COUNT_UNAVAILABLE
+    else {
       liveMessage.value =
         typeof total === 'number' && Number.isFinite(total)
           ? `${total.toLocaleString()} ${noun}`
           : ''
     }
+  }
+  const counting = computed(() => countState?.value === 'counting')
+  watch([loading, counting], ([now, nowCounting], [before, beforeCounting]) => {
+    if (before === true && now === false) hasLoaded.value = true
+    if (now || nowCounting) return
+    if (before === true || beforeCounting === true) announce()
+  })
+
+  /** Vuetify's footer text ("1-50 of 200"); without a total it names only the rows shown. */
+  const pageText = computed(() => {
+    if (counting.value) return '{0}-{1}, counting…'
+    if (countState?.value === 'unavailable') return '{0}-{1}, count not available'
+    return '$vuetify.dataFooter.pageText'
   })
 
   const firstLoad = computed(() => loading.value && !hasLoaded.value)
@@ -52,6 +70,7 @@ export function useTableLoadingState(options: TableLoadingStateOptions) {
     showStale,
     ariaBusy: computed(() => (loading.value ? 'true' : 'false')),
     liveMessage,
+    pageText,
     resetFirstLoad
   }
 }

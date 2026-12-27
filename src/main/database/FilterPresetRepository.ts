@@ -1,4 +1,4 @@
-import { BaseRepository } from './BaseRepository'
+import { BaseRepository, laterStamp } from './BaseRepository'
 import type {
   FilterPreset,
   FilterPresetCreate,
@@ -100,9 +100,7 @@ export class FilterPresetRepository extends BaseRepository {
       )
       if (!existing) throw new NotFoundError('FilterPreset', id)
 
-      const updateObj: Record<string, string | number | null> = {
-        updated_at: Date.now()
-      }
+      const updateObj: Record<string, string | number | null> = {}
 
       // For built-in presets, only allow visibility and sort_order changes
       if (existing.is_built_in === 1) {
@@ -119,7 +117,11 @@ export class FilterPresetRepository extends BaseRepository {
       }
 
       const row = this.execFirst<PresetRow>(
-        this.kysely.updateTable('filter_presets').set(updateObj).where('id', '=', id).returningAll()
+        this.kysely
+          .updateTable('filter_presets')
+          .set({ ...updateObj, updated_at: laterStamp() })
+          .where('id', '=', id)
+          .returningAll()
       )
       return rowToPreset(row as PresetRow)
     } catch (error) {
@@ -148,7 +150,7 @@ export class FilterPresetRepository extends BaseRepository {
   reorderPresets(items: { id: number; sortOrder: number }[]): void {
     this.runTransaction(() => {
       const stmt = this.db.prepare(
-        'UPDATE filter_presets SET sort_order = ?, updated_at = ? WHERE id = ?'
+        'UPDATE filter_presets SET sort_order = ?, updated_at = max(?, updated_at + 1) WHERE id = ?'
       )
       const now = Date.now()
       for (const item of items) {

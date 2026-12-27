@@ -147,18 +147,20 @@ describe('PostgresTranscriptsRepository', () => {
       // … and the impact rank that goes with the stored impact (#469).
       [9, 'NM_000059.4', 'BRCA2', 'HIGH', 'stop_gained', 'c.1A>G', 'p.M1V', 0.8, 'AD', 4]
     )
+    // The case's filter lists offer the values the variant now has.
+    expect(query.mock.calls[10][0]).toContain('cohort_column_meta')
     expect(query).toHaveBeenNthCalledWith(
-      11,
+      12,
       expect.stringContaining('INSERT INTO "case_schema"."cohort_gene_summary"'),
       [9]
     )
     // The coordinate's cohort summary row takes the new representative annotation.
     expect(query).toHaveBeenNthCalledWith(
-      12,
+      13,
       expect.stringContaining('UPDATE "case_schema"."cohort_variant_summary"'),
       [9]
     )
-    expect(query).toHaveBeenNthCalledWith(13, 'COMMIT')
+    expect(query).toHaveBeenNthCalledWith(14, 'COMMIT')
     expect(release).toHaveBeenCalledOnce()
   })
 
@@ -217,6 +219,8 @@ describe('PostgresTranscriptsRepository', () => {
       .fn()
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] }) // summary write lock: taken
+      .mockResolvedValueOnce({ rows: [] }) // current transcript kept as a row
+      .mockResolvedValueOnce({ rows: [] }) // gene-level values of this variant
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({
@@ -246,21 +250,21 @@ describe('PostgresTranscriptsRepository', () => {
 
     expect(query).toHaveBeenNthCalledWith(1, 'BEGIN')
     expect(query).toHaveBeenNthCalledWith(
-      3,
-      expect.stringContaining('ON CONFLICT (variant_id, transcript_id)\n         DO NOTHING'),
+      5,
+      expect.stringContaining('"text_key"(transcript_id) COLLATE "C") DO UPDATE'),
       [9, 'NM_000059.4', 'BRCA2', 'HIGH', 'missense_variant', 'c.1A>G', 'p.M1V', 0.8, 'AD']
     )
     expect(query).toHaveBeenNthCalledWith(
-      4,
+      6,
       'UPDATE "case_schema".variant_transcripts SET is_selected = 0 WHERE variant_id = $1',
       [9]
     )
-    expect(query).toHaveBeenNthCalledWith(5, expect.stringContaining('RETURNING'), [
+    expect(query).toHaveBeenNthCalledWith(7, expect.stringContaining('RETURNING'), [
       9,
       'NM_000059.4'
     ])
     // The gene does not change, so the per-gene aggregates are left alone.
-    expect(query).toHaveBeenNthCalledWith(6, expect.stringContaining('IS DISTINCT FROM'), [
+    expect(query).toHaveBeenNthCalledWith(8, expect.stringContaining('IS DISTINCT FROM'), [
       9,
       'BRCA2'
     ])
@@ -270,16 +274,17 @@ describe('PostgresTranscriptsRepository', () => {
       'case_schema'
     ])
     expect(query).toHaveBeenNthCalledWith(
-      7,
+      9,
       expect.stringContaining('UPDATE "case_schema".variants'),
       [9, 'NM_000059.4', 'BRCA2', 'HIGH', 'missense_variant', 'c.1A>G', 'p.M1V', 0.8, 'AD', 4]
     )
+    expect(query.mock.calls[9][0]).toContain('cohort_column_meta')
     expect(query).toHaveBeenNthCalledWith(
-      8,
+      11,
       expect.stringContaining('UPDATE "case_schema"."cohort_variant_summary"'),
       [9]
     )
-    expect(query).toHaveBeenNthCalledWith(9, 'COMMIT')
+    expect(query).toHaveBeenNthCalledWith(12, 'COMMIT')
     expect(query.mock.calls.some(([sql]) => String(sql).includes('"cohort_gene_summary"'))).toBe(
       false
     )

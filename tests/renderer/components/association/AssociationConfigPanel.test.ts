@@ -16,19 +16,21 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { mount, flushPromises, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
 import { createQueryPinia, queryPlugins } from '../../helpers/with-queries'
 
 import AssociationConfigPanel from '../../../../src/renderer/src/components/association/AssociationConfigPanel.vue'
+import GroupedMultiSelect from '../../../../src/renderer/src/components/GroupedMultiSelect.vue'
 
 const vuetify = createVuetify({ components, directives })
 
 interface FilterStateShape {
   maxGnomadAf: number | null
   minCadd: number | null
+  consequences: string[]
   funcs: string[]
   columnFilters: Record<string, unknown>
 }
@@ -40,7 +42,6 @@ interface PanelVm {
   groupBIds: number[]
   filters: FilterStateShape
   geneListText: string
-  selectedImpactPresets: number[]
   handleRun: () => void
   scopeCaseIds: number[]
 }
@@ -55,6 +56,7 @@ function mountPanel(
       cohortIds: number[]
     }>
     cohortGroups?: Array<{ id: number; name: string }>
+    consequenceTerms?: string[]
     running?: boolean
     hasResults?: boolean
   } = {}
@@ -64,10 +66,15 @@ function mountPanel(
     props: {
       allCases: props.allCases ?? [],
       cohortGroups: props.cohortGroups ?? [],
+      consequenceTerms: props.consequenceTerms,
       running: props.running ?? false,
       hasResults: props.hasResults ?? false
     }
   })
+}
+
+function chip(wrapper: VueWrapper, label: string): DOMWrapper<Element> {
+  return wrapper.findAll('.v-chip').find((c) => c.text() === label)!
 }
 
 describe('AssociationConfigPanel (post-migration to shared FilterState)', () => {
@@ -205,98 +212,134 @@ describe('AssociationConfigPanel (post-migration to shared FilterState)', () => 
     expect(union).toEqual([1, 2, 3])
   })
 
-  it('impact preset watcher merges consequences into shared filters', async () => {
+  // The chips used to fill the exact-match consequence list with the terms of a filter group,
+  // which misses every variant of that impact whose term is not in the group.
+  it('impact chips filter on the impact column and leave the consequence selection alone', async () => {
     const wrapper = mountPanel()
     const vm = wrapper.vm as unknown as PanelVm
-
-    // Start from a clean state
-    expect(vm.filters.funcs).toEqual([])
-
-    // Simulate the v-chip-group model update by invoking setProps on the
-    // underlying ref via the chip. We use the reactive wrapper and emit
-    // update:modelValue with a new array to trigger the watcher (watch on a
-    // ref does not fire for in-place array mutations — it fires on identity
-    // change, so we replace the value rather than pushing).
-    const chipGroups = wrapper.findAllComponents({ name: 'VChipGroup' })
-    // The first chip-group in the Variant Filters panel is the impact presets
-    // (AF presets + CADD presets come after). Emit a selection of index 0
-    // which corresponds to HIGH.
-    await chipGroups[0]!.vm.$emit('update:modelValue', [0])
+    vm.groupAIds.push(1)
+    vm.groupBIds.push(2)
+    vm.filters.funcs = ['splice_region_variant']
     await wrapper.vm.$nextTick()
 
-    // Consequences should now be non-empty (truncating group has entries)
-    expect(vm.filters.funcs.length).toBeGreaterThan(0)
+    await chip(wrapper, 'HIGH').trigger('click')
+    await chip(wrapper, 'MOD').trigger('click')
+    expect(vm.filters.consequences).toEqual(['HIGH', 'MODERATE'])
+    expect(vm.filters.funcs).toEqual(['splice_region_variant'])
+
+    vm.handleRun()
+    expect(wrapper.emitted('run')![0]![0]).toMatchObject({
+      filters: { consequences: ['HIGH', 'MODERATE'], funcs: ['splice_region_variant'] }
+    })
+
+    await chip(wrapper, 'HIGH').trigger('click')
+    await chip(wrapper, 'MOD').trigger('click')
+    expect(vm.filters.consequences).toEqual([])
+    expect(vm.filters.funcs).toEqual(['splice_region_variant'])
   })
 
-  it('impact preset deselection removes preset-derived consequences', async () => {
-    const wrapper = mountPanel()
-    const vm = wrapper.vm as unknown as PanelVm
-    const chipGroups = wrapper.findAllComponents({ name: 'VChipGroup' })
-
-    // Select HIGH → consequences populate with truncating group
-    await chipGroups[0]!.vm.$emit('update:modelValue', [0])
-    await wrapper.vm.$nextTick()
-    const afterSelect = vm.filters.funcs.length
-    expect(afterSelect).toBeGreaterThan(0)
-
-    // Deselect all → consequences should be EMPTY (preset-derived entries
-    // stripped, no manual non-preset entries exist in this scenario)
-    await chipGroups[0]!.vm.$emit('update:modelValue', [])
-    await wrapper.vm.$nextTick()
-    expect(vm.filters.funcs).toEqual([])
+  it('offers the consequence terms it is given besides those of the filter groups', () => {
+    const wrapper = mountPanel({ consequenceTerms: ['intron_variant', 'missense_variant'] })
+    expect(wrapper.findComponent(GroupedMultiSelect).props('availableValues')).toEqual([
+      'intron_variant',
+      'missense_variant'
+    ])
   })
 
-  it('impact preset preserves manually-added non-preset consequences on deselect', async () => {
+  it('sends listed genes as typed, once each regardless of case', async () => {
     const wrapper = mountPanel()
     const vm = wrapper.vm as unknown as PanelVm
-
-    // Seed the consequences with a non-preset value (simulating a manual
-    // GroupedMultiSelect choice the user made before touching presets)
-    vm.filters.funcs = ['synonymous_variant_manual_test_sentinel']
+    vm.groupAIds.push(1)
+    vm.groupBIds.push(2)
+    vm.geneListText = 'C9orf72, brca1\n BRCA1 ;TP53,,'
     await wrapper.vm.$nextTick()
-
-    const chipGroups = wrapper.findAllComponents({ name: 'VChipGroup' })
-    // Select HIGH → adds preset consequences but keeps the sentinel
-    await chipGroups[0]!.vm.$emit('update:modelValue', [0])
-    await wrapper.vm.$nextTick()
-    expect(vm.filters.funcs).toContain('synonymous_variant_manual_test_sentinel')
-
-    // Deselect HIGH → strips preset consequences but keeps the sentinel
-    await chipGroups[0]!.vm.$emit('update:modelValue', [])
-    await wrapper.vm.$nextTick()
-    expect(vm.filters.funcs).toEqual(['synonymous_variant_manual_test_sentinel'])
+    vm.handleRun()
+    expect(wrapper.emitted('run')![0]![0]).toMatchObject({
+      filters: { gene_list: ['C9orf72', 'brca1', 'TP53'] }
+    })
   })
 
   it('AF preset deselection clears filters.maxGnomadAf', async () => {
     const wrapper = mountPanel()
     const vm = wrapper.vm as unknown as PanelVm
-    const chipGroups = wrapper.findAllComponents({ name: 'VChipGroup' })
 
-    // chipGroups[1] is the AF preset group (impact presets are [0])
-    // Select the first AF preset (1% → 0.01)
-    await chipGroups[1]!.vm.$emit('update:modelValue', 0)
-    await wrapper.vm.$nextTick()
+    await chip(wrapper, '<= 1%').trigger('click')
     expect(vm.filters.maxGnomadAf).toBe(0.01)
 
-    // Deselect (undefined) → should clear to null
-    await chipGroups[1]!.vm.$emit('update:modelValue', undefined)
-    await wrapper.vm.$nextTick()
+    // Deselect → should clear to null
+    await chip(wrapper, '<= 1%').trigger('click')
     expect(vm.filters.maxGnomadAf).toBeNull()
   })
 
   it('CADD preset deselection clears filters.minCadd', async () => {
     const wrapper = mountPanel()
     const vm = wrapper.vm as unknown as PanelVm
-    const chipGroups = wrapper.findAllComponents({ name: 'VChipGroup' })
 
-    // chipGroups[2] is the CADD preset group
-    await chipGroups[2]!.vm.$emit('update:modelValue', 1) // '20' preset
-    await wrapper.vm.$nextTick()
+    await chip(wrapper, '>= 20').trigger('click')
     expect(vm.filters.minCadd).toBe(20)
 
     // Deselect → clears to null
-    await chipGroups[2]!.vm.$emit('update:modelValue', undefined)
-    await wrapper.vm.$nextTick()
+    await chip(wrapper, '>= 20').trigger('click')
     expect(vm.filters.minCadd).toBeNull()
+  })
+
+  it('does not run while a number field holds unusable text, and names the field', async () => {
+    const wrapper = mountPanel()
+    const vm = wrapper.vm as unknown as PanelVm
+    vm.groupAIds.push(1)
+    vm.groupBIds.push(2)
+    const cadd = wrapper
+      .findAllComponents({ name: 'VTextField' })
+      .find((f) => f.props('label') === 'Min CADD score')!
+      .find('input')
+    const run = () =>
+      wrapper
+        .findAllComponents({ name: 'VBtn' })
+        .find((b) => b.text() === 'Run Analysis')!
+        .props('disabled')
+    await cadd.setValue('2')
+    expect(run()).toBe(false)
+    await cadd.setValue('2,000')
+    expect(run()).toBe(true)
+    expect(vm.filters.minCadd).toBeNull()
+    expect(wrapper.text()).toContain('Correct first: Min CADD score')
+    await cadd.setValue('20')
+    expect(run()).toBe(false)
+  })
+
+  it('restores the settings of an earlier run: running again sends the same ones', async () => {
+    const allCases = [1, 2, 3].map((id) => ({
+      id,
+      name: `c${id}`,
+      status: null,
+      sex: null,
+      cohortIds: []
+    }))
+    const wrapper = mountPanel({ allCases })
+    const config = {
+      groupA_ids: [1],
+      groupB_ids: [2, 3],
+      primary_test: 'logistic_burden' as const,
+      weight_scheme: 'beta_maf_cadd' as const,
+      covariates: ['sex'],
+      filters: {
+        gnomad_af_max: 0.01,
+        cadd_min: 20,
+        consequences: ['HIGH'],
+        funcs: ['missense_variant'],
+        gene_list: ['BRCA1', 'C9orf72'],
+        column_filters: { 'sv.sv_length': { operator: '>=' as const, value: 50 } }
+      },
+      max_threads: 4
+    }
+    const vm = wrapper.vm as unknown as PanelVm & { restore: (value: unknown) => void }
+    vm.restore(config)
+    await flushPromises()
+    vm.handleRun()
+    expect(wrapper.emitted('run')).toEqual([[config]])
+
+    // A case that was deleted since then cannot be selected.
+    vm.restore({ ...config, groupB_ids: [2, 99] })
+    expect(vm.groupBIds).toEqual([2])
   })
 })

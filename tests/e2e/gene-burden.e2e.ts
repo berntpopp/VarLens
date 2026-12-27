@@ -6,23 +6,13 @@
  */
 
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test'
-import { _electron as electron } from 'playwright'
-import { join } from 'path'
-
-const APP_PATH = join(__dirname, '../../out/main/index.js')
+import { launchSeededApp } from './helpers/seeded-app'
 
 let app: ElectronApplication
 let window: Page
 
 test.beforeEach(async () => {
-  app = await electron.launch({
-    args: [APP_PATH],
-    env: {
-      ...process.env,
-      NODE_ENV: 'production',
-      DISPLAY: ':0'
-    }
-  })
+  app = await launchSeededApp('cases')
 
   window = await app.firstWindow()
   await window.waitForSelector('.v-application', { timeout: 30000 })
@@ -39,7 +29,8 @@ test.afterEach(async () => {
   await app.close()
 })
 
-test('gene burden tab is accessible from cohort view', async (_fixtures, testInfo) => {
+// eslint-disable-next-line no-empty-pattern
+test('gene burden tab is accessible from cohort view', async ({}, testInfo) => {
   // Switch to Cohort mode
   const cohortBtn = window.locator('.v-btn').filter({ hasText: /Cohort/i })
   const cohortBtnCount = await cohortBtn.count()
@@ -86,7 +77,8 @@ test('gene burden tab is accessible from cohort view', async (_fixtures, testInf
   await window.screenshot({ path: testInfo.outputPath('gene-burden-tab.png') })
 })
 
-test('gene burden configuration panel has all expected controls', async (_fixtures, testInfo) => {
+// eslint-disable-next-line no-empty-pattern
+test('gene burden configuration panel has all expected controls', async ({}, testInfo) => {
   // Switch to Cohort mode
   const cohortBtn = window.locator('.v-btn').filter({ hasText: /Cohort/i })
   if ((await cohortBtn.count()) === 0) {

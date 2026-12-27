@@ -1,5 +1,5 @@
 <template>
-  <v-menu @update:model-value="handleMenuToggle">
+  <v-menu ref="menuRef" v-model="isDatabaseMenuOpen">
     <template #activator="{ props }">
       <v-btn variant="text" v-bind="props" class="text-none" data-testid="database-picker">
         <v-progress-circular
@@ -232,6 +232,7 @@
 
   <!-- Child dialogs -->
   <PasswordDialog ref="passwordDialogRef" />
+  <DatabaseSwitchDialog />
   <CreateDatabaseDialog ref="createDialogRef" @database-created="handleDatabaseCreated" />
   <ChangePasswordDialog ref="changePasswordDialogRef" @password-changed="handlePasswordChanged" />
   <SetRecoveryPassphraseDialog
@@ -251,30 +252,20 @@
     @error="handlePostgresError"
   />
 
-  <!-- Delete confirmation dialog -->
-  <v-dialog v-model="deleteDialog" max-width="440">
-    <v-card>
-      <v-card-title>Delete Database</v-card-title>
-      <v-card-text>
-        Permanently delete <strong>{{ pendingDeleteDb?.name }}</strong> from disk? This cannot be
-        undone.
-      </v-card-text>
-      <v-card-actions>
-        <v-spacer />
-        <v-btn @click="deleteDialog = false">Cancel</v-btn>
-        <v-btn color="error" variant="elevated" @click="confirmDeleteFile">Delete</v-btn>
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
+  <DeleteDatabaseDialog ref="deleteDialogRef" />
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
+import type { VMenu } from 'vuetify/components'
+import { confirmDatabaseSwitch, isDatabaseMenuOpen, NOT_OPENED } from '../stores/database-switch'
 import { useDatabaseStore } from '../stores/databaseStore'
 import { useApiService } from '../composables/useApiService'
 import { useCapabilityStore } from '../stores/capabilityStore'
 import PasswordDialog from './PasswordDialog.vue'
 import CreateDatabaseDialog from './CreateDatabaseDialog.vue'
+import DeleteDatabaseDialog from './DeleteDatabaseDialog.vue'
+import DatabaseSwitchDialog from './DatabaseSwitchDialog.vue'
 import ChangePasswordDialog from './ChangePasswordDialog.vue'
 import SetRecoveryPassphraseDialog from './SetRecoveryPassphraseDialog.vue'
 import EncryptDatabaseDialog from './EncryptDatabaseDialog.vue'
@@ -306,20 +297,18 @@ const isHostedWorkspace = !useCapabilityStore().canUse('localDatabaseFiles')
 
 // Component refs
 const passwordDialogRef = ref<InstanceType<typeof PasswordDialog> | null>(null)
+const menuRef = ref<VMenu | null>(null)
 const createDialogRef = ref<InstanceType<typeof CreateDatabaseDialog> | null>(null)
 const changePasswordDialogRef = ref<InstanceType<typeof ChangePasswordDialog> | null>(null)
 const setRecoveryPassphraseDialogRef = ref<InstanceType<typeof SetRecoveryPassphraseDialog> | null>(
   null
 )
+const deleteDialogRef = ref<InstanceType<typeof DeleteDatabaseDialog> | null>(null)
 const encryptDialogRef = ref<InstanceType<typeof EncryptDatabaseDialog> | null>(null)
 const postgresDialogRef = ref<InstanceType<typeof PostgresConnectionDialog> | null>(null)
 
 // Track pending password authentication
 const pendingOpenPath = ref<string | null>(null)
-
-// Delete confirmation state
-const deleteDialog = ref(false)
-const pendingDeleteDb = ref<RecentDatabase | null>(null)
 
 // Emits
 const emit = defineEmits<{
@@ -334,6 +323,11 @@ onMounted(() => {
 })
 
 // Handlers
+/** The menu gives the focus back while the page is still locked, so it would be lost. */
+function focusPicker(): void {
+  if (document.activeElement === document.body) menuRef.value?.activatorEl?.focus()
+}
+
 async function handleOpenRecent(path: string): Promise<void> {
   let result: Awaited<ReturnType<typeof databaseStore.openDatabase>>
   try {
@@ -341,6 +335,8 @@ async function handleOpenRecent(path: string): Promise<void> {
   } catch (error) {
     emit('error', formatError(error))
     return
+  } finally {
+    focusPicker()
   }
 
   if (result.needsPassword === true) {
@@ -348,26 +344,33 @@ async function handleOpenRecent(path: string): Promise<void> {
     passwordDialogRef.value?.show(handlePasswordSubmit)
   } else if (result.success) {
     emit('database-switched')
-  } else if (result.error !== undefined) {
+  } else if (result.error !== undefined && result.error !== NOT_OPENED) {
     emit('error', result.error)
   }
 }
 
 async function handleOpen(): Promise<void> {
-  const path = await databaseStore.selectFile()
+  let path: string | null
+  try {
+    path = await databaseStore.selectFile()
+  } catch (error) {
+    emit('error', formatError(error))
+    return
+  }
   if (path !== null) await handleOpenRecent(path)
 }
 
-function handleCreate(): void {
-  createDialogRef.value?.show()
+// Asked before the dialog, which would cover the question.
+async function handleCreate(): Promise<void> {
+  if (await confirmDatabaseSwitch()) createDialogRef.value?.show()
 }
 
-function handleAddPostgresProfile(): void {
-  postgresDialogRef.value?.show()
+async function handleAddPostgresProfile(): Promise<void> {
+  if (await confirmDatabaseSwitch()) postgresDialogRef.value?.show()
 }
 
-function handleEditPostgresProfile(profile: PostgresConnectionProfilePublic): void {
-  postgresDialogRef.value?.show(profile)
+async function handleEditPostgresProfile(profile: PostgresConnectionProfilePublic): Promise<void> {
+  if (await confirmDatabaseSwitch()) postgresDialogRef.value?.show(profile)
 }
 
 function handleChangePassword(): void {
@@ -437,11 +440,9 @@ function handlePasswordChanged(): void {
   emit('database-switched')
 }
 
-async function handleMenuToggle(isOpen: boolean): Promise<void> {
-  if (isOpen && !isHostedWorkspace) {
-    await fetchPostgresProfiles()
-  }
-}
+watch(isDatabaseMenuOpen, (isOpen) => {
+  if (isOpen && !isHostedWorkspace) void fetchPostgresProfiles()
+})
 
 async function fetchPostgresProfiles(): Promise<void> {
   try {
@@ -460,7 +461,7 @@ async function handleOpenPostgresProfile(profileId: string): Promise<void> {
 
     if (result.success) {
       emit('database-switched')
-    } else if (result.error !== undefined) {
+    } else if (result.error !== undefined && result.error !== NOT_OPENED) {
       emit('error', result.error)
     }
   } catch (e) {
@@ -468,6 +469,8 @@ async function handleOpenPostgresProfile(profileId: string): Promise<void> {
       'error',
       e instanceof Error ? e.message : isIpcError(e) ? (e.userMessage ?? e.message) : String(e)
     )
+  } finally {
+    focusPicker()
   }
 }
 
@@ -520,25 +523,7 @@ async function handleShowInFolder(path: string): Promise<void> {
 }
 
 function handleDeleteFile(db: RecentDatabase): void {
-  pendingDeleteDb.value = db
-  deleteDialog.value = true
-}
-
-async function confirmDeleteFile(): Promise<void> {
-  if (!pendingDeleteDb.value) return
-  try {
-    if (!api) return
-    unwrapIpcResult(await api.database.deleteFile(pendingDeleteDb.value.path))
-    await databaseStore.fetchRecent()
-  } catch (e) {
-    emit(
-      'error',
-      e instanceof Error ? e.message : isIpcError(e) ? (e.userMessage ?? e.message) : String(e)
-    )
-  } finally {
-    deleteDialog.value = false
-    pendingDeleteDb.value = null
-  }
+  deleteDialogRef.value?.show(db)
 }
 </script>
 

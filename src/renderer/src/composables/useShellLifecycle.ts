@@ -6,9 +6,11 @@ import type { Job } from '../../../shared/types/jobs'
 import type { useImportStatusStore } from '../stores/importStatusStore'
 import type AppDialogHostType from '../components/AppDialogHost.vue'
 import { invalidateServerData } from '../queries/invalidation'
+import { isActiveJob, useBackgroundJobs } from './useBackgroundJobs'
+import { leaveUrlState } from './useUrlState'
 import { useLiveDataSignal } from './useLiveDataSignal'
 import { leadingTrailingThrottle } from '../utils/leadingTrailingThrottle'
-import { useDatabaseStore } from '../stores/databaseStore'
+import { openDatabaseCheck, useDatabaseStore } from '../stores/databaseStore'
 import { useAuthStore } from '../stores/authStore'
 
 /** At most one in-place refresh per interval while a batch keeps finishing files. */
@@ -23,7 +25,6 @@ interface CaseListActions {
 
 interface UseShellLifecycleOptions {
   api: WindowAPI | undefined
-  currentDatabasePath: Ref<string | null>
   currentDatabaseName: Ref<string>
   incrementDataGeneration: () => void
   resetForDatabaseSwitch: (options?: { keepView?: boolean }) => void
@@ -36,7 +37,6 @@ interface UseShellLifecycleOptions {
 
 export function useShellLifecycle({
   api,
-  currentDatabasePath,
   currentDatabaseName,
   incrementDataGeneration,
   resetForDatabaseSwitch,
@@ -53,6 +53,9 @@ export function useShellLifecycle({
   const finishedOwnRuns = new Set<string>()
   /** Files done per followed job, to tell a finished file from other progress. */
   const followedJobProgress = new Map<string, number>()
+  /** Batches that run now, with their last snapshot. */
+  const runningBatches = new Map<string, Job>()
+  const endedBatches = new Set<string>()
   const { notifyDataAdded } = useLiveDataSignal()
 
   // Cases become visible one by one during a batch. Refresh what is on screen
@@ -63,56 +66,64 @@ export function useShellLifecycle({
     void caseListRef.value?.softRefreshCases?.()
   }, LIVE_REFRESH_INTERVAL_MS)
 
-  // The path is unknown (null) until the database info has loaded, so its
-  // first value is the startup database being reported, not a switch away from
-  // one: keep the view the URL asked for (deep link / reload of `/cohort`).
-  // Deduplicate against `handleDatabaseSwitched` using the database revision so
-  // switching databases does not run `resetForDatabaseSwitch()` twice (F-42).
-  let databasePathSeen = currentDatabasePath.value !== null
-  let lastResetKey: string | null = null
-  const currentSwitchKey = (): string => {
-    try {
-      const db = useDatabaseStore()
-      return `${db.revision}:${currentDatabasePath.value ?? ''}`
-    } catch {
-      return `0:${currentDatabasePath.value ?? ''}`
-    }
-  }
-  const runResetOnce = (options?: { keepView?: boolean }): void => {
-    const key = currentSwitchKey()
-    if (lastResetKey === key) return
-    lastResetKey = key
-    resetForDatabaseSwitch(options)
-  }
+  // Another database: its ids belong to other cases. All state outside the
+  // components is dropped at once (`sync`); the components that show the
+  // contents of a database are keyed by it (App.vue) and start anew. The first
+  // revision only reports the database that was open all along, so the view the
+  // URL asked for (deep link / reload of `/cohort`) is kept.
+  const database = useDatabaseStore()
+  watch(
+    () => database.revision,
+    (_, before) => {
+      const isStartup = before === 0
+      if (isStartup && database.currentPath === null) return
+      resetForDatabaseSwitch({ keepView: isStartup })
+      if (isStartup) return
+      clearMetadataCache()
+      leaveUrlState()
+      if (!importStore.isActive) importStore.reset()
+    },
+    { flush: 'sync' }
+  )
 
-  watch(currentDatabasePath, () => {
-    runResetOnce({ keepView: !databasePathSeen })
-    databasePathSeen = true
-  })
-
-  const handleDatabaseSwitched = async (): Promise<void> => {
-    runResetOnce()
-    clearMetadataCache()
+  let announcedKey = database.databaseKey
+  /** Also after encrypting the database or changing its password: the views stay then. */
+  const handleDatabaseSwitched = (): void => {
     try {
       void useAuthStore().checkAccountsEnabled()
     } catch {
       // Pinia may be inactive in isolated unit tests.
     }
+    const warning = database.openWarning
+    const isSwitched = announcedKey !== database.databaseKey
+    announcedKey = database.databaseKey
+    if (!isSwitched) void invalidateServerData('data-changed') // reads meanwhile may have failed
+    if (!isSwitched && warning === null) return
+    const name = currentDatabaseName.value
+    const text = isSwitched ? `Switched to ${name}` : `${name} is open`
+    if (warning === null) dialogHostRef.value?.showSnackbar(text, 'success')
+    else dialogHostRef.value?.showSnackbar(`${text}. ${warning}`, 'error')
+  }
+  /** Everything on screen that could not be loaded, without closing or resetting anything. */
+  const handleDriveBack = async (): Promise<void> => {
+    void invalidateServerData('data-changed')
+    incrementDataGeneration()
     await caseListRef.value?.refreshCases()
-    dialogHostRef.value?.showSnackbar(`Switched to ${currentDatabaseName.value}`, 'success')
   }
   // The startup "reopen last database" option (#575) switches without the picker's event.
   watch(
     () => useDatabaseStore().reopenedAtStartup,
     (reopened) => {
-      if (reopened) void handleDatabaseSwitched()
+      if (reopened) handleDatabaseSwitched()
     }
   )
 
   const handleImportComplete = async (result: SelectedCaseInput): Promise<void> => {
+    const isSameDatabase = openDatabaseCheck()
     void invalidateServerData('data-changed')
     incrementDataGeneration()
     await caseListRef.value?.refreshCases()
+    if (!isSameDatabase()) return
     selectCase(result)
     caseListRef.value?.selectCase(result.caseId)
   }
@@ -139,11 +150,7 @@ export function useShellLifecycle({
       }
       importStore.importComplete({
         ...batchResult,
-        details: batchResult.details.map((d) => ({
-          ...d,
-          caseName: d.caseName ?? d.fileName,
-          status: d.status === 'success' ? 'success' : d.status === 'failed' ? 'failed' : 'skipped'
-        }))
+        details: batchResult.details.map((d) => ({ ...d, caseName: d.caseName ?? d.fileName }))
       })
       // Consume ownership here, after accepting the event. ImportWizard uses
       // its own run ID, so listener order cannot suppress its terminal update.
@@ -155,18 +162,32 @@ export function useShellLifecycle({
     })
   }
 
-  // A batch import this page did not start: the page was reloaded while it
-  // ran (the job goes on in the background), or another window or user
-  // started it. Its per-run events are not ours, but its job snapshots are,
-  // so the case list and cohort still follow it file by file and reload once
-  // when it ends.
+  // An import this page did not start: the page was reloaded while it ran
+  // (the job goes on in the background), or another window or user started it.
+  // Its per-run events are not ours, but its job snapshots are, so the case
+  // list and cohort still follow it file by file and reload once when it ends.
   const registerBatchJobFollower = (): (() => void) | null => {
     if (!api?.jobs?.onChanged) return null
 
-    return api.jobs.onChanged((job: Job) => {
+    const follow = (job: Job): void => {
+      const active = isActiveJob(job)
+      if (job.kind === 'import_single') {
+        // One case: nothing to show before its end. An import dialog of this
+        // page that waits for it reloads the list itself, and a batch that
+        // imports file by file is followed as a batch.
+        const awaited = importStore.isActive || runningBatches.size > 0
+        if (!active && !awaited) void handleBatchImportComplete()
+        return
+      }
       if (job.kind !== 'import_batch') return
+      if (endedBatches.has(job.id)) return
+      if (active) {
+        runningBatches.set(job.id, job)
+      } else {
+        runningBatches.delete(job.id)
+        endedBatches.add(job.id)
+      }
       const runId = (job.params as { runId?: unknown } | undefined)?.runId
-      const active = job.status === 'queued' || job.status === 'running'
       if (typeof runId === 'string') {
         if (finishedOwnRuns.has(runId)) return
         if (importStore.isCurrentBatchRun(runId)) {
@@ -190,7 +211,22 @@ export function useShellLifecycle({
       }
       followedJobProgress.delete(job.id)
       void handleBatchImportComplete()
+    }
+
+    // The event for the end can be lost; the polled job list then tells.
+    const { jobs: polledJobs } = useBackgroundJobs()
+    const stopPolled = watch(polledJobs, (polled) => {
+      for (const [id, last] of [...runningBatches]) {
+        const job = polled.find((candidate) => candidate.id === id)
+        if (job === undefined) follow({ ...last, status: 'failed' })
+        else if (!isActiveJob(job)) follow(job)
+      }
     })
+    const unsubscribe = api.jobs.onChanged(follow)
+    return () => {
+      stopPolled()
+      unsubscribe()
+    }
   }
 
   const registerBatchFileCompleteListener = (): (() => void) | null => {
@@ -217,6 +253,7 @@ export function useShellLifecycle({
 
   return {
     handleDatabaseSwitched,
+    handleDriveBack,
     handleImportComplete,
     handleBatchImportComplete,
     setupBatchImportCompletionListener: registerBatchImportCompletionListener,

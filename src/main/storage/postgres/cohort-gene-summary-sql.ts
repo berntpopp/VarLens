@@ -31,15 +31,23 @@
 import type { PoolClient } from 'pg'
 
 import { carrierRowSql } from '../../../shared/sql/genotype-dosage'
+import { indexedTextInSql } from '../../../shared/sql/indexed-text'
+import { alleleKeySql, textKeySql } from './allele-key-sql'
 import { uniqueVariantsSql } from './cohort-unique-variants-sql'
 import { quoteIdentifier } from './identifiers'
 
 type Queryable = Pick<PoolClient, 'query'>
 type Tbl = (table: string) => string
 
-const PAIR_KEY = ['gene_symbol', 'chr', 'pos', 'ref', 'alt'] as const
-const pairMatch = (a: string, b: string): string =>
-  PAIR_KEY.map((column) => `${a}.${column} = ${b}.${column}`).join(' AND ')
+/** Two rows with the same gene text: the key finds the row, the text confirms it. */
+const geneMatch = (tbl: Tbl, a: string, b: string): string =>
+  `${textKeySql(tbl, `${a}.gene_symbol`)} = ${textKeySql(tbl, `${b}.gene_symbol`)}
+     AND ${a}.gene_symbol = ${b}.gene_symbol`
+const pairMatch = (tbl: Tbl, a: string, b: string): string =>
+  [
+    geneMatch(tbl, a, b),
+    ...['chr', 'pos', 'ref', 'alt'].map((column) => `${a}.${column} = ${b}.${column}`)
+  ].join(' AND ')
 
 /**
  * `per_pair`: what one case contributes — its rows per (gene, coordinate).
@@ -64,7 +72,7 @@ function casePairsCte(tbl: Tbl, includeProvisional: boolean): string {
 function rowPairsCte(tbl: Tbl): string {
   const other = (extra: string): string =>
     `EXISTS (SELECT 1 FROM ${tbl('variants')} o
-              WHERE o.case_id = t.case_id AND o.gene_symbol = t.gene_symbol
+              WHERE o.case_id = t.case_id AND ${indexedTextInSql('o.gene_symbol', ['t.gene_symbol'])}
                 AND o.id <> t.id AND ${carrierRowSql('o')}${extra})`
   return `per_pair AS (
     SELECT t.gene_symbol, t.chr, t.pos, t.ref, t.alt, 1::bigint AS row_count,
@@ -108,7 +116,7 @@ function addSql(tbl: Tbl, perPairCte: string): string {
   pair_upsert AS (
     INSERT INTO ${pairs} AS e (gene_symbol, chr, pos, ref, alt, carrier_count)
     SELECT gene_symbol, chr, pos, ref, alt, 1 FROM per_pair WHERE carrier_delta > 0
-    ON CONFLICT (gene_symbol, chr, pos, ref, alt) DO UPDATE SET
+    ON CONFLICT (${textKeySql(tbl, 'gene_symbol')}, chr, pos, ${alleleKeySql(tbl)}) DO UPDATE SET
       carrier_count = e.carrier_count + 1
     RETURNING e.gene_symbol, e.carrier_count
   ),
@@ -121,7 +129,7 @@ function addSql(tbl: Tbl, perPairCte: string): string {
     (gene_symbol, variant_count, unique_variant_count, affected_case_count)
   SELECT g.gene_symbol, g.row_count, g.pair_count, g.case_delta
   FROM ${perGeneSql('fresh')} g
-  ON CONFLICT (gene_symbol) DO UPDATE SET
+  ON CONFLICT (${textKeySql(tbl, 'gene_symbol')}) DO UPDATE SET
     variant_count = s.variant_count + EXCLUDED.variant_count,
     unique_variant_count = s.unique_variant_count + EXCLUDED.unique_variant_count,
     affected_case_count = s.affected_case_count + EXCLUDED.affected_case_count`
@@ -133,20 +141,20 @@ function removeSql(tbl: Tbl, perPairCte: string): string {
   WITH ${perPairCte},
   pair_gone AS (
     DELETE FROM ${pairs} e USING per_pair p
-    WHERE ${pairMatch('e', 'p')} AND p.carrier_delta > 0 AND e.carrier_count <= p.carrier_delta
+    WHERE ${pairMatch(tbl, 'e', 'p')} AND p.carrier_delta > 0 AND e.carrier_count <= p.carrier_delta
     RETURNING e.gene_symbol
   ),
   pair_kept AS (
     UPDATE ${pairs} e SET carrier_count = e.carrier_count - p.carrier_delta
     FROM per_pair p
-    WHERE ${pairMatch('e', 'p')} AND p.carrier_delta > 0 AND e.carrier_count > p.carrier_delta
+    WHERE ${pairMatch(tbl, 'e', 'p')} AND p.carrier_delta > 0 AND e.carrier_count > p.carrier_delta
   )
   UPDATE ${tbl('cohort_gene_summary')} s
   SET variant_count = s.variant_count - g.row_count,
       unique_variant_count = s.unique_variant_count - g.pair_count,
       affected_case_count = s.affected_case_count - g.case_delta
   FROM ${perGeneSql('pair_gone')} g
-  WHERE s.gene_symbol = g.gene_symbol`
+  WHERE ${geneMatch(tbl, 's', 'g')}`
 }
 
 /** One row per gene: bounded by the number of gene symbols, not by the cohort. */

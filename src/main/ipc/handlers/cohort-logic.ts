@@ -11,8 +11,15 @@ import { resolve } from 'node:path'
 import { mainLogger } from '../../services/MainLogger'
 import type { CohortService } from '../../database/cohort'
 import type { DatabaseService } from '../../database/DatabaseService'
+import { readDb, readStartupState } from '../../database/read-db'
 import type { DbPool } from '../../database/DbPool'
-import type { RebuildWorkerResponse, RebuildPhase } from '../../workers/rebuild-summary-worker'
+import type {
+  RebuildPhase,
+  RebuildWorkerRequest,
+  RebuildWorkerResponse
+} from '../../workers/rebuild-summary-worker'
+import { leaveBehind } from '../../services/drive/stuck-threads'
+import { fillCompoundHetIndexFor } from '../../storage/compound-het-fill'
 import type { StorageSession } from '../../storage/session'
 import { AssociationEngine } from '../../statistics/AssociationEngine'
 import { jobRunner } from '../../services/jobs/runner'
@@ -117,7 +124,9 @@ export function spawnRebuildWorker(
 function runRebuildWorker(
   dbPath: string,
   encryptionKey?: string,
-  onProgress?: (data: CohortRebuildProgressData) => void
+  onProgress?: (data: CohortRebuildProgressData) => void,
+  /** Instead of the rebuild. After `stop` it rolls back, and rejects once its thread is gone. */
+  task?: { name: RebuildWorkerRequest['task']; stop: AbortSignal }
 ): Promise<void> {
   return new Promise<void>((promiseResolve: () => void, promiseReject: (err: Error) => void) => {
     const workerPath = resolve(__dirname, 'rebuild-summary-worker.js')
@@ -166,7 +175,9 @@ function runRebuildWorker(
       }
     })
 
-    worker.postMessage({ dbPath, encryptionKey })
+    task?.stop.addEventListener('abort', () => void leaveBehind(worker), { once: true })
+
+    worker.postMessage({ dbPath, encryptionKey, task: task?.name } satisfies RebuildWorkerRequest)
   })
 }
 
@@ -230,6 +241,20 @@ export async function getCohortSummaryStatusViaSession(
   return await getSession().getReadExecutor().execute({ type: 'cohort:summaryStatus', params: [] })
 }
 
+/** Starts filling the compound-het index when a case or a family is missing. */
+export async function prepareCompoundHetIndex(
+  params: { inheritance_modes?: readonly string[] },
+  db: DatabaseService
+): Promise<void> {
+  const path = db.getPath()
+  const gap = path === ':memory:' ? null : await readDb(db, 'cohort:compoundHetGap')
+  if (gap === null) return
+  // Not `trackDatabaseWorker`: whoever needs the file does not wait for it but stops it.
+  await fillCompoundHetIndexFor(params, path, gap, (stop) =>
+    runRebuildWorker(path, db.getEncryptionKey(), undefined, { name: 'compound_het_index', stop })
+  )
+}
+
 /**
  * Query cohort variants with optional panel filtering.
  */
@@ -244,6 +269,7 @@ export async function queryCohortVariants(
     return getCohortVariantsViaSession(params, () => postgresSession)
   }
 
+  await prepareCompoundHetIndex(params, getDb())
   const pool = getDbPool?.()
 
   let result: ReturnType<CohortService['getCohortVariants']>
@@ -394,7 +420,7 @@ export async function runGeneBurdenCompare(
       const pool = getDbPool?.() ?? null
 
       engineRef = new AssociationEngine(
-        db.database,
+        pool === null ? db.database : null,
         (completed, total) => {
           onProgress?.({ completed, total })
         },
@@ -449,30 +475,14 @@ export async function getSummaryStatus(
 }
 
 /**
- * Rebuild the cohort summary, emitting stale/fresh/progress events via callbacks.
- */
-export async function rebuildSummary(
-  getDb: () => DatabaseService,
-  callbacks: CohortCallbacks
-): Promise<void> {
-  const db = getDb()
-  callbacks.onSummaryStale?.({ is_stale: true })
-  await spawnRebuildWorker(db.getPath(), db.getEncryptionKey(), (progress) => {
-    callbacks.onSummaryProgress?.(progress)
-  })
-  db.cohort.invalidateColumnMetaCache()
-  callbacks.onSummaryFresh?.({ is_stale: false })
-}
-
-/**
  * Check if a startup rebuild is needed and spawn the worker if so.
  * Notifies via callbacks so the UI can show a progress indicator.
  */
-export function triggerStartupRebuildIfNeeded(
+export async function triggerStartupRebuildIfNeeded(
   db: DatabaseService,
   callbacks: CohortCallbacks
-): void {
-  if (!db.needsStartupRebuild()) return
+): Promise<void> {
+  if (!(await readStartupState(db)).needsRebuild) return
 
   mainLogger.info(
     'Startup: cohort summary empty with existing variants — spawning rebuild worker',
@@ -480,24 +490,16 @@ export function triggerStartupRebuildIfNeeded(
   )
   callbacks.onSummaryStale?.({ is_stale: true })
 
-  spawnRebuildWorker(db.getPath(), db.getEncryptionKey(), (progress) => {
-    callbacks.onSummaryProgress?.(progress)
-  })
-    .then(() => {
-      mainLogger.info('Startup: cohort summary rebuild completed', 'cohort')
-      try {
-        db.cohort.invalidateColumnMetaCache()
-      } catch (e) {
-        mainLogger.warn(
-          'Failed to invalidate column meta cache after startup rebuild (DB may be closed): ' +
-            (e instanceof Error ? e.message : String(e)),
-          'cohort'
-        )
-      }
-      callbacks.onSummaryFresh?.({ is_stale: false })
+  try {
+    await spawnRebuildWorker(db.getPath(), db.getEncryptionKey(), (progress) => {
+      callbacks.onSummaryProgress?.(progress)
     })
-    .catch((err: Error) => {
-      mainLogger.error(`Startup: cohort summary rebuild failed: ${err.message}`, 'cohort')
-      // Leave is_stale: true so the user can trigger a manual rebuild
-    })
+    mainLogger.info('Startup: cohort summary rebuild completed', 'cohort')
+    db.invalidateColumnMetaCache()
+    callbacks.onSummaryFresh?.({ is_stale: false })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    mainLogger.error(`Startup: cohort summary rebuild failed: ${message}`, 'cohort')
+    // Leave is_stale: true so the user can trigger a manual rebuild
+  }
 }

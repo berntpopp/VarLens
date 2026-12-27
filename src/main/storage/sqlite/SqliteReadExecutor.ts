@@ -1,12 +1,12 @@
 import type { DatabaseService } from '../../database/DatabaseService'
 import type { DbPool } from '../../database/DbPool'
 import { getGeneReferenceDb } from '../../database/geneReferenceLoader'
+import { readDb } from '../../database/read-db'
 import {
   explainCaseGene,
   prewarmHpoIndex,
   scoreAllGenes
 } from '../../services/phenotype/hpo-similarity-db'
-import { panelStatusGenomeBuild } from '../../../shared/filters/panel-intervals'
 import type { StorageReadExecutor, StorageReadTask } from '../read-executor'
 
 export class SqliteReadExecutor implements StorageReadExecutor {
@@ -39,7 +39,7 @@ export class SqliteReadExecutor implements StorageReadExecutor {
 
       case 'cases:buildReviews':
         return {
-          reviews: this.databaseService.cases.listBuildReviews(),
+          reviews: await readDb(this.databaseService, 'cases:buildReviews'),
           renameInProgress: false,
           renameFailed: false
         }
@@ -216,8 +216,7 @@ export class SqliteReadExecutor implements StorageReadExecutor {
         )
 
       case 'phenotype:profiles':
-        // Main thread on purpose: two indexed reads of small tables, on every table query.
-        return this.databaseService.metadata.getPhenotypeProfiles(task.params[0])
+        return await readDb(this.databaseService, task.type, task.params[0])
 
       case 'variants:columnMeta':
         if (this.dbPool !== null)
@@ -310,30 +309,42 @@ export class SqliteReadExecutor implements StorageReadExecutor {
           return await this.dbPool.run({ type: 'annotations:getPerCase', params: task.params })
         return this.databaseService.annotations.getPerCaseAnnotation(task.params[0], task.params[1])
 
-      case 'annotations:getForVariant':
-        return this.databaseService.annotations.getAnnotationsForVariant(
-          task.params[0],
-          task.params[1].chr,
-          task.params[1].pos,
-          task.params[1].ref,
-          task.params[1].alt
-        )
+      case 'annotations:getForVariant': {
+        const [caseId, { chr, pos, ref, alt }] = task.params
+        if (this.dbPool !== null)
+          return await this.dbPool.run({ type: task.type, params: [caseId, chr, pos, ref, alt] })
+        return this.databaseService.annotations.getAnnotationsForVariant(caseId, chr, pos, ref, alt)
+      }
 
-      case 'annotations:batchGet':
-        return this.databaseService.annotations.getBatch(
-          task.params[0],
-          task.params[1],
-          task.params[2] ?? null
-        )
+      case 'annotations:batchGet': {
+        const [caseId, variantKeys, genomeBuild = null] = task.params
+        if (this.dbPool !== null)
+          return await this.dbPool.run({
+            type: task.type,
+            params: [caseId, variantKeys, genomeBuild]
+          })
+        return this.databaseService.annotations.getBatch(caseId, variantKeys, genomeBuild)
+      }
 
       case 'case-comments:list':
-        return this.databaseService.metadata.listCaseComments(task.params[0])
+      case 'case-metrics:listForCase':
+      case 'analysis-groups:get':
+      case 'analysis-groups:getForCase':
+        return await readDb(this.databaseService, task.type, task.params[0])
 
       case 'case-metrics:listDefinitions':
-        return this.databaseService.metadata.listMetricDefinitions()
+      case 'presets:list':
+      case 'analysis-groups:list':
+        return await readDb(this.databaseService, task.type)
 
-      case 'case-metrics:listForCase':
-        return this.databaseService.metadata.listCaseMetrics(task.params[0])
+      case 'audit:getByEntity':
+        return await readDb(this.databaseService, task.type, task.params[0])
+
+      case 'audit:query':
+        return await readDb(this.databaseService, task.type, task.params[0])
+
+      case 'panels:resolutionStatus':
+        return await readDb(this.databaseService, task.type, task.params[0])
 
       case 'panels:list':
         if (this.dbPool !== null) {
@@ -371,25 +382,6 @@ export class SqliteReadExecutor implements StorageReadExecutor {
         }
         return this.databaseService.panels.getActivePanelsForCase(task.params[0])
 
-      case 'panels:resolutionStatus': {
-        // Main thread on purpose: one indexed read per panel gene against the
-        // gene reference DB the main process already holds open.
-        const [request] = task.params
-        // A raw read, not `cases.getCase`: an unknown case falls back to the
-        // default build exactly as on PostgreSQL instead of throwing.
-        const caseRow =
-          request.genomeBuild === undefined && request.caseId !== undefined
-            ? (this.databaseService.database
-                .prepare('SELECT genome_build FROM cases WHERE id = ?')
-                .get(request.caseId) as { genome_build: string | null } | undefined)
-            : undefined
-        return this.databaseService.panels.getResolutionStatus(
-          request.panelIds,
-          panelStatusGenomeBuild(request.genomeBuild, caseRow?.genome_build),
-          getGeneReferenceDb()
-        )
-      }
-
       case 'gene-lists:list':
         if (this.dbPool !== null)
           return await this.dbPool.run({ type: 'gene-lists:list', params: [] })
@@ -404,24 +396,6 @@ export class SqliteReadExecutor implements StorageReadExecutor {
         if (this.dbPool !== null)
           return await this.dbPool.run({ type: 'region-files:list', params: [] })
         return this.databaseService.geneLists.listRegionFiles()
-
-      case 'presets:list':
-        return this.databaseService.filterPresets.listPresets()
-
-      case 'analysis-groups:list':
-        return this.databaseService.analysisGroups.listGroups()
-
-      case 'analysis-groups:get':
-        return this.databaseService.analysisGroups.getGroupWithMembers(task.params[0])
-
-      case 'analysis-groups:getForCase':
-        return this.databaseService.analysisGroups.getGroupForCase(task.params[0])
-
-      case 'audit:getByEntity':
-        return this.databaseService.auditLog.getByEntityKey(task.params[0])
-
-      case 'audit:query':
-        return this.databaseService.auditLog.query(task.params[0])
 
       case 'transcripts:list':
         if (this.dbPool !== null) {

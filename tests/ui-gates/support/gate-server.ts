@@ -132,6 +132,22 @@ async function login(baseURL: string, password: string): Promise<{ name: string;
   return { name: pair.slice(0, eq), value: pair.slice(eq + 1) }
 }
 
+async function importResult(
+  baseURL: string,
+  cookie: string,
+  runId: string
+): Promise<{ caseId: number; variantCount: number }> {
+  for (;;) {
+    const run = (await rpc({ baseURL }, cookie, 'import/status', [runId])) as {
+      state: string
+      result?: { caseId: number; variantCount: number }
+    }
+    if (run.result !== undefined) return run.result
+    if (run.state !== 'running') throw new Error(`fixture import: ${JSON.stringify(run)}`)
+    await delay(100)
+  }
+}
+
 async function seedCases(
   baseURL: string,
   cookie: string,
@@ -152,14 +168,13 @@ async function seedCases(
     if (upload.status !== 200 || ref === undefined) {
       throw new Error(`fixture upload failed: HTTP ${upload.status} ${JSON.stringify(upload.json)}`)
     }
-    const result = (await rpc({ baseURL }, cookie, 'import/start', [
+    const options = { genomeBuild: 'GRCh38' }
+    const { runId } = (await rpc({ baseURL }, cookie, 'import/start', [
       ref,
       caseName,
-      { genomeBuild: 'GRCh38' }
-    ])) as {
-      caseId: number
-      variantCount: number
-    }
+      options
+    ])) as { runId: string }
+    const result = await importResult(baseURL, cookie, runId)
     cases.push({ caseId: result.caseId, caseName, variantCount: result.variantCount })
   }
   await rpc({ baseURL }, cookie, 'case-metadata/assignHpoTerm', [

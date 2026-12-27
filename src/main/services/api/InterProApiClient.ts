@@ -9,7 +9,7 @@
  */
 
 import Bottleneck from 'bottleneck'
-import { ApiCache } from './ApiCache'
+import type { ResponseCache } from './ApiCache'
 import { InterProResponseSchema } from './schemas/protein-response'
 import type {
   ProteinDomain,
@@ -33,11 +33,11 @@ const INCLUDED_DOMAIN_TYPES = new Set([
 ])
 
 export class InterProApiClient {
-  private cache: ApiCache | null
+  private cache: ResponseCache | null
   private limiter: Bottleneck
   private readonly baseUrl = 'https://www.ebi.ac.uk/interpro/api'
 
-  constructor(cache: ApiCache | null) {
+  constructor(cache: ResponseCache | null) {
     this.cache = cache
 
     // Configure Bottleneck for InterPro rate limits
@@ -75,7 +75,7 @@ export class InterProApiClient {
     }
 
     // Check cache first
-    const cached = this.cache?.get(cacheKey)
+    const cached = await this.cache?.get(cacheKey)
     if (cached) {
       try {
         const raw = InterProResponseSchema.parse(JSON.parse(cached.data))
@@ -230,7 +230,7 @@ export class InterProApiClient {
   /**
    * Clear all cached InterPro responses
    */
-  clearCache(): void {
-    this.cache?.clearByPrefix('interpro:')
+  async clearCache(): Promise<void> {
+    await this.cache?.clearByPrefix('interpro:')
   }
 }

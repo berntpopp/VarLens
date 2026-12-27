@@ -1,25 +1,8 @@
-import { createReadStream, openSync, readSync, closeSync } from 'node:fs'
 import { createGunzip } from 'node:zlib'
 import { compose, Transform } from 'node:stream'
 import type { Readable, TransformCallback } from 'node:stream'
 import { DEFAULT_MAX_GZIP_COMPRESSION_RATIO, GzipRatioPolicy } from './gzip-ratio-policy'
-
-/** Gzip magic number: first two bytes of any gzip file */
-const GZIP_MAGIC = Buffer.from([0x1f, 0x8b])
-
-/**
- * Check if a file is gzip-compressed by reading its magic bytes.
- */
-export function isGzipped(filePath: string): boolean {
-  const fd = openSync(filePath, 'r')
-  try {
-    const buf = Buffer.alloc(2)
-    const bytesRead = readSync(fd, buf, 0, 2, 0)
-    return bytesRead >= 2 && buf[0] === GZIP_MAGIC[0] && buf[1] === GZIP_MAGIC[1]
-  } finally {
-    closeSync(fd)
-  }
-}
+import { openSource } from './source-file'
 
 // -----------------------------------------------------------------------------
 // DoS caps for line-oriented VCF/BED consumers (full import, preview, header
@@ -139,9 +122,21 @@ export class DecompressionRatioExceededError extends Error {
   }
 }
 
+/** Thrown for UTF-16 text, which neither parser reads. */
+export class Utf16FileError extends Error {
+  constructor() {
+    super('The file is UTF-16 text. Save it as UTF-8 and import it again.')
+    this.name = 'Utf16FileError'
+  }
+}
+
+/** Windows editors put a byte order mark first, which neither parser expects. */
+const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf])
+const UTF16_BOMS = [Buffer.from([0xff, 0xfe]), Buffer.from([0xfe, 0xff])]
+
 /**
  * Counts bytes flowing through and errors once `maxBytes` is exceeded.
- * Defeats a gzip bomb regardless of line structure.
+ * Defeats a gzip bomb regardless of line structure. Drops a UTF-8 byte order mark.
  */
 class ByteCapTransform extends Transform {
   private totalBytes = 0
@@ -151,12 +146,17 @@ class ByteCapTransform extends Transform {
   }
 
   override _transform(chunk: Buffer, _encoding: BufferEncoding, callback: TransformCallback): void {
+    const isStart = this.totalBytes === 0
     this.totalBytes += chunk.length
     if (this.totalBytes > this.maxBytes) {
       callback(new DecompressedSizeExceededError(this.maxBytes))
       return
     }
-    callback(null, chunk)
+    if (isStart && UTF16_BOMS.some((bom) => chunk.subarray(0, 2).equals(bom))) {
+      callback(new Utf16FileError())
+      return
+    }
+    callback(null, isStart && chunk.subarray(0, 3).equals(UTF8_BOM) ? chunk.subarray(3) : chunk)
   }
 }
 
@@ -221,15 +221,14 @@ function composeCappedDecompressedStream(
  * JSON parsers use this directly; line-oriented readers add their independent
  * per-line guard downstream.
  */
-export function createDecompressedStream(
+export async function createDecompressedStream(
   filePath: string,
   maxDecompressedBytes?: number
-): Readable {
-  const gzipped = isGzipped(filePath)
-  const raw = createReadStream(filePath)
+): Promise<Readable> {
+  const { stream, isGzipped } = await openSource(filePath)
   return composeCappedDecompressedStream(
-    raw,
-    gzipped,
+    stream,
+    isGzipped,
     resolveMaxDecompressedBytes(maxDecompressedBytes),
     MAX_GZIP_COMPRESSION_RATIO,
     MIN_GZIP_RATIO_CHECK_BYTES
@@ -308,21 +307,20 @@ export interface CappedLineSource {
  * (including the underlying file descriptor), so callers only need a single
  * 'error' listener on the returned stream.
  */
-export function createCappedLineStream(
+export async function createCappedLineStream(
   filePath: string,
   options: CappedLineStreamOptions = {}
-): CappedLineSource {
+): Promise<CappedLineSource> {
   const maxLineBytes = resolveMaxLineBytes(options.maxLineBytes)
   const maxDecompressedBytes = resolveMaxDecompressedBytes(options.maxDecompressedBytes)
   const maxCompressionRatio = options.maxCompressionRatio ?? MAX_GZIP_COMPRESSION_RATIO
   const minCompressionRatioBytes = options.minCompressionRatioBytes ?? MIN_GZIP_RATIO_CHECK_BYTES
 
-  const gzipped = isGzipped(filePath)
-  const raw = createReadStream(filePath)
+  const { stream: raw, isGzipped } = await openSource(filePath)
   const lineCap = new LineLengthCapTransform(maxLineBytes)
   const stream = composeCappedDecompressedStream(
     raw,
-    gzipped,
+    isGzipped,
     maxDecompressedBytes,
     maxCompressionRatio,
     minCompressionRatioBytes,

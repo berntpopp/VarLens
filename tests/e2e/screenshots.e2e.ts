@@ -7,11 +7,13 @@
  * Run: npx playwright test tests/e2e/screenshots.e2e.ts
  * Prereqs: npm run rebuild:electron && npx electron-vite build
  */
-import { test, expect, _electron as electron, ElectronApplication, Page } from '@playwright/test'
+import { test, expect, ElectronApplication, Page } from '@playwright/test'
+import { showOpenDatabase } from './helpers/electron-app'
 import * as path from 'path'
 import * as fs from 'fs'
 import * as zlib from 'zlib'
 import * as os from 'os'
+import { launchSeededApp } from './helpers/seeded-app'
 
 const SCREENSHOT_DIR = path.resolve(
   process.env.VARLENS_SCREENSHOT_DIR ?? path.resolve(__dirname, '../../.cache/docs-screenshots/capture')
@@ -250,13 +252,7 @@ test.describe('Documentation Screenshots', () => {
     tempDatabaseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'varlens-screenshots-db-'))
 
     // Launch the compiled Electron app
-    app = await electron.launch({
-      args: ['./out/main/index.js'],
-      env: {
-        ...process.env,
-        NODE_ENV: 'production'
-      }
-    })
+    app = await launchSeededApp('none')
 
     window = await app.firstWindow()
     await window.setViewportSize(VIEWPORT)
@@ -322,6 +318,7 @@ test.describe('Documentation Screenshots', () => {
       databaseCreateResult as { success?: boolean; needsPassphraseSetup?: boolean }
     )
     expect(databasePayload.success).toBe(true)
+    await showOpenDatabase(window)
   })
 
   test.afterAll(async () => {

@@ -59,18 +59,25 @@
             {{ selectedIds.length }} / {{ filteredCases.length }} cases
           </v-chip>
         </div>
-        <div style="max-height: 200px; overflow-y: auto" class="bg-grey-lighten-3 rounded pa-1">
-          <v-checkbox
-            v-for="c in filteredCases"
-            :key="c.id"
-            :model-value="selectedIds.includes(c.id)"
-            :label="`${c.name} ${c.status ? '(' + c.status + ')' : ''}`"
-            density="compact"
-            hide-details
-            class="mt-0"
-            @update:model-value="toggleCase(c.id, $event as boolean)"
-          />
-        </div>
+        <!-- Only the visible rows are mounted: a database can hold thousands of cases. -->
+        <v-virtual-scroll
+          :items="filteredCases"
+          :item-height="CASE_ROW_HEIGHT"
+          :height="Math.min(filteredCases.length * CASE_ROW_HEIGHT + 8, 200)"
+          class="bg-grey-lighten-3 rounded pa-1"
+        >
+          <template #default="{ item: c }">
+            <v-checkbox
+              :key="c.id"
+              :model-value="selectedSet.has(c.id)"
+              :label="`${c.name} ${c.status ? '(' + c.status + ')' : ''}`"
+              density="compact"
+              hide-details
+              class="mt-0"
+              @update:model-value="toggleCase(c.id, $event as boolean)"
+            />
+          </template>
+        </v-virtual-scroll>
       </div>
       <v-alert v-else-if="!loading" type="info" variant="tonal" density="compact" class="mt-2">
         No cases match the current filters
@@ -80,7 +87,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
+
+/** Height of a compact checkbox row. */
+const CASE_ROW_HEIGHT = 40
 
 interface CaseInfo {
   id: number
@@ -111,7 +121,16 @@ const statusFilter = ref('Any')
 const sexFilter = ref('Any')
 const loading = ref(false)
 
+// Its group was deleted: no longer a filter.
+watch(
+  () => props.cohortGroups,
+  (groups) => {
+    if (!groups.some((g) => g.id === selectedCohort.value)) selectedCohort.value = null
+  }
+)
+
 const selectedIds = computed(() => props.modelValue)
+const selectedSet = computed(() => new Set(props.modelValue))
 
 const filteredCases = computed(() => {
   return props.allCases.filter((c) => {
@@ -132,12 +151,9 @@ const filteredCases = computed(() => {
 
 const allSelected = computed(
   () =>
-    filteredCases.value.length > 0 &&
-    filteredCases.value.every((c) => selectedIds.value.includes(c.id))
+    filteredCases.value.length > 0 && filteredCases.value.every((c) => selectedSet.value.has(c.id))
 )
-const someSelected = computed(() =>
-  filteredCases.value.some((c) => selectedIds.value.includes(c.id))
-)
+const someSelected = computed(() => filteredCases.value.some((c) => selectedSet.value.has(c.id)))
 
 function toggleCase(id: number, selected: boolean): void {
   const current = [...selectedIds.value]

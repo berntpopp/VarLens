@@ -117,14 +117,15 @@ export async function downloadUpdate(): Promise<void> {
   await autoUpdater.downloadUpdate()
 }
 
-/** Quit the app and install the downloaded update. */
-export function installUpdate(): void {
-  if (is.dev) return
+/** Quit the app and install the downloaded update. `onFailed`: the app goes on running. */
+export function installUpdate(onFailed: () => void): void {
+  if (is.dev) return onFailed()
   if (!isSignedAutoInstallSupported()) {
     throw new Error(
       'Automatic update installation is disabled on Linux; download the verified release from GitHub.'
     )
   }
+  autoUpdater.once('error', onFailed)
   autoUpdater.quitAndInstall()
 }
 

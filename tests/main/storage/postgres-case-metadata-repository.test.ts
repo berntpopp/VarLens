@@ -95,7 +95,7 @@ describe('PostgresCaseMetadataRepository', () => {
     expect(client.query).toHaveBeenNthCalledWith(1, 'BEGIN')
     expect(client.query).toHaveBeenCalledWith(
       expect.stringContaining('DELETE FROM "public"."case_cohort_links"'),
-      [1]
+      [1, [2, 3]]
     )
     expect(client.query).toHaveBeenCalledWith(
       expect.stringContaining('INSERT INTO "public"."case_cohort_links"'),

@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { describe, expect, test } from 'vitest'
 
 import {
+  dialogPicksFor,
   prepareElectronApiArgs,
   stageElectronImportFile,
   unwrapIpcResultForParity
@@ -68,5 +69,29 @@ describe('Electron parity harness helpers', () => {
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
+  })
+
+  test('dialogPicksFor names the dialog that enrols each file', () => {
+    expect(dialogPicksFor('import', 'start', ['/a.vcf', 'case'])).toEqual([
+      { domain: 'import', select: 'selectFile', paths: ['/a.vcf'] }
+    ])
+    expect(
+      dialogPicksFor('import', 'startMultiFile', [
+        'case',
+        [{ filePath: '/a.vcf' }, { filePath: '/b.vcf' }],
+        undefined,
+        { bedFile: '/r.bed' }
+      ])
+    ).toEqual([
+      { domain: 'import', select: 'selectFiles', paths: ['/a.vcf', '/b.vcf'] },
+      { domain: 'import', select: 'selectBedFile', paths: ['/r.bed'] }
+    ])
+    expect(dialogPicksFor('batchImport', 'extractZip', ['/a.zip'])).toEqual([
+      { domain: 'batchImport', select: 'selectZip', paths: ['/a.zip'] }
+    ])
+    expect(dialogPicksFor('import', 'startMultiFile', ['case', [], undefined, undefined])).toEqual(
+      []
+    )
+    expect(dialogPicksFor('cases', 'list', [])).toEqual([])
   })
 })

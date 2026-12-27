@@ -35,6 +35,8 @@
 import type { Database as DatabaseType } from 'better-sqlite3-multiple-ciphers'
 import {
   CHECK_TABLE_EXISTS_SQL,
+  SUMMARY_IDS_BACK_SQL,
+  SUMMARY_IDS_KEPT_SQL,
   TOUCH_SUMMARY_CONTENT_SQL,
   variantSummaryInsertSql
 } from '../../shared/sql/cohort-summary-rebuild'
@@ -43,6 +45,7 @@ import {
   CLEAR_TEMP_TABLES_SQL,
   prepareRemovalStatements
 } from './cohort-summary-case-removal-sql'
+import { anchorHolds, setAnchor } from './compound-het-anchor'
 import { countRemovedCaseUniqueVariants } from './cohort-unique-variant-count'
 
 export interface CaseSummaryRemoval {
@@ -82,11 +85,17 @@ export function openCaseSummaryRemoval(db: DatabaseType): CaseSummaryRemoval | n
       s.captureGeneCoords.run(caseId)
     },
     afterDelete() {
+      const isAnchored = anchorHolds(db)
       s.markRecompute.run()
+      db.exec(SUMMARY_IDS_KEPT_SQL)
+      s.keepRecomputeIds.run()
       s.deleteRecomputeRows.run()
       s.decrementRows.run()
       s.dropEmptyRows.run()
       s.insertRecomputeRows.run()
+      db.exec(SUMMARY_IDS_BACK_SQL)
+      // The last row may have gone with the case, but no other has a new rowid.
+      if (isAnchored) setAnchor(db)
       s.applyRecomputedPerCaseFlags.run()
       s.countLostGeneCoords.run({ build: genomeBuild })
       s.decrementGenes.run({ build: genomeBuild })

@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Database from 'better-sqlite3-multiple-ciphers'
 import { DatabaseService } from '../../../src/main/database/DatabaseService'
+import { WrongPasswordError } from '../../../src/main/database/errors'
 import { LATEST_SQLITE_SCHEMA_VERSION } from '../../../src/main/database/migrations'
 import {
   migratePlaintextToEncryptedOffThread,
@@ -17,6 +18,7 @@ import {
 } from '../../../src/main/database/migrate-off-thread'
 import { PlaintextMigrationError } from '../../../src/main/database/plaintext-migration'
 import { COHORT_KEYSET_INDEX } from '../../../src/shared/sql/cohort-keyset'
+import { DATABASE_CONFIG } from '../../../src/shared/config'
 import { bundleWorker } from '../../utils/bundle-worker'
 
 const KEY = 'correct horse battery staple'
@@ -96,28 +98,43 @@ describe('migrateSqliteOffThread', () => {
     expect(indexExists(path, KEY)).toBe(true)
   })
 
-  it('reports a wrong key without touching the file (caller falls back to main)', async () => {
+  it('reports a wrong key without touching the file', async () => {
     const path = join(dir, 'encrypted.db')
     makeV36Database(path, KEY)
 
     const result = await migrateSqliteOffThread(path, 'wrong key')
 
     expect(result.ran).toBe(false)
-    expect(result.error).toMatch(/not a database/i)
+    expect(result.error).toBeInstanceOf(WrongPasswordError)
     expect(indexExists(path, KEY)).toBe(false)
   })
 
   it('creates a new database file with the standard page size', async () => {
     const path = join(dir, 'fresh.db')
-    const result = await migrateSqliteOffThread(path)
+    const result = await migrateSqliteOffThread(path, undefined, true)
     expect(result).toMatchObject({
       ran: true,
+      created: true,
       fromVersion: 0,
       toVersion: LATEST_SQLITE_SCHEMA_VERSION
     })
     const db = new Database(path, { readonly: true })
     expect(db.pragma('page_size', { simple: true })).toBe(8192)
     db.close()
+  })
+
+  it('creates none when it was only to open one, and overwrites none', async () => {
+    const path = join(dir, 'gone.db')
+    const { ran, error } = await migrateSqliteOffThread(path)
+    expect(ran).toBe(false)
+    expect(error).toMatchObject({ userMessage: DATABASE_CONFIG.MESSAGES.FILE_NOT_OPENED })
+    expect(existsSync(path)).toBe(false)
+
+    makeV36Database(path)
+    expect(await migrateSqliteOffThread(path, undefined, true)).toMatchObject({
+      created: false,
+      fromVersion: 36
+    })
   })
 
   it('is a no-op for in-memory databases', async () => {

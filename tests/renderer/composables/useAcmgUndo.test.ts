@@ -1,219 +1,237 @@
+/**
+ * Setting an ACMG class with Undo, over an in-memory database. A class that
+ * was never loaded is "unknown", not "none": restoring it as none once erased
+ * the stored one. Order and changes of the view: `annotation-writes.test.ts`.
+ */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createApp, h, provide } from 'vue'
-import { AppStateKey, createAppState } from '../../../src/renderer/src/composables/useAppState'
-import {
-  beginAnnotationRequest,
-  cacheSet,
-  ensurePerCaseSlotOwner,
-  resetAnnotationState,
-  setPerCaseByVariantId
-} from '../../../src/renderer/src/composables/annotation-cache'
-import type { CaseVariantAnnotation } from '../../../src/shared/types/database-entities'
+import { createApp } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
+import { useAcmgUndo } from '@renderer/composables/useAcmgUndo'
+import { _resetAnnotationsForTesting, useAnnotations } from '@renderer/composables/useAnnotations'
+import { AppStateKey, createAppState } from '@renderer/composables/useAppState'
+import { useSettingsStore } from '@renderer/stores/settingsStore'
+import { AnnotationDatabase } from '../helpers/annotation-database'
 
-const annotations = {
-  loadAnnotations: vi.fn(async () => {}),
-  getAcmgClassification: vi.fn(),
-  getGlobalAcmgClassification: vi.fn(),
-  getAcmgEvidence: vi.fn(),
-  getGlobalAcmgEvidence: vi.fn(),
-  setAcmgClassification: vi.fn(async () => true),
-  setGlobalAcmgClassification: vi.fn(async () => true),
-  setAcmgClassificationWithEvidence: vi.fn(async () => true),
-  setGlobalAcmgClassificationWithEvidence: vi.fn(async () => true)
-}
-vi.mock('../../../src/renderer/src/composables/useAnnotations', () => ({
-  useAnnotations: () => annotations
-}))
+const L = { chr: 'chr1', pos: 100, ref: 'A', alt: 'G' }
+const AT = ['chr1', 100, 'A', 'G'] as const
+const code = (name: string, strength: string) => ({ code: name, strength, confirmed: true })
+const EVIDENCE = JSON.stringify({
+  pathogenic: [code('PVS1', 'very_strong'), code('PS1', 'strong')],
+  benign: []
+})
+const BA1 = JSON.stringify({ pathogenic: [], benign: [code('BA1', 'stand_alone')] })
+/** A note alone does not decide the class, so a quick class may replace it. */
+const NOTE = '{"notes":"segregates"}'
 
-const { useAcmgUndo } = await import('../../../src/renderer/src/composables/useAcmgUndo')
+let db: AnnotationDatabase
+let snacks: Array<{ message: string; type?: string; undo?: () => void; undoText?: string }>
 
-type Snack = [string, string, { action?: { text: string; callback: () => void } }?]
-
-function mockPerCase(
-  caseId: number,
-  variantId: number,
-  extra: Partial<CaseVariantAnnotation> = {}
-): CaseVariantAnnotation {
-  return {
-    id: variantId,
-    case_id: caseId,
-    variant_id: variantId,
-    starred: 0,
-    acmg_classification: null,
-    acmg_evidence: null,
-    per_case_comment: null,
-    created_at: 0,
-    updated_at: 0,
-    ...extra
-  }
+function setup() {
+  const state = createAppState()
+  state.setSnackbarHandler((message, type, options) => {
+    const { action } = (options ?? {}) as { action?: { text: string; callback: () => void } }
+    snacks.push({ message, type, undo: action?.callback, undoText: action?.text })
+  })
+  const app = createApp({ render: () => null })
+  app.provide(AppStateKey, state)
+  const options = { genomeBuild: 'GRCh38' }
+  return app.runWithContext(() => ({ ...useAnnotations(options), ...useAcmgUndo(options) }))
 }
 
-function mountWithSnack(): { acmg: ReturnType<typeof useAcmgUndo>; snacks: Snack[] } {
-  const snacks: Snack[] = []
-  let acmg!: ReturnType<typeof useAcmgUndo>
-  const Child = {
-    setup() {
-      acmg = useAcmgUndo()
-      return () => null
-    }
-  }
-  createApp({
-    setup() {
-      const state = createAppState()
-      state.setSnackbarHandler((m, t, o) => snacks.push([m, t, o as Snack[2]]))
-      provide(AppStateKey, state)
-      return () => h(Child)
-    }
-  }).mount(document.createElement('div'))
-  return { acmg, snacks }
-}
+const inCase = (id = 42) => db.caseAnnotation(7, id)
+const everywhere = () => db.globalAnnotation('GRCh38', L)
 
-describe('useAcmgUndo', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    resetAnnotationState()
-    annotations.loadAnnotations.mockImplementation(async () => {})
-  })
+beforeEach(() => {
+  setActivePinia(createPinia())
+  _resetAnnotationsForTesting()
+  db = new AnnotationDatabase()
+  snacks = []
+})
 
-  it('offers Undo after a per-case class pick and restores the previous value', async () => {
-    setPerCaseByVariantId(
+describe('a class pick', () => {
+  it('offers Undo, which restores the previous class', async () => {
+    db.seedCase(7, 42, { acmg_classification: 'Uncertain significance' })
+    const acmg = setup()
+    await acmg.loadAnnotationsBatch(7, [{ id: 42, ...L }])
+    expect(await acmg.setAcmgClassification(7, 42, ...AT, 'Likely pathogenic')).toBe(true)
+    expect(db.api.annotations.upsertPerCase).toHaveBeenCalledWith(
       7,
       42,
-      mockPerCase(7, 42, { acmg_classification: 'Uncertain significance' }),
-      'chr1:100:A:G'
+      { acmg_classification: 'Likely pathogenic' },
+      { acmg_classification: ['Uncertain significance'], acmg_evidence: [null] }
     )
-    const { acmg, snacks } = mountWithSnack()
-
-    await acmg.setAcmgClassification(7, 42, 'chr1', 100, 'A', 'G', 'Likely pathogenic')
-
-    expect(annotations.setAcmgClassification).toHaveBeenCalledWith(
-      7,
-      42,
-      'chr1',
-      100,
-      'A',
-      'G',
-      'Likely pathogenic'
-    )
-    const [message, , options] = snacks[0]
-    expect(message).toBe('Classified as Likely pathogenic')
-    expect(options?.action?.text).toBe('Undo')
-
-    options!.action!.callback()
-    await Promise.resolve()
-    expect(annotations.setAcmgClassification).toHaveBeenLastCalledWith(
-      7,
-      42,
-      'chr1',
-      100,
-      'A',
-      'G',
-      'Uncertain significance'
-    )
-  })
-
-  it('restores previous evidence when undoing an evidence-backed change', async () => {
-    annotations.getGlobalAcmgClassification.mockReturnValue(null)
-    annotations.getGlobalAcmgEvidence.mockReturnValue(null)
-    const { acmg, snacks } = mountWithSnack()
-
-    await acmg.setGlobalAcmgClassificationWithEvidence(
-      'chr2',
-      5,
-      'C',
-      'T',
-      'Pathogenic',
-      '{"pathogenic":["PVS1","PS1"]}'
-    )
-    snacks[0][2]!.action!.callback()
-    await Promise.resolve()
-    expect(annotations.setGlobalAcmgClassificationWithEvidence).toHaveBeenLastCalledWith(
-      'chr2',
-      5,
-      'C',
-      'T',
-      null,
-      ''
-    )
-  })
-
-  // #486: the write failed and was rolled back; useAnnotations shows the error.
-  it('offers no Undo and no success message when the write failed', async () => {
-    setPerCaseByVariantId(
-      7,
-      42,
-      mockPerCase(7, 42, { acmg_classification: 'Uncertain significance' }),
-      'chr1:100:A:G'
-    )
-    annotations.setAcmgClassification.mockResolvedValueOnce(false)
-    const { acmg, snacks } = mountWithSnack()
-
-    const saved = await acmg.setAcmgClassification(7, 42, 'chr1', 100, 'A', 'G', 'Pathogenic')
-
-    expect(saved).toBe(false)
-    expect(snacks).toHaveLength(0)
-  })
-
-  it('shows no snackbar when the classification did not change', async () => {
-    setPerCaseByVariantId(1, 2, mockPerCase(1, 2, { acmg_classification: 'Benign' }), 'chrX:9:G:A')
-    const { acmg, snacks } = mountWithSnack()
-    await acmg.setAcmgClassification(1, 2, 'chrX', 9, 'G', 'A', 'Benign')
-    expect(snacks).toHaveLength(0)
-  })
-
-  it('shows plain success snackbar without Undo when prior per-case state is still unknown (batch load in flight)', async () => {
-    const { acmg, snacks } = mountWithSnack()
-
-    await acmg.setAcmgClassification(7, 42, 'chr1', 100, 'A', 'G', 'Benign')
-
-    expect(annotations.loadAnnotations).toHaveBeenCalledWith(7, 'chr1', 100, 'A', 'G', 42)
-    expect(snacks).toHaveLength(1)
-    expect(snacks[0][0]).toBe('Classified as Benign')
-    expect(snacks[0][1]).toBe('success')
-    expect(snacks[0][2]?.action).toBeUndefined()
-  })
-
-  it('does not leak sibling classification into Undo when classifying an unannotated sibling at the same coordinate', async () => {
-    beginAnnotationRequest(1, 'GRCh38')
-    const key = 'chr1:100:A:G'
-    const sibling11 = mockPerCase(1, 11, {
-      id: 1,
-      acmg_classification: 'Pathogenic',
-      acmg_evidence: '{"pathogenic":["PVS1"]}'
+    expect(snacks[0]).toMatchObject({
+      message: 'Classified as Likely pathogenic',
+      undoText: 'Undo'
     })
-    cacheSet(key, { global: null, perCase: sibling11 })
-    ensurePerCaseSlotOwner(key, 1, 11)
-    setPerCaseByVariantId(1, 11, sibling11, key)
+    snacks[0].undo!()
+    await vi.waitFor(() => expect(snacks.at(-1)?.message).toBe('ACMG change undone'))
+    expect(inCase()?.acmg_classification).toBe('Uncertain significance')
+  })
 
-    annotations.loadAnnotations.mockImplementation(
-      async (
-        caseId: number,
-        _chr: string,
-        _pos: number,
-        _ref: string,
-        _alt: string,
-        vid?: number
-      ) => {
-        if (vid === 12) setPerCaseByVariantId(caseId, 12, null, key)
-      }
+  it('restores the previous global class and evidence, both unset', async () => {
+    useSettingsStore().userName = 'Dr Test'
+    const acmg = setup()
+    await acmg.setGlobalAcmgClassificationWithEvidence(...AT, 'Pathogenic', EVIDENCE)
+    expect(db.api.annotations.upsertGlobal).toHaveBeenCalledWith(
+      ...AT,
+      { acmg_classification: 'Pathogenic', acmg_evidence: EVIDENCE, user_name: 'Dr Test' },
+      'GRCh38',
+      { acmg_classification: [null], acmg_evidence: [null] }
     )
+    expect(everywhere()).toMatchObject({
+      acmg_classification: 'Pathogenic',
+      acmg_evidence: EVIDENCE
+    })
+    snacks[0].undo!()
+    await vi.waitFor(() => expect(everywhere()?.acmg_classification).toBeNull())
+    expect(everywhere()?.acmg_evidence).toBeNull()
+  })
 
-    const { acmg, snacks } = mountWithSnack()
-    await acmg.setAcmgClassification(1, 12, 'chr1', 100, 'A', 'G', 'Benign')
-
-    expect(annotations.loadAnnotations).toHaveBeenCalledWith(1, 'chr1', 100, 'A', 'G', 12)
-    expect(snacks).toHaveLength(1)
-    snacks[0][2]!.action!.callback()
-    await Promise.resolve()
-
-    expect(annotations.setAcmgClassification).toHaveBeenLastCalledWith(
-      1,
-      12,
-      'chr1',
-      100,
-      'A',
-      'G',
-      null
+  // Its Undo would take back the later class instead.
+  it('offers no Undo once a later pick of the row is already shown', async () => {
+    const acmg = setup()
+    await acmg.loadAnnotationsBatch(7, [{ id: 42, ...L }])
+    db.hold = (name) => name === 'upsertPerCase'
+    const first = acmg.setAcmgClassification(7, 42, ...AT, 'Pathogenic')
+    await vi.waitFor(() => expect(db.open).toHaveLength(1))
+    db.hold = () => false
+    const second = acmg.setAcmgClassification(7, 42, ...AT, 'Benign')
+    await vi.waitFor(() =>
+      expect(acmg.getCaseAnnotation(7, 42)?.acmg_classification).toBe('Benign')
     )
+    db.open[0].answer()
+    expect(await Promise.all([first, second])).toEqual([true, true])
+    expect(snacks.map((s) => s.message)).toEqual(['Classified as Benign'])
+    snacks[0].undo!()
+    await vi.waitFor(() => expect(inCase()?.acmg_classification).toBe('Pathogenic'))
+  })
+
+  // #486
+  it('offers no Undo and reports no success when the write failed', async () => {
+    db.refuse = (name) => name === 'upsertPerCase'
+    expect(await setup().setAcmgClassification(7, 42, ...AT, 'Pathogenic')).toBe(false)
+    expect(snacks).toEqual([
+      expect.objectContaining({ message: expect.stringContaining('not saved'), undo: undefined })
+    ])
+  })
+
+  it('shows no snackbar when the class did not change', async () => {
+    db.seedCase(7, 42, { acmg_classification: 'Benign' })
+    await setup().setAcmgClassification(7, 42, ...AT, 'Benign')
+    expect(snacks).toEqual([])
+  })
+
+  it('leaves a sibling on the same locus out of it, also in Undo', async () => {
+    db.seedCase(7, 11, { acmg_classification: 'Pathogenic', acmg_evidence: EVIDENCE })
+    const acmg = setup()
+    await acmg.loadAnnotationsBatch(7, [{ ...L, id: 11 }])
+    await acmg.setAcmgClassification(7, 42, ...AT, 'Benign')
+    snacks[0].undo!()
+    await vi.waitFor(() => expect(inCase()?.acmg_classification).toBeNull())
+    expect(inCase(11)?.acmg_classification).toBe('Pathogenic')
+  })
+})
+
+describe('before the annotations were loaded', () => {
+  const PLACES = ['case', 'global'] as const
+  const pick = (
+    acmg: ReturnType<typeof setup>,
+    where: (typeof PLACES)[number],
+    evidence?: string
+  ) =>
+    where === 'case'
+      ? evidence === undefined
+        ? acmg.setAcmgClassification(7, 42, ...AT, 'Benign')
+        : acmg.setAcmgClassificationWithEvidence(7, 42, ...AT, 'Benign', evidence)
+      : evidence === undefined
+        ? acmg.setGlobalAcmgClassification(...AT, 'Benign')
+        : acmg.setGlobalAcmgClassificationWithEvidence(...AT, 'Benign', evidence)
+  const seed = (updates: Record<string, unknown>): void => {
+    db.seedCase(7, 42, updates)
+    db.seedGlobal('GRCh38', L, updates)
+  }
+  const stored = (where: (typeof PLACES)[number]) => (where === 'case' ? inCase() : everywhere())
+
+  it.each(PLACES)('a class the user has not seen is shown first (%s)', async (where) => {
+    seed({ acmg_classification: 'Pathogenic', acmg_evidence: NOTE })
+    const acmg = setup()
+    expect(await pick(acmg, where)).toBe(false)
+    expect(stored(where)?.acmg_classification).toBe('Pathogenic')
+    expect(snacks).toEqual([
+      expect.objectContaining({
+        message:
+          'This variant already has the class Pathogenic, which was not shown yet. ' +
+          'Your choice was not saved; choose again to replace it.',
+        type: 'error'
+      })
+    ])
+    const shown = where === 'case' ? acmg.getCaseAnnotation(7, 42) : acmg.getGlobalAnnotation(...AT)
+    expect(shown?.acmg_classification).toBe('Pathogenic')
+
+    expect(await pick(acmg, where)).toBe(true)
+    snacks.at(-1)!.undo!()
+    await vi.waitFor(() => expect(stored(where)?.acmg_classification).toBe('Pathogenic'))
+  })
+
+  it.each(PLACES)('evidence replaces none that was not seen (%s)', async (where) => {
+    seed({ acmg_classification: 'Pathogenic', acmg_evidence: EVIDENCE })
+    const acmg = setup()
+    expect(await pick(acmg, where, BA1)).toBe(false)
+    expect(stored(where)?.acmg_evidence).toBe(EVIDENCE)
+
+    expect(await pick(acmg, where, BA1)).toBe(true)
+    snacks.at(-1)!.undo!()
+    await vi.waitFor(() =>
+      expect(stored(where)).toMatchObject({
+        acmg_classification: 'Pathogenic',
+        acmg_evidence: EVIDENCE
+      })
+    )
+  })
+
+  it.each(PLACES)('a variant without a class gets it at once (%s)', async (where) => {
+    seed({ starred: true, acmg_evidence: NOTE })
+    expect(await pick(setup(), where)).toBe(true)
+    expect(stored(where)).toMatchObject({ acmg_classification: 'Benign', starred: 1 })
+  })
+
+  it.each(['class', 'evidence'])('writes no %s when the load failed', async (kind) => {
+    db.seedGlobal('GRCh38', L, { acmg_classification: 'Pathogenic', acmg_evidence: EVIDENCE })
+    db.refuse = (name) => name === 'batchGet'
+    const acmg = setup()
+    const saved =
+      kind === 'class'
+        ? await acmg.setGlobalAcmgClassification(...AT, 'Benign')
+        : await acmg.setGlobalAcmgClassificationWithEvidence(...AT, 'Benign', BA1)
+    expect(saved).toBe(false)
+    expect(db.writes).toEqual([])
+    expect(snacks).toEqual([
+      expect.objectContaining({
+        message: expect.stringContaining('not changed'),
+        type: 'error',
+        undo: undefined
+      })
+    ])
+  })
+
+  it('refuses a class that would contradict the stored evidence', async () => {
+    db.seedCase(7, 42, { acmg_classification: 'Pathogenic', acmg_evidence: EVIDENCE })
+    expect(await setup().setAcmgClassification(7, 42, ...AT, 'Benign')).toBe(false)
+    expect(db.writes).toEqual([])
+    expect(snacks[0].message).toMatch(/evidence/i)
+  })
+
+  it('does not take a pending star for a loaded row, and keeps the star', async () => {
+    db.seedCase(7, 42, { acmg_classification: 'Pathogenic', acmg_evidence: NOTE })
+    db.hold = (name) => name === 'upsertPerCase'
+    const acmg = setup()
+    const star = acmg.toggleStar(7, 42, ...AT)
+    const saved = acmg.setAcmgClassification(7, 42, ...AT, 'Benign')
+    await vi.waitFor(() => expect(db.open).toHaveLength(1))
+    db.hold = () => false
+    db.open[0].answer()
+    expect(await Promise.all([star, saved])).toEqual([true, false])
+    expect(inCase()).toMatchObject({ acmg_classification: 'Pathogenic', starred: 1 })
   })
 })

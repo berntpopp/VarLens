@@ -143,7 +143,7 @@ describe('HpoTermSelector', () => {
         [{ hpoId: 'HP:0001252', hpoLabel: 'Hypotonia', excluded: false, key: true }],
         [{ hpoId: 'HP:0000252', hpoLabel: 'Microcephaly', excluded: false, key: false }]
       ])
-      expect(w.emitted('remove:term')).toEqual([['HP:0001250']])
+      expect(w.emitted('remove:term')).toEqual([['HP:0001250', undefined]])
     })
 
     it('sets status from the chip menu', async () => {
@@ -157,8 +157,10 @@ describe('HpoTermSelector', () => {
       ]
       const item = items.find((el) => el.textContent?.includes('Excluded (examined, absent)'))
       ;(item as HTMLElement).click()
-      expect(w.emitted('update:term')).toEqual([
-        [{ hpoId: 'HP:0001252', hpoLabel: 'Hypotonia', excluded: true, key: false }]
+      // With what the menu showed: only that is replaced.
+      const shown = { excluded: false, key: false }
+      expect(w.emitted('update:term')).toMatchObject([
+        [{ hpoId: 'HP:0001252', hpoLabel: 'Hypotonia', excluded: true, key: false, shown }]
       ])
     })
 
@@ -270,5 +272,28 @@ describe('HpoTermSelector', () => {
         expect(added(w)[0].excluded).toBe(false)
       })
     })
+  })
+
+  // By mouse, the next menu opens before the one that was open has closed.
+  it('keeps what the next menu showed when the one before it closes', async () => {
+    window.api = createMockApi()
+    const term = (id: number, hpo_id: string): CaseHpoTerm =>
+      ({ id, case_id: 1, hpo_id, hpo_label: hpo_id, excluded: false, key: false }) as CaseHpoTerm
+    const terms = [term(1, 'HP:0001250'), term(2, 'HP:0000252')]
+    const wrapper = mount(HpoTermSelector, {
+      props: { modelValue: terms },
+      global: { plugins: [createVuetify({ components, directives })] },
+      attachTo: document.body
+    })
+    const [first, second] = wrapper.findAllComponents(components.VMenu)
+    first.vm.$emit('update:modelValue', true)
+    second.vm.$emit('update:modelValue', true)
+    first.vm.$emit('update:modelValue', false)
+    await wrapper.setProps({ modelValue: [terms[0], { ...terms[1], key: true }] })
+    await wrapper.find('[data-testid="hpo-chip-HP:0000252"]').trigger('keydown', { key: 'Delete' })
+    expect(wrapper.emitted('remove:term')).toEqual([
+      ['HP:0000252', expect.objectContaining({ key: false })]
+    ])
+    wrapper.unmount()
   })
 })

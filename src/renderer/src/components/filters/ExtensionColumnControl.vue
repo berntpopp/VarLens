@@ -5,6 +5,7 @@
       :is="CONTROLS[column.kind] ?? TextFilterControl"
       :model-value="modelValue"
       :meta="meta"
+      :column-key="column.dottedKey"
       @update:model-value="emit('update:modelValue', $event)"
     />
   </div>

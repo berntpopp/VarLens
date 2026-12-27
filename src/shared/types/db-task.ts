@@ -9,6 +9,8 @@
 
 /** All valid read-only task types handled by the db-worker */
 export type DbTaskType =
+  // A read of session-reads.ts, by its name and arguments
+  | 'read'
   // Variants
   | 'variants:query'
   | 'variants:filterOptions'

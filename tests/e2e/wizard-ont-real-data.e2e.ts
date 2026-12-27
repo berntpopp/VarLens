@@ -28,12 +28,12 @@
 import {
   test,
   expect,
-  _electron as electron,
   type ElectronApplication,
   type Page
 } from '@playwright/test'
 import { existsSync, readdirSync } from 'fs'
 import { join } from 'path'
+import { enrollImportPaths, launchSeededApp } from './helpers/seeded-app'
 
 const ONT_DIR = process.env.ONT_TEST_DATA_DIR ?? ''
 
@@ -71,14 +71,9 @@ test.beforeAll(async () => {
     )
   }
 
-  app = await electron.launch({
-    args: ['./out/main/index.js'],
-    env: {
-      ...process.env,
-      NODE_ENV: 'production'
-    }
-  })
+  app = await launchSeededApp('database')
   window = await app.firstWindow()
+  await enrollImportPaths(app, window, [SV_VCF, CNV_VCF, STR_VCF])
   await window.waitForSelector('.v-application', { timeout: 15000 })
 
   const disclaimerBtn = window.locator('button:has-text("I Understand")')
@@ -123,7 +118,7 @@ test('Step 1: Take initial app screenshot', async () => {
 
 test('Step 2: Open VCF Import Wizard from toolbar menu', async () => {
   // Click the settings/cog menu in the toolbar
-  const settingsBtn = window.locator('[aria-label*="ettings"], button:has(i.mdi-cog)').first()
+  const settingsBtn = window.locator('[data-testid="app-settings-menu"]').first()
   let clicked = false
   if ((await settingsBtn.count()) > 0) {
     await settingsBtn.click()

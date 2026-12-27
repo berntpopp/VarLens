@@ -74,3 +74,29 @@ export function cohortSortExpression(
     ? 'carrier_count'
     : COHORT_FREQUENCY_SQL
 }
+
+/** What the cohort lists of a summary row `cvs`, from {@link COHORT_SUMMARY_WITH_FREQUENCY_FROM}. */
+export const COHORT_LISTING_COLUMNS = `cvs.chr,
+  cvs.pos,
+  cvs.ref,
+  cvs.alt,
+  cvs.gene_symbol,
+  cvs.cdna,
+  cvs.aa_change,
+  cvs.carrier_count,
+  COALESCE(bt.total, 0) AS total_cases,
+  ${COHORT_FREQUENCY_SQL} AS cohort_frequency,
+  cvs.het_count,
+  cvs.hom_count,
+  cvs.variant_type,
+  cvs.genome_build,
+  cvs.consequence,
+  cvs.func,
+  cvs.clinvar,
+  cvs.gnomad_af,
+  cvs.cadd AS cadd_phred,
+  cvs.transcript,
+  cvs.omim_mim_number AS omim_id,
+  cvs.end_pos,
+  cvs.sv_type,
+  cvs.sv_length`

@@ -13,22 +13,23 @@ import { z } from 'zod'
 import { resolveSortColumn } from '../../main/database/variant-filter/sortable-columns'
 
 import { GenomeBuildArgSchema, VariantKeysSchema } from '../../shared/api/schemas/annotations'
+import { AnalysisGroupUpdateSchema } from '../../shared/api/schemas/analysis-groups'
 import { CaseCommentInvokeBodySchemas } from '../../shared/api/schemas/case-comments'
 import {
   CaseSetCohortsSchema,
-  CohortNameSchema,
   CohortUpdateSchema,
   DataInfoUpsertSchema,
+  ExternalIdDeleteSchema,
   ExternalIdUpsertSchema,
   HpoTermAssignSchema,
   HpoTermFlagsSchema,
+  HpoTermRemoveSchema,
   MetadataUpsertSchema
 } from '../../shared/api/schemas/case-metadata'
 import { CaseMetricInvokeBodySchemas } from '../../shared/api/schemas/case-metrics'
 import { TagsInvokeBodySchemas, VariantTagSetSchema } from '../../shared/api/schemas/tags'
 import { VariantSearchQuerySchema } from '../../shared/api/schemas/variants'
 import {
-  AnalysisGroupUpdateSchema,
   FilterPresetCreateSchema,
   FilterPresetReorderSchema,
   FilterPresetUpdateSchema,
@@ -65,12 +66,8 @@ export const AUTO_ROUTE_ARG_SCHEMAS: Readonly<Record<string, z.ZodType<unknown[]
       .min(1)
       .max(MAX_LIST)
   ]),
-
   'case-metadata:get': oneId,
   'case-metadata:listCohorts': none,
-  'case-metadata:getCohortByName': z.tuple([CohortNameSchema]),
-  'case-metadata:getCaseCohorts': oneId,
-  'case-metadata:getHpoTerms': oneId,
   'case-metadata:getDataInfo': oneId,
   'case-metadata:listExternalIds': oneId,
   'case-metadata:distinctHpoTerms': none,
@@ -90,14 +87,14 @@ export const AUTO_ROUTE_ARG_SCHEMAS: Readonly<Record<string, z.ZodType<unknown[]
     // Absent or JSON `null`: no flags, so an existing term keeps its status.
     HpoTermFlagsSchema.nullish().transform((flags) => flags ?? undefined)
   ]),
-  'case-metadata:removeHpoTerm': z.tuple([id, HpoTermAssignSchema.shape.hpoId]),
+  'case-metadata:removeHpoTerm': z.tuple([id, HpoTermRemoveSchema.shape.hpoId]),
   'case-metadata:upsertDataInfo': z.tuple([id, DataInfoUpsertSchema]),
   'case-metadata:upsertExternalId': z.tuple([
     id,
     ExternalIdUpsertSchema.shape.idType,
     ExternalIdUpsertSchema.shape.idValue
   ]),
-  'case-metadata:deleteExternalId': z.tuple([id, ExternalIdUpsertSchema.shape.idType]),
+  'case-metadata:deleteExternalId': z.tuple([id, ExternalIdDeleteSchema.shape.idType]),
 
   'variants:typeCounts': oneId,
   'variants:typesPresent': z.tuple([TypesPresentPayloadSchema]),
@@ -129,7 +126,6 @@ export const AUTO_ROUTE_ARG_SCHEMAS: Readonly<Record<string, z.ZodType<unknown[]
   'tags:setVariantTags': z.tuple([id, id, VariantTagSetSchema.shape.tagIds.max(MAX_LIST)]),
 
   'annotations:getPerCase': twoIds,
-  'annotations:deletePerCase': twoIds,
   'annotations:batchGet': z.tuple([
     id.nullable(),
     VariantKeysSchema.max(MAX_LIST),

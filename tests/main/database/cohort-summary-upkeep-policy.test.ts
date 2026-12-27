@@ -127,10 +127,10 @@ describe('import summary session: merge per file or rebuild once', () => {
     expect(rebuilds).toBe(0)
   })
 
-  it('defers to rebuild when idx_variants_chr_pos_ref_alt is missing without recreating index mid-batch (#612)', () => {
+  it('defers to rebuild when idx_variants_coord_case is missing without recreating index mid-batch (#612)', () => {
     const session = openSession(DEFAULT_UPKEEP_POLICY.minSummaryRows)
     // Simulate import-worker dropping the coordinate index for a bulk import
-    db().exec('DROP INDEX IF EXISTS idx_variants_chr_pos_ref_alt')
+    db().exec('DROP INDEX IF EXISTS idx_variants_coord_case')
 
     session.addCase(importCase('f-no-idx', 100, 10), 0)
 
@@ -140,7 +140,7 @@ describe('import summary session: merge per file or rebuild once', () => {
     expect(
       db()
         .prepare(
-          "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_variants_chr_pos_ref_alt'"
+          "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_variants_coord_case'"
         )
         .get()
     ).toBeUndefined()

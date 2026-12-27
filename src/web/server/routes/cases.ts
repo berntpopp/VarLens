@@ -1,4 +1,4 @@
-import type { FastifyRequest } from 'fastify'
+import type { FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 
 import { ForbiddenError } from '../../../main/ipc/errors'
@@ -9,6 +9,8 @@ import { ErrorCode, type SerializableError } from '../../../shared/types/errors'
 import { CaseIdSchema, CaseSearchParamsSchema } from '../../../shared/types/ipc-schemas'
 import { CaseNotFoundError } from '../jobs/case-delete-jobs'
 import { WEB_EVENT_COHORT_SUMMARY_REBUILT } from '../web-event-types'
+import { caseDeleteRuns } from '../web-runs'
+import { acceptRun, runStatusHandler } from './accept-run'
 import type { DispatcherDeps, OverrideHandler } from './types'
 
 const CaseIdArraySchema = z.array(z.number().int().positive()).min(1).max(10_000)
@@ -38,14 +40,29 @@ function assertMayDeleteAll(request: FastifyRequest, target: CaseDeleteTarget): 
   )
 }
 
-/** Start the background `case_delete` job and wait for it (blocking variants). */
-async function runDeleteJob(
-  deps: DispatcherDeps,
+/** Start the background `case_delete` job as a run whose outcome is read later. */
+function acceptDelete(
   target: CaseDeleteTarget,
-  userId: number | undefined
-): Promise<number> {
-  const handle = deps.jobs!.caseDelete.start(target, userId)
-  return (await handle.result).deleted
+  { runId, check }: { runId: unknown; check?: () => Promise<unknown> },
+  request: FastifyRequest,
+  reply: FastifyReply,
+  deps: DispatcherDeps
+): Promise<unknown> {
+  return acceptRun(
+    {
+      key: 'cases:delete',
+      runs: caseDeleteRuns,
+      runId,
+      check,
+      start: (userId) => {
+        const handle = deps.jobs!.caseDelete.start(target, userId)
+        return handle.result.then((result) => ({ result }))
+      }
+    },
+    request,
+    reply,
+    deps
+  )
 }
 
 /**
@@ -55,7 +72,11 @@ async function runDeleteJob(
  *   cases:startDelete(target) → { jobId }  returns immediately; progress via
  *                                         `jobs:changed` SSE, cancel via
  *                                         `jobs:cancel`
- *   cases:delete / deleteBatch / deleteAll  run the same job and wait for it
+ *   cases:delete / deleteBatch / deleteAll  run the same job; the call answers
+ *                                         with a run id, and the number of
+ *                                         deleted cases or the error follows
+ *                                         by event or `cases:statusOfDelete`
+ *                                         (the web client waits for it)
  *
  * Deleting all cases (`deleteAll`, `startDelete({ mode: 'all' })`) is
  * admin-only: 403 FORBIDDEN for other roles.
@@ -115,26 +136,27 @@ export function buildCasesOverrides(): Record<string, OverrideHandler> {
           return { error: 'invalid-case-id', message: 'Invalid case id' }
         }
 
-        const userId = request.session?.user?.id
-        if (deps.jobs !== undefined) {
-          try {
-            await deps.jobs.caseDelete.assertDeletable(validated.data)
-          } catch (error) {
-            if (!(error instanceof CaseNotFoundError)) throw error
-            reply.code(404)
-            return notFound(error.message)
+        const { jobs } = deps
+        if (jobs !== undefined) {
+          const check = async (): Promise<unknown> => {
+            try {
+              await jobs.caseDelete.assertDeletable(validated.data)
+              return undefined
+            } catch (error) {
+              if (!(error instanceof CaseNotFoundError)) throw error
+              reply.code(404)
+              return notFound(error.message)
+            }
           }
-          await runDeleteJob(deps, { mode: 'ids', ids: [validated.data] }, userId)
-          return undefined
+          const target = { mode: 'ids' as const, ids: [validated.data] }
+          return acceptDelete(target, { runId: args[1], check }, request, reply, deps)
         }
 
         const result = await deps.session
           .getWriteExecutor()
           .execute({ type: 'cases:delete', params: [validated.data] } as StorageWriteTask)
-        if (userId !== undefined) {
-          deps.events.publish(userId, WEB_EVENT_COHORT_SUMMARY_REBUILT, { is_stale: true })
-          deps.events.publish(userId, WEB_EVENT_COHORT_SUMMARY_REBUILT, { is_stale: false })
-        }
+        deps.events.publish(undefined, WEB_EVENT_COHORT_SUMMARY_REBUILT, { is_stale: true })
+        deps.events.publish(undefined, WEB_EVENT_COHORT_SUMMARY_REBUILT, { is_stale: false })
         return result
       }
     },
@@ -146,19 +168,23 @@ export function buildCasesOverrides(): Record<string, OverrideHandler> {
           reply.code(parsed.success ? 501 : 400)
           return badRequest('invalid case ids')
         }
-        return runDeleteJob(deps, { mode: 'ids', ids: parsed.data }, request.session?.user?.id)
+        const target = { mode: 'ids' as const, ids: parsed.data }
+        return acceptDelete(target, { runId: args[1] }, request, reply, deps)
       }
     },
 
     'cases:deleteAll': {
-      async handle(_args, request, reply, deps) {
+      async handle(args, request, reply, deps) {
         if (deps.jobs === undefined) {
           reply.code(501)
           return badRequest('background case deletion is not available')
         }
         assertMayDeleteAll(request, { mode: 'all' })
-        return runDeleteJob(deps, { mode: 'all' }, request.session?.user?.id)
+        return acceptDelete({ mode: 'all' }, { runId: args[0] }, request, reply, deps)
       }
-    }
+    },
+
+    // Web only: where a deletion stands, for a client that missed the event.
+    'cases:statusOfDelete': runStatusHandler(caseDeleteRuns)
   }
 }

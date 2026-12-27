@@ -13,11 +13,11 @@
 import {
   test,
   expect,
-  _electron as electron,
   type ElectronApplication,
   type Page
 } from '@playwright/test'
 import { resolve } from 'path'
+import { launchSeededApp } from './helpers/seeded-app'
 
 const VCF_DIR = resolve(__dirname, '../test-data/vcf')
 
@@ -25,13 +25,7 @@ let app: ElectronApplication
 let window: Page
 
 test.beforeAll(async () => {
-  app = await electron.launch({
-    args: ['./out/main/index.js'],
-    env: {
-      ...process.env,
-      NODE_ENV: 'production'
-    }
-  })
+  app = await launchSeededApp('database')
   window = await app.firstWindow()
   await window.waitForSelector('.v-application', { timeout: 15000 })
 
@@ -289,11 +283,10 @@ test('Visual: select CNV case and verify CNV tab appears', async () => {
     fullPage: true
   })
 
-  // Check for Copy Number column header
-  const cnColumn = window.locator('th').filter({ hasText: 'Copy Number' })
-  const cnColumnCount = await cnColumn.count()
-  console.log(`Copy Number column visible: ${cnColumnCount}`)
-  expect(cnColumnCount).toBeGreaterThan(0)
+  // The CNV column set has End and no Ref; Copy Number is auto-hidden at this width.
+  const headers = window.locator('.v-main th:visible')
+  await expect(headers.filter({ hasText: 'End' })).toHaveCount(1)
+  await expect(headers.filter({ hasText: /^Ref$/ })).toHaveCount(0)
 })
 
 test('Backend: STR case has disease, inheritance, and status fields populated', async () => {

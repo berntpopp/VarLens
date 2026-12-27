@@ -24,6 +24,8 @@ Store credentials in the operating system credential store where available. Do n
 
 VarLens keeps its audit trail (clinical change history, logins, API access) in a shared `varlens_audit` schema, separate from the per-project workspace schemas. Audit rows therefore survive the deletion of a project schema, and the table rejects `UPDATE`, `DELETE`, and `TRUNCATE` through database triggers. In the VarLens web UI, audit-log entries are visible to administrator accounts only.
 
+Entries for API writes and exports name what they acted on by numeric id (`case_id`, `variant_id`, `object_id`), never by name or content; every deleted case has its own entry. An id outlives the case it belonged to, so keep a list of case ids and names outside VarLens if you need to look up deleted cases.
+
 Protection comes in two tiers, and the difference matters for compliance claims:
 
 | Tier | Applied by | Protects against |
@@ -54,6 +56,12 @@ VARLENS_AUDIT_ACCESS_RETENTION_DAYS=730 \
 The defaults (10 years for clinical change events, 2 years for access/login events) are starting points, not legal advice: **retention periods are your organization's data-protection policy and must be confirmed by your data-protection officer** before the script is put on a schedule. Scheduling (cron, systemd timer, or your platform's job runner) is the operator's choice.
 
 Include the `varlens_audit` schema in backups; it is not covered by per-workspace schema dumps.
+
+## Upgrading
+
+The first connection of a new VarLens version upgrades the schema. Update every web server and every desktop app that uses the workspace at the same time, and stop the old servers before the new one starts. After an upgrade, an older version can still show cases, but it may refuse to import, to switch a transcript or to confirm a genome build, with a database error. Nothing is stored in that case.
+
+Make a backup before you upgrade; a schema cannot be taken back to an older version.
 
 ## SSL and Certificates
 
@@ -102,8 +110,11 @@ Example schema restore:
 
 ```bash
 createdb varlens_restore
-pg_restore --dbname=varlens_restore --schema=workspace_a varlens-workspace-a.dump
+psql --dbname=varlens_restore --command='CREATE EXTENSION pgcrypto' --command='CREATE EXTENSION pg_trgm'
+pg_restore --exit-on-error --dbname=varlens_restore varlens-workspace-a.dump
 ```
+
+A schema dump does not contain the two extensions the workspace uses, so create them first. Do not pass `--schema` to `pg_restore`: it would leave out the schema definition itself and the `varlens_audit` schema. A dump of the full database contains the extensions and needs only the `createdb` and `pg_restore` steps.
 
 After restoring:
 
@@ -127,6 +138,14 @@ Suggested starting points:
 | Managed PostgreSQL with strict limits | Coordinate pool size with the service connection cap |
 
 If PgBouncer or another pooler is used, prefer session pooling unless VarLens has been verified in your environment with transaction pooling. Transaction pooling can break workflows that depend on session state, temporary settings, prepared statements, advisory locks, or per-session timeouts.
+
+VarLens sends its timeouts as connection parameters, which PgBouncer refuses unless they are listed:
+
+```ini
+ignore_startup_parameters = statement_timeout,lock_timeout,idle_in_transaction_session_timeout
+```
+
+PgBouncer then drops them, so set the same limits for the application role on the server, for example with `ALTER ROLE varlens_app SET statement_timeout = '30s'`. VarLens also turns JIT compilation off with a `SET` when it opens a pooled connection. With transaction pooling that setting can stay on another server connection; this affects speed only, never results.
 
 Set conservative timeouts so stuck queries fail predictably:
 

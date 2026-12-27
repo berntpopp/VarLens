@@ -3,23 +3,33 @@
  *
  * Events are hints on top of pollable APIs (parity spec §4.5, Limin L10):
  *
- * - Every event carries an `id:` (`<bootId>.<seq>`). A bounded in-memory ring
- *   lets a reconnecting `EventSource` resume via `Last-Event-ID`; when the gap
- *   cannot be filled (server restart, ring overflow) the stream sends
- *   `events:resync` so clients re-poll.
- * - A comment heartbeat every 15 s keeps proxies from idling the stream out.
+ * - Every event carries an `id:` (`<bootId>.<seq>`), and a stream starts with
+ *   the current one. A bounded in-memory ring lets a reconnecting `EventSource`
+ *   resume via `Last-Event-ID`; when the gap cannot be filled (server restart,
+ *   ring overflow) the stream sends `events:resync` so clients re-poll.
+ * - A heartbeat event every 15 s keeps proxies from idling the stream out, and
+ *   tells the page that the connection is alive.
  * - On every heartbeat the stream re-validates its session against the live
  *   user row (deactivation, password reset, role change). An invalid session,
  *   a logout of the same browser session (`closeSession`) or an admin action
  *   on the user (`closeUser`) ends the stream with `session:revoked`.
- * - Audience: an event goes to one user, or to one user plus every admin
- *   (job snapshots: admins see all jobs). Admin status is re-read on
- *   revalidation, so a demoted admin stops receiving other users' jobs.
+ * - A stream that ends without `session:revoked` invites the browser to come
+ *   back: after the user's own password change (`reopenSession`, the new cookie
+ *   is checked on reconnect) and at server shutdown (`closeAll`).
+ * - Audience: an event goes to one user, to one user plus every admin (job
+ *   snapshots: admins see all jobs), or to everyone signed in. Admin status is
+ *   re-read on revalidation, so a demoted admin stops receiving other users'
+ *   jobs.
+ * - Hints to everyone that shared rows changed (`publishHint`) can come in any
+ *   number, so they have a ring of their own: they never push another event out
+ *   of the replay. When hints themselves are lost, one of each type that covers
+ *   all of that type takes their place, and nobody needs a resync.
  */
 import { randomBytes } from 'node:crypto'
 
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 
+import { EVENTS_HEARTBEAT } from '../../shared/ipc/domains/jobs'
 import { ErrorCode } from '../../shared/types/errors'
 
 export interface WebEvent {
@@ -42,10 +52,13 @@ interface StoredEvent extends WebEvent {
   broadcast?: boolean
 }
 
+/** Why the hub ends a stream; only `revoked` tells the browser to stay away. */
+export type StreamCloseReason = 'revoked' | 'reopen' | 'shutdown'
+
 interface Subscription {
   viewer: EventViewer
   listener: (event: WebEvent) => void
-  close: () => void
+  close: (reason: StreamCloseReason) => void
 }
 
 export const EVENT_RESYNC = 'events:resync'
@@ -53,22 +66,32 @@ export const EVENT_SESSION_REVOKED = 'session:revoked'
 export const MAX_EVENT_BUFFER_BYTES = 1024 * 1024
 const DEFAULT_RING_SIZE = 1000
 
+/** The latest events of one kind, and where the ones before them ended. */
+interface EventRing {
+  events: StoredEvent[]
+  /** Sequence number of the newest event that is no longer kept. */
+  lostUpTo: number
+}
+
 export class WebEventHub {
   readonly bootId = randomBytes(6).toString('hex')
   private seq = 0
-  private readonly ring: StoredEvent[] = []
+  private readonly ring: EventRing = { events: [], lostUpTo: 0 }
+  private readonly hints: EventRing = { events: [], lostUpTo: 0 }
+  /** For each type of hint, the payload that covers every hint of that type. */
+  private readonly coveringHints = new Map<string, unknown>()
   private readonly subscriptions = new Set<Subscription>()
 
   constructor(private readonly ringSize = DEFAULT_RING_SIZE) {}
 
   /**
-   * Subscribe a stream. `close` is invoked when the hub revokes the
-   * subscription (logout / user revoked); the returned function unsubscribes.
+   * Subscribe a stream. `close` is invoked when the hub ends the subscription;
+   * the returned function unsubscribes.
    */
   subscribe(
     viewer: EventViewer,
     listener: (event: WebEvent) => void,
-    close: () => void = () => undefined
+    close: (reason: StreamCloseReason) => void = () => undefined
   ): () => void {
     const subscription: Subscription = { viewer, listener, close }
     this.subscriptions.add(subscription)
@@ -79,12 +102,28 @@ export class WebEventHub {
 
   /** Event for one user, or broadcast to all if userId is undefined. */
   publish(userId: number | undefined, type: string, payload: unknown): void {
-    this.emit({ userId, admins: false, type, payload, broadcast: userId === undefined })
+    this.emit(this.ring, {
+      userId,
+      admins: false,
+      type,
+      payload,
+      broadcast: userId === undefined
+    })
+  }
+
+  /**
+   * Tells everyone signed in that shared rows changed. `coveringAll` stands in
+   * for hints of this type that a reconnecting stream missed and that are no
+   * longer kept.
+   */
+  publishHint(type: string, payload: unknown, coveringAll: unknown): void {
+    this.coveringHints.set(type, coveringAll)
+    this.emit(this.hints, { userId: undefined, admins: false, type, payload, broadcast: true })
   }
 
   /** Event for one user (if any) and every admin. */
   publishToUserAndAdmins(userId: number | undefined, type: string, payload: unknown): void {
-    this.emit({ userId, admins: true, type, payload })
+    this.emit(this.ring, { userId, admins: true, type, payload })
   }
 
   /**
@@ -97,41 +136,72 @@ export class WebEventHub {
     if (boot !== this.bootId || !Number.isInteger(seq) || seq < 0 || seq > this.seq) {
       return undefined
     }
-    const oldest = this.ring[0]?.seq ?? this.seq + 1
-    if (seq < oldest - 1) return undefined
-    return this.ring
-      .filter((event) => event.seq > seq && visibleTo(event, viewer))
+    if (seq < this.ring.lostUpTo) return undefined
+    const { lostUpTo } = this.hints
+    const lostHints =
+      seq < lostUpTo
+        ? [...this.coveringHints].map(([type, payload]) => ({
+            type,
+            payload,
+            seq: lostUpTo,
+            id: `${this.bootId}.${lostUpTo}`
+          }))
+        : []
+    const kept = [...this.ring.events, ...this.hints.events].filter(
+      (event) => event.seq > seq && visibleTo(event, viewer)
+    )
+    return [...lostHints, ...kept]
+      .sort((a, b) => a.seq - b.seq)
       .map(({ id, type, payload }) => ({ id, type, payload }))
+  }
+
+  /** Where a stream opened now starts: nothing up to here is missing from it. */
+  currentId(): string {
+    return `${this.bootId}.${this.seq}`
   }
 
   /** Close every stream opened by one browser session (logout). */
   closeSession(sid: string | undefined): void {
     if (sid === undefined) return
-    this.closeWhere((viewer) => viewer.sid === sid)
+    this.closeWhere((viewer) => viewer.sid === sid, 'revoked')
+  }
+
+  /**
+   * End the streams of one browser session so that they reconnect with its
+   * current cookie. A copy of the old cookie does not get back in.
+   */
+  reopenSession(sid: string | undefined): void {
+    if (sid === undefined) return
+    this.closeWhere((viewer) => viewer.sid === sid, 'reopen')
   }
 
   /** Close every stream of a user (deactivated, password reset, role change). */
   closeUser(userId: number): void {
-    this.closeWhere((viewer) => viewer.userId === userId)
+    this.closeWhere((viewer) => viewer.userId === userId, 'revoked')
+  }
+
+  /** End every stream (server shutdown): an open one would keep the server from closing. */
+  closeAll(): void {
+    this.closeWhere(() => true, 'shutdown')
   }
 
   subscriberCount(): number {
     return this.subscriptions.size
   }
 
-  private closeWhere(predicate: (viewer: EventViewer) => boolean): void {
+  private closeWhere(predicate: (viewer: EventViewer) => boolean, reason: StreamCloseReason): void {
     for (const subscription of [...this.subscriptions]) {
       if (!predicate(subscription.viewer)) continue
       this.subscriptions.delete(subscription)
-      subscription.close()
+      subscription.close(reason)
     }
   }
 
-  private emit(event: Omit<StoredEvent, 'id' | 'seq'>): void {
+  private emit(ring: EventRing, event: Omit<StoredEvent, 'id' | 'seq'>): void {
     this.seq += 1
     const stored: StoredEvent = { ...event, seq: this.seq, id: `${this.bootId}.${this.seq}` }
-    this.ring.push(stored)
-    if (this.ring.length > this.ringSize) this.ring.shift()
+    ring.events.push(stored)
+    if (ring.events.length > this.ringSize) ring.lostUpTo = ring.events.shift()!.seq
     const wire: WebEvent = { id: stored.id, type: stored.type, payload: stored.payload }
     for (const subscription of this.subscriptions) {
       if (visibleTo(stored, subscription.viewer)) subscription.listener(wire)
@@ -160,7 +230,10 @@ export interface EventStreamOptions {
 }
 
 const DEFAULT_HEARTBEAT_MS = 15_000
-const DEFAULT_MAX_STREAMS_PER_USER = 8
+/** Ends that are final for the browser: it is sent `session:revoked`. */
+const REVOKED_REASONS: ReadonlySet<string> = new Set(['revoked', 'session-invalid'])
+/** One per open tab, on all of a user's computers; without a stream, a tab misses changes. */
+const DEFAULT_MAX_STREAMS_PER_USER = 24
 const DEFAULT_MAX_TOTAL_STREAMS = 500
 
 function lastEventIdOf(request: FastifyRequest): string | undefined {
@@ -218,7 +291,7 @@ export function registerEventStream(
     const out = reply.raw
     out.writeHead(200, {
       'content-type': 'text/event-stream; charset=utf-8',
-      'cache-control': 'no-cache, no-transform',
+      'cache-control': 'no-store, no-transform',
       connection: 'keep-alive',
       'x-accel-buffering': 'no'
     })
@@ -239,12 +312,14 @@ export function registerEventStream(
         out.destroy()
         return
       }
-      if (reason !== undefined && !out.writableEnded) {
+      if (REVOKED_REASONS.has(reason ?? '') && !out.writableEnded) {
         out.write(`event: ${EVENT_SESSION_REVOKED}\ndata: ${JSON.stringify({ reason })}\n\n`)
       }
       if (!out.writableEnded) {
         out.end()
       }
+      // The keep-alive socket would hold the closing server open.
+      if (reason === 'shutdown') out.socket?.destroySoon()
     }
 
     const safeWrite = (chunk: string): boolean => {
@@ -261,7 +336,13 @@ export function registerEventStream(
       return ok
     }
 
+    // A named event: browsers do not tell the page of a comment. It has no id, so
+    // that it does not move Last-Event-ID.
+    const heartbeat = (): boolean =>
+      safeWrite(formatEvent({ id: '', type: EVENTS_HEARTBEAT, payload: Date.now() }))
+
     safeWrite('retry: 3000\n: connected\n\n')
+    heartbeat()
 
     const lastEventId = lastEventIdOf(request)
     if (lastEventId !== undefined) {
@@ -275,19 +356,22 @@ export function registerEventStream(
       }
     }
 
+    // An id without data moves the browser's Last-Event-ID and fires no event. A
+    // stream that ends before its first event then resumes here as well.
+    safeWrite(`id: ${events.currentId()}\n\n`)
+
     unsubscribe = events.subscribe(
       viewer,
       (event) => {
         if (!ended) safeWrite(formatEvent(event))
       },
-      () => end('revoked')
+      (reason) => end(reason)
     )
 
     let revalidating = false
     const timer = setInterval(() => {
+      heartbeat()
       if (ended || revalidating) return
-      safeWrite(`: heartbeat ${Date.now()}\n\n`)
-      if (ended) return
       revalidating = true
       options
         .revalidate(request, openedAt)

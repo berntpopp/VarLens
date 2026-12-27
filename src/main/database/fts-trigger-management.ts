@@ -3,15 +3,55 @@ import { EXTENSION_FTS_TABLES } from './variant-extension-registry'
 
 const BASE_FTS_TABLE = 'variants_fts'
 
+/** Consequence terms and transcripts of the variant rows (v64); search reads both tables. */
+export const VARIANT_TERMS_FTS_TABLE = 'variant_terms_fts'
+
+/**
+ * SQLite schema v64: create {@link VARIANT_TERMS_FTS_TABLE}, index every stored
+ * row and add the triggers. One transaction: a stop on the way leaves nothing
+ * behind, and the next start begins again. Bare legacy shapes (tests, early
+ * fragments) without the columns are skipped.
+ */
+export function migrateVariantTermsFts(db: DatabaseType): void {
+  const columns = db.prepare("SELECT name FROM pragma_table_info('variants')").pluck().all()
+  if (!columns.includes('func') || !columns.includes('transcript')) return
+  // No prefix index and no column sizes: they would grow it by 60 % and 40 %, and no search was faster.
+  db.transaction(() => {
+    db.exec(`
+    DROP TABLE IF EXISTS ${VARIANT_TERMS_FTS_TABLE};
+    CREATE VIRTUAL TABLE ${VARIANT_TERMS_FTS_TABLE} USING fts5(
+      func,
+      transcript,
+      content='variants',
+      content_rowid='id',
+      tokenize='unicode61 remove_diacritics 1',
+      columnsize=0
+    );
+    INSERT INTO ${VARIANT_TERMS_FTS_TABLE}(${VARIANT_TERMS_FTS_TABLE}) VALUES('rebuild');
+  `)
+    ensureSecondaryFtsTriggers(db)
+  })()
+}
+
+/** Every FTS table but `variants_fts`: what it indexes, and the column that is its rowid. */
+const SECONDARY_FTS_TABLES = [
+  { ftsTable: VARIANT_TERMS_FTS_TABLE, sourceTable: 'variants', key: 'id' },
+  ...EXTENSION_FTS_TABLES.map(({ ftsTable, sourceTable }) => ({
+    ftsTable,
+    sourceTable,
+    key: 'variant_id'
+  }))
+]
+
 /** Map of trigger name → CREATE TRIGGER SQL for restoration. */
 export type TriggerSnapshot = Record<string, string>
 
 /**
  * Query sqlite_master for FTS tables that exist right now. Safe to call
- * before migration v26 applies — returns only variants_fts in that case.
+ * before migrations v26 and v64 apply — returns only variants_fts in that case.
  */
 export function detectPresentFtsTables(db: DatabaseType): string[] {
-  const expected = [BASE_FTS_TABLE, ...EXTENSION_FTS_TABLES.map((e) => e.ftsTable)]
+  const expected = [BASE_FTS_TABLE, ...SECONDARY_FTS_TABLES.map((e) => e.ftsTable)]
   const placeholders = expected.map(() => '?').join(', ')
   const rows = db
     .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (${placeholders})`)
@@ -76,22 +116,22 @@ export function restoreFtsTriggers(db: DatabaseType, snapshot: TriggerSnapshot):
 }
 
 /**
- * Create the row triggers of every present extension FTS table (v26) that
+ * Create the row triggers of every present FTS table but `variants_fts` (v26, v64) that
  * lacks them. A torn-down bracket that never restored its snapshot lost them
  * for good (#551); the columns come from the FTS table itself.
  */
-export function ensureExtensionFtsTriggers(db: DatabaseType): void {
+export function ensureSecondaryFtsTriggers(db: DatabaseType): void {
   const present = new Set(detectPresentFtsTables(db))
-  for (const { ftsTable: t, sourceTable: src } of EXTENSION_FTS_TABLES) {
+  for (const { ftsTable: t, sourceTable: src, key } of SECONDARY_FTS_TABLES) {
     if (!present.has(t)) continue
     const cols = ftsColumns(db, t)
     const list = cols.join(', ')
     const values = (row: 'new' | 'old'): string => cols.map((c) => `${row}.${c}`).join(', ')
-    const remove = `INSERT INTO ${t}(${t}, rowid, ${list}) VALUES ('delete', old.variant_id, ${values('old')});`
-    const add = `INSERT INTO ${t}(rowid, ${list}) VALUES (new.variant_id, ${values('new')});`
+    const remove = `INSERT INTO ${t}(${t}, rowid, ${list}) VALUES ('delete', old.${key}, ${values('old')});`
+    const add = `INSERT INTO ${t}(rowid, ${list}) VALUES (new.${key}, ${values('new')});`
     db.exec(`
       CREATE TRIGGER IF NOT EXISTS ${t}_ai AFTER INSERT ON ${src} BEGIN ${add} END;
-      CREATE TRIGGER IF NOT EXISTS ${t}_au AFTER UPDATE ON ${src} BEGIN ${remove} ${add} END;
+      CREATE TRIGGER IF NOT EXISTS ${t}_au AFTER UPDATE OF ${list} ON ${src} BEGIN ${remove} ${add} END;
       CREATE TRIGGER IF NOT EXISTS ${t}_ad AFTER DELETE ON ${src} BEGIN ${remove} END;
     `)
   }
@@ -109,9 +149,9 @@ function ftsColumns(db: DatabaseType, ftsTable: string): string[] {
  * the rows a session inserted while the triggers were down (#559).
  */
 export function indexFtsRowsAbove(db: DatabaseType, watermark: number): void {
-  const extension = new Map(EXTENSION_FTS_TABLES.map((e) => [e.ftsTable, e.sourceTable]))
+  const secondary = new Map(SECONDARY_FTS_TABLES.map((e) => [e.ftsTable, e]))
   for (const t of detectPresentFtsTables(db)) {
-    const [src, key] = t === BASE_FTS_TABLE ? ['variants', 'id'] : [extension.get(t), 'variant_id']
+    const { sourceTable: src, key } = secondary.get(t) ?? { sourceTable: 'variants', key: 'id' }
     const list = ftsColumns(db, t).join(', ')
     db.prepare(
       `INSERT INTO ${t}(rowid, ${list}) SELECT ${key}, ${list} FROM ${src} WHERE ${key} > ?`

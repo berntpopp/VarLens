@@ -13,6 +13,10 @@ vi.mock('../../../src/main/services/AutoUpdater', () => ({
   getUpdateStatus: mockGetUpdateStatus
 }))
 
+const mayQuit = vi.fn(async () => true)
+const staysOpen = vi.fn()
+vi.mock('../../../src/main/unsaved-question', () => ({ mayQuit, staysOpen }))
+
 describe('Updater IPC handlers', () => {
   const mockHandle = vi.fn()
   const mockIpcMain = { handle: mockHandle }
@@ -61,5 +65,29 @@ describe('Updater IPC handlers', () => {
     )?.[1] as (event: unknown) => Promise<unknown>
     const result = await handler({})
     expect(result).toEqual({ state: 'idle' })
+  })
+
+  describe('updater:install', () => {
+    const install = (): Promise<unknown> =>
+      mockHandle.mock.calls.find(([channel]) => channel === 'updater:install')?.[1]({})
+
+    it('installs nothing when the user goes back', async () => {
+      mayQuit.mockResolvedValueOnce(false)
+      await install()
+      expect(mockInstallUpdate).not.toHaveBeenCalled()
+    })
+
+    it('the app asks again before it closes when the update could not be installed', async () => {
+      await install()
+      expect(staysOpen).not.toHaveBeenCalled()
+      mockInstallUpdate.mock.calls[0][0]() // electron-updater reports an error later
+      expect(staysOpen).toHaveBeenCalledOnce()
+
+      mockInstallUpdate.mockImplementationOnce(() => {
+        throw new Error('no installer')
+      })
+      await install()
+      expect(staysOpen).toHaveBeenCalledTimes(2)
+    })
   })
 })

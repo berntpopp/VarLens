@@ -117,8 +117,7 @@ describe.skipIf(!RUN)('table page tag ids on PostgreSQL', () => {
         await summaryRepo.incrementalAdd({
           schema,
           client: client as never,
-          caseId,
-          genomeBuild: 'GRCh38'
+          caseId
         })
         await client.query('COMMIT')
       } finally {

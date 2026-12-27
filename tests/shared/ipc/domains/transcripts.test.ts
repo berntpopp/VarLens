@@ -74,17 +74,23 @@ describe('transcripts preload domain behavior', () => {
     })
 
     expect(invoke).toHaveBeenNthCalledWith(1, 'transcripts:list', 1)
-    expect(invoke).toHaveBeenNthCalledWith(2, 'transcripts:switch', 1, 'ENST00000001')
-    expect(invoke).toHaveBeenNthCalledWith(3, 'transcripts:insertAndSwitch', 1, {
-      transcript_id: 'ENST00000002',
-      gene_symbol: 'TP53',
-      consequence: 'missense_variant',
-      cdna: 'c.215G>A',
-      aa_change: 'p.Arg72Pro',
-      hpo_sim_score: 0.85,
-      moi: 'AD',
-      is_selected: 1
-    })
+    expect(invoke).toHaveBeenNthCalledWith(2, 'transcripts:switch', 1, 'ENST00000001', undefined)
+    expect(invoke).toHaveBeenNthCalledWith(
+      3,
+      'transcripts:insertAndSwitch',
+      1,
+      {
+        transcript_id: 'ENST00000002',
+        gene_symbol: 'TP53',
+        consequence: 'missense_variant',
+        cdna: 'c.215G>A',
+        aa_change: 'p.Arg72Pro',
+        hpo_sim_score: 0.85,
+        moi: 'AD',
+        is_selected: 1
+      },
+      undefined
+    )
   })
 
   it('preload index preserves transcripts transport results when exposing window.api', async () => {
@@ -169,16 +175,21 @@ describe('transcripts preload domain behavior', () => {
     })
 
     expect(invoke).toHaveBeenCalledWith('transcripts:list', 1)
-    expect(invoke).toHaveBeenCalledWith('transcripts:switch', 1, 'ENST00000001')
-    expect(invoke).toHaveBeenCalledWith('transcripts:insertAndSwitch', 1, {
-      transcript_id: 'ENST00000002',
-      gene_symbol: 'TP53',
-      consequence: 'missense_variant',
-      cdna: 'c.215G>A',
-      aa_change: 'p.Arg72Pro',
-      hpo_sim_score: 0.85,
-      moi: 'AD',
-      is_selected: 1
-    })
+    expect(invoke).toHaveBeenCalledWith('transcripts:switch', 1, 'ENST00000001', undefined)
+    expect(invoke).toHaveBeenCalledWith(
+      'transcripts:insertAndSwitch',
+      1,
+      {
+        transcript_id: 'ENST00000002',
+        gene_symbol: 'TP53',
+        consequence: 'missense_variant',
+        cdna: 'c.215G>A',
+        aa_change: 'p.Arg72Pro',
+        hpo_sim_score: 0.85,
+        moi: 'AD',
+        is_selected: 1
+      },
+      undefined
+    )
   })
 })

@@ -168,7 +168,7 @@ describe('PostgresCohortRepository', () => {
       .fn()
       .mockResolvedValueOnce({ rows: [{ total_cases: '10' }] })
       .mockResolvedValueOnce({ rows: [{ total_count: '1' }] })
-      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValue({ rows: [] })
     const repository = new PostgresCohortRepository({ query } as never, 'tenant"schema')
 
     await repository.queryVariants({
@@ -186,8 +186,10 @@ describe('PostgresCohortRepository', () => {
 
     const countSql = normalizeSql(callText(query.mock.calls[1]))
     const countParams = callParams(query.mock.calls[1])
-    const dataSql = normalizeSql(callText(query.mock.calls[2]))
-    const dataParams = callParams(query.mock.calls[2])
+    // The rows of the window did not fill the page: then all.
+    expect(callText(query.mock.calls[2])).toContain('LIMIT 5000)')
+    const dataSql = normalizeSql(callText(query.mock.calls[3]))
+    const dataParams = callParams(query.mock.calls[3])
 
     expect(dataSql).toContain('FROM "tenant""schema"."cohort_variant_summary" cvs')
     // No per-variant grouping: the only GROUP BY is the tiny cases-per-build
@@ -200,20 +202,20 @@ describe('PostgresCohortRepository', () => {
     expect(dataSql).toContain('(cvs.chr = $')
     expect(dataSql).toContain('cvs.pos <= $')
     expect(dataSql).toContain('COALESCE(cvs.end_pos, cvs.pos) >= $')
-    expect(dataSql).toContain("cvs.gene_symbol ILIKE $10 ESCAPE '\\'")
+    expect(dataSql).toContain("cvs.gene_symbol ILIKE $9 ESCAPE '\\'")
     expect(dataSql).toContain('cvs.consequence IN ($')
     expect(dataSql).toContain('cvs.clinvar IN ($')
     expect(dataSql).toContain('(cvs.gnomad_af IS NULL OR cvs.gnomad_af <= $')
     expect(dataSql).toContain('(cvs.cadd IS NULL OR cvs.cadd >= $')
     expect(dataSql).toContain('cvs.carrier_count >= $')
-    expect(dataSql).toContain("cvs.gene_symbol ILIKE $1 ESCAPE '\\'")
+    expect(dataSql).toContain('COLLATE "C") LIKE $1')
     expect(dataSql).not.toContain('DROP TABLE')
     expect(dataSql).not.toContain('OR TRUE')
     expect(countSql).not.toContain('DROP TABLE')
     expect(countParams).toEqual([
-      `%TP53\\%' OR TRUE --%`,
-      `%TP53\\%' OR TRUE --%`,
-      `%TP53\\%' OR TRUE --%`,
+      // `OR` is an operator of the search box, never SQL: two terms.
+      `%tp53\\%'%`,
+      '%true%',
       // A region matches every stored spelling of its contig (flagged cases keep theirs).
       'chr1',
       200,
@@ -243,13 +245,10 @@ describe('PostgresCohortRepository', () => {
     await repository.queryVariants({ search_term: 'BRCA1 OR NOT c.68_69del', limit: 10, offset: 0 })
 
     const dataSql = normalizeSql(callText(query.mock.calls[2]))
-    expect(dataSql).toContain("OR (NOT ((cvs.cdna ILIKE $4 ESCAPE '\\' OR cvs.aa_change ILIKE $4")
-    expect(callParams(query.mock.calls[2]).slice(0, 4)).toEqual([
-      '%BRCA1%',
-      '%BRCA1%',
-      '%BRCA1%',
-      '%c.68\\_69del%'
-    ])
+    expect(dataSql).toContain(
+      "OR (NOT COALESCE(((cvs.cdna ILIKE $2 ESCAPE '\\' OR cvs.aa_change ILIKE $2"
+    )
+    expect(callParams(query.mock.calls[2]).slice(0, 2)).toEqual(['%brca1%', '%c.68\\_69del%'])
   })
 
   it('resolves active panels to padded genomic intervals across the cohort', async () => {
@@ -322,7 +321,7 @@ describe('PostgresCohortRepository', () => {
     )
     const query = vi
       .fn()
-      .mockResolvedValueOnce({ rows: [{ hgnc_id: 'HGNC:1100' }] })
+      .mockResolvedValueOnce({ rows: [{ panel_id: '3', hgnc_id: 'HGNC:1100' }] })
       .mockResolvedValueOnce({ rows: [{ total_cases: '10' }] })
       .mockResolvedValueOnce({ rows: [{ total_count: '1' }] })
       .mockResolvedValueOnce({ rows: [] })
@@ -339,7 +338,7 @@ describe('PostgresCohortRepository', () => {
     const dataSql = normalizeSql(callText(query.mock.calls[3]))
     const dataParams = callParams(query.mock.calls[3])
 
-    expect(panelSql).toContain('FROM "public"."panel_genes"')
+    expect(panelSql).toContain('JOIN "public"."panel_genes"')
     expect(panelParams).toEqual([[3]])
     expect(geneReferenceMocks.getCoordinatesForGenes).toHaveBeenCalledWith(['HGNC:1100'], 'GRCh38')
     expect(dataSql).toContain('(cvs.chr = $')
@@ -460,13 +459,13 @@ describe('PostgresCohortRepository', () => {
     // the extension predicates probe its carrier rows (#469).
     expect(dataSql).toContain('FROM "public"."cohort_variant_summary" cvs')
     expect(dataSql).not.toContain('GROUP BY v.chr')
-    expect(dataSql).toContain('JOIN "public"."variant_sv" sv ON sv.variant_id = ext_v.id')
-    expect(dataSql).toContain('JOIN "public"."variant_cnv" cnv ON cnv.variant_id = ext_v.id')
+    expect(dataSql).toContain('FROM "public"."variant_sv" sv WHERE sv.variant_id = cv.id')
+    expect(dataSql).toContain('FROM "public"."variant_cnv" cnv WHERE cnv.variant_id = cv.id')
     expect(dataSql).toContain(
-      'JOIN "public"."variant_str" str_ext ON str_ext.variant_id = ext_v.id'
+      'FROM "public"."variant_str" str_ext WHERE str_ext.variant_id = cv.id'
     )
-    expect(dataSql).toContain('ext_v.chr = cvs.chr')
-    expect(dataSql).toContain('ext_v.variant_type = cvs.variant_type')
+    expect(dataSql).toContain('cv.chr = cvs.chr')
+    expect(dataSql).toContain('cv.variant_type = cvs.variant_type')
     // Extension range filters exclude rows without a value by default.
     expect(dataSql).toContain('AND sv.support > $1')
     expect(dataSql).toContain('AND cnv.copy_number >= $2')
@@ -493,7 +492,7 @@ describe('PostgresCohortRepository', () => {
 
     const dataSql = normalizeSql(callText(query.mock.calls[2]))
     expect(dataSql).toContain("cvs.variant_type = 'cnv'")
-    expect(dataSql.match(/JOIN "public"."variant_cnv" cnv/g)).toHaveLength(1)
+    expect(dataSql.match(/FROM "public"."variant_cnv" cnv/g)).toHaveLength(1)
     expect(dataSql).toContain('cnv.copy_number >= $')
     expect(dataSql).toContain('cnv.copy_number_quality >= $')
   })
@@ -542,9 +541,9 @@ describe('PostgresCohortRepository', () => {
     expect(dataSql).toContain('GROUP BY c.genome_build')
   })
 
-  it('reads C5a-maintained annotation flags from the summary table', async () => {
-    // C4: annotation filters read the stored cvs.has_star / has_comment /
-    // acmg_best columns (kept current by C5a) — no live annotation joins.
+  it('narrows by the stored annotation flags, then asks one carrier for all three', async () => {
+    // The flags of the summary say that some carrier or the global annotation has
+    // a star, a comment, a class. That one carrier has all of them, they cannot say.
     const query = vi
       .fn()
       .mockResolvedValueOnce({ rows: [{ total_cases: '10' }] })
@@ -561,9 +560,9 @@ describe('PostgresCohortRepository', () => {
     const dataSql = normalizeSql(callText(query.mock.calls[2]))
     expect(dataSql).toContain('cvs.has_star = true')
     expect(dataSql).toContain('cvs.has_comment = true')
-    expect(dataSql).toContain('cvs.acmg_best IN ($')
-    expect(dataSql).not.toContain('case_variant_annotations')
-    expect(dataSql).not.toContain('variant_annotations')
+    expect(dataSql).toContain('cvs.acmg_best IS NOT NULL')
+    expect(dataSql).toContain('"public"."case_variant_annotations"')
+    expect(dataSql).toContain('"public"."variant_annotations"')
   })
 
   it("treats variant_type 'snv' as snv plus indel", async () => {
@@ -868,13 +867,15 @@ describe('PostgresCohortRepository', () => {
 
   it('streams cohort rows through pg-query-stream and releases the client', async () => {
     const release = vi.fn()
-    const query = vi.fn(() => ({
-      async *[Symbol.asyncIterator]() {
-        yield { chr: '2', pos: '456', ref: 'C', alt: 'T', carrier_count: '1' }
-      }
-    }))
+    const query = vi.fn(() =>
+      Object.assign(Promise.resolve(), {
+        async *[Symbol.asyncIterator]() {
+          yield { chr: '2', pos: '456', ref: 'C', alt: 'T', carrier_count: '1' }
+        }
+      })
+    )
     const poolQuery = vi.fn().mockResolvedValue({ rows: [{ total_cases: '2' }] })
-    const connect = vi.fn(async () => ({ query, release }))
+    const connect = vi.fn(async () => ({ query, release, on: vi.fn(), off: vi.fn() }))
     const repository = new PostgresCohortRepository(
       { query: poolQuery, connect } as never,
       'public'

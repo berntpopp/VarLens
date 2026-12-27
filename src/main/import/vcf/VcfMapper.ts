@@ -12,20 +12,32 @@ import type {
   VcfMappedVariant,
   InfoFieldMapping
 } from './types'
-import { effectiveAdNumber, splitAlleleForSample } from './vcf-allele-splitter'
+import {
+  effectiveAdNumber,
+  isVariantAllele,
+  splitAlleleForSample,
+  unevenInfoFields
+} from './vcf-allele-splitter'
 import { parseAnnotationsForAlleles } from './vcf-annotation-parser'
 import { isVepClinSigAlleleSpecific, normalizeVepClinSig } from './vep-clin-sig'
 import { parseGenotype, sumAdVector } from './vcf-genotype-parser'
 import { applyInfoFieldRegistry } from './info-field-registry'
+import { noteReferenceMismatch } from '../import-outcome'
+import { readSourceNumber, type NumberKind } from '../numeric-value'
 import { detectVariantType } from './variant-type-detector'
 import { extractSvFields, extractCnvFields, extractStrFields } from './extension-parsers'
-import { splitGenotypeAlleles, VcfResourceLimitError } from './vcf-resource-limits'
+import {
+  splitGenotypeAlleles,
+  VcfResourceLimitError,
+  withoutLeadingPhase
+} from './vcf-resource-limits'
 import {
   ANN_COLUMN_FIELDS,
   ANN_FIELD_NAMES,
   CSQ_COLUMN_FIELDS
 } from '../../../shared/config/import-fields.config'
 import { FieldProfileResolver } from '../../../shared/utils/import-field-profile'
+import { sequenceEnd } from '../../../shared/genome/sequence-end'
 import {
   isTrimmableVariantType,
   leftAlignAlleles,
@@ -35,6 +47,11 @@ import type { ContigReferenceLookup } from './FastaIndexedReader'
 
 export type { ContigReferenceLookup }
 
+/** CSQ subfields whose column holds one number (vcf-csq-extractor.ts). */
+const CSQ_NUMBER_FIELDS = new Map<string, NumberKind>([
+  ['gnomADe_AF', 'frequency'],
+  ['CADD_PHRED', 'score']
+])
 const MAX_VCF_EXPANDED_RECORD_BYTES = 64 * 1024 * 1024
 const MAX_VCF_ALLELE_EXPANSION_WORK = 1_000_000
 
@@ -75,7 +92,8 @@ export function mapVcfRecord(
   if (selectedValues === undefined) return results
 
   const gtIdx = record.format.indexOf('GT')
-  const rawGt = gtIdx >= 0 && gtIdx < selectedValues.length ? selectedValues[gtIdx] : '.'
+  const rawGt =
+    gtIdx >= 0 && gtIdx < selectedValues.length ? withoutLeadingPhase(selectedValues[gtIdx]) : '.'
   const carriedAlleles = carriedAltAlleles(rawGt)
   // Thrown, so the import paths count the row as skipped; an empty result means hom-ref.
   for (const allele of carriedAlleles) {
@@ -90,15 +108,7 @@ export function mapVcfRecord(
 
   for (let altIdx = 0; altIdx < record.alt.length; altIdx++) {
     const rawAlt = record.alt[altIdx]
-    // `*`: the allele is missing here because of an upstream deletion, which has its own record.
-    if (
-      rawAlt === '*' ||
-      rawAlt === '<NON_REF>' ||
-      rawAlt === '<*>' ||
-      rawAlt.toUpperCase() === '<NON_REF>'
-    ) {
-      continue
-    }
+    if (!isVariantAllele(rawAlt) && rawAlt !== '.') continue
 
     const isStructural =
       rawAlt.startsWith('<') ||
@@ -115,7 +125,15 @@ export function mapVcfRecord(
     }
   }
 
-  if (targetAltIndexes.length === 0) return results
+  if (targetAltIndexes.length === 0) {
+    // No genotype at all: whether the sample carries the allele is unknown, which
+    // is not hom-ref. Thrown, so the row is counted as skipped (a sites-only call
+    // set would otherwise import as an empty case without a word).
+    if ((gtIdx < 0 || gtIdx >= selectedValues.length) && record.alt.some(isVariantAllele)) {
+      throw new Error('Row has no GT genotype for the selected sample')
+    }
+    return results
+  }
 
   assertBoundedExpandedRecord(record, targetAltIndexes.length)
   assertBoundedAlleleExpansionWork(record, header, targetAltIndexes.length)
@@ -127,6 +145,8 @@ export function mapVcfRecord(
     targetAltIndexes,
     record.alt
   )
+
+  const uneven = unevenInfoFields(record, header.infoDefs)
 
   const rawAdIdx = record.format.indexOf('AD')
   const rawAdStr = rawAdIdx >= 0 ? selectedValues[rawAdIdx] : undefined
@@ -154,7 +174,9 @@ export function mapVcfRecord(
       registry,
       annotation,
       altIdx,
-      record.alt.length
+      record.alt,
+      header.infoDefs,
+      uneven
     )
 
     // Step 5: Assemble the mapped variant. Trimmed only now: the split keeps the
@@ -162,7 +184,13 @@ export function mapVcfRecord(
     // SV/CNV/STR records keep theirs: their identity is the locus (POS..END).
     const recordType = detectVariantType(rec.ref, altAllele, rec.info, callerName)
     const { pos, ref, alt } = isTrimmableVariantType(recordType)
-      ? leftAlignAlleles(rec.pos, rec.ref, altAllele, referenceLookup?.(rec.chrom))
+      ? leftAlignAlleles(
+          rec.pos,
+          rec.ref,
+          altAllele,
+          referenceLookup?.(rec.chrom),
+          noteReferenceMismatch
+        )
       : { pos: rec.pos, ref: rec.ref, alt: altAllele }
     const mapped: VcfMappedVariant = {
       chr: rec.chrom,
@@ -199,11 +227,19 @@ export function mapVcfRecord(
       source_format: 'vcf',
       _transcripts: annotation.transcripts.length > 0 ? annotation.transcripts : undefined,
       variant_type: trimmedVariantType(recordType, ref, alt),
-      end_pos: parseIntOrNull(rec.info.get('END')),
+      end_pos: parseIntOrNull(rec.info.get('END')) ?? sequenceEnd(pos, ref, alt),
       sv_type: rec.info.get('SVTYPE') ?? null,
       sv_length: parseIntOrNull(rec.info.get('SVLEN')),
       caller: callerName
     }
+
+    const lostNumbers = [
+      mapped.gnomad_af ?? annotation.gnomadAfLost ?? infoResult.lost.get('gnomad_af'),
+      mapped.cadd ?? annotation.caddLost ?? infoResult.lost.get('cadd')
+    ].filter((lost) => typeof lost === 'string')
+    if (lostNumbers.length > 0) mapped._lostNumbers = lostNumbers
+
+    if (uneven !== undefined) mapped._unevenFields = [...uneven.keys()]
 
     // Step 6: Attach extension data for non-SNV/indel variant types (build FORMAT Map lazily)
     const vt = mapped.variant_type
@@ -275,7 +311,10 @@ function vcfInfoJson(
   for (const [key, value] of Object.entries(unmappedInfo ?? {})) record.set('INFO', key, value)
   const origin = header.annotationType === 'ann' ? 'ANN' : 'CSQ'
   for (const [name, value] of annotation.selectedFields ?? []) {
-    if (!isAnnotationColumn(header, name)) record.set(origin, name, value)
+    const kind = origin === 'CSQ' ? CSQ_NUMBER_FIELDS.get(name) : undefined
+    // The text of a number the column does not show as written is kept as well.
+    const isLost = kind !== undefined && readSourceNumber(value, kind).lost !== undefined
+    if (isLost || !isAnnotationColumn(header, name)) record.set(origin, name, value)
   }
   return record.toJson()
 }

@@ -17,3 +17,9 @@ export function useShortlistRankingDialog() {
     }
   }
 }
+
+/** Another database was opened: `presetId` names another ranking there. */
+export function resetShortlistRankingDialog(): void {
+  state.open = false
+  state.presetId = null
+}

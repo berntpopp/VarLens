@@ -32,6 +32,8 @@ Each preset defines:
 - A **weight vector** for the five score components (impact, pathogenicity, rarity, ClinVar, phenotype).
 - Optional **pin rules** (`clinvarPinTop`, `pinStarredTop`) and **tie-breakers** applied after the primary rank sort.
 
+For CNVs, the impact component compares the copy number with the normal one: 2, or 1 on chrX and chrY of a male outside the pseudoautosomal regions, taken from the sex recorded for the case. A call that crosses the boundary of such a region belongs to the side that holds more of it. What the caller reports as a deletion or duplication always counts at least as a partial loss or gain, also without a copy number.
+
 The full heuristic, every numeric threshold, and every rationale is documented in the [Shortlist scoring heuristic reference](https://github.com/berntpopp/VarLens/blob/main/.planning/docs/shortlist-scoring-heuristic.md) (developer doc — useful if you want to understand exactly how a score is computed).
 
 ## How rows are ordered
@@ -52,6 +54,7 @@ The **Evidence ranking (beta)** preset scores each SNV/indel with **evidence poi
 
 - **Evidence groups.** Each group (population frequency, variant effect, CADD, ClinVar, phenotype match, disease gene) is a list of rules written in the [filter language](./filtering.md). The **first** rule that matches adds its points; a pinned *reference* rule catches everything else. A field a variant does not have never adds points — missing data is a rule of its own (e.g. *not in gnomAD*).
 - **Inheritance modes.** The modes are checked in a fixed order — recessive homozygous, recessive *possible* compound heterozygous (two or more heterozygous candidate alleles in the gene; phase is unknown unless **Consider phased variants** is on and the calls share a VCF `PS` phase set, in which case the score tooltip says *confirmed, in trans* or *in cis*; a cis pair keeps its points and only gets the label), X-linked, dominant heterozygous — and the first that fits adds its points. If none fits, *No compatible inheritance* applies. Inheritance comes from the gene's mode of inheritance and the variant's zygosity; chrX calls in male cases (case sex) count as hemizygous outside the pseudoautosomal regions.
+- **Several consequences.** VEP and SnpEff can give one variant several consequence terms, for example `stop_gained&splice_region_variant`. In a rule, `func:=:` compares the most severe of them, so this variant gets the points of `stop_gained`. `func:=:inframe_indel` also matches in-frame insertions and deletions. `func:~:` searches the whole text.
 - **Points are ranking points, not probabilities.** A higher score means more supporting evidence under these rules; it is not a likelihood of pathogenicity.
 
 Hover the **Score** to see the inheritance mode, every rule that contributed and its points — they add up to the score. Rows of a possible compound heterozygous pair say so and name how many partner variants there are.
@@ -71,7 +74,7 @@ Open **Settings → Shortlist ranking**, or click **Edit ranking** next to the p
 - **Evidence groups** — add, remove and reorder rules (keyboard: the arrow buttons), edit each rule's label, condition and points. Conditions get autocomplete and are checked as you type; errors show at the field and in the footer, and **Save** stays disabled until every rule is valid.
 - **Preview** — when a case is open, compare the first rows under your draft with the saved ranking.
 
-Rankings can be exported and imported as JSON to share them between installations. Choose the ranking the Shortlist tab opens with under **Default for the shortlist**. Rules can use any imported annotation field as `info.<KEY>` (see [Importing Data → Annotation fields](../guide/importing-data.md#annotation-fields)).
+Rankings can be exported and imported as JSON to share them between installations. Choose the ranking the Shortlist tab opens with under **Default for the shortlist**; each database remembers its own. Rules can use any imported annotation field as `info.<KEY>` (see [Importing Data → Annotation fields](../guide/importing-data.md#annotation-fields)).
 
 ## Score breakdown on hover
 
@@ -103,6 +106,8 @@ If an optional source (ClinGen, STRchive or Mondo) fails to download, the update
 ## Auto-refresh on annotation
 
 When you star, comment on, or ACMG-classify any variant in the current case (from any tab — SNV, SV, CNV, STR, or Shortlist itself), the Shortlist automatically re-fetches within one IPC round-trip. You never need to click **Refresh** manually. This is driven by an internal `variants:annotationChanged` broadcast the main process emits on every successful annotation write.
+
+Saving a change to the selected ranking also recomputes the Shortlist. If the selected ranking is deleted, another one is selected.
 
 ## Row actions
 

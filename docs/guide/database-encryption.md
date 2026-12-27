@@ -69,6 +69,14 @@ sidecar file next to your database. Portability requires copying **both** the
 passphrase — copying the `.db` file alone is not enough, even with a recovery
 passphrase set.
 
+## Changing a database password
+
+For a database that you open with your own password, use **Change Password...**
+in the database menu. VarLens writes a re-encrypted copy and then replaces the
+file with it, so it needs free disk space of about the size of the database. If
+anything goes wrong on the way, the database is unchanged and keeps its old
+password.
+
 ## Encrypting an existing (unencrypted) database
 
 Databases created before encryption-by-default remain readable and are **not**

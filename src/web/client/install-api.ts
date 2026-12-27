@@ -6,5 +6,7 @@
  */
 import type { WindowAPI } from '../../shared/types/api'
 import { createApi } from './api'
+import { watchSignedInUser } from './page-user-watch'
 ;(window as Window & { api: WindowAPI; __VARLENS_WEB__: true }).__VARLENS_WEB__ = true
 ;(window as Window & { api: WindowAPI }).api = createApi()
+watchSignedInUser()

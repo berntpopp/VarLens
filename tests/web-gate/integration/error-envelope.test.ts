@@ -4,7 +4,12 @@ import { join, resolve } from 'node:path'
 
 import { describe, expect, test } from 'vitest'
 
-import { SAME_ORIGIN_HEADERS, startWebDriver, type WebDriver } from '../helpers/web-driver'
+import {
+  importOnWeb,
+  SAME_ORIGIN_HEADERS,
+  startWebDriver,
+  type WebDriver
+} from '../helpers/web-driver'
 
 /**
  * Error envelope against real Postgres (PR-W4, P-10): name clashes on
@@ -57,10 +62,14 @@ async function uploadVcf(driver: WebDriver, name: string): Promise<string> {
 
 function expectConflict(res: Res, pattern: RegExp): void {
   expect(res.statusCode, res.body).toBe(409)
-  const body = res.json() as { code: string; userMessage: string }
+  expectConflictError(res.json(), pattern)
+}
+
+function expectConflictError(error: unknown, pattern: RegExp): void {
+  const body = error as { code: string; userMessage: string }
   expect(body.code).toBe('CONFLICT')
   expect(body.userMessage).toMatch(pattern)
-  expect(res.body).not.toContain('INSERT')
+  expect(JSON.stringify(body)).not.toContain('INSERT')
 }
 
 describe.skipIf(!HAS_PG)('error envelope: name clashes are 409 CONFLICT (web/Postgres)', () => {
@@ -73,6 +82,21 @@ describe.skipIf(!HAS_PG)('error envelope: name clashes are 409 CONFLICT (web/Pos
         (await driver.api('presets', 'create', preset)) as Res,
         /'Parity preset' already exists/
       )
+    } finally {
+      await driver.close()
+    }
+  }, 60_000)
+
+  test('a missing case is a 404 and a NUL character a 400, without Postgres text', async () => {
+    const driver = await startWebDriver()
+    try {
+      const missing = (await driver.api('caseMetadata', 'upsert', 987654, { sex: 'male' })) as Res
+      expect(missing.statusCode, missing.body).toBe(404)
+      expect(missing.json()).toMatchObject({ code: 'NOT_FOUND' })
+      const nul = (await driver.api('tags', 'create', 'a\u0000b', '#336699')) as Res
+      expect(nul.statusCode, nul.body).toBe(400)
+      expect(nul.json()).toMatchObject({ code: 'INVALID_PARAMETERS' })
+      expect(missing.body + nul.body).not.toMatch(/constraint|encoding|case_metadata/)
     } finally {
       await driver.close()
     }
@@ -99,14 +123,15 @@ describe.skipIf(!HAS_PG)('error envelope: name clashes are 409 CONFLICT (web/Pos
       process.env.VARLENS_WEB_UPLOAD_DIR = uploadDir
       const driver = await startWebDriver()
       try {
-        const first = await driver.api('import', 'start', await uploadVcf(driver, 'a'), 'HG005', {
-          genomeBuild: 'GRCh38'
-        })
-        expect(first.statusCode, first.body).toBe(200)
-        const again = await driver.api('import', 'start', await uploadVcf(driver, 'b'), 'HG005', {
-          genomeBuild: 'GRCh38'
-        })
-        expectConflict(again as Res, /HG005/)
+        const importAs = async (name: string): Promise<unknown> =>
+          importOnWeb(driver, 'start', [
+            await uploadVcf(driver, name),
+            'HG005',
+            { genomeBuild: 'GRCh38' }
+          ])
+        expect(await importAs('a')).toMatchObject({ caseId: expect.any(Number) })
+        // The outcome of the run, not of the call that started it.
+        expectConflictError(await importAs('b'), /HG005/)
       } finally {
         await driver.close()
         rmSync(uploadDir, { recursive: true, force: true })

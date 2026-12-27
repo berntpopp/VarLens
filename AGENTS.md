@@ -77,7 +77,9 @@ Since 2026-08, `rebuild:node` / `rebuild:electron` restore from an ABI-keyed cac
 `.cache/native/<platform>-<arch>-<abi>/` instead of recompiling. The first compile per ABI still
 costs ~20-35 s (measured: 34.56 s cold on this host); subsequent switches are a file copy
 (measured: 0.09 s warm, down from a 33.33 s uncached baseline — see
-`.planning/artifacts/perf/build/compare-pre-phase1-to-post-phase1.md`). `@electron/rebuild` is
+`.planning/artifacts/perf/build/compare-pre-phase1-to-post-phase1.md`). An entry is reused until the
+module version, Electron version or ABI changes; other lockfile changes do not recompile it.
+`@electron/rebuild` is
 deliberately **not** passed `-f`, because `-f` disables both its skip logic and its cache.
 Correctness is enforced automatically by the ABI verification built into
 `scripts/native/rebuild-native.mjs` itself — every restore and every compile is checked against
@@ -126,7 +128,7 @@ The **Makefile is the source of truth**. GitHub Actions workflows mirror it targ
 | `make dev`                                                          | Rebuild for Electron, start hot-reload dev server                                             |
 | `make lint` / `make lint-check`                                     | ESLint with / without auto-fix                                                                |
 | `make format` / `make format-check`                                 | Prettier with / without write                                                                 |
-| `make typecheck`                                                    | `vue-tsc` (renderer), then `tsc` (node), serialized to bound peak memory                      |
+| `make typecheck`                                                    | `vue-tsc` (renderer), then `tsc` (node, tests, web), serialized to bound peak memory          |
 | `make test`                                                         | Rebuild for Node, then run Vitest once                                                        |
 | `make test-watch` / `make test-coverage`                            | Vitest watch / with coverage                                                                  |
 | `make agent-check`                                                  | Check LLM-sustainable source size and context guardrails                                      |
@@ -138,6 +140,7 @@ The **Makefile is the source of truth**. GitHub Actions workflows mirror it targ
 | `make workflows` / `make hooks-install` / `make tools-setup`        | Workflow/shell checks, worktree hook setup, verified validation tools                         |
 | `make ci-full` / `make ci-actions`                                  | Compatibility aliases for `make preflight-full`                                               |
 | `make ci-startup-smoke`                                             | Playwright Electron startup smoke under xvfb (Linux)                                          |
+| `make core-flow-gates`                                              | Import, filter, export, ACMG and delete against the built Electron app (see Testing)          |
 | `make ui-gates` / `make perf-interaction-gates`                     | axe + Lighthouse budgets on the web build / Electron table CLS-INP-query gates (see Testing)  |
 | `make docs-dev` / `make docs`                                       | VitePress user docs                                                                           |
 | `VARLENS_WEB=1 make ...`                                            | Mode toggle: extends `dev` / `test` / `ci` to include the web layer (see "Mode toggle" below) |
@@ -198,7 +201,9 @@ This matches the desktop-default, web-opt-in model. A desktop-only contributor n
 ## Testing
 
 - **Unit / integration**: Vitest. Files live next to source (e.g. `src/main/foo.ts` → `tests/main/foo.test.ts`). Happy-dom is the renderer environment. `make test` runs `make rebuild-node` automatically; run `make rebuild-node` first if invoking `npx vitest` directly.
-- **E2E**: Playwright's native Electron support (`_electron.launch`) against the built `out/main/index.js`. See `tests/e2e/helpers/electron-app.ts` for the shared launcher (isolated `userData`, perf-mode hooks, failure capture). `make build` first.
+- **E2E**: Playwright's native Electron support (`_electron.launch`) against the built `out/main/index.js`. See `tests/e2e/helpers/electron-app.ts` for the shared launcher (isolated `userData`, perf-mode hooks, failure capture). `make build` first. Specs start the app through `launchSeededApp` (`helpers/seeded-app.ts`), never `electron.launch`, so none touches a developer's own profile; `tests/scripts/e2e-specs.test.ts` enforces it.
+- **Core flow gate** (`make core-flow-gates`, needs `make rebuild build`; CI: Linux package job): `tests/e2e/core-flows.e2e.ts` runs VCF import, gene filter, export, ACMG classification and case deletion. Other specs are run by hand.
+- **Test types**: `npm run typecheck:tests` (part of `make typecheck`) checks `tests/main` and `tests/shared` against the error counts in `scripts/typecheck-tests-baseline.json`. New errors fail, and so does slack: after fixing some, run `node scripts/typecheck-tests.mjs --update`.
 - **Startup smoke**: `tests/e2e/startup-smoke.e2e.ts` asserts `app-ready`, `window-created`, `renderer-interactive` perf milestones. It is a first-class CI gate on Linux via `xvfb-run`. Treat failures as release blockers.
 - **Perf**: `tests/e2e/renderer-perf-phase1.e2e.ts` + `scripts/perf/compare-phase1.mjs` produce reproducible frozen-fixture comparisons under `.planning/artifacts/perf/phase1/`. Any renderer-perf claim must come with a before/after comparison from this harness.
 - **Interaction gates** (`make perf-interaction-gates`, needs `make rebuild build`; CI: Linux package job): the `interaction quality gates` block of the perf E2E asserts, per case/cohort table interaction, CLS ≤ 0.02 (CWV and incl. input-adjacent shifts) and INP < 200 ms (median of 3 rounds), one visible-page query per sort (adjacent-page prefetch allowed) and no stale render under a delayed first response. The harness creates its DB and picks the fixture through stubbed main-process dialogs, because import/DB paths must be dialog-enrolled.
@@ -227,7 +232,7 @@ This matches the desktop-default, web-opt-in model. A desktop-only contributor n
   - Peak RSS is recorded deliberately, not just wall time — the June 2026 incident that motivated the memory clamps below (`--concurrency=off`, serialized typecheck, no `$(MAKE) -jN`) was a memory failure, and any change near those gates must show peak RSS did not regress.
   - `rebuild-native.mjs` clamps node-gyp's job fan-out via `VARLENS_NATIVE_JOBS` (validated, 1-8; falls back to `min(8, availableParallelism())` if unset or non-numeric) — the same June 2026 guardrail applied to the native compile. Measured: it does not speed up the cold compile (see the native-cache paragraph above), so treat it as a bound, not a performance lever.
 - **Preload contract**: `tests/shared/types/preload-contract.test.ts` locks the IPC surface to `IpcResult<T>` return types. If you touch IPC, this test is your first-line guardrail.
-- **Coverage**: `COVERAGE=1 vitest run --coverage`. **Do not lower thresholds to make a failing suite pass** — add tests or fix the code.
+- **Coverage**: `COVERAGE=1 vitest run --coverage`. The floors on critical paths hold for each file, not for their average. **Do not lower thresholds to make a failing suite pass** — add tests or fix the code.
 
 ## Code Style (non-obvious rules only)
 
@@ -241,6 +246,8 @@ A linter enforces formatting and generic TypeScript rules. What follows is what 
 - **IPC domains now follow the domain-module pattern by default**: `src/shared/ipc/domains/<name>.ts` (contract) + `src/preload/domains/<name>.ts` (preload binding) + `src/main/ipc/domains/<name>.ts` (handler registration). Most shipped app-facing domains are already on this shape. The remaining flat registrations are intentional (`shell`, `shortlist`, `system`, `updater`), so new work should follow the domain-module pattern rather than the old flat style.
 - **Desktop ↔ web parity manifest.** `src/shared/ipc/parity-manifest.ts` classifies every `window.api` method as `shared` (web dispatcher serves it), `adapter` (typed web client in `src/web/client/local-api.ts`), `desktop-only` (with its web UX) or `pending` (with an owner). A method without an entry is a typecheck error. To flip an entry (e.g. `pending` → `shared`): serve it in the web dispatcher, change its line in `src/shared/ipc/parity-manifest/*.ts` (pick `sharedRead` / `sharedWrite` / `sharedExempt` to match what the dispatcher audits), set `pending` in `scripts/parity-baseline.json` to the new count (it may never grow), and run `npx vitest run tests/shared/ipc`. The renderer must read the capability store (`canUse('<feature>')`, `stores/capabilityStore.ts`) around any call to a `desktop-only` or `pending` method; `scripts/parity/check-renderer-gates.mjs` (in `make agent-check` and `make test`) enforces it. Never feature-detect with `typeof window.api.x.y` or decide features with `isWebRuntime()`.
 - **Vue components** use `<script setup lang="ts">` with Composition API. Props via `defineProps<T>()`, emits via `defineEmits<{...}>()`. Prefer composables in `src/renderer/src/composables/` for shared logic — do **not** put shared logic in components.
+- **Process boundaries are lint errors.** `eslint.config.mjs` lists what renderer, preload, shared, main and web may not import from each other.
+- **Desktop package contents.** `build.files` excludes packages only the web build needs. After adding or moving a runtime dependency, run `node scripts/release/desktop-packages.mjs --write`.
 - **Don't add try/catch for control flow in main-process IPC paths** — `wrapHandler` already converts thrown errors into `SerializableError` with structured fields. Let errors throw.
 
 ## LLM-Sustainable Development
@@ -248,7 +255,7 @@ A linter enforces formatting and generic TypeScript rules. What follows is what 
 VarLens should stay easy for coding agents and humans to inspect in bounded context. Treat these as review gates for all new or substantially changed code:
 
 - **Keep source files under 600 lines** whenever practical. Prefer 150-400 lines. If a touched file exceeds 600 lines, either split it by responsibility or explain in the PR why the boundary would be worse. Generated code, static fixtures, migrations, snapshots, and lockfiles are exempt.
-- **Run `make agent-check` before PRs that touch authored source structure.** Existing oversized files are tracked in `scripts/agent-health-baseline.json`; they must not grow unless the PR explains why the added code cannot be split safely.
+- **Run `make agent-check` before PRs that touch authored source structure.** Existing oversized files are tracked in `scripts/agent-health-baseline.json`; they must not grow unless the PR explains why the added code cannot be split safely. The check also fails when an entry allows more than the file needs; run `node scripts/check-agent-health.mjs --tighten-baseline`.
 - **Keep functions small and purpose-built.** A function over ~80 lines or with several unrelated branches should usually become smaller named helpers. The helper names should explain the domain step, not just the syntax.
 - **One module, one reason to change.** Do not mix UI rendering, IPC calls, parsing, persistence, and business rules in one file unless the surrounding pattern already does so and the file remains small.
 - **Make boundaries explicit.** Shared behavior belongs in typed contracts, composables, services, or parser modules with clear inputs and outputs. Avoid hidden global state and cross-layer imports that force agents to read half the repository to make a local change.
@@ -324,7 +331,7 @@ Current baseline (read the script for the authoritative list):
 - `EnableEmbeddedAsarIntegrityValidation: true` — validates the shipped asar against its hash; pairs with `OnlyLoadAppFromAsar` per Electron guidance (see https://www.electronjs.org/docs/latest/tutorial/asar-integrity).
 - `OnlyLoadAppFromAsar: true` — refuses to launch the main app from any location other than `app.asar`.
 - `LoadBrowserProcessSpecificV8Snapshot: false` — current default preserved.
-- `GrantFileProtocolExtraPrivileges: true` — current default preserved; tightening this fuse is a separate, deliberate decision.
+- `GrantFileProtocolExtraPrivileges: false` — the renderer is served from `app://varlens` (`src/main/security/app-protocol.ts`), so no page needs `file://` to read other local files.
 - `WasmTrapHandlers: true` — current default preserved. Selects hardware trap handlers for WebAssembly bounds checks; a performance choice, not a security boundary.
 - `resetAdHocDarwinSignature: true` — re-ad-hoc-signs the macOS binary after fuse flipping so local ad-hoc builds remain launchable.
 

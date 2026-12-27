@@ -91,8 +91,7 @@ describe('repairInterruptedImportSession', () => {
   const SESSION_INDEXES = [
     'idx_variants_case_chr_rank',
     'idx_variants_case_coords',
-    'idx_variants_filter_covering',
-    'idx_variants_gene_notnull'
+    'idx_variants_filter_covering'
   ]
   const indexNames = (service: DatabaseService): string[] =>
     (

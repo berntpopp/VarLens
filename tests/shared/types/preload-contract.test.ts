@@ -10,12 +10,14 @@
  * that would pull in Electron dependencies.
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, expectTypeOf, vi, beforeEach, afterEach } from 'vitest'
 import { readFileSync } from 'fs'
 import { resolve } from 'path'
 import { ErrorCode } from '../../../src/shared/types/errors'
 import type { WindowAPI, BatchAnnotationKey } from '../../../src/shared/types/api'
 import type { ImportResult } from '../../../src/shared/types/import'
+import type { PostgresImportWorkerCompleteMessage } from '../../../src/shared/types/postgres-import-worker'
+import type { StorageImportSingleFileResult } from '../../../src/main/storage/import-executor'
 import { DEBUG_CHANNELS } from '../../../src/shared/ipc/domains/debug'
 import { JOBS_CHANNELS } from '../../../src/shared/ipc/domains/jobs'
 
@@ -32,7 +34,16 @@ const DOMAIN_CONTRACT_PATHS: Record<string, string> = {
   CaseMetadataDomainContract: 'src/shared/ipc/domains/case-metadata.ts',
   ImportDomainContract: 'src/shared/ipc/domains/import.ts',
   AuthDomainContract: 'src/shared/ipc/domains/auth.ts',
-  HpoDataApi: 'src/shared/ipc/domains/hpo-data.ts'
+  HpoDataApi: 'src/shared/ipc/domains/hpo-data.ts',
+  AnalysisGroupsDomainContract: 'src/shared/ipc/domains/analysis-groups.ts',
+  AuditLogDomainContract: 'src/shared/ipc/domains/audit-log.ts',
+  RegionFilesDomainContract: 'src/shared/ipc/domains/region-files.ts',
+  CaseCommentsDomainContract: 'src/shared/ipc/domains/case-comments.ts',
+  CaseMetricsDomainContract: 'src/shared/ipc/domains/case-metrics.ts',
+  GeneListsDomainContract: 'src/shared/ipc/domains/gene-lists.ts',
+  PanelsDomainContract: 'src/shared/ipc/domains/panels.ts',
+  TagsDomainContract: 'src/shared/ipc/domains/tags.ts',
+  TranscriptsDomainContract: 'src/shared/ipc/domains/transcripts.ts'
 }
 
 /**
@@ -365,21 +376,8 @@ describe('Preload contract alignment', () => {
     expect(databaseDomainSource).toContain("'database:postgresProfileTest'")
     expect(databaseDomainSource).toContain('postgresProfileOpen:')
     expect(databaseDomainSource).toContain("'database:postgresProfileOpen'")
-    expect(coreApiSource).toContain(
-      'postgresProfilesList: () => databaseDomain.postgresProfilesList()'
-    )
-    expect(coreApiSource).toContain(
-      'postgresProfileSave: (input) => databaseDomain.postgresProfileSave(input)'
-    )
-    expect(coreApiSource).toContain(
-      'postgresProfileRemove: (profileId) => databaseDomain.postgresProfileRemove(profileId)'
-    )
-    expect(coreApiSource).toContain(
-      'postgresProfileTest: (input) => databaseDomain.postgresProfileTest(input)'
-    )
-    expect(coreApiSource).toContain(
-      'postgresProfileOpen: (profileId) => databaseDomain.postgresProfileOpen(profileId)'
-    )
+    // Exposed as it is: a re-wrapped method can drop an argument unnoticed.
+    expect(coreApiSource).toContain('database: domains.databaseDomain')
     expect(databaseDomainSource).toContain(
       "showInFolder: (path) => ipcRenderer.invoke('database:showInFolder', path)"
     )
@@ -464,7 +462,11 @@ describe('Preload contract alignment', () => {
 
     expect(apiSource).toContain('export type CasesAPI = CasesDomainContract')
     expect(apiSource).toContain('getSummary: () => Promise<IpcResult<CohortSummary>>')
-    expect(apiSource).toContain('runAssociation: (config: unknown) => Promise<IpcResult<unknown>>')
+    // CohortAPI takes the gene burden methods from a file of their own.
+    expect(apiSource).toContain('export interface CohortAPI extends AssociationAPI {')
+    expect(readFileSync(resolve(ROOT, 'src/shared/types/association-api.ts'), 'utf-8')).toContain(
+      'runAssociation: (config: unknown) => Promise<IpcResult<unknown>>'
+    )
     expect(apiSource).toContain('checkForUpdate: () => Promise<IpcResult<void>>')
     expect(apiSource).toContain('downloadUpdate: () => Promise<IpcResult<void>>')
     expect(apiSource).toContain('installUpdate: () => Promise<IpcResult<void>>')
@@ -661,26 +663,6 @@ describe('jobs domain — Sprint A PR-4 Gate 11', () => {
   })
 })
 
-/**
- * Return the brace-balanced body of `export interface <name> { ... }` from a
- * source string (used by Gate 10b to assert import-result types stay
- * warnings-free without importing main-process modules).
- */
-function extractInterfaceBlock(source: string, interfaceName: string): string {
-  const startIdx = source.indexOf(`export interface ${interfaceName}`)
-  if (startIdx === -1) throw new Error(`interface ${interfaceName} not found`)
-  const braceStart = source.indexOf('{', startIdx)
-  let depth = 0
-  for (let i = braceStart; i < source.length; i++) {
-    if (source[i] === '{') depth++
-    else if (source[i] === '}') {
-      depth--
-      if (depth === 0) return source.slice(braceStart, i + 1)
-    }
-  }
-  throw new Error(`unbalanced braces for interface ${interfaceName}`)
-}
-
 describe('cohort domain — Sprint A PR-3 Gate 10b', () => {
   it('cohort getVariants response carries an optional warnings field', () => {
     type CohortGetVariantsReturn = Awaited<ReturnType<WindowAPI['cohort']['getVariants']>>
@@ -704,40 +686,16 @@ describe('cohort domain — Sprint A PR-3 Gate 10b', () => {
   // 'getSummaryStatus contract shape is unchanged' compile-time check moved
   // to preload-contract.test-d.ts.
 
-  it('ImportResult shape unchanged — no warnings field (Pass-4 HIGH #3)', () => {
-    const result: ImportResult = {
-      caseId: 1,
-      variantCount: 0,
-      skipped: 0,
-      errors: [],
-      elapsed: 0
-    }
-    // @ts-expect-error — warnings is intentionally NOT on ImportResult
-    void result.warnings
-    expect(result.caseId).toBe(1)
-  })
-
-  it('StorageImportSingleFileResult + PostgresImportWorkerCompleteMessage stay warnings-free', () => {
-    const importExecutorSource = readFileSync(
-      resolve(ROOT, 'src/main/storage/import-executor.ts'),
-      'utf-8'
-    )
-    const postgresWorkerSource = readFileSync(
-      resolve(ROOT, 'src/shared/types/postgres-import-worker.ts'),
-      'utf-8'
-    )
-
-    const singleFileBlock = extractInterfaceBlock(
-      importExecutorSource,
-      'StorageImportSingleFileResult'
-    )
-    const completeBlock = extractInterfaceBlock(
-      postgresWorkerSource,
-      'PostgresImportWorkerCompleteMessage'
-    )
-
-    expect(singleFileBlock).not.toContain('warnings')
-    expect(completeBlock).not.toContain('warnings')
+  // Import warnings are sentences about the file's rows, on every backend; they are
+  // not the `{ staleSummary }` read warnings above. Compile-time only: checked by
+  // `npm run typecheck:tests`.
+  it('import results carry their warnings as text (compile-time shapes)', () => {
+    type Warnings = string[] | undefined
+    expectTypeOf<ImportResult['warnings']>().toEqualTypeOf<Warnings>()
+    expectTypeOf<StorageImportSingleFileResult['warnings']>().toEqualTypeOf<Warnings>()
+    expectTypeOf<
+      PostgresImportWorkerCompleteMessage['result']['warnings']
+    >().toEqualTypeOf<Warnings>()
   })
 })
 

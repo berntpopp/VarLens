@@ -14,7 +14,7 @@ async function openDialog() {
   setActivePinia(createPinia())
   installCapabilities({ runtime: 'desktop', role: 'user' })
   const wrapper = mount(AcmgEvidenceDialog, {
-    props: { evidenceJson: null, variantData: null, save: async () => true },
+    props: { evidenceJson: null, storedState: 'ready', variantData: null, save: async () => true },
     global: { plugins: [vuetify] },
     attachTo: document.body
   })

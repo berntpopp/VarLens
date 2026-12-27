@@ -24,6 +24,7 @@
  */
 import { comparedColumnSql } from '../../../shared/sql/unsigned-columns'
 import type { PoolClient } from 'pg'
+import { alleleKeySql } from './allele-key-sql'
 import { quoteIdentifier } from './identifiers'
 import { refreshAnnotationFlags } from './cohort-annotation-flags-sql'
 import {
@@ -287,7 +288,7 @@ export class PostgresCohortSummaryRepository {
         NULL AS cohort_frequency  -- unused: frequency is derived at read time
       FROM pg_temp.${CASE_AGG_TABLE} pc
       ${annotationFlagJoins('pc')}
-      ON CONFLICT (chr, pos, ref, alt, variant_type, genome_build) DO UPDATE SET
+      ON CONFLICT (chr, pos, ${alleleKeySql(tbl)}, variant_type, genome_build) DO UPDATE SET
         carrier_count = s.carrier_count + EXCLUDED.carrier_count,
         het_count = s.het_count + EXCLUDED.het_count,
         hom_count = s.hom_count + EXCLUDED.hom_count,

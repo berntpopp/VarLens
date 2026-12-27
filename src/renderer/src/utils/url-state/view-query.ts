@@ -5,7 +5,7 @@
  *   case  — selected case id (case view only)
  *   tab   — case variant-type tab: shortlist | snv | sv | cnv | str
  *   type  — cohort variant type: snv | sv | cnv | str
- *   f     — compact JSON of the filter state *diff* against FILTER_DEFAULTS,
+ *   f     — compact JSON of the filter state *diff* against the view's defaults,
  *           plus `i` (impact preset chips); search is not part of `f`
  *   q     — raw search / DSL text as typed in the search bar
  *   sort  — comma-separated sort keys, `-` prefix = descending ("gene,-pos")
@@ -14,7 +14,11 @@
  * chromosome order) stays in the query layer. Decoders never trust the URL:
  * unknown keys are dropped and values are type-checked against the defaults.
  */
-import { FILTER_DEFAULTS } from '../../../../shared/filters/filterDefaults'
+import {
+  createViewFilterState,
+  FILTER_DEFAULTS,
+  type FilterView
+} from '../../../../shared/filters/filterDefaults'
 import type { FilterState } from '../../../../shared/types/filters'
 import type { VisibleTab } from '../../../../shared/types/shortlist'
 
@@ -84,10 +88,11 @@ function matchesDefaultShape(defaultValue: unknown, value: unknown): boolean {
 
 export function encodeFilterSnapshot(
   state: FilterState,
-  impact: readonly string[]
+  impact: readonly string[],
+  view: FilterView = 'case'
 ): string | undefined {
   const diff: Record<string, unknown> = {}
-  for (const [key, defaultValue] of Object.entries(FILTER_DEFAULTS)) {
+  for (const [key, defaultValue] of Object.entries(createViewFilterState(view))) {
     if (EXCLUDED_FILTER_KEYS.has(key)) continue
     const value = (state as unknown as Record<string, unknown>)[key]
     if (value !== undefined && !sameJson(value, defaultValue)) diff[key] = value

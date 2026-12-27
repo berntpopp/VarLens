@@ -38,7 +38,7 @@ export function buildJobOverrides(): Record<string, OverrideHandler> {
   return {
     'jobs:list': {
       async handle(args, request, reply, { jobs }) {
-        const parsed = JobsListParamsSchema.safeParse([args[0]])
+        const parsed = JobsListParamsSchema.safeParse([args[0] ?? undefined])
         if (!parsed.success) {
           reply.code(400)
           return invalid('invalid job filter')

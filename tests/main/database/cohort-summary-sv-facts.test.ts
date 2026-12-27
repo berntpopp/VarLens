@@ -60,7 +60,6 @@ describe('cohort summary SV facts', () => {
     expectExact()
 
     await deleteCasesIncrementally(db(), [long], {
-      deletingAll: false,
       isCancelled: () => false,
       onProgress: () => undefined,
       summary: openCaseSummaryRemoval(db())

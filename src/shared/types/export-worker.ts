@@ -8,6 +8,7 @@
  * logic duplication.
  */
 
+import type { CaseExportFilters } from '../export/filter-summary'
 import type { CohortSearchParams } from './cohort'
 
 /** Main thread → worker */
@@ -18,10 +19,15 @@ export interface ExportCohortStartMessage {
   type: 'start-cohort'
   dbPath: string
   encryptionKey?: string
+  /** Query parameters, with an active panel already resolved to regions. */
   params: CohortSearchParams
+  /** The filters as the user set them, for the info sheet. */
+  filters: CohortSearchParams
   outputFilePath: string
   tempFilePath?: string
   tempFilePrecreated?: { dev: number; ino: number }
+  /** Asked before the finished file is moved into place (main/services/drive/change-gate.ts). */
+  gate?: Int32Array
 }
 
 export type ExportVariantsStartMessage = {
@@ -35,35 +41,26 @@ export type ExportVariantsStartMessage = {
   outputFilePath: string
   tempFilePath?: string
   tempFilePrecreated?: { dev: number; ino: number }
+  /** Asked before the finished file is moved into place (main/services/drive/change-gate.ts). */
+  gate?: Int32Array
   caseName: string
-  /** Active filter summary for metadata sheet */
-  filterSummary: ExportFilterSummary
+  /** The filters as the user set them, for the info sheet and the column set */
+  filters: CaseExportFilters
   /** Export format — inferred from the output file extension in the main process */
   format: 'xlsx' | 'csv'
 }
 
-/** Summary of active filters for the Excel metadata sheet */
-export interface ExportFilterSummary {
-  variant_type?: string
-  gene_symbol?: string
-  consequences?: string[]
-  funcs?: string[]
-  clinvars?: string[]
-  gnomad_af_max?: number
-  carrier_count_max?: number
-  cadd_min?: number
-  max_internal_af?: number
-  inheritance_modes?: string[]
-  active_panel_ids?: number[]
-  starred_only?: boolean
-  has_comment?: boolean
-  acmg_classifications?: string[]
-  tag_ids?: number[]
-  search_query?: string
+/** What a finished export wrote. */
+export interface ExportCompletion {
+  filePath: string
+  rowCount: number
+  /** The Excel row limit cut the file: it holds `rowCount` of `totalCount` rows. */
+  truncated?: boolean
+  totalCount?: number
 }
 
 /** Worker → main thread */
 export type ExportWorkerMessage =
   | { type: 'progress'; current: number; total: number }
-  | { type: 'complete'; filePath: string; rowCount: number; truncated?: boolean }
+  | ({ type: 'complete' } & ExportCompletion)
   | { type: 'error'; error: string; stack?: string }

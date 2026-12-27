@@ -4,7 +4,7 @@
       <v-select
         v-model="genomeBuild"
         :items="availableBuilds"
-        :item-title="(b) => `${b.build} (${b.caseCount} cases)`"
+        :item-title="buildTitle"
         item-value="build"
         density="compact"
         variant="outlined"
@@ -73,9 +73,12 @@ import CohortTable from './CohortTable.vue'
 import GeneBurdenView from './association/GeneBurdenView.vue'
 import { FiltersKey, createFilters } from '../composables/useFilters'
 import { CohortDataKey, useCohortData } from '../composables/useCohortData'
+import { useAnalysisGroups } from '../composables/useAnalysisGroups'
 import { useAppState } from '../composables/useAppState'
 import { useLiveDataSignal } from '../composables/useLiveDataSignal'
+import { useTags } from '../composables/useTags'
 import type { CohortVariant } from '../../../shared/types/cohort'
+import type { AvailableBuild } from '../../../shared/types/database'
 import type { GeneCarriers } from '../config/proteinViewConfig'
 import { logService } from '../services/LogService'
 import { formatError } from '../utils/ipc-result'
@@ -84,10 +87,17 @@ import { useFilterUrlParam } from '../composables/useViewUrlBindings'
 import { useCohortBuildUrlParam } from '../composables/useCohortBuildUrlParam'
 import type { CarrierTarget } from '../composables/useCarrierTarget'
 import { providePanelResolutionStatus } from '../composables/usePanelResolutionStatus'
+import { useDeletedFilterValues } from '../composables/useDeletedFilterValues'
+import { usePanelFilterSync } from '../composables/usePanelFilterSync'
 import { AnnotationBuildKey } from '../composables/useAnnotations'
 
 // Create and provide filter state for child components (CohortTable, CohortFilterBar)
-const filtersInstance = createFilters()
+const { getTags, loadTags } = useTags()
+const { groups, loadGroups } = useAnalysisGroups()
+const filtersInstance = createFilters({
+  tag: (id) => getTags().find((tag) => tag.id === id)?.name,
+  family: (id) => groups.value.find((group) => group.id === id)?.name
+})
 provide(FiltersKey, filtersInstance)
 
 // Create and provide cohort data state so the genome build / variant type
@@ -115,6 +125,8 @@ const { unavailableBuild, validateLinkedBuild } = useCohortBuildUrlParam({
   availableBuilds
 })
 useFilterUrlParam('cohort', filtersInstance.filters, filtersInstance.selectedImpactPresets)
+usePanelFilterSync(filtersInstance.filters)
+useDeletedFilterValues(filtersInstance.filters)
 useUrlParam({
   route: 'cohort',
   key: 'type',
@@ -126,6 +138,10 @@ useUrlParam({
     selectedVariantType.value = type
   }
 })
+
+// Vuetify passes the bare value of a selected build that has no case left.
+const buildTitle = (item: AvailableBuild | string): string =>
+  typeof item === 'string' ? item : `${item.build} (${item.caseCount} cases)`
 
 const variantTypeOptions = [
   { value: 'snv', label: 'SNV/Indel' },
@@ -173,6 +189,8 @@ const refresh = async (): Promise<void> => {
 }
 
 onMounted(async () => {
+  void loadTags()
+  void loadGroups()
   try {
     await loadAvailableBuilds()
     validateLinkedBuild()
@@ -219,18 +237,25 @@ watch(liveDataGeneration, () => {
   if (viewActive.value) void softRefresh()
 })
 
+// Cases imported or deleted, also in another session: the event that reloads
+// the table announces it. A hidden view does not hear it and asks when shown.
+watch(cohortDataInstance.summaryStale, (stale, wasStale) => {
+  if (wasStale && !stale) void loadAvailableBuilds()
+})
+
+// The user's filters, genome build and variant type survive an import or a
+// deleted case; they go with this component when another database is opened.
 const resetAndReloadForDataChange = async (): Promise<void> => {
   lastSeenGeneration.value = dataGeneration.value
   lastSeenLiveGeneration.value = liveDataGeneration.value
   cohortDataInstance.reset()
-  filtersInstance.reset()
   try {
-    await loadAvailableBuilds()
+    await loadAvailableBuilds() // falls back when the kept build has no case left
     validateLinkedBuild()
     await refresh()
   } catch (error) {
     logService.error(
-      'Failed to refresh cohort view after database change: ' + formatError(error),
+      'Failed to refresh cohort view after a data change: ' + formatError(error),
       'cohort'
     )
   }
@@ -252,6 +277,8 @@ onActivated(async () => {
     await resetAndReloadForDataChange()
   } else if (liveDataGeneration.value !== lastSeenLiveGeneration.value) {
     await softRefresh()
+  } else {
+    await loadAvailableBuilds()
   }
 })
 

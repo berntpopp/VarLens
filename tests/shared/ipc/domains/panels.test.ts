@@ -96,7 +96,10 @@ describe('panels preload domain behavior', () => {
         { hgnc_id: 'HGNC:1', symbol: 'GENE1', priority: 'exact' },
         { hgnc_id: 'HGNC:2', symbol: 'GENE2', priority: 'partial' }
       ])
-      .mockResolvedValueOnce([{ id: 1, name: 'Test Panel', version: '1.0', confidence: 'green' }])
+      .mockResolvedValueOnce({
+        results: [{ id: 1, name: 'Test Panel', version: '1.0', region: 'uk' }],
+        failures: []
+      })
       .mockResolvedValueOnce({
         id: 4,
         name: 'Imported Panel',
@@ -223,9 +226,10 @@ describe('panels preload domain behavior', () => {
     expect(autocompleteResults[0]).toMatchObject({ hgnc_id: 'HGNC:1', symbol: 'GENE1' })
 
     // Test searchPanelApp
-    await expect(api.searchPanelApp('cancer', 'both')).resolves.toMatchObject([
-      { id: 1, name: 'Test Panel' }
-    ])
+    await expect(api.searchPanelApp('cancer', 'both')).resolves.toMatchObject({
+      results: [{ id: 1, name: 'Test Panel' }],
+      failures: []
+    })
 
     // Test importPanelApp
     await expect(
@@ -264,21 +268,31 @@ describe('panels preload domain behavior', () => {
       name: 'Panel2',
       source: 'manual'
     })
-    expect(invoke).toHaveBeenNthCalledWith(4, 'panels:update', {
-      id: 1,
-      name: 'Panel1 Updated',
-      description: 'Updated description',
-      version: '1.1'
-    })
-    expect(invoke).toHaveBeenNthCalledWith(5, 'panels:delete', 1)
+    expect(invoke).toHaveBeenNthCalledWith(
+      4,
+      'panels:update',
+      {
+        id: 1,
+        name: 'Panel1 Updated',
+        description: 'Updated description',
+        version: '1.1'
+      },
+      undefined
+    )
+    expect(invoke).toHaveBeenNthCalledWith(5, 'panels:delete', 1, undefined)
     expect(invoke).toHaveBeenNthCalledWith(6, 'panels:duplicate', { id: 1, newName: 'Panel1 Copy' })
-    expect(invoke).toHaveBeenNthCalledWith(7, 'panels:setGenes', {
-      panelId: 1,
-      genes: [
-        { hgncId: 'HGNC:1', symbol: 'GENE1' },
-        { hgncId: 'HGNC:2', symbol: 'GENE2' }
-      ]
-    })
+    expect(invoke).toHaveBeenNthCalledWith(
+      7,
+      'panels:setGenes',
+      {
+        panelId: 1,
+        genes: [
+          { hgncId: 'HGNC:1', symbol: 'GENE1' },
+          { hgncId: 'HGNC:2', symbol: 'GENE2' }
+        ]
+      },
+      undefined
+    )
     expect(invoke).toHaveBeenNthCalledWith(8, 'panels:getGenes', 1)
     expect(invoke).toHaveBeenNthCalledWith(9, 'panels:activate', {
       caseId: 1,
@@ -305,7 +319,12 @@ describe('panels preload domain behavior', () => {
       requiredScore: 0.5,
       networkType: 'physical'
     })
-    expect(invoke).toHaveBeenNthCalledWith(17, 'panels:export-bed', 1, 'GRCh38', 5000)
+    // One object, as the handler's PanelExportBedSchema expects.
+    expect(invoke).toHaveBeenNthCalledWith(17, 'panels:export-bed', {
+      panelId: 1,
+      assembly: 'GRCh38',
+      paddingBp: 5000
+    })
 
     // resolutionStatus: the request object is forwarded untouched
     await expect(api.resolutionStatus({ panelIds: [1], caseId: 7 })).resolves.toMatchObject({
@@ -321,6 +340,7 @@ describe('panels preload domain behavior', () => {
   it('preload index preserves panels transport results when exposing window.api', async () => {
     const invoke = vi
       .fn()
+      .mockResolvedValueOnce(undefined) // database:cancelSwitch, sent as the page is loaded
       .mockResolvedValueOnce({
         code: ErrorCode.DB_ERROR,
         message: 'panels:list failed',
@@ -378,7 +398,7 @@ describe('panels preload domain behavior', () => {
 
     expect(invoke).toHaveBeenCalledWith('panels:list')
     expect(invoke).toHaveBeenCalledWith('panels:get', 1)
-    expect(invoke).toHaveBeenCalledWith('panels:delete', 1)
+    expect(invoke).toHaveBeenCalledWith('panels:delete', 1, undefined)
     expect(invoke).toHaveBeenCalledWith('panels:deactivate', { caseId: 1, panelId: 1 })
     expect(invoke).toHaveBeenCalledWith('panels:active-for-case', 1)
   })

@@ -14,10 +14,23 @@ import type {
   MetricValue
 } from '../../../shared/types/api'
 import { unwrapIpcResult } from '../../../shared/types/errors'
+import type { ExpectedValues } from '../../../shared/types/expected-values'
+import { NotSentError } from './annotation-messages'
+import { useReadValue } from './read-values'
+import { notDeleted, unwrapDeleted, unwrapSaved } from './refused-saves'
 import { caseMetricsQuery, metricDefinitionsQuery } from '../queries/case-metrics'
 import { queryApi } from '../queries/gate'
 import { refetchAfterWrite } from '../queries/invalidation'
 import { queryKeys } from '../queries/keys'
+
+/** The value that a write may replace; none is stored also after somebody deleted it. */
+const expectedMetric = (seen: MetricValue | null, orNone: boolean): ExpectedValues =>
+  Object.fromEntries(
+    (['numeric_value', 'text_value', 'date_value'] as const).map((field) => [
+      field,
+      [...new Set([seen?.[field] ?? null, ...(orNone ? [null] : [])])]
+    ])
+  )
 
 export function useCaseMetrics(caseId: MaybeRefOrGetter<number>) {
   const { data: definitionData } = useQuery(metricDefinitionsQuery)
@@ -25,17 +38,45 @@ export function useCaseMetrics(caseId: MaybeRefOrGetter<number>) {
   const definitions = computed<MetricDefinition[]>(() => definitionData.value ?? [])
   const metrics = computed<CaseMetricWithDefinition[]>(() => data.value ?? [])
 
-  async function upsertMetric(metricId: number, value: MetricValue): Promise<void> {
+  const shown = useReadValue(
+    () => data.value,
+    () => toValue(caseId)
+  )
+  const readMetric = (metricId: number): CaseMetricWithDefinition | undefined =>
+    shown.read()?.find((metric) => metric.metric_id === metricId)
+
+  /** Refused when another value is stored than `seen`, the one shown at the click (null: none). */
+  async function upsertMetric(
+    metricId: number,
+    value: MetricValue,
+    seen: MetricValue | null
+  ): Promise<void> {
     const id = toValue(caseId)
     const key = queryKeys.caseMetrics(id)
-    unwrapIpcResult(await queryApi().caseMetrics.upsert(id, metricId, value))
+    const before = seen === null ? null : (readMetric(metricId) ?? null)
+    const saved = await unwrapSaved(
+      await queryApi().caseMetrics.upsert(id, metricId, value, expectedMetric(before, true)),
+      'Another value was stored meanwhile, so yours was not saved.',
+      () => refetchAfterWrite(key)
+    )
+    if (toValue(caseId) === id) {
+      const own = { ...saved, metric_id: metricId } as CaseMetricWithDefinition
+      shown.own((list) => [...list.filter((metric) => metric.metric_id !== metricId), own])
+    }
     await refetchAfterWrite(key)
   }
 
-  async function deleteMetric(metricId: number): Promise<void> {
+  /** Refused when another value is stored than the one shown. */
+  async function deleteMetric({ metric_id }: CaseMetricWithDefinition): Promise<void> {
     const id = toValue(caseId)
+    const metric = readMetric(metric_id)
+    if (metric === undefined) throw new NotSentError(notDeleted('metric')) // it has just come
     const key = queryKeys.caseMetrics(id)
-    unwrapIpcResult(await queryApi().caseMetrics.delete(id, metricId))
+    await unwrapDeleted(
+      await queryApi().caseMetrics.delete(id, metric_id, expectedMetric(metric, false)),
+      'metric',
+      () => refetchAfterWrite(key)
+    )
     await refetchAfterWrite(key)
   }
 

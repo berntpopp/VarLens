@@ -102,7 +102,8 @@ import { mdiClose } from '@mdi/js'
 import { useApiService } from '../../composables/useApiService'
 import { useCapabilityStore } from '../../stores/capabilityStore'
 import { useGeneValidation } from '../../composables/useGeneValidation'
-import { isIpcError, unwrapIpcResult } from '../../../../shared/types/errors'
+import { unwrapIpcResult } from '../../../../shared/types/errors'
+import { formatError } from '../../utils/ipc-result'
 
 interface Preset {
   score: number
@@ -197,8 +198,7 @@ async function doGenerate(): Promise<void> {
     emit('generated')
     close()
   } catch (e) {
-    errorMessage.value =
-      e instanceof Error ? e.message : isIpcError(e) ? (e.userMessage ?? e.message) : String(e)
+    errorMessage.value = formatError(e)
   } finally {
     generating.value = false
   }

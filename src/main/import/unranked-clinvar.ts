@@ -32,11 +32,11 @@ export function takeUnrankedClinvar(): string[] | undefined {
 }
 
 /** The log line for an import with unranked ClinVar strings. */
-export function unrankedClinvarLogLine(importName: string, strings: readonly string[]): string {
+export function unrankedClinvarLogLine(strings: readonly string[]): string {
   const shown = strings.slice(0, SHOWN).map((value) => JSON.stringify(value))
   const more = strings.length > SHOWN ? ` and ${strings.length - SHOWN} more` : ''
   return (
-    `Import "${importName}": ${strings.length} ClinVar significance value(s) are not in the ` +
+    `${strings.length} ClinVar significance value(s) are not in the ` +
     `severity configuration and rank as unknown: ${shown.join(', ')}${more}`
   )
 }
@@ -59,6 +59,7 @@ export function importDataReport(result: ImportDataReport): ImportDataReport {
     ...(result.afOutOfRange !== undefined ? { afOutOfRange: result.afOutOfRange } : {}),
     ...(result.csqAmbiguousSites !== undefined
       ? { csqAmbiguousSites: result.csqAmbiguousSites }
-      : {})
+      : {}),
+    ...(result.warnings !== undefined ? { warnings: result.warnings } : {})
   }
 }

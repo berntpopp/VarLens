@@ -9,14 +9,19 @@
  * password-protected. `batch-import:inspectZip` uses the same `inspectZip`
  * as desktop `selectZip`.
  */
+import { writeFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
-import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+import fastify from 'fastify'
+import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
-import { buildDispatcher } from '../../src/web/server/dispatcher'
+import { mainLogger } from '../../src/main/services/MainLogger'
+import { buildDispatcher, registerDispatcher } from '../../src/web/server/dispatcher'
 import { stageExistingFileUpload } from '../../src/web/server/routes/upload-staging'
+import type { ZipExtraction } from '../../src/shared/types/import'
 import { writeEncryptedZip, writePlainZip } from '../utils/zip-fixtures'
 import { makeDeps } from './helpers/dispatcher-adapters'
 
@@ -62,17 +67,23 @@ async function invoke(method: string, args: unknown[]) {
 describe('web ZIP batch import', () => {
   test('a plain ZIP is not password-protected and extracts its cases', async () => {
     const ref = await stageZip('plain.zip', (path) =>
-      writePlainZip(path, { 'HG001.json': '{"variants":[]}', 'notes.txt': 'skip me' })
+      writePlainZip(path, {
+        'HG001.json': '{"variants":[]}',
+        'HG003.vcf': '##fileformat=VCFv4.2\n',
+        'notes.txt': 'skip me'
+      })
     )
 
     const inspected = await invoke('inspectZip', [ref])
     expect(inspected.result).toEqual({ isEncrypted: false })
 
     const extracted = await invoke('extractZip', [ref, ''])
-    const body = extracted.result as { files: string[]; errors: string[] }
+    const body = extracted.result as ZipExtraction
     expect(body.errors).toEqual([])
-    expect(body.files).toHaveLength(1)
-    expect(body.files[0]).toMatch(/^web-upload:.*HG001\.json$/)
+    expect(body.files).toHaveLength(2)
+    expect(body.files.some((ref) => /^web-upload:.*HG001\.json$/.test(ref))).toBe(true)
+    expect(body.files.some((ref) => /^web-upload:.*HG003\.vcf$/.test(ref))).toBe(true)
+    expect(body.ignored).toEqual({ count: 1, names: ['notes.txt'] })
   })
 
   test('an encrypted ZIP is reported as protected and opens with the right password', async () => {
@@ -86,6 +97,47 @@ describe('web ZIP batch import', () => {
 
     const extracted = (await invoke('extractZip', [ref, 'hunter2'])).result as { files: string[] }
     expect(extracted.files).toHaveLength(1)
+  })
+
+  test('says what is wrong with an archive, and logs none of its names', async () => {
+    const { deps } = makeDeps()
+    const app = fastify()
+    app.setValidatorCompiler(validatorCompiler)
+    app.setSerializerCompiler(serializerCompiler)
+    app.addHook('preHandler', async (req) => {
+      req.session = request.session as never
+    })
+    registerDispatcher(app, deps, buildDispatcher(deps).overrides)
+    const post = (method: string, ...args: unknown[]) =>
+      app.inject({ method: 'POST', url: `/api/batchImport/${method}`, payload: { args } })
+    const lines: string[] = []
+    const sink = ((line: string) => lines.push(line)) as never
+    const spies = [
+      vi.spyOn(process.stderr, 'write').mockImplementation(sink),
+      vi.spyOn(process.stdout, 'write').mockImplementation(sink),
+      vi.spyOn(mainLogger, 'error').mockImplementation(sink)
+    ]
+    try {
+      const twice = await stageZip('twice.zip', (path) =>
+        writePlainZip(path, { 'a/Mustermann.vcf': '#', 'b/Mustermann.vcf': '#' })
+      )
+      const refused = await post('extractZip', twice, '')
+      expect(refused.statusCode).toBe(400)
+      expect(refused.json().userMessage).toContain('Duplicate flattened basename Mustermann.vcf')
+
+      const garbage = await stageZip('garbage.zip', (path) => writeFileSync(path, 'no archive'))
+      for (const method of ['inspectZip', 'extractZip']) {
+        const damaged = await post(method, garbage, '')
+        expect(damaged.statusCode).toBe(400)
+        expect(damaged.json().userMessage).toMatch(/Failed to (inspect|open) ZIP archive/)
+        expect(damaged.body).not.toContain(tempDir)
+      }
+      expect(lines.length).toBeGreaterThan(0)
+      expect(lines.join('\n')).not.toContain('Mustermann')
+    } finally {
+      for (const spy of spies) spy.mockRestore()
+      await app.close()
+    }
   })
 
   test('inspectZip only accepts the caller’s own upload refs', async () => {

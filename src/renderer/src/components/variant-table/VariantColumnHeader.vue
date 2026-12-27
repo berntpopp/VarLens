@@ -56,6 +56,7 @@
       <NumericColumnFilter
         v-if="filterMode === 'numeric'"
         :column-title="headerColumn.title"
+        :integer="WHOLE_NUMBER_COLUMNS.has(headerColumn.key)"
         :min="columnMeta?.min"
         :max="columnMeta?.max"
         :initial-operator="numericInitialOperator"
@@ -105,6 +106,7 @@ import type {
   ColumnFilterOperator
 } from '../../../../shared/types/column-filters'
 import { clinvarDisplayText } from '../../../../shared/config/severity.config'
+import { WHOLE_NUMBER_COLUMNS } from '../../utils/whole-number-columns'
 import { COLUMN_HELP } from '../../config/columnHelp'
 import { findColumn } from '../../../../shared/dsl/column-registry'
 import NumericColumnFilter from './NumericColumnFilter.vue'

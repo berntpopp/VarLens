@@ -163,6 +163,8 @@ interface BackendHarness {
   /** Add a pre-migration row whose SO term is still stored in consequence. */
   addLegacyTranscript: (variantId: number) => Promise<void>
   readVariantDenorm: (variantId: number) => Promise<DenormFields>
+  /** Forget the stored transcripts, as after an import that kept them on the variant alone. */
+  dropStoredTranscripts: (variantId: number) => Promise<void>
   cleanup: () => Promise<void>
 }
 
@@ -257,6 +259,9 @@ async function setupSqlite(): Promise<BackendHarness> {
         )
         .get(variantId) as DenormFields
       return row
+    },
+    dropStoredTranscripts: async (variantId: number) => {
+      db.database.prepare('DELETE FROM variant_transcripts WHERE variant_id = ?').run(variantId)
     },
     cleanup: async () => {
       await session.close()
@@ -392,6 +397,11 @@ async function setupPostgres(): Promise<BackendHarness> {
         moi: r.moi
       }
     },
+    dropStoredTranscripts: async (variantId: number) => {
+      await client.query(`DELETE FROM "${schema}".variant_transcripts WHERE variant_id = $1`, [
+        variantId
+      ])
+    },
     cleanup: async () => {
       await client.end()
       await session.close()
@@ -442,6 +452,74 @@ describe.each(fixtures)('transcript-switch denormalization — $name', ({ setup 
     })
 
     expect(await h.readVariantDenorm(variantId)).toEqual(denormOfInsert(TRANSCRIPT_C))
+  })
+
+  describe('a transcript taken over from VEP (no MOI, no HPO score)', () => {
+    const FROM_VEP: TranscriptInsertRow = {
+      ...TRANSCRIPT_C,
+      gene_symbol: 'geneA',
+      hpo_sim_score: null,
+      moi: null
+    }
+    const insertAndSwitch = (variantId: number, transcript: TranscriptInsertRow) =>
+      h.session
+        .getWriteExecutor()
+        .execute({ type: 'transcripts:insertAndSwitch', params: [variantId, transcript] })
+
+    it('keeps the MOI and HPO score of the same gene', async () => {
+      const variantId = await h.seedVariantWithTranscripts()
+
+      await insertAndSwitch(variantId, FROM_VEP)
+
+      expect(await h.readVariantDenorm(variantId)).toEqual({
+        ...denormOfInsert(FROM_VEP),
+        hpo_sim_score: TRANSCRIPT_A.hpo_sim_score,
+        moi: TRANSCRIPT_A.moi
+      })
+    })
+
+    it('does not give one gene the MOI and HPO score of another', async () => {
+      const variantId = await h.seedVariantWithTranscripts()
+
+      await insertAndSwitch(variantId, { ...FROM_VEP, gene_symbol: 'GENEZ' })
+
+      expect(await h.readVariantDenorm(variantId)).toMatchObject({
+        gene_symbol: 'GENEZ',
+        hpo_sim_score: null,
+        moi: null
+      })
+    })
+
+    it('can be undone when the import stored the transcript on the variant alone', async () => {
+      const variantId = await h.seedVariantWithTranscripts()
+      await h.dropStoredTranscripts(variantId)
+
+      await insertAndSwitch(variantId, FROM_VEP)
+      await h.session.getWriteExecutor().execute({
+        type: 'transcripts:switch',
+        params: [variantId, TRANSCRIPT_A.transcript_id]
+      })
+
+      expect(await h.readVariantDenorm(variantId)).toEqual(denormOf(TRANSCRIPT_A))
+    })
+
+    it('completes a row stored without HGVS, and never overwrites a stored value', async () => {
+      const variantId = await h.seedVariantWithTranscripts()
+      const incomplete = { ...FROM_VEP, cdna: null, aa_change: null }
+      await insertAndSwitch(variantId, incomplete)
+
+      await insertAndSwitch(variantId, { ...FROM_VEP, aa_change: 'p.?' })
+      expect(await h.readVariantDenorm(variantId)).toMatchObject({
+        cdna: FROM_VEP.cdna,
+        aa_change: 'p.?'
+      })
+
+      await insertAndSwitch(variantId, { ...FROM_VEP, cdna: 'c.999A>T', moi: 'XL' })
+      expect(await h.readVariantDenorm(variantId)).toMatchObject({
+        cdna: FROM_VEP.cdna,
+        moi: TRANSCRIPT_A.moi
+      })
+    })
   })
 
   it('clears stale parent impact when the selected legacy transcript has no recoverable impact', async () => {

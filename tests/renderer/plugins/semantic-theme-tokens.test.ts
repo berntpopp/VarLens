@@ -27,6 +27,7 @@ import {
   ACMG_FILTER_OPTIONS_LONG
 } from '../../../src/renderer/src/utils/filters/constants'
 import { getCaddColor, getImpactColor } from '../../../src/renderer/src/composables/useTableColors'
+import { INHERITANCE_MODE_META } from '../../../src/shared/types/inheritance'
 import { getScoreColor } from '../../../src/renderer/src/utils/scoreThresholds'
 
 const source = readFileSync(
@@ -154,6 +155,18 @@ describe('semantic theme tokens', () => {
       expect(Color.contrast(hex, '#FFFFFF', 'WCAG21'), key).toBeGreaterThanOrEqual(3)
     }
     expectSeparated('protein', CLINVAR_COLORS, Object.keys(CLINVAR_COLORS))
+  })
+
+  it('selected inheritance chips are readable (their fill and text come from Vuetify)', () => {
+    const css = readFileSync('node_modules/vuetify/dist/vuetify.css', 'utf8')
+    for (const { mode, color } of Object.values(INHERITANCE_MODE_META)) {
+      const rule = (property: string): string | undefined =>
+        new RegExp(`\\.bg-${color} \\{\\s*${property}: (#\\w+)`).exec(css)?.[1]
+      const [fill, text] = [rule('background-color'), rule('color')]
+      if (fill === undefined || text === undefined)
+        throw new Error(`${color} is not a Vuetify colour`)
+      expect(Color.contrast(fill, text, 'WCAG21'), mode).toBeGreaterThanOrEqual(4.5)
+    }
   })
 
   it('lollipop consequence marks stay apart under CVD', () => {

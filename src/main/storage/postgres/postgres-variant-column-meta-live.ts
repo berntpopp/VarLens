@@ -1,7 +1,7 @@
 import type { Pool } from 'pg'
 
 import type { ColumnFilterMeta } from '../../../shared/types/column-filters'
-import { toNumber } from './identifiers'
+import { toNumber } from './row-values'
 import { runNamedDynamic } from './named-query'
 import type { PostgresVariantColumnDefinition } from './postgres-variant-columns'
 

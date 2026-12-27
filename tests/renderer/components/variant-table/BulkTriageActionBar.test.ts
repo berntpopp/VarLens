@@ -42,10 +42,27 @@ describe('BulkTriageActionBar', () => {
     expect(wrapper.emitted('apply')).toEqual([
       [{ starred: true }],
       [{ starred: false }],
-      [{ acmg_classification: 'Likely pathogenic' }],
-      [{ acmg_classification: null }],
+      [{ acmg_classification: 'Likely pathogenic' }, undefined],
+      [{ acmg_classification: null }, undefined],
       [{ tag_id: 5 }]
     ])
+    wrapper.unmount()
+  })
+
+  it.each([
+    [3, true, '3 selected already have a class'],
+    [1, false, 'At least 1 selected already has a class'],
+    [0, false, 'Some selected variants may have a class'],
+    [0, true, undefined]
+  ])('says how many classes a pick replaces (%i, all known: %s)', async (count, all, text) => {
+    const wrapper = mount(BulkTriageActionBar, {
+      props: { selectedCount: 3, shownClasses: () => ({ count, isComplete: all, seen: {} }) },
+      global: { plugins: [vuetify, createPinia()] },
+      attachTo: document.body
+    })
+    await click('bulk-action-acmg')
+    const hint = document.querySelector('[data-testid="bulk-acmg-classified"]')
+    expect(hint?.textContent?.trim()).toBe(text)
     wrapper.unmount()
   })
 

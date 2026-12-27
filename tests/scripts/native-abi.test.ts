@@ -1,3 +1,4 @@
+import { createHash } from 'crypto'
 import { mkdtempSync, readFileSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join, resolve } from 'path'
@@ -9,10 +10,11 @@ import {
   MODULE_BINARY,
   MODULE_NAME,
   abiFor,
+  buildManifest,
   cacheDir,
   detectBinaryAbi,
   electronVersion,
-  lockfileHash,
+  inspectCacheEntry,
   manifestIsFresh,
   moduleVersion,
   parseAbiFromLoadError,
@@ -64,16 +66,30 @@ describe('native ABI helpers', () => {
     expect(dir).toContain('.cache')
   })
 
-  test('a manifest is fresh when every identifying field matches the live values', () => {
-    const fresh = {
-      target: 'electron',
-      abi: abiFor('electron'),
-      platform: process.platform,
-      arch: process.arch,
-      moduleVersion: moduleVersion(),
-      lockfileHash: lockfileHash()
+  const freshManifest = (target: 'node' | 'electron') => ({
+    target,
+    abi: abiFor(target),
+    platform: process.platform,
+    arch: process.arch,
+    electronVersion: target === 'electron' ? electronVersion() : null,
+    moduleVersion: moduleVersion()
+  })
+
+  test.each(['node', 'electron'] as const)(
+    'a %s manifest is fresh when every identifying field matches the live values',
+    (target) => {
+      expect(manifestIsFresh(target, freshManifest(target))).toBe(true)
     }
-    expect(manifestIsFresh('electron', fresh)).toBe(true)
+  )
+
+  test('a lockfile change alone never makes the binary stale', () => {
+    // Every release bump rewrites the lockfile. The Actions cache key cannot
+    // include it without recompiling each time, and an exact key hit is never
+    // re-saved, so a lockfile-bound manifest recompiled on every later run.
+    // Entries written before this rule still carry the field; it is ignored.
+    const written = { ...freshManifest('electron'), lockfileHash: 'an-older-lockfile' }
+    expect(manifestIsFresh('electron', written)).toBe(true)
+    expect(buildManifest('node')).not.toHaveProperty('lockfileHash')
   })
 
   test('a manifest is stale when built for a different target than requested, even if the ABI matches', () => {
@@ -83,31 +99,46 @@ describe('native ABI helpers', () => {
     // single cache dir, and without this check a manifest built for 'node'
     // could pass as fresh for 'electron' whenever their ABIs happened to
     // coincide — restoring the wrong target's binary while reporting success.
-    const fresh = {
-      target: 'electron',
-      abi: abiFor('electron'),
-      platform: process.platform,
-      arch: process.arch,
-      moduleVersion: moduleVersion(),
-      lockfileHash: lockfileHash()
-    }
-    expect(manifestIsFresh('electron', fresh)).toBe(true)
-    expect(manifestIsFresh('electron', { ...fresh, target: 'node' })).toBe(false)
+    expect(manifestIsFresh('electron', { ...freshManifest('electron'), target: 'node' })).toBe(
+      false
+    )
   })
 
   test('a manifest is stale when anything identifying the artifact differs', () => {
-    const fresh = {
-      target: 'electron',
-      abi: abiFor('electron'),
-      platform: process.platform,
-      arch: process.arch,
-      moduleVersion: moduleVersion(),
-      lockfileHash: 'deadbeef'
-    }
+    const fresh = freshManifest('electron')
     expect(manifestIsFresh('electron', null)).toBe(false)
-    expect(manifestIsFresh('electron', { ...fresh, lockfileHash: 'deadbeef' })).toBe(false)
     expect(manifestIsFresh('electron', { ...fresh, abi: '1' })).toBe(false)
+    expect(manifestIsFresh('electron', { ...fresh, electronVersion: '1.0.0' })).toBe(false)
     expect(manifestIsFresh('electron', { ...fresh, moduleVersion: '0.0.0' })).toBe(false)
+  })
+
+  describe('inspectCacheEntry', () => {
+    const entry = (manifest: object | null, binary: string | null = 'binary') => {
+      const directory = mkdtempSync(join(tmpdir(), 'varlens-native-cache-'))
+      if (binary !== null) writeFileSync(join(directory, 'better_sqlite3.node'), binary)
+      if (manifest) writeFileSync(join(directory, 'manifest.json'), JSON.stringify(manifest))
+      return directory
+    }
+    const digest = createHash('sha256').update('binary').digest('hex')
+
+    test('tells a stale entry from a missing one and names what changed', () => {
+      expect(inspectCacheEntry('electron', entry(null)).status).toBe('missing')
+      expect(inspectCacheEntry('electron', entry(freshManifest('electron'), null)).status).toBe(
+        'missing'
+      )
+      const stale = inspectCacheEntry(
+        'electron',
+        entry({ ...freshManifest('electron'), moduleVersion: '0.0.0', sha256: digest })
+      )
+      expect(stale.status).toBe('stale')
+      expect(stale.reason).toContain('moduleVersion 0.0.0')
+    })
+
+    test('accepts only a binary whose bytes match its manifest', () => {
+      const manifest = { ...freshManifest('electron'), sha256: digest }
+      expect(inspectCacheEntry('electron', entry(manifest)).status).toBe('fresh')
+      expect(inspectCacheEntry('electron', entry(manifest, 'tampered')).status).toBe('corrupt')
+    })
   })
 
   describe('parseAbiFromLoadError', () => {

@@ -5,6 +5,8 @@
  * Each class uses Object.setPrototypeOf for proper instanceof checks.
  */
 
+import type { StoredValueConflict } from '../../shared/types/expected-values'
+
 /**
  * Base error class for all database errors
  */
@@ -83,6 +85,37 @@ export class WrongPasswordError extends DatabaseError {
     super('Wrong password or database is not encrypted')
     this.name = 'WrongPasswordError'
     Object.setPrototypeOf(this, WrongPasswordError.prototype)
+  }
+}
+
+/** Another value is stored than the caller expected: nothing was written. */
+export class StoredValueChangedError extends DatabaseError {
+  constructor(public readonly details: StoredValueConflict) {
+    super(
+      details.stored === null
+        ? 'Not saved: somebody else has deleted this.'
+        : `Not saved: somebody else has changed this (${details.changed.join(', ')}).`
+    )
+    this.name = 'StoredValueChangedError'
+    Object.setPrototypeOf(this, StoredValueChangedError.prototype)
+  }
+}
+
+/** The database a call was made for was closed, or replaced by another one, before it was done. */
+export class DatabaseSwitchedError extends DatabaseError {
+  constructor() {
+    super('The database this call was made for is not open any more')
+    this.name = 'DatabaseSwitchedError'
+    Object.setPrototypeOf(this, DatabaseSwitchedError.prototype)
+  }
+}
+
+/** The user stopped waiting for the opening of a database: it must not replace the open one. */
+export class DatabaseSwitchCancelledError extends DatabaseError {
+  constructor() {
+    super('Opening the database was cancelled')
+    this.name = 'DatabaseSwitchCancelledError'
+    Object.setPrototypeOf(this, DatabaseSwitchCancelledError.prototype)
   }
 }
 

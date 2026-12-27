@@ -190,26 +190,22 @@ describe('useFilterState', () => {
       expect(result.filters.value.clinvars).toEqual([])
     })
 
-    it('clears maxGnomadAf and AF preset', () => {
+    it('clears maxGnomadAf', () => {
       const { result } = createState()
       result.filters.value.maxGnomadAf = 0.01
-      result.selectedAfPreset.value = 0.01
 
       result.clearFilter('frequency')
 
       expect(result.filters.value.maxGnomadAf).toBeNull()
-      expect(result.selectedAfPreset.value).toBeNull()
     })
 
-    it('clears minCadd and CADD preset', () => {
+    it('clears minCadd', () => {
       const { result } = createState()
       result.filters.value.minCadd = 20
-      result.selectedCaddPreset.value = 20
 
       result.clearFilter('cadd')
 
       expect(result.filters.value.minCadd).toBeNull()
-      expect(result.selectedCaddPreset.value).toBeNull()
     })
 
     it('clears tagIds', () => {
@@ -380,11 +376,11 @@ describe('useFilterState', () => {
       expect(result.activeFilterCount.value).toBe(11)
     })
 
-    it('does not count maxGnomadAf of 0', () => {
+    it('counts maxGnomadAf of 0 (only variants gnomAD has not seen)', () => {
       const { result } = createState()
       result.filters.value.maxGnomadAf = 0
 
-      expect(result.activeFilterCount.value).toBe(0)
+      expect(result.activeFilterCount.value).toBe(1)
     })
 
     it('counts minCadd of 0 (valid floor)', () => {
@@ -884,23 +880,6 @@ describe('useFilterState', () => {
 
       await result.searchGeneSymbols('BR')
 
-      expect(result.geneSymbolSuggestions.value).toEqual([])
-    })
-  })
-
-  // -------------------------------------------------------------------------
-  // handleGeneClear
-  // -------------------------------------------------------------------------
-
-  describe('handleGeneClear', () => {
-    it('clears geneSymbol and suggestions', () => {
-      const { result } = createState()
-      result.filters.value.geneSymbol = 'BRCA1'
-      result.geneSymbolSuggestions.value = ['BRCA1', 'BRCA2']
-
-      result.handleGeneClear()
-
-      expect(result.filters.value.geneSymbol).toBe('')
       expect(result.geneSymbolSuggestions.value).toEqual([])
     })
   })

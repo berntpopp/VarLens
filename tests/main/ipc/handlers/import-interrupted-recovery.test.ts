@@ -30,7 +30,7 @@ interface DbState {
 
 function makeDb(state: DbState) {
   return {
-    cohort: { invalidateColumnMetaCache: vi.fn() },
+    invalidateColumnMetaCache: vi.fn(),
     hasInterruptedImports: () => state.interrupted,
     needsStartupRebuild: () => state.needsRebuild,
     getPath: () => '/data/test.db',
@@ -163,7 +163,7 @@ describe('interrupted imports at app start', () => {
       expect(triggerRebuild).not.toHaveBeenCalled()
       // The summary was not trustworthy while the recovery ran.
       expect(log).toEqual(['stale', 'fresh'])
-      expect(db.cohort.invalidateColumnMetaCache).toHaveBeenCalled()
+      expect(db.invalidateColumnMetaCache).toHaveBeenCalled()
     })
 
     it('says nothing about the cohort when the summary was current all along', async () => {

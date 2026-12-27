@@ -20,7 +20,6 @@ describe('cohort-logic exports', () => {
     expect(typeof logic.runGeneBurdenCompare).toBe('function')
     expect(typeof logic.cancelGeneBurdenCompare).toBe('function')
     expect(typeof logic.getSummaryStatus).toBe('function')
-    expect(typeof logic.rebuildSummary).toBe('function')
     expect(typeof logic.triggerStartupRebuildIfNeeded).toBe('function')
   })
 })

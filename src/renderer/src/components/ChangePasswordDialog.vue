@@ -1,5 +1,5 @@
 <template>
-  <v-dialog v-model="dialogOpen" max-width="400">
+  <v-dialog v-model="dialogOpen" max-width="400" :persistent="submitting">
     <v-card>
       <v-card-title>Change Database Password</v-card-title>
       <v-card-text>
@@ -22,7 +22,7 @@
       </v-card-text>
       <v-card-actions>
         <v-spacer />
-        <v-btn @click="cancel">Cancel</v-btn>
+        <v-btn :disabled="submitting" @click="cancel">Cancel</v-btn>
         <v-btn color="primary" :loading="submitting" @click="submit">Change Password</v-btn>
       </v-card-actions>
     </v-card>
@@ -32,6 +32,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useDatabaseStore } from '../stores/databaseStore'
+import { formatError } from '../utils/ipc-result'
 import { mdiEye, mdiEyeOff } from '@mdi/js'
 
 const databaseStore = useDatabaseStore()
@@ -95,6 +96,8 @@ async function submit(): Promise<void> {
     } else {
       passwordError.value = result.error ?? 'Failed to change password'
     }
+  } catch (error) {
+    passwordError.value = formatError(error)
   } finally {
     submitting.value = false
   }

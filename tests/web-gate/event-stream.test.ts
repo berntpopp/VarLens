@@ -3,7 +3,7 @@
  * replay, heartbeat, revalidation and close-on-revoke, over a real socket
  * (inject() cannot observe a hijacked streaming response).
  */
-import { get, type IncomingMessage } from 'node:http'
+import { Agent, get, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
 import { afterEach, describe, expect, test } from 'vitest'
@@ -20,7 +20,7 @@ afterEach(async () => {
 interface Harness {
   hub: WebEventHub
   valid: { current: boolean }
-  open: (headers?: Record<string, string>) => Promise<Stream>
+  open: (headers?: Record<string, string>, agent?: Agent) => Promise<Stream>
 }
 
 interface Stream {
@@ -49,9 +49,9 @@ async function harness(heartbeatMs = 1000): Promise<Harness> {
   await app.listen({ port: 0, host: '127.0.0.1' })
   const { port } = app.server.address() as AddressInfo
 
-  const open = (headers: Record<string, string> = {}): Promise<Stream> =>
+  const open = (headers: Record<string, string> = {}, agent?: Agent): Promise<Stream> =>
     new Promise((resolve, reject) => {
-      const req = get({ host: '127.0.0.1', port, path: '/api/events', headers }, (res) => {
+      const req = get({ host: '127.0.0.1', port, path: '/api/events', headers, agent }, (res) => {
         let buffer = ''
         const waiters: Array<{ pattern: RegExp; done: () => void }> = []
         res.setEncoding('utf8')
@@ -110,13 +110,39 @@ describe('GET /api/events', () => {
     const { open } = await harness()
     const stream = await open({ 'x-test-user': '1', 'last-event-id': 'previous-boot.7' })
     await stream.waitFor(/event: events:resync/)
+    // The next reconnect starts from here, not from the id of the previous boot.
+    await stream.waitFor(/id: (?!previous-boot)\S+\n\n/)
     stream.res.destroy()
+  })
+
+  test('replays the reconnect gap of a stream that had no event yet', async () => {
+    const { hub, open } = await harness()
+    hub.publish(1, 'jobs:changed', { n: 1 })
+    const quiet = await open({ 'x-test-user': '1' })
+    // Id only, no data: the browser keeps the id and fires nothing.
+    await quiet.waitFor(/\n\nid: \S+\n\n/)
+    const id = /\n\nid: (\S+)\n\n/.exec(quiet.text())![1]
+    expect(quiet.text().replace('event: events:heartbeat', '')).not.toContain('event:')
+
+    hub.reopenSession('sid-1')
+    await quiet.ended
+    hub.publish(1, 'jobs:changed', { n: 2 })
+
+    const resumed = await open({ 'x-test-user': '1', 'last-event-id': id })
+    await resumed.waitFor(/"n":2/)
+    expect(resumed.text()).not.toContain('"n":1')
+    expect(resumed.text()).not.toContain('events:resync')
+    // Replayed events first: the closing id must not skip them.
+    await resumed.waitFor(/"n":2\}\n\nid: \S+\n\n/)
+    resumed.res.destroy()
   })
 
   test('heartbeats, and closes the stream once the session is no longer valid', async () => {
     const { valid, open } = await harness(50)
     const stream = await open({ 'x-test-user': '1' })
-    await stream.waitFor(/: heartbeat \d+/)
+    // Named, so that the page sees them (a comment it does not); the first one at once.
+    await stream.waitFor(/(event: events:heartbeat\ndata: \d+\n\n[^]*){3}/)
+    expect(stream.text()).not.toMatch(/id: .*\nevent: events:heartbeat/)
     valid.current = false
     await stream.ended
     expect(stream.text()).toContain('event: session:revoked')
@@ -136,6 +162,34 @@ describe('GET /api/events', () => {
     other.res.destroy()
   })
 
+  test('reopening a session ends its stream without revoking it', async () => {
+    const { hub, open } = await harness()
+    const mine = await open({ 'x-test-user': '1' })
+    const other = await open({ 'x-test-user': '2' })
+    await mine.waitFor(/: connected/)
+    await other.waitFor(/: connected/)
+
+    hub.reopenSession('sid-1')
+    await mine.ended
+    expect(mine.text()).not.toContain('session:revoked')
+    expect(hub.subscriberCount()).toBe(1)
+    other.res.destroy()
+  })
+
+  test('closeAll lets a server with open streams close', async () => {
+    const { hub, open } = await harness()
+    const agent = new Agent({ keepAlive: true })
+    const stream = await open({ 'x-test-user': '1' }, agent)
+    await stream.waitFor(/: connected/)
+
+    // The client keeps its socket for reuse, as a browser does.
+    hub.closeAll()
+    await app!.close()
+    await stream.ended
+    expect(stream.text()).not.toContain('session:revoked')
+    agent.destroy()
+  })
+
   test('broadcast events are delivered to all connected users', async () => {
     const { hub, open } = await harness()
     const u1 = await open({ 'x-test-user': '1' })
@@ -151,5 +205,36 @@ describe('GET /api/events', () => {
     expect(u2.text()).toContain('"is_stale":true')
     u1.res.destroy()
     u2.res.destroy()
+  })
+
+  test('a burst of hints neither pushes out job events nor asks for a resync', async () => {
+    const { hub, open } = await harness()
+    const first = await open({ 'x-test-user': '1' })
+    hub.publish(1, 'jobs:changed', { n: 1 })
+    await first.waitFor(/"n":1/)
+    const id = /id: (\S+)\nevent: jobs:changed/.exec(first.text())![1]
+    first.res.destroy()
+
+    hub.publish(1, 'jobs:changed', { n: 2 })
+    hub.publishHint('other', { cell: 1 }, { cell: 'any' })
+    for (let row = 1; row <= 3000; row++) hub.publishHint('changed', { row }, { row: 'any' })
+    hub.publish(1, 'jobs:changed', { n: 3 })
+
+    const resumed = await open({ 'x-test-user': '1', 'last-event-id': id })
+    await resumed.waitFor(/"n":3/)
+    const data = [...resumed.text().matchAll(/^data: ({.+)$/gm)].map(([, json]) => JSON.parse(json))
+    expect(resumed.text()).not.toContain('events:resync')
+    // In order; for each type, one hint stands in for those that are gone.
+    expect(data.slice(0, 4)).toEqual([{ n: 2 }, { cell: 'any' }, { row: 'any' }, { row: 2001 }])
+    expect(data).toHaveLength(1004)
+    resumed.res.destroy()
+
+    // Nothing is made up for a stream that missed none of the lost hints.
+    const last = /id: (\S+)\nevent: jobs:changed\ndata: \{"n":3/.exec(resumed.text())![1]
+    const upToDate = await open({ 'x-test-user': '2', 'last-event-id': last })
+    hub.publishHint('changed', { row: 'next' }, { row: 'any' })
+    await upToDate.waitFor(/"row":"next"/)
+    expect(upToDate.text()).not.toContain('"row":"any"')
+    upToDate.res.destroy()
   })
 })

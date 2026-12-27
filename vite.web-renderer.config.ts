@@ -16,6 +16,7 @@ import vue from '@vitejs/plugin-vue'
 import vuetify from 'vite-plugin-vuetify'
 
 import pkg from './package.json'
+import { pdbeMolstarCycle } from './scripts/web/pdbe-molstar-cycle'
 import { precompressDirectory } from './scripts/web/precompress-assets.mjs'
 
 function normalizeBase(value: string | undefined): string {
@@ -66,7 +67,7 @@ export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version)
   },
-  plugins: [vue(), vuetify({ autoImport: true }), precompressWebAssets()],
+  plugins: [vue(), vuetify({ autoImport: true }), pdbeMolstarCycle(), precompressWebAssets()],
   build: {
     target: 'es2022',
     outDir: resolve(__dirname, 'out/web/public'),

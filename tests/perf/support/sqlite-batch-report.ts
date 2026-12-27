@@ -15,7 +15,6 @@ import {
 import { RECREATE_INDEXES } from '../../../src/main/workers/import-index-sql'
 import { openWorkerDatabase } from '../../../src/main/workers/worker-db'
 import {
-  INCREMENTAL_ADD_SQL,
   REBUILD_GENE_BURDEN_SQL,
   REBUILD_VARIANT_SUMMARY_SQL
 } from '../../../src/shared/sql/cohort-summary-rebuild'
@@ -110,8 +109,7 @@ const label = (statement: string): string => statement.replace(/\s+/g, ' ').slic
 /**
  * Time individual statements on a throwaway COPY of the finished database,
  * opened with the import worker's PRAGMAs. Splits the multi-statement
- * end-of-batch steps the main pass can only see as one `exec`, and prices the
- * `CohortSummaryService.incrementalAdd` statements at final cohort size.
+ * end-of-batch steps the main pass can only see as one `exec`.
  */
 export function runStatementDiagnostics(copyPath: string): DiagnosticRow[] {
   const db = openWorkerDatabase(copyPath)
@@ -138,14 +136,6 @@ export function runStatementDiagnostics(copyPath: string): DiagnosticRow[] {
     db.exec('COMMIT')
     time('ANALYZE (whole database)', () => db.exec('ANALYZE'))
     time('ANALYZE cohort_variant_summary', () => db.exec('ANALYZE cohort_variant_summary'))
-
-    const lastCase = db.prepare('SELECT MAX(id) AS id FROM cases').get() as { id: number | null }
-    db.exec('BEGIN')
-    if (lastCase.id !== null) {
-      const add = db.prepare(INCREMENTAL_ADD_SQL)
-      time('incrementalAdd: INCREMENTAL_ADD_SQL (last case, replayed)', () => add.run(lastCase.id))
-    }
-    db.exec('ROLLBACK')
   } finally {
     db.close()
   }

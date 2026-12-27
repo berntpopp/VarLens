@@ -1,4 +1,5 @@
 import { activeMaxCarriers, maxCarriersLabel } from './maxCarriers'
+import { activeMaxGnomadAf, activeMaxInternalAf, activeMinCadd } from './thresholds'
 /**
  * Active filters list computation
  *
@@ -10,7 +11,7 @@ import { activeMaxCarriers, maxCarriersLabel } from './maxCarriers'
 
 import type { FilterState, ActiveFilter } from '../../../../shared/types/filters'
 import type { ColumnFiltersParam } from '../../../../shared/types/column-filters'
-import { INHERITANCE_MODE_META } from '../../../../shared/types/inheritance'
+import { INHERITANCE_MODE_META, isTrioMode } from '../../../../shared/types/inheritance'
 import { CARRIER_FREQUENCY_COPY } from '../../config/uiCopyConfig'
 
 /**
@@ -29,13 +30,24 @@ export function summarizeInternalFilters(
   filters: Pick<FilterState, 'maxInternalAf' | 'maxCarriers'>
 ): string {
   const parts: string[] = []
-  if (filters.maxInternalAf !== null && filters.maxInternalAf > 0) {
-    parts.push(`<= ${formatAfPercent(filters.maxInternalAf)}%`)
-  }
+  const maxInternalAf = activeMaxInternalAf(filters.maxInternalAf)
+  if (maxInternalAf !== null) parts.push(`<= ${formatAfPercent(maxInternalAf)}%`)
 
   const maxCarriers = activeMaxCarriers(filters.maxCarriers)
   if (maxCarriers !== null) parts.push(maxCarriersLabel(maxCarriers))
   return parts.join(', ')
+}
+
+/** Collapsed summary of the gnomAD frequency panel; '' when the filter is off. */
+export function summarizeGnomadAf(value: unknown): string {
+  const af = activeMaxGnomadAf(value)
+  return af === null ? '' : `<= ${formatAfPercent(af)}%`
+}
+
+/** Collapsed summary of the CADD panel; '' when the filter is off. */
+export function summarizeCadd(value: unknown): string {
+  const cadd = activeMinCadd(value)
+  return cadd === null ? '' : `>= ${cadd}`
 }
 
 /** Human-readable labels for column filter keys */
@@ -90,13 +102,42 @@ function formatColumnFilterValue(
   return includeEmpty === true ? `${operator} ${value} or missing` : `${operator} ${value}`
 }
 
+/** The annotation filters, which the annotation scope applies to. */
+export function hasAnnotationFilters(
+  filters: Pick<FilterState, 'starredOnly' | 'hasCommentOnly' | 'acmgClassifications'>
+): boolean {
+  return filters.starredOnly || filters.hasCommentOnly || filters.acmgClassifications.length > 0
+}
+
+/** Names behind the ids in a filter, for its chips; undefined when not (or no longer) known. */
+export interface FilterNames {
+  tag?: (id: number) => string | undefined
+  family?: (id: number) => string | undefined
+}
+
+/** The modes as the drawers of both views name them. */
+export function inheritanceModesLabel(modes: readonly string[]): string {
+  return modes
+    .map((m) => INHERITANCE_MODE_META[m as keyof typeof INHERITANCE_MODE_META]?.abbr ?? m)
+    .join(', ')
+}
+
+/** The family the segregation modes are judged in; '' when no such mode is selected. */
+function familyLabel(filters: FilterState, names: FilterNames): string {
+  if (!filters.inheritanceModes.some(isTrioMode)) return ''
+  const id = filters.analysisGroupId
+  if (id === null) return ' (any family)'
+  return ` (${names.family?.(id) ?? `family ${id}`})`
+}
+
 /**
- * Build active filters list for chip display
+ * Build active filters list for the chips of the cohort view
  * Pure function - components wrap in computed() for reactivity
  *
  * @param filters - Current filter state
  * @param impactPresets - Selected impact preset names (optional)
  * @param columnFilters - Per-column typed filters (optional)
+ * @param names - Names of the tags and families (optional; ids are shown without)
  * @returns Array of active filters for chip display
  *
  * @example
@@ -110,7 +151,8 @@ function formatColumnFilterValue(
 export function buildActiveFiltersList(
   filters: FilterState,
   impactPresets: string[] = [],
-  columnFilters: ColumnFiltersParam = {}
+  columnFilters: ColumnFiltersParam = {},
+  names: FilterNames = {}
 ): ActiveFilter[] {
   const list: ActiveFilter[] = []
 
@@ -122,9 +164,10 @@ export function buildActiveFiltersList(
     list.push({ id: 'gene', label: 'Gene', value: filters.geneSymbol })
   }
 
-  // Impact - from presets or consequences array
+  // Impact - the preset chips and the consequences array filter together
   if (impactPresets.length > 0) {
-    list.push({ id: 'impact', label: 'Impact', value: impactPresets.join(', ') })
+    const impacts = [...new Set([...impactPresets, ...filters.consequences])]
+    list.push({ id: 'impact', label: 'Impact', value: impacts.join(', ') })
   } else if (filters.consequences.length > 0) {
     list.push({ id: 'impact', label: 'Impact', value: `${filters.consequences.length} selected` })
   }
@@ -138,12 +181,13 @@ export function buildActiveFiltersList(
   }
 
   // Numeric filters - operator goes in value for cleaner chip display
-  if (filters.maxGnomadAf !== null && filters.maxGnomadAf > 0) {
-    const pct = formatAfPercent(filters.maxGnomadAf)
-    list.push({ id: 'frequency', label: 'AF', value: `<= ${pct}%` })
+  const gnomadAf = summarizeGnomadAf(filters.maxGnomadAf)
+  if (gnomadAf !== '') {
+    list.push({ id: 'frequency', label: 'AF', value: gnomadAf })
   }
-  if (filters.maxInternalAf !== null && filters.maxInternalAf > 0) {
-    const pct = formatAfPercent(filters.maxInternalAf)
+  const maxInternalAf = activeMaxInternalAf(filters.maxInternalAf)
+  if (maxInternalAf !== null) {
+    const pct = formatAfPercent(maxInternalAf)
     list.push({
       id: 'internal-frequency',
       label: CARRIER_FREQUENCY_COPY.chip,
@@ -155,11 +199,17 @@ export function buildActiveFiltersList(
   if (maxCarriers !== null) {
     list.push({ id: 'max-carriers', label: 'Seen in', value: maxCarriersLabel(maxCarriers) })
   }
-  if (filters.minCadd !== null && filters.minCadd >= 0) {
-    list.push({ id: 'cadd', label: 'CADD', value: `>= ${filters.minCadd}` })
+  const minCadd = summarizeCadd(filters.minCadd)
+  if (minCadd !== '') {
+    list.push({ id: 'cadd', label: 'CADD', value: minCadd })
   }
   if (filters.minCarriers !== null && filters.minCarriers > 0) {
     list.push({ id: 'carriers', label: 'Carriers', value: `>= ${filters.minCarriers}` })
+  }
+
+  if (filters.tagIds.length > 0) {
+    const tags = filters.tagIds.map((id) => names.tag?.(id) ?? `tag ${id}`)
+    list.push({ id: 'tags', label: 'Tags', value: tags.join(', ') })
   }
 
   // Annotation filters
@@ -175,14 +225,14 @@ export function buildActiveFiltersList(
   if (filters.acmgClassifications.length > 0) {
     list.push({ id: 'acmg', label: 'ACMG', value: filters.acmgClassifications.join(', ') })
   }
+  if (filters.annotationScope === 'case' && hasAnnotationFilters(filters)) {
+    list.push({ id: 'annotationScope', label: 'Scope', value: "Carrier's own" })
+  }
 
   // Inheritance modes
   if (filters.inheritanceModes.length > 0) {
-    const labels = filters.inheritanceModes.map((m) => {
-      const meta = INHERITANCE_MODE_META[m as keyof typeof INHERITANCE_MODE_META]
-      return meta?.abbr ?? m
-    })
-    list.push({ id: 'inheritance', label: 'Inheritance', value: labels.join(', ') })
+    const value = inheritanceModesLabel(filters.inheritanceModes) + familyLabel(filters, names)
+    list.push({ id: 'inheritance', label: 'Inheritance', value })
   }
 
   // Gene panels

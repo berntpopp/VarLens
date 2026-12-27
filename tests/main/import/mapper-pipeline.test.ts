@@ -28,7 +28,7 @@ describe('mapper pipeline output shape', () => {
     })
 
     await pipeline(
-      createDecompressedStream(filePath),
+      await createDecompressedStream(filePath),
       parser.asStream(),
       pick.asStream({ filter: 'variants' }),
       streamArray.asStream(),
@@ -68,7 +68,7 @@ describe('mapper pipeline output shape', () => {
     })
 
     await pipeline(
-      createDecompressedStream(filePath),
+      await createDecompressedStream(filePath),
       parser.asStream(),
       pick.asStream({ filter: samplePath }),
       streamArray.asStream(),

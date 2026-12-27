@@ -379,7 +379,7 @@ describe('InterProApiClient', () => {
   })
 
   describe('clearCache', () => {
-    it('should clear all InterPro cache entries', () => {
+    it('should clear all InterPro cache entries', async () => {
       // Add InterPro cache entries
       cache.set('interpro:P04637', JSON.stringify(mockInterProResponse), 90)
       cache.set('interpro:P53350', JSON.stringify(mockInterProResponse), 90)
@@ -387,7 +387,7 @@ describe('InterProApiClient', () => {
       // Add a VEP cache entry (should not be cleared)
       cache.set('vep:1:100:A:T', JSON.stringify([{ input: '1:100:A:T' }]), 30)
 
-      client.clearCache()
+      await client.clearCache()
 
       // InterPro entries should be gone
       expect(cache.get('interpro:P04637')).toBe(null)

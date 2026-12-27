@@ -1,11 +1,13 @@
 /**
  * Case-view filters on impact and ClinVar, matched by normalised category
- * (src/shared/filters/severity-filter.ts) with Kysely-bound parameters.
+ * (src/shared/filters/severity-filter.ts), and on `func`, matched by term
+ * (func-term-filter.ts), with Kysely-bound parameters.
  */
 import { sql, type RawBuilder } from 'kysely'
 
 import type { SeverityKey } from '../../../shared/config/severity.config'
 import { SEVERITY_RANK_COLUMN, severityFilterSql } from '../../../shared/filters/severity-filter'
+import { funcTermFilterSql } from '../../../shared/filters/func-term-filter'
 import type { VariantQueryBuilder } from './query-types'
 
 /** Marks where a bound value goes in the SQL text; cannot occur in the text itself. */
@@ -45,4 +47,23 @@ export function whereSeverity(
   // The text is built from whitelisted column names and configured integers;
   // every user value is bound.
   return query.where(boundPredicate(text, bound))
+}
+
+/** `func IN values` by consequence term (or its negation) on the `variants` table. */
+export function whereFunc(
+  query: VariantQueryBuilder,
+  values: readonly unknown[],
+  negate = false
+): VariantQueryBuilder {
+  const bound: string[] = []
+  const bind = (value: string): string => {
+    bound.push(value)
+    return PLACEHOLDER
+  }
+  const text = funcTermFilterSql(
+    values,
+    { column: 'variants.func', dialect: 'sqlite', bind },
+    negate
+  )
+  return text === null ? query : query.where(boundPredicate(text, bound))
 }

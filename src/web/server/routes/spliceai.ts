@@ -28,12 +28,6 @@ export function buildSpliceAiOverrides(): Record<string, OverrideHandler> {
           run: (clients) => clients.spliceai().fetchSpliceAIScores(chr, pos, ref, alt, assembly)
         })
       }
-    },
-
-    'spliceai:clearCache': {
-      handle() {
-        return { success: true }
-      }
     }
   }
 }

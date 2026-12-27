@@ -20,6 +20,7 @@ import { ImportWorkerClient } from '../../workers/import-worker-client'
 import { triggerStartupRebuildIfNeeded, type CohortCallbacks } from './cohort-logic'
 import { withActiveImportOperation } from './import-logic'
 import type { DatabaseService } from '../../database/DatabaseService'
+import { readStartupState } from '../../database/read-db'
 
 export interface InterruptedImportRecoveryDeps {
   createWorkerClient?: () => Pick<ImportWorkerClient, 'start'>
@@ -83,13 +84,14 @@ export async function recoverInterruptedImportsAtStartup(
   deps: StartupRecoveryDeps = {}
 ): Promise<void> {
   const triggerRebuild = deps.triggerRebuild ?? triggerStartupRebuildIfNeeded
-  if (!db.hasInterruptedImports()) {
+  const before = await readStartupState(db)
+  if (!before.isInterrupted) {
     triggerRebuild(db, callbacks)
     return
   }
 
   mainLogger.info('Startup: discarding interrupted imports', 'import')
-  const wasStale = db.needsStartupRebuild()
+  const wasStale = before.needsRebuild
   if (wasStale) callbacks.onSummaryStale?.({ is_stale: true })
   try {
     await (deps.recover ?? recoverInterruptedImports)(db)
@@ -100,14 +102,10 @@ export async function recoverInterruptedImportsAtStartup(
     )
   }
 
-  if (db.needsStartupRebuild()) {
+  if ((await readStartupState(db)).needsRebuild) {
     triggerRebuild(db, callbacks)
   } else if (wasStale) {
-    try {
-      db.cohort.invalidateColumnMetaCache()
-    } catch {
-      // The database was closed meanwhile; its cache went with it.
-    }
+    db.invalidateColumnMetaCache()
     callbacks.onSummaryFresh?.({ is_stale: false })
   }
 }

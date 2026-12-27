@@ -46,7 +46,7 @@ describe('AnnotationRepository.getBatch — call-count guarantee (Sprint A A1)',
         case_id INTEGER, variant_id INTEGER, tag_id INTEGER REFERENCES tags(id), created_at INTEGER,
         PRIMARY KEY (case_id, variant_id, tag_id)
       );
-      CREATE INDEX idx_variants_chr_pos_ref_alt ON variants(chr, pos, ref, alt);
+      CREATE INDEX idx_variants_coord_case ON variants(chr, pos, ref, alt, case_id);
       PRAGMA foreign_keys = ON;
     `)
 

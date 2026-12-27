@@ -10,30 +10,11 @@ import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
 import { ACMG_ABBREV, ACMG_CLASSIFICATIONS } from '../../../src/shared/config/domain.config'
 import { installCapabilities } from '../helpers/capabilities'
+import { createMockApi } from '../../utils/mock-api'
 
-const evidence = vi.hoisted(() => ({ json: null as string | null }))
+let evidence: string | null = null
 const setAcmgClassification = vi.hoisted(() => vi.fn(async () => true))
 
-vi.mock('../../../src/renderer/src/composables/useAnnotations', async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import('../../../src/renderer/src/composables/useAnnotations')>()
-  return {
-    ...actual,
-    useAnnotations: () => ({
-      ...actual.useAnnotations(),
-      getAcmgEvidence: () => evidence.json,
-      getGlobalAcmgEvidence: () => evidence.json
-    })
-  }
-})
-// A case row with an id reads its evidence by variant id, not by coordinates
-vi.mock('../../../src/renderer/src/composables/annotation-cache', async (importOriginal) => ({
-  ...(await importOriginal<
-    typeof import('../../../src/renderer/src/composables/annotation-cache')
-  >()),
-  getPerCaseByVariantId: () =>
-    evidence.json === null ? undefined : { acmg_evidence: evidence.json }
-}))
 vi.mock('../../../src/renderer/src/composables/useAcmgUndo', () => ({
   useAcmgUndo: () => ({
     setAcmgClassification,
@@ -43,6 +24,7 @@ vi.mock('../../../src/renderer/src/composables/useAcmgUndo', () => ({
   })
 }))
 
+import { _resetAnnotationsForTesting } from '../../../src/renderer/src/composables/useAnnotations'
 import VariantDetailsPanel from '../../../src/renderer/src/components/VariantDetailsPanel.vue'
 
 const vuetify = createVuetify({ components, directives })
@@ -92,7 +74,16 @@ function quickChip(w: VueWrapper, abbrev: string) {
 beforeEach(() => {
   setActivePinia(createPinia())
   installCapabilities({ runtime: 'desktop', role: 'user' })
-  evidence.json = null
+  evidence = null
+  _resetAnnotationsForTesting()
+  const api = createMockApi()
+  const row = () => ({ acmg_classification: null, acmg_evidence: evidence })
+  Object.assign(api.annotations, {
+    batchGet: async () => ({
+      '1:100:A:G': { global: row(), perCase: { case_id: 1, variant_id: 1, ...row() } }
+    })
+  })
+  window.api = api as unknown as typeof window.api
   setAcmgClassification.mockClear()
 })
 afterEach(() => {
@@ -135,20 +126,23 @@ describe('VariantDetailsPanel Escape', () => {
 describe.each(['case', 'cohort'] as const)('ACMG quick chips (%s)', (mode) => {
   it('write the class when no evidence is stored', async () => {
     const w = mountPanel(mode)
+    await flushPromises()
     await quickChip(w, ACMG_ABBREV[ACMG_CLASSIFICATIONS[0]]).trigger('click')
     expect(setAcmgClassification).toHaveBeenCalledOnce()
   })
 
   it('stay enabled with only a note (no criterion decides the class)', async () => {
-    evidence.json = '{"notes":"segregates"}'
+    evidence = '{"notes":"segregates"}'
     const w = mountPanel(mode)
+    await flushPromises()
     await quickChip(w, ACMG_ABBREV[ACMG_CLASSIFICATIONS[0]]).trigger('click')
     expect(setAcmgClassification).toHaveBeenCalledOnce()
   })
 
   it('are disabled when evidence exists, so they cannot contradict it', async () => {
-    evidence.json = '{"pathogenic":["PM2","PP3"]}'
+    evidence = '{"pathogenic":["PM2","PP3"]}'
     const w = mountPanel(mode)
+    await flushPromises()
     for (const cls of ACMG_CLASSIFICATIONS) {
       const chip = quickChip(w, ACMG_ABBREV[cls])
       expect(chip.classes()).toContain('v-chip--disabled')

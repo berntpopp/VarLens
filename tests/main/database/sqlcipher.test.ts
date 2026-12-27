@@ -298,11 +298,11 @@ describe('SQLCipher Encryption', () => {
       }
     })
 
-    it('should handle rekey with single quotes in new password', () => {
+    it('should handle rekey with single quotes in new password', async () => {
       const dbPath = tempDbPath()
       try {
         const db = new DatabaseService(dbPath, 'initial')
-        db.rekey("new'password")
+        await db.rekey("new'password")
         expect(db.getEncryptionKey()).toBe("new'password")
         db.close()
 
@@ -433,7 +433,7 @@ describe('SQLCipher Encryption', () => {
       }
     })
 
-    it('should rekey from encrypted to unencrypted', () => {
+    it('should rekey from encrypted to unencrypted', async () => {
       const dbPath = tempDbPath()
       const originalKey = 'original-key'
 
@@ -443,7 +443,7 @@ describe('SQLCipher Encryption', () => {
 
       // Rekey to empty string removes encryption. The connection is in WAL
       // mode, exactly as in production; rekey() handles the journal switch.
-      service.rekey('')
+      await service.rekey('')
       expect(service.isEncrypted()).toBe(false)
       expect(service.database.pragma('journal_mode', { simple: true })).toBe('wal')
       service.close()
@@ -456,7 +456,7 @@ describe('SQLCipher Encryption', () => {
       service2.close()
     })
 
-    it('should rekey from unencrypted to encrypted', () => {
+    it('should rekey from unencrypted to encrypted', async () => {
       const dbPath = tempDbPath()
       const newKey = 'new-encryption-key'
 
@@ -465,7 +465,7 @@ describe('SQLCipher Encryption', () => {
       service.cases.createCase('rekey-to-encrypted', '/path/to/file.vcf', 256)
 
       // Rekey to add encryption (WAL connection, as in production)
-      service.rekey(newKey)
+      await service.rekey(newKey)
       expect(service.isEncrypted()).toBe(true)
       expect(service.getEncryptionKey()).toBe(newKey)
       expect(service.database.pragma('journal_mode', { simple: true })).toBe('wal')

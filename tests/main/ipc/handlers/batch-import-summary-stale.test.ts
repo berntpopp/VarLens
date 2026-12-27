@@ -43,7 +43,7 @@ const COMPLETE: Complete = {
 
 function makeDb(state: { stale: boolean }) {
   return {
-    cohort: { invalidateColumnMetaCache: vi.fn() },
+    invalidateColumnMetaCache: vi.fn(),
     cohortSummary: { getStatus: () => ({ is_stale: state.stale, last_rebuilt_at: 0 }) },
     needsStartupRebuild: () => false,
     getPath: () => '/data/test.db',

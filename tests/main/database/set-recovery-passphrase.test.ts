@@ -98,7 +98,7 @@ describe('setRecoveryPassphrase (real DB, non-destructive DEK proof)', () => {
     const dekBefore = keyStore.resolveKeyForPath(dbPath)
     expect(dekBefore.ok).toBe(true)
 
-    const result = setRecoveryPassphrase(PASSPHRASE, () => manager, keyStore)
+    const result = await setRecoveryPassphrase(PASSPHRASE, () => manager, keyStore)
     expect(result).toEqual({ success: true, recoveryPassphraseSet: true, sidecarWritten: true })
 
     // (a) DEK unchanged: the managed (safeStorage) wrap resolves to the exact
@@ -176,7 +176,7 @@ describe('setRecoveryPassphrase (real DB, non-destructive DEK proof)', () => {
   })
 
   it('a wrong passphrase against the newly-set recovery wrap is reported as WRONG_PASSWORD, not a corrupted/wrong-key open', async () => {
-    const result = setRecoveryPassphrase(PASSPHRASE, () => manager, keyStore)
+    const result = await setRecoveryPassphrase(PASSPHRASE, () => manager, keyStore)
     expect(result.success).toBe(true)
 
     const managerB = makeManager('settings-wrong')
@@ -200,9 +200,9 @@ describe('setRecoveryPassphrase (real DB, non-destructive DEK proof)', () => {
     )
     expect(created.success).toBe(true)
 
-    expect(() => setRecoveryPassphrase('some passphrase', () => explicitManager, keyStore)).toThrow(
-      /no managed encryption key/i
-    )
+    await expect(
+      setRecoveryPassphrase('some passphrase', () => explicitManager, keyStore)
+    ).rejects.toThrow(/no managed encryption key/i)
   })
 
   it('rotates a passphrase-only key using the verified DEK from the current open session', async () => {
@@ -224,7 +224,7 @@ describe('setRecoveryPassphrase (real DB, non-destructive DEK proof)', () => {
     )
     expect(created.success).toBe(true)
 
-    const result = setRecoveryPassphrase('new recovery passphrase', () => manager, keyStore)
+    const result = await setRecoveryPassphrase('new recovery passphrase', () => manager, keyStore)
     expect(result).toEqual({ success: true, recoveryPassphraseSet: true, sidecarWritten: true })
 
     await manager.close()

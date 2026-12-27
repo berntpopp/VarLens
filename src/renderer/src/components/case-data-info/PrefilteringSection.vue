@@ -44,6 +44,7 @@
           clearable
           class="flex-grow-1"
           @update:model-value="onGeneListChange($event)"
+          @update:menu="$emit('menu', 'gene_list_id', $event)"
         />
         <v-btn
           aria-label="Edit gene list"
@@ -71,6 +72,7 @@
           clearable
           class="flex-grow-1"
           @update:model-value="onRegionFileChange($event)"
+          @update:menu="$emit('menu', 'region_file_id', $event)"
         />
         <v-btn
           aria-label="Import region file"
@@ -109,6 +111,7 @@ const emit = defineEmits<{
   save: []
   openGeneListEditor: []
   openRegionFileImport: []
+  menu: [field: 'gene_list_id' | 'region_file_id', isOpen: boolean]
 }>()
 
 function onGeneListChange(value: number | null): void {

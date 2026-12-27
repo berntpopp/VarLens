@@ -3,112 +3,70 @@
   "files": [
     {
       "path": "scripts/postgres/seed-dev-workspace.mjs",
-      "lines": 667,
+      "lines": 664,
       "threshold": 600,
       "category": "source",
       "reason": "existing script module; must not grow before responsibility split"
     },
     {
-      "path": "src/main/database/VariantRepository.ts",
-      "lines": 758,
-      "threshold": 600,
-      "category": "source",
-      "reason": "existing large storage/import module; must not grow before responsibility split"
-    },
-    {
       "path": "src/main/workers/postgres-import-worker.ts",
-      "lines": 1066,
+      "lines": 931,
       "threshold": 600,
       "category": "source",
       "reason": "existing large storage/import module; grew for Sprint A PR-3 C3 — the cohort-summary incrementalAdd/recompute/refreshColumnMetas update MUST run inside the worker's existing post-loop transaction (the worker is the real txn owner, Pass-2 #5), wrapped in a SAVEPOINT and wired into all three commit sites; the logic is already extracted into the named updateCohortSummaryAfterImport helper, so further splitting the worker is a separate responsibility-split task"
     },
     {
-      "path": "src/renderer/src/components/CaseList.vue",
-      "lines": 635,
-      "threshold": 600,
-      "category": "source",
-      "reason": "existing large renderer component; must not grow before component split"
-    },
-    {
       "path": "src/renderer/src/components/cohort/CohortDataTable.vue",
-      "lines": 627,
-      "threshold": 600,
-      "category": "source",
-      "reason": "existing large renderer component; must not grow before component split"
-    },
-    {
-      "path": "src/renderer/src/components/cohort/CohortFilterBar.vue",
-      "lines": 642,
-      "threshold": 600,
-      "category": "source",
-      "reason": "existing large renderer component; must not grow before component split"
-    },
-    {
-      "path": "src/renderer/src/components/CohortTable.vue",
-      "lines": 817,
-      "threshold": 600,
-      "category": "source",
-      "reason": "existing large renderer component; must not grow before component split. Baseline synced after already-merged web changes; this audit-contract branch does not add new CohortTable responsibility. The parity capability gate (+1 import for useCapabilityStore, hiding the desktop-only \"Open folder\" action in web) is a one-line read that cannot live elsewhere."
-    },
-    {
-      "path": "src/renderer/src/components/FilterDrawer.vue",
-      "lines": 857,
+      "lines": 618,
       "threshold": 600,
       "category": "source",
       "reason": "existing large renderer component; must not grow before component split"
     },
     {
       "path": "src/renderer/src/components/FilterToolbar.vue",
-      "lines": 737,
+      "lines": 634,
       "threshold": 600,
       "category": "source",
       "reason": "existing large renderer component; must not grow before component split"
     },
     {
-      "path": "src/renderer/src/components/import/ImportWizard.vue",
-      "lines": 861,
-      "threshold": 600,
-      "category": "source",
-      "reason": "existing large renderer component; must not grow before component split. Baseline synced after already-merged web changes; this audit-contract branch does not add new ImportWizard responsibility."
-    },
-    {
       "path": "src/renderer/src/components/import/VcfImportDialog.vue",
-      "lines": 831,
+      "lines": 820,
       "threshold": 600,
       "category": "source",
       "reason": "existing large renderer component; must not grow before component split"
     },
     {
       "path": "src/renderer/src/components/VariantTable.vue",
-      "lines": 706,
+      "lines": 647,
       "threshold": 600,
       "category": "source",
       "reason": "existing large renderer component; must not grow before component split. Baseline synced after already-merged web changes; this audit-contract branch does not add new VariantTable responsibility."
     },
     {
       "path": "src/renderer/src/mocks/mockApi.ts",
-      "lines": 1238,
+      "lines": 1133,
       "threshold": 600,
       "category": "source",
       "reason": "existing large renderer mock surface; must not grow before responsibility split. Each new top-level WindowAPI domain requires a matching renderer mock entry, which unavoidably grows this central mock surface: PR-2 added the `debug` block (mirroring `perf`), and PR-4 added the `jobs` block (list/get/progress), and the web-mode-completeness branch added auth.reactivateUser + auth.setRole (admin user management contract). Neither can be split out without diverging from the WindowAPI contract the mock must satisfy. The parity wave added system.getCapabilities (capability document), which the mock must implement to satisfy WindowAPI, and the parity reference-services branch added the `referenceServices` domain (+2 lines: one import, one entry; the body lives in mocks/referenceServicesMock.ts). HPO scoring v2 (#600) added the assignHpoTerm status flags to the mock HPO term (+2 lines: one import, one property)."
     },
     {
       "path": "src/shared/types/api.ts",
-      "lines": 929,
+      "lines": 686,
       "threshold": 600,
       "category": "source",
       "reason": "existing shared contract surface; must not grow before contract split. Sprint A additions to this central interface are structurally unavoidable: PR-1 A1 added the `BatchAnnotationKey` type (Pass-8 #1) used across the annotations IPC contract; PR-2 added a new top-level WindowAPI domain key (`debug: DebugAPI`) plus its import and the `DebugAPI` alias that resolves the Gate 10c preload-contract test back to the domain contract. PR-3 PR3-17 (C5/Gate 10b) widened the existing `CohortAPI.getVariants` return shape with an optional `warnings?: { staleSummary?: boolean }` field — a same-method contract extension that must live on the central interface and cannot be split out. PR-4 PR4-8 (D4/Gate 11) added a new top-level WindowAPI domain key (`jobs: JobsAPI`) plus its `import type { JobsApi }` import and the `JobsAPI` alias, following the existing DebugAPI alias pattern (+2 lines, 927->929) — the jobs-domain WindowAPI wiring cannot be split out without diverging from the contract. None can be split out without breaking the contract or its tests."
     },
     {
       "path": "src/shared/types/database.ts",
-      "lines": 660,
+      "lines": 634,
       "threshold": 600,
       "category": "source",
       "reason": "existing shared contract surface; must not grow before contract split. HPO scoring v2 (#600) added the two required CaseHpoTerm status fields (excluded, key) with their one-line semantics (+4 lines); the row type must carry them and cannot be split from CaseHpoTerm."
     },
     {
       "path": "src/shared/types/ipc-schemas.ts",
-      "lines": 1009,
+      "lines": 896,
       "threshold": 600,
       "category": "source",
       "reason": "existing shared contract surface; must not grow before contract split"

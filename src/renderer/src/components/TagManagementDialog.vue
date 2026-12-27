@@ -1,11 +1,11 @@
 <template>
-  <v-dialog v-model="isOpen" max-width="700" scrollable>
+  <v-dialog :model-value="isOpen" max-width="700" scrollable @update:model-value="close">
     <v-card min-height="400">
       <v-card-title class="d-flex align-center">
         <v-icon :icon="mdiTagMultiple" class="mr-2" />
         Custom Tags
         <v-spacer />
-        <v-btn aria-label="Close" icon variant="text" size="small" @click="isOpen = false">
+        <v-btn aria-label="Close" icon variant="text" size="small" @click="close">
           <v-icon :icon="mdiClose" />
         </v-btn>
       </v-card-title>
@@ -58,7 +58,8 @@
 
         <!-- Edit/Add Form -->
         <v-expand-transition>
-          <v-card v-if="editingTag !== null" variant="outlined" class="mt-4">
+          <!-- Closed after the save: nothing typed meanwhile would be kept. -->
+          <v-card v-if="editingTag !== null" variant="outlined" class="mt-4" :inert="isSaving">
             <v-card-text>
               <div class="text-title-small mb-3">
                 {{ isAddMode ? 'Add Tag' : `Edit "${editingTag.name}"` }}
@@ -77,12 +78,13 @@
 
               <ColorSwatchPicker v-model="editForm.color" label="Color" class="mb-4" />
 
+              <DeletedNotice v-if="isDeleted" what="tag" />
               <div class="d-flex ga-2">
                 <v-btn
                   color="primary"
                   variant="flat"
                   :loading="isSaving"
-                  :disabled="!isFormValid"
+                  :disabled="!isFormValid || isDeleted"
                   @click="saveEdit"
                 >
                   Save
@@ -98,7 +100,7 @@
 
       <v-card-actions>
         <v-spacer />
-        <v-btn color="primary" variant="flat" @click="isOpen = false">Close</v-btn>
+        <v-btn color="primary" variant="flat" @click="close">Close</v-btn>
       </v-card-actions>
     </v-card>
 
@@ -132,15 +134,22 @@
 
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
-import { useTags, TAG_COLORS } from '../composables/useTags'
+import { NotSentError } from '../composables/annotation-messages'
+import { entriesOnStored, useTags, TAG_COLORS } from '../composables/useTags'
+import { asRead, notEmpty, useReadValue, withRow } from '../composables/read-values'
+import DeletedNotice from './DeletedNotice.vue'
 import ColorSwatchPicker from './ColorSwatchPicker.vue'
 import type { Tag } from '../../../shared/types/database-entities'
 import { mdiAlert, mdiClose, mdiDelete, mdiPencil, mdiPlus, mdiTagMultiple } from '@mdi/js'
 import { logService } from '../services/LogService'
 import { formatError } from '../utils/ipc-result'
+import { useDialogClose } from '../composables/useDialogClose'
+import { useSaveErrorSnack } from '../composables/useSaveErrorSnack'
 
 const { loadTags, getTags, createTag, updateTag, deleteTag, getTagUsageCount } = useTags()
+const reportSaveError = useSaveErrorSnack('tags')
 
+const shownTags = useReadValue(() => notEmpty(getTags()))
 const isOpen = ref(false)
 
 // Tag list computed from composable
@@ -149,11 +158,28 @@ const tags = computed(() => getTags())
 // Edit state
 const editingTag = ref<Tag | null>(null)
 const isAddMode = ref(false)
+/** By somebody else, while it is edited here. */
+const isDeleted = computed(
+  () =>
+    editingTag.value !== null &&
+    !isAddMode.value &&
+    !tags.value.some((tag) => tag.id === editingTag.value?.id)
+)
 const editForm = ref({
   name: '',
   color: TAG_COLORS[0]
 })
 const isSaving = ref(false)
+const mayClose = useDialogClose({
+  isSaving: () => isSaving.value,
+  isDirty: () =>
+    editingTag.value !== null &&
+    (editForm.value.name !== (editingTag.value.name ?? '') ||
+      editForm.value.color !== (editingTag.value.color ?? TAG_COLORS[0]))
+})
+const close = (): void => {
+  if (mayClose()) isOpen.value = false
+}
 
 // Delete confirmation
 const deleteDialog = ref(false)
@@ -205,29 +231,38 @@ const cancelEdit = (): void => {
   isAddMode.value = false
 }
 
+/** The list shows what somebody else stored: the next save may replace it. What was entered stays. */
+const startFromStored = (): void => {
+  const shown = editingTag.value
+  const stored = tags.value.find((tag) => tag.id === shown?.id)
+  if (shown === null || stored === undefined) return // it was deleted, which the form says
+  editForm.value = entriesOnStored(editForm.value, shown, stored)
+  editingTag.value = stored
+}
+
 const saveEdit = async (): Promise<void> => {
-  if (!isFormValid.value || editingTag.value === null) return
+  if (!isFormValid.value || editingTag.value === null || isSaving.value) return
 
   isSaving.value = true
   try {
     if (isAddMode.value) {
       await createTag(editForm.value.name.trim(), editForm.value.color)
     } else {
-      await updateTag(editingTag.value.id, {
-        name: editForm.value.name.trim(),
-        color: editForm.value.color
-      })
+      const saved = { name: editForm.value.name.trim(), color: editForm.value.color }
+      await updateTag(editingTag.value, saved)
+      shownTags.own(withRow(editingTag.value.id, saved))
     }
     cancelEdit()
   } catch (error) {
-    logService.error('Failed to save tag: ' + formatError(error), 'tags')
+    if (error instanceof NotSentError) startFromStored()
+    reportSaveError('save the tag', error)
   } finally {
     isSaving.value = false
   }
 }
 
 const confirmDeleteTag = async (tag: Tag): Promise<void> => {
-  tagToDelete.value = tag
+  tagToDelete.value = asRead(shownTags.read(), tag)
   // Fetch usage count for the confirmation message
   try {
     deleteUsageCount.value = await getTagUsageCount(tag.id)
@@ -243,13 +278,13 @@ const executeDelete = async (): Promise<void> => {
 
   isDeleting.value = true
   try {
-    await deleteTag(tagToDelete.value.id)
+    await deleteTag(tagToDelete.value)
     // If we were editing this tag, close the edit form
     if (editingTag.value?.id === tagToDelete.value.id) {
       cancelEdit()
     }
   } catch (error) {
-    logService.error('Failed to delete tag: ' + formatError(error), 'tags')
+    reportSaveError(`delete the tag "${tagToDelete.value.name}"`, error)
   } finally {
     isDeleting.value = false
     deleteDialog.value = false

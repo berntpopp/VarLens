@@ -24,117 +24,24 @@ import {
   roleAtLeast,
   type UserRole
 } from '../../shared/auth/auth-constants'
+import {
+  isCancelChannel,
+  isPreAuthChannel,
+  needsNoDatabase,
+  PRE_AUTH_CHANNELS,
+  VIEWER_CHANNELS
+} from '../../shared/ipc/desktop-channel-access'
 import { ErrorCode, type SerializableError } from '../../shared/types/errors'
 import type { DatabaseManager } from '../services/DatabaseManager'
 import type { DatabaseService } from '../database/DatabaseService'
+import type { SessionReadResult } from '../database/session-reads'
+import { readDb } from '../database/read-db'
 import { runWithRequestContext } from '../security/request-context'
+import { toSerializableError } from './serializable-error'
 
 type InvokeHandler = (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown
 
-const PRE_AUTH_CHANNELS = new Set([
-  'auth:isAccountsEnabled',
-  'auth:login',
-  'auth:logout',
-  'auth:currentUser',
-  'database:capabilities',
-  'database:create',
-  'database:info',
-  'database:open',
-  'database:postgresDiagnostics',
-  'database:postgresProfileOpen',
-  'database:postgresProfilesList',
-  'database:recentList',
-  'database:selectFile',
-  'database:selectSaveLocation',
-  'shell:updateUserDomains'
-])
-
-const PRE_AUTH_PREFIXES = ['system:', 'updater:', 'debug:', 'perf:']
-
 const MUST_CHANGE_PASSWORD_ALLOWED = new Set([...PRE_AUTH_CHANNELS, 'auth:changePassword'])
-
-/** Explicit read-only + self-service channels permitted for `viewer` and above. */
-const VIEWER_CHANNELS = new Set([
-  'auth:changePassword',
-  'analysisGroups:get',
-  'analysisGroups:getForCase',
-  'analysisGroups:list',
-  'annotations:batchGet',
-  'annotations:getForVariant',
-  'annotations:getGlobal',
-  'annotations:getPerCase',
-  'audit:getByEntity',
-  'case-comments:list',
-  'case-metadata:distinctExternalIdTypes',
-  'case-metadata:distinctHpoTerms',
-  'case-metadata:distinctPlatforms',
-  'case-metadata:get',
-  'case-metadata:getCaseCohorts',
-  'case-metadata:getCohortByName',
-  'case-metadata:getDataInfo',
-  'case-metadata:getFullMetadata',
-  'case-metadata:getHpoTerms',
-  'case-metadata:listCohorts',
-  'case-metadata:listExternalIds',
-  'case-metrics:listDefinitions',
-  'case-metrics:listForCase',
-  'cases:availableBuilds',
-  'cases:buildReviews',
-  'cases:list',
-  'cases:query',
-  'cohort:carriers',
-  'cohort:columnMeta',
-  'cohort:geneBurden',
-  'cohort:summary',
-  'cohort:summaryStatus',
-  'cohort:variants',
-  'gene-lists:getGenes',
-  'gene-lists:list',
-  'gene-ref:assemblies',
-  'gene-ref:check-updates',
-  'gene-ref:info',
-  'gnomad:clinvar',
-  'gnomad:variants',
-  'hpo-data:explainGene',
-  'hpo-data:status',
-  'hpo:search',
-  'jobs:get',
-  'jobs:list',
-  'jobs:progress',
-  'myvariant:fetch',
-  'panels:active-for-case',
-  'panels:autocomplete',
-  'panels:get',
-  'panels:getGenes',
-  'panels:list',
-  'panels:resolutionStatus',
-  'panels:search-panelapp',
-  'panels:validate-symbols',
-  'presets:list',
-  'protein:domains',
-  'protein:gene-structure',
-  'protein:mapping',
-  'protein:structure',
-  'reference-services:status',
-  'region-files:list',
-  'shell:openExternal',
-  'spliceai:fetch',
-  'tags:getUsageCount',
-  'tags:getVariantTags',
-  'tags:list',
-  'transcripts:list',
-  'variants:columnMeta',
-  'variants:filterOptions',
-  'variants:geneSymbols',
-  'variants:query',
-  'variants:search',
-  'variants:shortlist',
-  'variants:typeCounts',
-  'variants:typesPresent',
-  'vep:cancel',
-  'vep:fetch',
-  'vep:getCacheStats'
-])
 
 /** Explicit clinical curation / import / export channels permitted for `analyst` and above. */
 const ANALYST_CHANNELS = new Set([
@@ -227,12 +134,6 @@ const ANALYST_CHANNELS = new Set([
   'transcripts:switch'
 ])
 
-function isPreAuthChannel(channel: string): boolean {
-  return (
-    PRE_AUTH_CHANNELS.has(channel) || PRE_AUTH_PREFIXES.some((prefix) => channel.startsWith(prefix))
-  )
-}
-
 /**
  * Determine the minimum required role for a desktop IPC channel.
  * Fails closed to `admin` for any channel not explicitly allowlisted as
@@ -256,6 +157,30 @@ function ipcAuthError(code: ErrorCode, message: string, userMessage: string): Se
   return { code, message, userMessage }
 }
 
+type AccountsState = SessionReadResult<'accounts:state'>
+/** For calls that need no database, when the drive with the accounts does not answer. */
+const lastState = new WeakMap<DatabaseService, { username?: string; state: AccountsState }>()
+/** So long such a call waits for the accounts if it was allowed before. */
+const ACCOUNTS_LIMIT_MS = 1_000
+
+async function accountsState(db: DatabaseService, channel: string): Promise<AccountsState> {
+  const username = db.user?.username
+  const last = lastState.get(db)
+  const known = last?.username === username && needsNoDatabase(channel) ? last?.state : undefined
+  if (known !== undefined && isCancelChannel(channel)) return known
+
+  const asked = readDb(db, 'accounts:state', username ?? null).then((state) => {
+    lastState.set(db, { username, state })
+    return state
+  })
+  if (known === undefined) return asked
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const tooLong = new Promise<AccountsState>((done) => {
+    timer = setTimeout(() => done(known), ACCOUNTS_LIMIT_MS)
+  })
+  return Promise.race([asked.catch(() => known), tooLong]).finally(() => clearTimeout(timer))
+}
+
 /**
  * Wrap `ipcMain` so every `handle(...)` enforces desktop SQLite accounts auth
  * and role checks when `accounts_enabled` is active on the current database.
@@ -277,12 +202,22 @@ export function gateIpcMainOnDesktopAuth(
         // No database open yet (or DatabaseManager uninitialized) — pass through.
       }
 
-      if (db === null || !db.isAccountsEnabled()) {
-        return listener(event, ...args)
-      }
-
-      const user = db.user
+      const user = db?.user ?? null
       const minRole = requiredDesktopRole(channel, args)
+      // Nothing to check, so that these work without the drive of the database.
+      if (db === null || (minRole === null && user === null)) return listener(event, ...args)
+
+      let accounts: AccountsState
+      try {
+        accounts = await accountsState(db, channel)
+        const manager = getDbManager()
+        // Closed meanwhile to be opened again with the same data, as for an encryption.
+        if (manager.getCurrentSessionOrNull() === null) await manager.whenReopened()
+      } catch (error) {
+        return toSerializableError(error)
+      }
+      if (!accounts.isEnabled) return listener(event, ...args)
+
       let effectiveRole: UserRole | null = null
 
       if (minRole !== null) {
@@ -294,7 +229,7 @@ export function gateIpcMainOnDesktopAuth(
           )
         }
 
-        const stored = db.auth.getUser(user.username)
+        const stored = accounts.user
         if (stored === undefined || stored.is_active !== 1) {
           return ipcAuthError(
             ErrorCode.UNAUTHENTICATED,

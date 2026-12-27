@@ -9,7 +9,21 @@ import type {
 } from '../../types/postgres-profile'
 import type { StorageCapabilities } from '../../types/storage-capabilities'
 
+/**
+ * Whether the drive with the open database file answers. `slow`: everything still waits
+ * for it. `lost`: calls that need the database are refused until it answers again.
+ */
+export type DatabaseDriveState = 'answers' | 'slow' | 'lost'
+
 export interface DatabaseInfo {
+  /**
+   * Names this opening of the database (desktop only). Never used twice in one
+   * process, also not for the same file: a call that may write carries the name of
+   * the one the page shows, and main refuses it when that is not the open one.
+   */
+  sessionId?: string
+  /** Missing when it answers, and for databases that are no file. */
+  drive?: DatabaseDriveState
   path: string
   name: string
   encrypted: boolean
@@ -43,6 +57,8 @@ export interface DatabaseOpenResult {
    */
   needsPassphraseSetup?: boolean
   error?: string
+  /** The database is open, but something that belongs to it could not be done. */
+  warning?: string
   info?: DatabaseInfo
 }
 
@@ -83,6 +99,8 @@ export interface MigrateToEncryptedResult {
   recoveryPassphraseSet?: boolean
   /** Whether the optional portable recovery sidecar was durably written. */
   sidecarWritten?: boolean
+  /** The database is encrypted and open, but something else could not be done. */
+  warning?: string
   info?: DatabaseInfo
 }
 
@@ -102,8 +120,8 @@ export interface SetRecoveryPassphraseResult {
 }
 
 export interface DatabaseDomainContract {
-  selectFile: () => Promise<string | null>
-  selectSaveLocation: (defaultName: string) => Promise<string | null>
+  selectFile: () => Promise<IpcResult<string | null>>
+  selectSaveLocation: (defaultName: string) => Promise<IpcResult<string | null>>
   open: (path: string, password?: string) => Promise<IpcResult<DatabaseOpenResult>>
   /**
    * `setupPassphrase` is only used to complete the safeStorage-unavailable
@@ -115,6 +133,27 @@ export interface DatabaseDomainContract {
     password?: string,
     setupPassphrase?: string
   ) => Promise<IpcResult<DatabaseOpenResult>>
+  /**
+   * Before a switch (answered by the preload, not by main): true once every save on
+   * its way is answered, false when that takes too long.
+   */
+  finishWrites: () => Promise<IpcResult<boolean>>
+  /**
+   * The page shows this session (`DatabaseInfo.sessionId`) and nothing of another one
+   * any more. What it writes from here on is meant for it, and calls made before are
+   * answered with an error (by the preload). `isSameData`: the views stayed, as the
+   * same data is open as before, or it only became known which.
+   */
+  viewsReplaced: (sessionId: string, isSameData?: boolean) => Promise<IpcResult<void>>
+  /** The user does not want to wait: an `open` or `create` on its way opens nothing any more. */
+  cancelSwitch: () => Promise<IpcResult<void>>
+  /** Returns how to unsubscribe. */
+  onDriveState: (callback: (state: DatabaseDriveState) => void) => () => void
+  /**
+   * The app or its window is about to end; `save` resolves once nothing that was typed is
+   * unsaved. Until then the user is asked, and may come back. Returns how to unsubscribe.
+   */
+  onQuit: (save: () => Promise<void>) => () => void
   rekey: (newPassword: string) => Promise<IpcResult<DatabaseActionResult>>
   /**
    * Migrate the currently-open, plaintext SQLite database to encrypted-at-rest.

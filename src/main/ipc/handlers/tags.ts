@@ -1,4 +1,5 @@
 import { wrapHandler } from '../errorHandler'
+import { expectedArgument } from '../expected-argument'
 import type { HandlerDependencies } from '../types'
 import {
   TagIdSchema,
@@ -62,26 +63,33 @@ export function registerTagHandlers({
     })
   })
 
-  ipcMain.handle('tags:update', async (_event, id: unknown, updates: unknown) => {
-    return wrapHandler(async () => {
-      const validatedId = TagIdSchema.safeParse(id)
-      if (!validatedId.success) {
-        mainLogger.error(`Invalid tags:update id: ${validatedId.error.message}`, 'tags')
-        throw new Error('Invalid tag ID')
-      }
-      const validatedUpdates = TagUpdateSchema.safeParse(updates)
-      if (!validatedUpdates.success) {
-        mainLogger.error(`Invalid tags:update updates: ${validatedUpdates.error.message}`, 'tags')
-        throw new Error('Invalid tag update parameters')
-      }
-      return await getDbManager()
-        .getCurrentSession()
-        .getWriteExecutor()
-        .execute({ type: 'tags:update', params: [validatedId.data, validatedUpdates.data] })
-    })
-  })
+  ipcMain.handle(
+    'tags:update',
+    async (_event, id: unknown, updates: unknown, expected: unknown) => {
+      return wrapHandler(async () => {
+        const validatedId = TagIdSchema.safeParse(id)
+        if (!validatedId.success) {
+          mainLogger.error(`Invalid tags:update id: ${validatedId.error.message}`, 'tags')
+          throw new Error('Invalid tag ID')
+        }
+        const validatedUpdates = TagUpdateSchema.safeParse(updates)
+        if (!validatedUpdates.success) {
+          mainLogger.error(`Invalid tags:update updates: ${validatedUpdates.error.message}`, 'tags')
+          throw new Error('Invalid tag update parameters')
+        }
+        return await getDbManager()
+          .getCurrentSession()
+          .getWriteExecutor()
+          .execute({
+            type: 'tags:update',
+            params: [validatedId.data, validatedUpdates.data],
+            expected: expectedArgument('tags:update', expected)
+          })
+      })
+    }
+  )
 
-  ipcMain.handle('tags:delete', async (_event, id: unknown) => {
+  ipcMain.handle('tags:delete', async (_event, id: unknown, expected: unknown) => {
     return wrapHandler(async () => {
       const validatedId = TagIdSchema.safeParse(id)
       if (!validatedId.success) {
@@ -91,7 +99,11 @@ export function registerTagHandlers({
       await getDbManager()
         .getCurrentSession()
         .getWriteExecutor()
-        .execute({ type: 'tags:delete', params: [validatedId.data] })
+        .execute({
+          type: 'tags:delete',
+          params: [validatedId.data],
+          expected: expectedArgument('tags:delete', expected)
+        })
       return undefined
     })
   })
@@ -203,7 +215,7 @@ export function registerTagHandlers({
 
   ipcMain.handle(
     'tags:setVariantTags',
-    async (_event, caseId: unknown, variantId: unknown, tagIds: unknown) => {
+    async (_event, caseId: unknown, variantId: unknown, tagIds: unknown, expected: unknown) => {
       return wrapHandler(async () => {
         const validated = VariantTagSetSchema.safeParse({ caseId, variantId, tagIds })
         if (!validated.success) {
@@ -215,7 +227,8 @@ export function registerTagHandlers({
           .getWriteExecutor()
           .execute({
             type: 'tags:setVariantTags',
-            params: [validated.data.caseId, validated.data.variantId, validated.data.tagIds]
+            params: [validated.data.caseId, validated.data.variantId, validated.data.tagIds],
+            expected: expectedArgument('tags:setVariantTags', expected)
           })
         return undefined
       })

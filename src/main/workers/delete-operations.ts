@@ -4,6 +4,7 @@ import {
   openCaseSummaryRemoval,
   type CaseSummaryRemoval
 } from '../database/cohort-summary-case-removal'
+import { runWithWriteLock } from './write-lock'
 
 /**
  * Delete operations extracted from delete-worker for testability.
@@ -11,7 +12,7 @@ import {
  */
 
 export interface IncrementalDeleteOptions {
-  /** Polled between cases; returning true stops before the next case. */
+  /** Polled between cases and while waiting for the write lock; true stops before the next case. */
   isCancelled: () => boolean
   /** Called after each case with (deletedSoFar, total). */
   onProgress: (current: number, total: number) => void
@@ -67,7 +68,7 @@ export async function deleteCasesIncrementally(
   const deleteCase = db.prepare('DELETE FROM cases WHERE id = ?')
   const summary = options.summary ?? null
   const isUnpublished = db.prepare("SELECT 1 FROM cases WHERE id = ? AND import_status != 'ready'")
-  const deleteOne = db.transaction((caseId: number): number => {
+  const deleteOne = (caseId: number): number => {
     // A case that was never published is in no summary row
     // (import-worker.ts publishCase): only its rows go.
     if (isUnpublished.get(caseId) !== undefined) return deleteCase.run(caseId).changes
@@ -75,18 +76,21 @@ export async function deleteCasesIncrementally(
     const changes = deleteCase.run(caseId).changes
     if (changes > 0) summary?.afterDelete()
     return changes
-  })
+  }
 
   let deleted = 0
   let cancelled = false
   options.onProgress(0, caseIds.length)
 
   for (const [index, caseId] of caseIds.entries()) {
-    if (options.isCancelled()) {
+    const outcome = await runWithWriteLock(db, () => deleteOne(caseId), {
+      isCancelled: options.isCancelled
+    })
+    if (!outcome.done) {
       cancelled = true
       break
     }
-    deleted += deleteOne(caseId)
+    deleted += outcome.value
     options.onProgress(index + 1, caseIds.length)
     await yieldToEventLoop()
   }

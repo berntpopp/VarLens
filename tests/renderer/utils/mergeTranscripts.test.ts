@@ -1,8 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import {
-  mergeTranscripts,
-  normalizeTranscriptId
-} from '../../../src/renderer/src/utils/mergeTranscripts'
+import { mergeTranscripts } from '../../../src/renderer/src/utils/mergeTranscripts'
+import { normalizeTranscriptId } from '../../../src/renderer/src/utils/vepTranscriptRow'
 import type { TranscriptAnnotation } from '../../../src/shared/types/transcript'
 import type { VepTranscriptConsequence } from '../../../src/main/services/api/schemas/vep-response'
 
@@ -138,7 +136,41 @@ describe('mergeTranscripts', () => {
       const vep = [makeVepRow({ consequence_terms: ['missense_variant', 'splice_region_variant'] })]
       const result = mergeTranscripts([], vep)
 
-      expect(result[0].func).toBe('missense_variant, splice_region_variant')
+      expect(result[0].func).toBe('missense_variant&splice_region_variant')
+    })
+
+    it('shows the HGVS of a VEP-only row, decoded', () => {
+      const vep = [
+        makeVepRow({ hgvsc: 'ENST00000269305.9:c.215C>G', hgvsp: 'ENSP00000269305.4:p.Pro72%3D' })
+      ]
+      const [row] = mergeTranscripts([], vep)
+
+      expect(row.cdna).toBe('ENST00000269305.9:c.215C>G')
+      expect(row.aa_change).toBe('ENSP00000269305.4:p.Pro72=')
+    })
+
+    it('completes a stored row without HGVS, but leaves stored HGVS alone', () => {
+      const vep = [makeVepRow({ transcript_id: 'ENST00000357654.9', hgvsc: 'x:c.2A>T' })]
+      const stored = (cdna: string | null) =>
+        makeDbRow({ transcript_id: 'ENST00000357654', cdna, aa_change: null })
+
+      expect(mergeTranscripts([stored(null)], vep)[0].cdna).toBe('x:c.2A>T')
+      expect(mergeTranscripts([stored('c.1A>T')], vep)[0].cdna).toBe('c.1A>T')
+    })
+
+    it('keeps two stored versions of one transcript apart', () => {
+      const rows = mergeTranscripts(
+        [
+          makeDbRow({ id: 1, transcript_id: 'NM_007294.3', is_selected: true }),
+          makeDbRow({ id: 2, transcript_id: 'NM_007294.4', is_selected: false })
+        ],
+        []
+      )
+
+      expect(rows.map((row) => [row.original_id, row.is_selected])).toEqual([
+        ['NM_007294.3', true],
+        ['NM_007294.4', false]
+      ])
     })
 
     it('sets func to null for a VEP-only row with no consequence_terms', () => {
@@ -159,7 +191,7 @@ describe('mergeTranscripts', () => {
       const result = mergeTranscripts(db, vep)
 
       expect(result[0].source).toBe('both')
-      expect(result[0].func).toBe('missense_variant, NMD_transcript_variant')
+      expect(result[0].func).toBe('missense_variant&NMD_transcript_variant')
     })
 
     it('preserves DB func on merge when VEP provides no consequence_terms', () => {

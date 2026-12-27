@@ -1,3 +1,4 @@
+import type { GeneRefInfo } from '../../../shared/types/gene-reference'
 import { getWebGeneReferenceDb } from '../web-gene-reference'
 import { unsupportedWebCapability } from './common'
 import type { OverrideHandler } from './types'
@@ -7,7 +8,7 @@ import type { OverrideHandler } from './types'
  * `gene_reference.db` (shipped in the container under
  * `/app/resources/`). These used to answer 501 unless the parity-fixture
  * mode was on, which broke the Gene Panels dialog in every real
- * deployment. `geneRef:update` / `checkUpdates` stay desktop-only: the
+ * deployment. `geneRef:update` stays desktop-only: the
  * web server's reference file is part of the deployed image.
  */
 function withGeneRef<T>(
@@ -26,7 +27,10 @@ export function buildGeneRefOverrides(): Record<string, OverrideHandler> {
   return {
     'gene-ref:info': {
       handle(_args, _request, reply) {
-        return withGeneRef(reply, 'geneRef.info', () => getWebGeneReferenceDb().getInfo())
+        return withGeneRef(reply, 'geneRef.info', (): GeneRefInfo => ({
+          ...getWebGeneReferenceDb().getInfo(),
+          canUpdate: false
+        }))
       }
     },
 

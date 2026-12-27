@@ -176,37 +176,26 @@ export const SCORING_CONFIG = {
     homozygousDeletionCnCutoff: 0,
 
     /**
-     * Copy number that signals a heterozygous deletion in the
-     * "partial loss" bucket.
-     */
-    heterozygousDeletionCn: 1,
-
-    /**
-     * Copy number at or above this cutoff → duplication / gain bucket.
-     * Diploid (CN=2) is excluded from the loss AND gain buckets.
-     */
-    duplicationCnCutoff: 3,
-
-    /**
      * `impact` score for homozygous deletion (CN ≤
-     * `homozygousDeletionCnCutoff`). Full loss of both alleles is the
+     * `homozygousDeletionCnCutoff`). Full loss of every allele is the
      * clearest loss-of-function signal CNV data can provide.
      */
     homozygousDeletionImpact: 1.0,
 
     /**
-     * `impact` score for heterozygous deletion (CN === 1) or any
-     * duplication (CN ≥ `duplicationCnCutoff`). Partial loss and gain
-     * events both matter clinically but don't carry the same weight as
-     * full bi-allelic loss.
+     * `impact` score for a partial loss or a gain: any other copy number
+     * that differs from the normal one of the locus (2; 1 on chrX/chrY of a
+     * male outside the PARs), or a DEL/DUP call without a copy number.
+     * Partial loss and gain both matter clinically but don't carry the same
+     * weight as full loss.
      */
     partialLossOrGainImpact: 0.66,
 
     /**
-     * `impact` score for neutral diploid (CN === 2) OR unknown CN
-     * (`cnv_copy_number == null`). A neutral call contributes nothing;
-     * unknown is treated as neutral on purpose (caller didn't produce a
-     * usable number).
+     * `impact` score for the normal copy number of the locus, or a call with
+     * neither a copy number nor a DEL/DUP type. A neutral call contributes
+     * nothing; unknown is treated as neutral on purpose (caller didn't
+     * produce anything usable).
      */
     neutralOrUnknownImpact: 0,
 

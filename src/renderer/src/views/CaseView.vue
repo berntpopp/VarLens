@@ -10,12 +10,14 @@ import FilterToolbar from '../components/FilterToolbar.vue'
 import VariantTable from '../components/VariantTable.vue'
 import ShortlistPanel from '../components/shortlist/ShortlistPanel.vue'
 import ProbandContextBanner from '../components/case/ProbandContextBanner.vue'
+import type { VariantCounts } from '../components/variant-table/useVariantData'
 import { useAppState } from '../composables/useAppState'
 import type { VariantFilter, Variant } from '../../../shared/types/api'
 import { APP_CONFIG } from '../../../shared/config/app.config'
 import { isIpcError, unwrapIpcResult } from '../../../shared/types/errors'
 import { logService } from '../services/LogService'
 import { formatError } from '../utils/ipc-result'
+import { exportNotice, type ExportedFile } from '../utils/export-notice'
 import { useApiService } from '../composables/useApiService'
 import { useSettingsStore } from '../stores/settingsStore'
 import { useCaseTabUrlParam } from '../composables/useViewUrlBindings'
@@ -31,6 +33,7 @@ const {
   currentFilters,
   filteredCount,
   totalCount,
+  countState,
   hasSort,
   caseCount,
   filterToolbarRef,
@@ -330,9 +333,10 @@ function handleResetSort(): void {
   variantTableRef.value?.resetSort()
 }
 
-function handleCountsUpdate(counts: { filtered: number; total: number }): void {
+function handleCountsUpdate(counts: VariantCounts): void {
   filteredCount.value = counts.filtered
   totalCount.value = counts.total
+  countState.value = counts.state
 }
 
 function handleSortUpdate(sortActive: boolean): void {
@@ -350,14 +354,11 @@ function handleDeselect(): void {
   }
 }
 
-function handleExportSuccess(data: {
-  filePath: string
-  action?: { text: string; callback: () => void }
-}): void {
-  showSnack(`Exported to ${data.filePath}`, 'success', {
-    timeout: APP_CONFIG.SNACKBAR_SUCCESS_MS,
-    action: data.action
-  })
+function handleExportSuccess(
+  data: ExportedFile & { action?: { text: string; callback: () => void } }
+): void {
+  const { message, color, timeout } = exportNotice(data)
+  showSnack(message, color, { timeout, action: data.action })
 }
 
 function handleExportError(error: string): void {
@@ -450,6 +451,7 @@ defineExpose({
           :case-name="selectedCaseName"
           :filtered-count="filteredCount"
           :total-count="totalCount"
+          :count-state="countState"
           :has-sort="hasSort"
           :columns="variantTableRef?.columns"
           :column-active-filters="variantTableRef?.columnActiveFilters"

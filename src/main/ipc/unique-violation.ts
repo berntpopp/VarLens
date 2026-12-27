@@ -23,7 +23,8 @@ const MAX_VALUE_LENGTH = 120
 
 function humanizeTable(table: string | undefined): string {
   if (table === undefined || table === '') return 'item'
-  const words = table.replace(/_/g, ' ').trim()
+  // `cases_all`, `variants_all`: the tables behind the views of the same name.
+  const words = table.replace(/_all$/, '').replace(/_/g, ' ').trim()
   return words.endsWith('ies')
     ? `${words.slice(0, -3)}y`
     : words.endsWith('s')
@@ -56,17 +57,18 @@ export function uniqueViolationFromDriverError(error: unknown): UniqueViolation 
   if (error === null || typeof error !== 'object') return undefined
   const record = error as Record<string, unknown>
   const code = stringProp(record, 'code')
-  const message = stringProp(record, 'message') ?? 'unique constraint violated'
 
   if (code === PG_UNIQUE_VIOLATION) {
     const detail = PG_DETAIL.exec(stringProp(record, 'detail') ?? '')
     return {
-      message,
+      // The driver's message names the constraint, and web users would see it.
+      message: 'duplicate key value violates a unique constraint',
       userMessage: describe(stringProp(record, 'table'), detail?.[1], detail?.[2])
     }
   }
 
   if (code !== undefined && SQLITE_UNIQUE_CODES.has(code)) {
+    const message = stringProp(record, 'message') ?? 'unique constraint violated'
     const match = SQLITE_MESSAGE.exec(message)
     return { message, userMessage: describe(match?.[1], match?.[2]) }
   }

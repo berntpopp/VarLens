@@ -42,11 +42,14 @@ export function resolveLinuxPackagedBinary(projectRoot: string = process.cwd()):
  */
 export async function launchPackagedLinuxApp(
   readyPattern: RegExp = /IPC handlers registered/,
-  timeoutMs: number = 30_000
+  timeoutMs: number = 30_000,
+  extraArgs: readonly string[] = [],
+  /** A profile to start from, which the caller deletes. */
+  existingRoot?: string
 ): Promise<LaunchPackagedAppResult> {
   const executablePath = resolveLinuxPackagedBinary()
 
-  const isolationRoot = mkdtempSync(join(tmpdir(), 'varlens-packaged-'))
+  const isolationRoot = existingRoot ?? mkdtempSync(join(tmpdir(), 'varlens-packaged-'))
   const userDataDir = join(isolationRoot, 'user-data')
   const appDataDir = join(isolationRoot, 'app-data')
   mkdirSync(userDataDir, { recursive: true })
@@ -59,7 +62,10 @@ export async function launchPackagedLinuxApp(
   // sandbox-related regressions. Set the env var only on environments where
   // the sandbox cannot initialize (e.g. containers without user-namespace
   // support).
-  const launchArgs = process.env.VARLENS_E2E_NO_SANDBOX === '1' ? ['--no-sandbox'] : []
+  const launchArgs = [
+    ...(process.env.VARLENS_E2E_NO_SANDBOX === '1' ? ['--no-sandbox'] : []),
+    ...extraArgs
+  ]
   const child = spawn(executablePath, launchArgs, {
     env: {
       ...process.env,
@@ -94,7 +100,7 @@ export async function launchPackagedLinuxApp(
       child.kill('SIGKILL')
     }
     try {
-      rmSync(isolationRoot, { recursive: true, force: true })
+      if (existingRoot === undefined) rmSync(isolationRoot, { recursive: true, force: true })
     } catch {
       // best-effort cleanup; ignore failures on long-lived CI mounts
     }
@@ -181,7 +187,7 @@ export async function launchPackagedLinuxApp(
         })
       }
       try {
-        rmSync(isolationRoot, { recursive: true, force: true })
+        if (existingRoot === undefined) rmSync(isolationRoot, { recursive: true, force: true })
       } catch {
         // best-effort cleanup; ignore failures on long-lived CI mounts
       }

@@ -4,6 +4,7 @@
  * in `src/shared/config/shortlist-evidence.config.ts`; this file holds only
  * what the dialog says and how it starts.
  */
+import type { EvidenceGroup } from '../../../shared/types/evidence-ruleset'
 import { TRANSCRIPT_IMPACT_VALUES } from '../../../shared/types/transcript'
 
 export const SHORTLIST_RANKING_EDITOR = {
@@ -38,7 +39,7 @@ export const SHORTLIST_RANKING_EDITOR = {
   },
   defaultRanking: {
     label: 'Default for the shortlist',
-    hint: 'The Shortlist tab opens with this ranking.',
+    hint: 'The Shortlist tab opens with this ranking in this database.',
     none: 'First in the list'
   },
   fields: {
@@ -95,6 +96,7 @@ export const SHORTLIST_RANKING_EDITOR = {
     count: (n: number): string => `${n} problem${n === 1 ? '' : 's'}`,
     nameRequired: 'A name is required',
     nameTaken: 'Another preset already has this name',
+    copyIt: 'Copy it to keep your changes.',
     importFormat: 'Not a VarLens shortlist ranking file',
     importNotEvidence: 'The file holds no evidence ruleset',
     importInvalid: (detail: string): string => `The ranking in the file is invalid: ${detail}`
@@ -106,6 +108,15 @@ export const SHORTLIST_RANKING_EDITOR = {
       `Remove the group "${label}" and its ${rules} rules?`
   },
   saved: (name: string): string => `Ranking "${name}" saved`,
+  /** A saved ranking in words: its groups with the points of their rules. */
+  storedRanking: (name: string, description: string | null, groups: EvidenceGroup[]): string =>
+    [
+      name,
+      description,
+      ...groups.map(({ label, rules }) => `${label}: ${rules.map((r) => r.points).join(', ')}`)
+    ]
+      .filter(Boolean)
+      .join('\n'),
   copySuffix: 'copy',
   newRankingName: 'My evidence ranking',
   newGroupLabel: 'New group',
@@ -116,5 +127,5 @@ export const SHORTLIST_RANKING_EDITOR = {
   exportFormat: 'varlens-shortlist-ranking',
   previewRows: 10,
   impactLevels: TRANSCRIPT_IMPACT_VALUES,
-  afStep: 0.001
+  afStep: 0.1
 } as const

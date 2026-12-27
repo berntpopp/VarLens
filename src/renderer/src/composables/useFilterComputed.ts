@@ -11,9 +11,15 @@ import type { FilterState, ActiveFilter } from '../../../shared/types/filters'
 import { resetAdapterFields } from './filter-types'
 import {
   activeMaxCarriers,
+  activeMaxGnomadAf,
+  activeMaxInternalAf,
+  activeMinCadd,
+  clearFilter as clearFilterFields,
   formatAfPercent,
+  inheritanceModesLabel,
+  isFilterGroupActive as isGroupActive,
   maxCarriersLabel,
-  summarizeInternalFilters
+  type FilterId
 } from '../utils/filters'
 import type { Tag } from '../../../shared/types/database-entities'
 import { CARRIER_FREQUENCY_COPY } from '../config/uiCopyConfig'
@@ -32,10 +38,6 @@ export interface UseFilterComputedOptions {
   resetPresets: () => void
   /** Callback to reset sort order in parent */
   onResetSort: () => void
-  /** Selected AF preset ref (cleared on frequency filter clear) */
-  selectedAfPreset: Ref<number | null>
-  /** Selected CADD preset ref (cleared on CADD filter clear) */
-  selectedCaddPreset: Ref<number | null>
 }
 
 /**
@@ -65,33 +67,16 @@ export interface UseFilterComputedReturn {
  * @returns Computed properties and filter manipulation methods
  */
 export function useFilterComputed(options: UseFilterComputedOptions): UseFilterComputedReturn {
-  const {
-    filters,
-    selectedImpactPresets,
-    availableTags,
-    resetPresets,
-    onResetSort,
-    selectedAfPreset,
-    selectedCaddPreset
-  } = options
+  const { filters, selectedImpactPresets, availableTags, resetPresets, onResetSort } = options
 
   // ---------------------------------------------------------------------------
   // Computed properties
   // ---------------------------------------------------------------------------
 
   const hasActiveFilters = computed(() => {
-    const afActive =
-      filters.value.maxGnomadAf !== null &&
-      Number.isNaN(filters.value.maxGnomadAf) === false &&
-      filters.value.maxGnomadAf > 0
-    const caddActive =
-      filters.value.minCadd !== null &&
-      Number.isNaN(filters.value.minCadd) === false &&
-      filters.value.minCadd >= 0
-    const internalAfActive =
-      filters.value.maxInternalAf !== null &&
-      Number.isNaN(filters.value.maxInternalAf) === false &&
-      filters.value.maxInternalAf > 0
+    const afActive = activeMaxGnomadAf(filters.value.maxGnomadAf) !== null
+    const caddActive = activeMinCadd(filters.value.minCadd) !== null
+    const internalAfActive = activeMaxInternalAf(filters.value.maxInternalAf) !== null
     const maxCarriersActive = activeMaxCarriers(filters.value.maxCarriers) !== null
 
     return (
@@ -122,24 +107,9 @@ export function useFilterComputed(options: UseFilterComputedOptions): UseFilterC
     if (filters.value.consequences.length > 0) count++
     if (filters.value.funcs.length > 0) count++
     if (filters.value.clinvars.length > 0) count++
-    if (
-      filters.value.maxGnomadAf !== null &&
-      !Number.isNaN(filters.value.maxGnomadAf) &&
-      filters.value.maxGnomadAf > 0
-    )
-      count++
-    if (
-      filters.value.minCadd !== null &&
-      !Number.isNaN(filters.value.minCadd) &&
-      filters.value.minCadd >= 0
-    )
-      count++
-    if (
-      filters.value.maxInternalAf !== null &&
-      !Number.isNaN(filters.value.maxInternalAf) &&
-      filters.value.maxInternalAf > 0
-    )
-      count++
+    if (activeMaxGnomadAf(filters.value.maxGnomadAf) !== null) count++
+    if (activeMinCadd(filters.value.minCadd) !== null) count++
+    if (activeMaxInternalAf(filters.value.maxInternalAf) !== null) count++
     if (activeMaxCarriers(filters.value.maxCarriers) !== null) count++
     if (filters.value.tagIds.length > 0) count++
     if (filters.value.starredOnly) count++
@@ -183,27 +153,18 @@ export function useFilterComputed(options: UseFilterComputedOptions): UseFilterC
         value: `${filters.value.clinvars.length} selected`
       })
     }
-    if (
-      filters.value.maxGnomadAf !== null &&
-      !Number.isNaN(filters.value.maxGnomadAf) &&
-      filters.value.maxGnomadAf > 0
-    ) {
-      const pct = formatAfPercent(filters.value.maxGnomadAf)
+    const maxGnomadAf = activeMaxGnomadAf(filters.value.maxGnomadAf)
+    if (maxGnomadAf !== null) {
+      const pct = formatAfPercent(maxGnomadAf)
       list.push({ id: 'frequency', label: 'AF \u2264', value: `${pct}%` })
     }
-    if (
-      filters.value.minCadd !== null &&
-      !Number.isNaN(filters.value.minCadd) &&
-      filters.value.minCadd >= 0
-    ) {
-      list.push({ id: 'cadd', label: 'CADD \u2265', value: String(filters.value.minCadd) })
+    const minCadd = activeMinCadd(filters.value.minCadd)
+    if (minCadd !== null) {
+      list.push({ id: 'cadd', label: 'CADD \u2265', value: String(minCadd) })
     }
-    if (
-      filters.value.maxInternalAf !== null &&
-      !Number.isNaN(filters.value.maxInternalAf) &&
-      filters.value.maxInternalAf > 0
-    ) {
-      const pct = formatAfPercent(filters.value.maxInternalAf)
+    const maxInternalAf = activeMaxInternalAf(filters.value.maxInternalAf)
+    if (maxInternalAf !== null) {
+      const pct = formatAfPercent(maxInternalAf)
       list.push({
         id: 'internal-frequency',
         label: `${CARRIER_FREQUENCY_COPY.chip} \u2264`,
@@ -248,7 +209,7 @@ export function useFilterComputed(options: UseFilterComputedOptions): UseFilterC
       list.push({
         id: 'inheritance',
         label: 'Inheritance',
-        value: filters.value.inheritanceModes.join(', ')
+        value: inheritanceModesLabel(filters.value.inheritanceModes)
       })
     }
 
@@ -259,116 +220,29 @@ export function useFilterComputed(options: UseFilterComputedOptions): UseFilterC
   // Filter group active check
   // ---------------------------------------------------------------------------
 
-  const isFilterGroupActive = (groupId: string): boolean => {
-    switch (groupId) {
-      case 'search':
-        return filters.value.searchQuery !== ''
-      case 'gene':
-        return filters.value.geneSymbol != null && filters.value.geneSymbol !== ''
-      case 'impact':
-        return selectedImpactPresets.value.length > 0 || filters.value.consequences.length > 0
-      case 'function':
-        return filters.value.funcs.length > 0
-      case 'clinvar':
-        return filters.value.clinvars.length > 0
-      case 'frequency':
-        return (
-          filters.value.maxGnomadAf !== null &&
-          !Number.isNaN(filters.value.maxGnomadAf) &&
-          filters.value.maxGnomadAf > 0
-        )
-      case 'internal-frequency':
-        return summarizeInternalFilters(filters.value) !== ''
-      case 'cadd':
-        return (
-          filters.value.minCadd !== null &&
-          !Number.isNaN(filters.value.minCadd) &&
-          filters.value.minCadd >= 0
-        )
-      case 'tags':
-        return filters.value.tagIds.length > 0
-      case 'annotations':
-        return (
-          filters.value.starredOnly ||
-          filters.value.hasCommentOnly ||
-          filters.value.acmgClassifications.length > 0
-        )
-      case 'panels':
-        return filters.value.activePanelIds.length > 0
-      case 'inheritance':
-        return filters.value.inheritanceModes.length > 0
-      default:
-        return false
-    }
-  }
+  const isFilterGroupActive = (groupId: string): boolean =>
+    isGroupActive(groupId, filters.value, selectedImpactPresets.value)
 
   // ---------------------------------------------------------------------------
   // Filter manipulation
   // ---------------------------------------------------------------------------
 
+  /** Chip ids of this view that differ from the shared ones. */
+  const SHARED_FILTER_ID: Record<string, FilterId> = {
+    consequences: 'impact',
+    commented: 'comments'
+  }
+
   const clearFilter = (filterId: string): void => {
-    switch (filterId) {
-      case 'search':
-        filters.value.searchQuery = ''
-        break
-      case 'gene':
-        filters.value.geneSymbol = ''
-        break
-      case 'consequences':
-        filters.value.consequences = []
-        break
-      case 'funcs':
-        filters.value.funcs = []
-        break
-      case 'clinvars':
-        filters.value.clinvars = []
-        break
-      case 'acmg':
-        filters.value.acmgClassifications = []
-        break
-      case 'internal-frequency':
-        filters.value.maxInternalAf = null
-        break
-      case 'max-carriers':
-        filters.value.maxCarriers = null
-        break
-      case 'impact':
-        selectedImpactPresets.value = []
-        break
-      case 'frequency':
-        filters.value.maxGnomadAf = null
-        selectedAfPreset.value = null
-        break
-      case 'cadd':
-        filters.value.minCadd = null
-        selectedCaddPreset.value = null
-        break
-      case 'tags':
-        filters.value.tagIds = []
-        break
-      case 'starred':
-        filters.value.starredOnly = false
-        break
-      case 'commented':
-        filters.value.hasCommentOnly = false
-        break
-      case 'annotationScope':
-        filters.value.annotationScope = 'case'
-        break
-      case 'panels':
-        filters.value.activePanelIds = []
-        filters.value.panelPaddingBp = 5000
-        break
-      case 'inheritance':
-        filters.value.inheritanceModes = []
-        filters.value.analysisGroupId = null
-        filters.value.considerPhasing = false
-        filters.value.deNovoMinGq = null
-        filters.value.deNovoMinDp = null
-        filters.value.deNovoMinAb = null
-        filters.value.deNovoMaxParentAb = null
-        break
+    // The preset chips have their own list chip here, next to `consequences`.
+    if (filterId === 'impact') {
+      selectedImpactPresets.value = []
+      return
     }
+    Object.assign(
+      filters.value,
+      clearFilterFields(SHARED_FILTER_ID[filterId] ?? (filterId as FilterId))
+    )
   }
 
   const removeTagFilter = (tagId: number): void => {

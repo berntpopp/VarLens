@@ -91,7 +91,7 @@ describe('SQLite cohort frequency is derived at read time', () => {
     return ids
   }
 
-  it('nothing stores the frequency: rebuild, incremental add/remove and case removal leave it NULL', () => {
+  it('nothing stores the frequency: rebuild and case removal leave it NULL', () => {
     const ids = seedFourCases()
     const stored = (): number =>
       (
@@ -106,14 +106,11 @@ describe('SQLite cohort frequency is derived at read time', () => {
     const extra = insertCase('e')
     insertVariant(extra, 100)
     insertVariant(extra, 400)
-    summary.incrementalAdd(extra)
+    summary.rebuild()
     expect(stored()).toBe(0)
     expect(frequencies()).toEqual({ 100: 1, 200: 0.4, 300: 0.2, 400: 0.2 })
 
-    summary.incrementalRemove(extra)
-    expect(stored()).toBe(0)
-    db.prepare('DELETE FROM cases WHERE id = ?').run(extra)
-    summary.rebuild()
+    deleteCase(extra)
     deleteCase(ids[3])
     expect(stored()).toBe(0)
   })
@@ -125,13 +122,12 @@ describe('SQLite cohort frequency is derived at read time', () => {
       corruptStored(garbage)
       expect(frequencies()).toEqual({ 100: 1, 200: 0.5, 300: 0.25 })
 
-      // Adding a case changes every denominator — with no summary rewrite.
+      // Adding a case changes every denominator.
       const extra = insertCase('e')
       insertVariant(extra, 300)
-      summary.incrementalAdd(extra)
+      summary.rebuild()
       corruptStored(garbage)
       expect(frequencies()).toEqual({ 100: 0.8, 200: 0.4, 300: 0.4 })
-      summary.rebuild() // incrementalAdd leaves the gene burden stale
 
       // Deleting a case: carrier counts are patched, the frequency is derived.
       deleteCase(extra)

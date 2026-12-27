@@ -1,11 +1,16 @@
-import type { BatchResult, DuplicateCheckResult, DuplicateChoice } from '../../types/api'
+import type { BatchResult } from '../../types/api'
+import type {
+  BatchImportStartOptions,
+  DuplicateCheckResult,
+  DuplicateChoice
+} from '../../types/batch-import'
 import type { IpcResult } from '../../types/errors'
-import type { ImportFieldProfile } from '../../config/import-fields.config'
+import type { ZipExtraction } from '../../types/import'
 
 export interface BatchImportDomainContract {
   selectFiles: () => Promise<IpcResult<string[]>>
   selectFolder: () => Promise<IpcResult<string[]>>
-  /** `detectBuilds` also reads each VCF header for its genome build (first call only). */
+  /** `detectBuilds` also reads VCF headers for the build, JSON files for their samples. */
   checkDuplicates: (
     filePaths: string[],
     stripText?: string,
@@ -18,14 +23,11 @@ export interface BatchImportDomainContract {
     stripText: string | undefined,
     runId: string,
     fallbackGenomeBuild?: string,
-    options?: { fieldProfile?: ImportFieldProfile }
+    options?: BatchImportStartOptions
   ) => Promise<IpcResult<BatchResult>>
   cancel: () => Promise<IpcResult<void>>
   selectZip: () => Promise<IpcResult<{ filePath: string; isEncrypted: boolean } | null>>
   testZipPassword: (zipPath: string, password: string) => Promise<IpcResult<{ success: boolean }>>
-  extractZip: (
-    zipPath: string,
-    password?: string
-  ) => Promise<IpcResult<{ files: string[]; errors: string[]; extractionId: string }>>
+  extractZip: (zipPath: string, password?: string) => Promise<IpcResult<ZipExtraction>>
   cleanupZipTemp: (extractionId: string) => Promise<IpcResult<void>>
 }

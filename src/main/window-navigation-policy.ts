@@ -1,4 +1,4 @@
-import { fileURLToPath } from 'node:url'
+import { APP_DOCUMENT_URL } from './security/app-protocol'
 
 /**
  * Decide whether the main frame is allowed to navigate to `url` (fired from
@@ -13,14 +13,12 @@ import { fileURLToPath } from 'node:url'
  *  - the dev renderer origin (`ELECTRON_RENDERER_URL`), compared by WHATWG
  *    origin (not `startsWith`, which `http://localhost:5173.evil.com` would
  *    satisfy against `http://localhost:5173`);
- *  - the packaged app document (`appDocUrl`), compared by exact `file:`
- *    path — not merely `startsWith('file://')`, which would allow
- *    navigation to any local file.
+ *  - the built app document, exactly, apart from a fragment. Compared as a
+ *    whole URL: Node reports the origin of a custom scheme as 'null'.
  */
 export function isMainWindowNavigationAllowed(
   url: string,
-  rendererUrl: string | undefined,
-  appDocUrl: string
+  rendererUrl: string | undefined
 ): boolean {
   try {
     const target = new URL(url)
@@ -30,14 +28,8 @@ export function isMainWindowNavigationAllowed(
       if (target.origin === dev.origin) return true
     }
 
-    const doc = new URL(appDocUrl)
-    return (
-      target.protocol === 'file:' &&
-      doc.protocol === 'file:' &&
-      target.host === doc.host &&
-      target.search === '' &&
-      fileURLToPath(target) === fileURLToPath(doc)
-    )
+    target.hash = ''
+    return target.href === APP_DOCUMENT_URL
   } catch {
     return false
   }

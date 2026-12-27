@@ -1,5 +1,7 @@
 import { basename, isAbsolute } from 'node:path'
 
+import type { FastifyBaseLogger } from 'fastify'
+
 import { assertNoActiveImport, cancelImport } from '../../../main/ipc/handlers/import-logic'
 import {
   cleanupZipTemp,
@@ -17,10 +19,15 @@ import {
   BatchImportOptionsSchema,
   BatchImportRunIdSchema
 } from '../../../shared/ipc/domains/batch-import-schemas'
+import { JSON_SAMPLE_LIMITS } from '../../../shared/config/import.config'
+import type { ZipExtraction } from '../../../shared/types/import'
 import { GenomeBuildIdSchema } from '../../../shared/ipc/domains/import-schemas'
-import { addDetectedBuilds } from '../../../main/import/batch-utils'
-import { batchImportRuns, type BatchImportAccepted } from '../batch-import-runs'
-import { toSerializableWebError } from '../dispatcher-errors'
+import { expandSampleChoices, inspectBatchFiles } from '../../../main/import/batch-utils'
+import { recordRunAudit } from '../audit'
+import { announceStoredCase } from '../case-events'
+import { recordOperationMetrics } from '../operation-metrics'
+import { batchImportRuns, type RunAccepted } from '../web-runs'
+import { logThrownError, toThrownWebError } from '../dispatcher-errors'
 import {
   WEB_EVENT_BATCH_IMPORT_COMPLETE,
   WEB_EVENT_BATCH_IMPORT_FAILED,
@@ -28,6 +35,7 @@ import {
   WEB_EVENT_BATCH_IMPORT_PROGRESS,
   WEB_EVENT_COHORT_SUMMARY_REBUILT
 } from '../web-event-types'
+import { runStatusHandler } from './accept-run'
 import { serverPathImportDisabled, serverPathImportDisabledResponse } from './server-path-import'
 import { jobViewerOf } from './jobs'
 import type { DispatcherDeps, OverrideHandler } from './types'
@@ -79,16 +87,18 @@ export function buildBatchImportOverrides(): Record<string, OverrideHandler> {
         if (detectBuilds !== true) return report
         return {
           ...report,
-          files: await addDetectedBuilds(
+          files: await inspectBatchFiles(
             report.files,
-            resolution.files.map((file) => file.storedPath)
+            resolution.files.map((file) => file.storedPath),
+            JSON_SAMPLE_LIMITS.webScanMs
           )
         }
       }
     },
 
     'batch-import:start': {
-      async handle(args, request, reply, { session, events }) {
+      async handle(args, request, reply, deps) {
+        const { session, events } = deps
         const [filePaths, duplicateStrategy, stripText, runId, fallbackGenomeBuild, options] = args
         if (!Array.isArray(filePaths)) {
           reply.code(400)
@@ -103,7 +113,10 @@ export function buildBatchImportOverrides(): Record<string, OverrideHandler> {
           reply.code(400)
           return { error: 'invalid-duplicate-strategy', message: 'duplicateStrategy is invalid' }
         }
-        const parsedFallback = GenomeBuildIdSchema.optional().safeParse(fallbackGenomeBuild)
+        const parsedFallback = GenomeBuildIdSchema.optional().safeParse(
+          // JSON turns an omitted build into null; treat it as absent.
+          fallbackGenomeBuild ?? undefined
+        )
         if (!parsedFallback.success) {
           reply.code(400)
           return { error: 'invalid-genome-build', message: 'fallbackGenomeBuild is invalid' }
@@ -114,53 +127,70 @@ export function buildBatchImportOverrides(): Record<string, OverrideHandler> {
           return { error: 'invalid-run-id', message: 'runId is invalid' }
         }
 
-        const resolution = resolveBatchFiles(filePaths, request.session.user?.id)
+        const userId = request.session.user?.id
+        const validRunId = parsedRunId.data
+        if (userId === undefined) {
+          reply.code(400)
+          return { error: 'invalid-run-id', message: 'runId is invalid' }
+        }
+        // The same call delivered twice: the run it asks for is already there. Only
+        // the caller's own runs count, so nobody learns that somebody else uses the id.
+        const known = batchImportRuns.status(validRunId, { userId, isAdmin: false })
+        if (known.state !== 'unknown') {
+          const { jobId } = known
+          return { accepted: true, runId: validRunId, jobId } satisfies RunAccepted
+        }
+
+        const resolution = resolveBatchFiles(filePaths, userId)
         if (!resolution.ok) {
           reply.code(resolution.status)
           return resolution.body
         }
 
-        const userId = request.session.user?.id
-        const validRunId = parsedRunId.data
-        // Only the caller's own runs count: a refusal never reveals that
-        // somebody else uses the id.
-        if (userId === undefined || batchImportRuns.has(validRunId, userId)) {
-          reply.code(400)
-          return { error: 'invalid-run-id', message: 'runId is invalid' }
-        }
         assertNoActiveImport()
         // Not awaited: the request ends here, the job runs on. A refusal to
         // enqueue (an import is already running) still throws synchronously
         // and is answered as an error.
         const job = enqueueSessionBatchImport({
-          files: resolution.files,
+          files: expandSampleChoices(resolution.files, parsedOptions.data?.samples),
           duplicateStrategy,
           stripText: typeof stripText === 'string' ? stripText : undefined,
           fallbackGenomeBuild: parsedFallback.data,
           runId: validRunId,
           fieldProfile: parsedOptions.data?.fieldProfile,
           session,
-          callbacks: webBatchCallbacks(events, userId, validRunId)
+          callbacks: webBatchCallbacks(deps, request.log, userId, validRunId)
         })
-        batchImportRuns.start(validRunId, userId, job.jobId)
+        batchImportRuns.start(validRunId, userId, { jobId: job.jobId })
         const releaseUploads = holdWebUploads(resolution.files.map((file) => file.inputPath))
+        const countRun = (statusCode: number, result: unknown): void =>
+          recordOperationMetrics({
+            metrics: deps.metrics,
+            key: 'batch-import:start',
+            statusCode,
+            result
+          })
         void job.result.then(
           (result) => {
             releaseUploads(!result.cancelled && result.failed === 0)
+            countRun(200, result)
             batchImportRuns.complete(validRunId, userId, result)
           },
           (error: unknown) => {
             releaseUploads(false)
-            const serialized = toSerializableWebError(error)
-            batchImportRuns.fail(validRunId, userId, serialized)
+            const answer = toThrownWebError(error)
+            const { body } = answer
+            logThrownError(request.log, error, answer, 'batch import')
+            countRun(answer.status, body)
+            batchImportRuns.fail(validRunId, userId, body)
             events.publish(userId, WEB_EVENT_BATCH_IMPORT_FAILED, {
               runId: validRunId,
               jobId: job.jobId,
-              error: serialized
+              error: body
             })
           }
         )
-        const accepted: BatchImportAccepted = {
+        const accepted: RunAccepted = {
           accepted: true,
           jobId: job.jobId,
           runId: validRunId
@@ -171,20 +201,7 @@ export function buildBatchImportOverrides(): Record<string, OverrideHandler> {
 
     // Web only: where a run stands, for a client that reconnected, reloaded
     // or missed the completion event. Owner-checked inside the registry.
-    'batch-import:status': {
-      handle(args, request, reply) {
-        const parsedRunId = BatchImportRunIdSchema.safeParse(args[0])
-        const user = request.session.user
-        if (!parsedRunId.success || user === undefined) {
-          reply.code(400)
-          return { error: 'invalid-run-id', message: 'runId is invalid' }
-        }
-        return batchImportRuns.status(parsedRunId.data, {
-          userId: user.id,
-          isAdmin: user.role === 'admin'
-        })
-      }
-    },
+    'batch-import:status': runStatusHandler(batchImportRuns),
 
     'batch-import:cancel': {
       async handle(_args, request, _reply, { jobs }) {
@@ -318,7 +335,7 @@ async function extractWebUploadZip(
   zipRef: string,
   userId: number | undefined,
   password: string | undefined
-): Promise<{ files: string[]; errors: string[]; extractionId: string } | null> {
+): Promise<ZipExtraction | null> {
   const upload = resolveUploadedFile(zipRef, userId)
   if (upload === null || userId === undefined) return null
 
@@ -339,6 +356,7 @@ async function extractWebUploadZip(
     return {
       files: stagedFiles.map((file) => file.ref),
       errors: result.errors,
+      ignored: result.ignored,
       extractionId: result.extractionId
     }
   } catch (error) {
@@ -393,19 +411,35 @@ function resolveBatchFiles(values: unknown[], userId: number | undefined): Batch
   return { ok: true, files: resolved }
 }
 
-/** Per-user SSE wiring for the shared session batch (runId lets the client match its run). */
+/**
+ * Per-user SSE wiring for the shared session batch (runId lets the client match
+ * its run), plus one audit row per imported case.
+ */
 function webBatchCallbacks(
-  events: DispatcherDeps['events'],
-  userId: number | undefined,
+  deps: DispatcherDeps,
+  log: FastifyBaseLogger,
+  userId: number,
   runId: string
 ): SessionBatchCallbacks {
-  if (userId === undefined) return {}
+  const { events } = deps
   return {
     onCohortStale: (data) => events.publish(userId, WEB_EVENT_COHORT_SUMMARY_REBUILT, data),
     onProgress: (progress) =>
       events.publish(userId, WEB_EVENT_BATCH_IMPORT_PROGRESS, { ...progress, runId }),
     onFileComplete: (event) =>
       events.publish(userId, WEB_EVENT_BATCH_IMPORT_FILE_COMPLETE, { ...event, runId }),
+    onImported: ({ caseId, replacedCaseId }) => {
+      announceStoredCase(events, caseId)
+      return recordRunAudit(deps, log, {
+        key: 'batch-import:start',
+        target: { case_id: caseId, replaced_case_id: replacedCaseId }
+      })
+    },
+    describeFailure: (error) => {
+      const answer = toThrownWebError(error)
+      logThrownError(log, error, answer, 'batch import: file')
+      return answer.body.userMessage
+    },
     onComplete: (result) =>
       events.publish(userId, WEB_EVENT_BATCH_IMPORT_COMPLETE, { ...result, runId })
   }

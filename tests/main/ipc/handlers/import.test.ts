@@ -19,24 +19,24 @@ vi.mock('../../../../src/main/ipc/handlers/import-logic', () => ({
     elapsed: 0
   }),
   cancelImport: vi.fn(),
-  getVcfPreview: vi.fn(),
-  getVcfMultiPreview: vi.fn(),
   startMultiFileImport: vi.fn()
 }))
 
+vi.mock('../../../../src/main/import/vcf/vcf-preview', () => ({
+  getVcfPreview: vi.fn(),
+  getVcfMultiPreview: vi.fn()
+}))
+
 vi.mock('../../../../src/main/ipc/utils/settings-io', () => ({
+  importDialogFolder: vi.fn().mockResolvedValue(undefined),
   loadSettings: vi.fn().mockResolvedValue({}),
   saveSettings: vi.fn().mockResolvedValue(undefined)
 }))
 
 import { dialog } from 'electron'
 import { registerImportHandlers } from '../../../../src/main/ipc/handlers/import'
-import {
-  getVcfMultiPreview,
-  getVcfPreview,
-  startImport,
-  startMultiFileImport
-} from '../../../../src/main/ipc/handlers/import-logic'
+import { startImport, startMultiFileImport } from '../../../../src/main/ipc/handlers/import-logic'
+import { getVcfMultiPreview, getVcfPreview } from '../../../../src/main/import/vcf/vcf-preview'
 import {
   __resetAllowlistForTests,
   addAllowedImportPath,
@@ -213,7 +213,7 @@ describe('import IPC handlers', () => {
       try {
         const filePath = join(root, 'variants.vcf')
         writeFileSync(filePath, '##fileformat=VCFv4.2\n')
-        addAllowedImportPath(filePath)
+        await addAllowedImportPath(filePath)
         const ipcMain = makeIpcMain()
         registerImportHandlers(makeDeps(ipcMain) as never)
 
@@ -239,7 +239,7 @@ describe('import IPC handlers', () => {
         writeFileSync(targetA, '##fileformat=VCFv4.2\n')
         writeFileSync(targetB, '##fileformat=VCFv4.2\n')
         symlinkSync(targetA, selectedPath)
-        addAllowedImportPath(selectedPath)
+        await addAllowedImportPath(selectedPath)
         const ipcMain = makeIpcMain()
         registerImportHandlers(makeDeps(ipcMain) as never)
 
@@ -302,7 +302,7 @@ describe('import IPC handlers', () => {
     registerImportHandlers(makeDeps(ipcMain) as never)
 
     const filePath = join(tmpdir(), 'variants.vcf')
-    addAllowedImportPath(filePath)
+    await addAllowedImportPath(filePath)
     const result = await invokeHandler(
       ipcMain,
       'import:startMultiFile',
@@ -330,7 +330,7 @@ describe('import IPC handlers', () => {
       registerImportHandlers(makeDeps(ipcMain) as never)
 
       const filePath = join(tmpdir(), 'variants.vcf')
-      addAllowedImportPath(filePath)
+      await addAllowedImportPath(filePath)
 
       const result = await invokeHandler(
         ipcMain,
@@ -360,7 +360,7 @@ describe('import IPC handlers', () => {
     const ipcMain = makeIpcMain()
     registerImportHandlers(makeDeps(ipcMain) as never)
     const filePath = join(tmpdir(), 'dialog-enrolled.vcf')
-    addAllowedImportPath(filePath)
+    await addAllowedImportPath(filePath)
 
     const result = await invokeHandler(
       ipcMain,
@@ -382,8 +382,8 @@ describe('import IPC handlers', () => {
       const bedFile = join(root, 'regions.bed')
       writeFileSync(filePath, '##fileformat=VCFv4.2\n')
       writeFileSync(bedFile, 'chr1\t0\t10\n')
-      addAllowedImportPath(filePath)
-      addAllowedImportPath(bedFile)
+      await addAllowedImportPath(filePath)
+      await addAllowedImportPath(bedFile)
       const ipcMain = makeIpcMain()
       registerImportHandlers(makeDeps(ipcMain) as never)
 
@@ -410,20 +410,18 @@ describe('import IPC handlers', () => {
       const bedFile = join(root, 'regions.bed')
       writeFileSync(filePath, '##fileformat=VCFv4.2\n')
       writeFileSync(bedFile, 'chr1\t0\t10\n')
-      addAllowedImportPath(filePath)
+      await addAllowedImportPath(filePath)
       vi.mocked(getVcfMultiPreview).mockResolvedValueOnce({
         files: [],
         siblingBedFiles: [bedFile],
-        suggestedCaseName: 'variants',
-        commonSamples: [],
-        detectedGenomeBuild: null
+        suggestedCaseName: 'variants'
       })
       const ipcMain = makeIpcMain()
       registerImportHandlers(makeDeps(ipcMain) as never)
 
       const preview = await invokeHandler(ipcMain, 'import:vcfMultiPreview', [filePath])
       expect(isIpcError(preview)).toBe(false)
-      expect(isStrictlyEnrolledPath(bedFile)).toBe(true)
+      expect(await isStrictlyEnrolledPath(bedFile)).toBe(true)
 
       const result = await invokeHandler(
         ipcMain,
@@ -452,20 +450,18 @@ describe('import IPC handlers', () => {
       mkdirSync(externalDir)
       writeFileSync(filePath, '##fileformat=VCFv4.2\n')
       writeFileSync(bedFile, 'chr1\t0\t10\n')
-      addAllowedImportPath(filePath)
+      await addAllowedImportPath(filePath)
       vi.mocked(getVcfMultiPreview).mockResolvedValueOnce({
         files: [],
         siblingBedFiles: [bedFile],
-        suggestedCaseName: 'variants',
-        commonSamples: [],
-        detectedGenomeBuild: null
+        suggestedCaseName: 'variants'
       })
       const ipcMain = makeIpcMain()
       registerImportHandlers(makeDeps(ipcMain) as never)
 
       await invokeHandler(ipcMain, 'import:vcfMultiPreview', [filePath])
 
-      expect(isStrictlyEnrolledPath(bedFile)).toBe(false)
+      expect(await isStrictlyEnrolledPath(bedFile)).toBe(false)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -477,20 +473,18 @@ describe('import IPC handlers', () => {
       const filePath = join(root, 'variants.vcf')
       const missingBed = join(root, 'removed-regions.bed')
       writeFileSync(filePath, '##fileformat=VCFv4.2\n')
-      addAllowedImportPath(filePath)
+      await addAllowedImportPath(filePath)
       vi.mocked(getVcfMultiPreview).mockResolvedValueOnce({
         files: [],
         siblingBedFiles: [missingBed],
-        suggestedCaseName: 'variants',
-        commonSamples: [],
-        detectedGenomeBuild: null
+        suggestedCaseName: 'variants'
       })
       const ipcMain = makeIpcMain()
       registerImportHandlers(makeDeps(ipcMain) as never)
 
       await invokeHandler(ipcMain, 'import:vcfMultiPreview', [filePath])
 
-      expect(isStrictlyEnrolledPath(missingBed)).toBe(false)
+      expect(await isStrictlyEnrolledPath(missingBed)).toBe(false)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -507,7 +501,7 @@ describe('import IPC handlers', () => {
       const enrolled = await invokeHandler(ipcMain, 'import:enrollDroppedFiles', [filePath])
 
       expectInvalidParametersResult(enrolled)
-      expect(isStrictlyEnrolledPath(filePath)).toBe(false)
+      expect(await isStrictlyEnrolledPath(filePath)).toBe(false)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -534,7 +528,7 @@ describe('import IPC handlers', () => {
       })
 
       expect(enrolled).toEqual([filePath])
-      expect(isStrictlyEnrolledPath(filePath)).toBe(true)
+      expect(await isStrictlyEnrolledPath(filePath)).toBe(true)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -561,8 +555,8 @@ describe('import IPC handlers', () => {
       })
 
       expect(enrolled).toEqual([])
-      expect(isStrictlyEnrolledPath(unsupported)).toBe(false)
-      expect(isStrictlyEnrolledPath(missing)).toBe(false)
+      expect(await isStrictlyEnrolledPath(unsupported)).toBe(false)
+      expect(await isStrictlyEnrolledPath(missing)).toBe(false)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -579,8 +573,8 @@ describe('import IPC handlers', () => {
       writeFileSync(targetA, 'chr1\t0\t10\n')
       writeFileSync(targetB, 'chr2\t0\t10\n')
       symlinkSync(targetA, bedFile)
-      addAllowedImportPath(filePath)
-      addAllowedImportPath(bedFile)
+      await addAllowedImportPath(filePath)
+      await addAllowedImportPath(bedFile)
       const ipcMain = makeIpcMain()
       registerImportHandlers(makeDeps(ipcMain) as never)
 
@@ -654,7 +648,7 @@ describe('import IPC handlers', () => {
 
       await invokeHandler(ipcMain, channel)
 
-      expect(isStrictlyEnrolledPath(filePath)).toBe(true)
+      expect(await isStrictlyEnrolledPath(filePath)).toBe(true)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

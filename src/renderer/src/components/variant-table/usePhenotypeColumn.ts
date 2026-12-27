@@ -21,8 +21,8 @@ export function withPhenotypeDefault(
   prefs: Ref<ColumnPreferences>,
   caseId: () => number
 ): ComputedRef<ColumnPreferences> {
-  const { getMetadata, loadMetadata } = useCaseMetadata()
-  watch(caseId, (id) => void loadMetadata(id), { immediate: true })
+  const { getMetadata, showMetadata } = useCaseMetadata()
+  showMetadata(caseId)
   return computed(() => {
     const hasTerms = getMetadata(caseId())?.hpoTerms?.some((t) => !t.excluded) === true
     if (hasTerms || PHENOTYPE_COLUMN_KEY in prefs.value.visibility) return prefs.value
@@ -33,14 +33,18 @@ export function withPhenotypeDefault(
   })
 }
 
-/** Refetch on a change of the case's terms or the HPO data; true while that refetch runs. */
+/**
+ * Refetch when the user changed the case's terms, its sex or the HPO data; true while that
+ * refetch runs. Changed elsewhere: `useVariantData`.
+ */
 export function usePhenotypeRefresh(
   caseId: () => number,
   refresh: () => Promise<void>
 ): Ref<boolean> {
   const refreshing = ref(false)
   watch(phenotypeChange, async (change) => {
-    if (change === null || (change.caseId !== null && change.caseId !== caseId())) return
+    if (change === null || change.elsewhere) return
+    if (change.caseId !== null && change.caseId !== caseId()) return
     refreshing.value = true
     try {
       await refresh()

@@ -1,6 +1,5 @@
 <template>
   <div ref="tableContainerRef" class="table-container">
-    <!-- Top scrollbar (synced with table) -->
     <div ref="topScrollbarRef" class="top-scrollbar-container">
       <div ref="topScrollbarInnerRef" class="top-scrollbar-inner"></div>
     </div>
@@ -15,6 +14,7 @@
       :headers="headers"
       :items="renderRows"
       :items-length="totalCount"
+      :page-text="pageText"
       :loading="firstLoad"
       :items-per-page-options="pageSizeOptions"
       :aria-busy="ariaBusy"
@@ -70,7 +70,7 @@
           :variant="item"
           tag-source="carriers"
           @star-toggle="emit('star-toggle', item)"
-          @acmg-select="(classification) => emit('acmg-select', { item, classification })"
+          @acmg-select="(...pick) => emit('acmg-select', item, ...pick)"
           @acmg-evidence-click="emit('acmg-evidence-click', item)"
           @comment-click="emit('comment-click', item)"
         />
@@ -202,6 +202,7 @@
           @clear-all="emit('clear-filters')"
         />
       </template>
+      <template #[`footer.prepend`]><slot name="footer-notice" /></template>
     </v-data-table-server>
     <AcmgQuickMenu :state="acmgQuickMenu" />
     <TagQuickMenu :state="tagQuickMenu" />
@@ -211,7 +212,7 @@
 <script setup lang="ts">
 import {
   ref,
-  toRef,
+  toRefs,
   watch,
   computed,
   inject,
@@ -236,7 +237,7 @@ import {
   otherZygosityCount
 } from '../../../../shared/utils/genotype'
 import type { AcmgClassification } from '../../../../shared/config/domain.config'
-import type { SortItem } from '../../composables/useOffsetPagination'
+import type { CountState, SortItem } from '../../composables/useOffsetPagination'
 import { useTableScroll } from '../../composables/useTableScroll'
 import { useTableRowProps } from '../../composables/useTableRowProps'
 import { useCohortRenderRows } from './useCohortRenderRows'
@@ -257,9 +258,8 @@ import {
 } from '../table-cells'
 import CarrierExpandedRow from './CarrierExpandedRow.vue'
 import { EMPTY_VALUE_PLACEHOLDER } from '../../config/displayConfig'
-import { useDatabaseStore } from '../../stores/databaseStore'
 import AcmgQuickMenu from '../table-cells/AcmgQuickMenu.vue'
-import { provideAcmgQuickMenu } from '../table-cells/acmg-quick-menu'
+import { provideAcmgQuickMenu, type AcmgPick } from '../table-cells/acmg-quick-menu'
 import TagQuickMenu from '../table-cells/TagQuickMenu.vue'
 import { provideTagQuickMenu } from '../table-cells/tag-quick-menu'
 import { useResultSetKeys } from '../table-state/useResultSetKeys'
@@ -290,7 +290,8 @@ const { canWrite } = usePermissions()
 
 interface Props {
   variants: CohortVariant[]
-  totalCount: number
+  totalCount: number // a lower bound while the total is unknown
+  countState?: CountState
   loading: boolean
   headers: Array<{
     key: string
@@ -322,7 +323,7 @@ const emit = defineEmits<{
   'update:options': [options: unknown]
   'row-click': [variant: CohortVariant]
   'star-toggle': [item: CohortVariant]
-  'acmg-select': [payload: { item: CohortVariant; classification: AcmgClassification | null }]
+  'acmg-select': [item: CohortVariant, ...pick: AcmgPick]
   'acmg-evidence-click': [item: CohortVariant]
   'comment-click': [item: CohortVariant]
   'navigate-to-case': [payload: { caseId: number; item: CohortVariant }]
@@ -351,19 +352,14 @@ const { tableItemsPerPage, pageSizeOptions } = useAutoPageSize({
 
 const acmgQuickMenu = provideAcmgQuickMenu() // one shared ACMG menu, not one per row
 const tagQuickMenu = provideTagQuickMenu() // read-only: the carriers' tags (#125)
-// Template refs (used in template via ref="...")
 // @ts-expect-error - These refs ARE used in template bindings
 const { topScrollbarRef, topScrollbarInnerRef, initScrollSync } = useTableScroll()
 const { getRowProps } = useTableRowProps<CohortVariant>({
-  selectedId: toRef(props, 'selectedVariantKey'),
+  selectedId: toRefs(props).selectedVariantKey,
   getItemId: (item: CohortVariant) => item.variant_key
 })
 // Expanded rows (variant keys). Each expanded row loads its own carriers.
 const expandedRows = ref<string[]>([])
-watch(
-  () => useDatabaseStore().revision,
-  () => (expandedRows.value = [])
-)
 // Fresh <tr>s per result set (moved rows are layout shifts); expanded stays by variant_key
 const { rowKey, keyedModel } = useResultSetKeys(() => props.variants, 'variant_key')
 const expandedKeys = keyedModel(expandedRows)
@@ -425,10 +421,8 @@ watch(getColumnFiltersParam, (newFilters) => {
 
 // Loading presentation (shared with the case VariantTable): skeleton on first
 // load only, dimmed rows + thin bar on refetch, polite result-count announcement
-const { firstLoad, showStale, ariaBusy, liveMessage } = useTableLoadingState({
-  loading: toRef(props, 'loading'),
-  totalCount: toRef(props, 'totalCount')
-})
+const loadingState = useTableLoadingState(toRefs(props))
+const { firstLoad, showStale, ariaBusy, liveMessage, pageText } = loadingState
 
 // Link resolvers shared with the case table (incl. the merged Links column)
 const { resolvers: linkConfig, linkOuts } = useLinkResolvers()
@@ -606,6 +600,7 @@ const columnActiveFilters = computed<ActiveFilter[]>(() => {
 
 // Expose column filter state for the parent
 defineExpose({
+  isRowMenuOpen: computed(() => acmgQuickMenu.open.value || tagQuickMenu.open.value),
   columnActiveFilters,
   clearColumnFilter,
   clearAllColumnFilters,

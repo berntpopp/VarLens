@@ -1,12 +1,17 @@
 /**
  * Draft model for the analysis-group editor: the form state, its PED-derived
- * preview, and the save that turns it into existing `analysisGroups.*` IPC calls.
+ * preview, and the save.
  */
 import type { AnalysisGroup, AnalysisGroupMember, WindowAPI } from '../../../../shared/types/api'
+import type { ListedAnalysisGroup } from '../../../../shared/ipc/domains/analysis-groups'
 import type { AffectedStatusValue, AnalysisGroupRole } from '../../../../shared/types/database'
+import type { AnalysisGroupUpdates } from '../../../../shared/types/analysis-group-updates'
+import type { ExpectedValues } from '../../../../shared/types/expected-values'
 import { unwrapIpcResult } from '../../../../shared/types/errors'
+import { createOnce } from '../../composables/createOnce'
+import { ownFamily } from '../../composables/useAnalysisGroups'
 import { logService } from '../../services/LogService'
-import { formatError } from '../../utils/ipc-result'
+import { formatError, isFromOtherDatabase } from '../../utils/ipc-result'
 import { derivePedRoles, type PedIndividual } from '../../../../shared/utils/ped-parser'
 
 export interface MemberDraft {
@@ -85,12 +90,6 @@ export function draftProblem(draft: GroupDraft): string | null {
   return null
 }
 
-const sameMember = (a: MemberDraft, b: MemberDraft): boolean =>
-  a.caseId === b.caseId &&
-  a.role === b.role &&
-  a.affectedStatus === b.affectedStatus &&
-  (a.individualId ?? null) === (b.individualId ?? null)
-
 /** Form state of a persisted group as returned by `analysisGroups.get`. */
 export function draftFromGroup(
   group: AnalysisGroup & { members: AnalysisGroupMember[] }
@@ -108,88 +107,66 @@ export function draftFromGroup(
   }
 }
 
-/**
- * Turn the members `from` into `to`. There is no update-member channel, so a changed
- * member is removed and re-added; removals run first because a case is unique per group.
- */
-async function syncMembers(
+type StoredMembers = NonNullable<AnalysisGroupUpdates['members']>
+
+/** A draft without problems, by stored field. */
+export const groupValues = ({
+  name,
+  members
+}: GroupDraft): { name: string; members: StoredMembers } => ({
+  name: name.trim(),
+  members: members.map((member) => ({ ...member, caseId: member.caseId as number }))
+})
+
+async function deleteQuietly(
   api: WindowAPI,
   groupId: number,
-  from: MemberDraft[],
-  to: MemberDraft[]
+  expected: ExpectedValues
 ): Promise<void> {
-  for (const old of from) {
-    if (!to.some((m) => sameMember(m, old))) {
-      unwrapIpcResult(await api.analysisGroups.removeMember(groupId, old.caseId as number))
-    }
-  }
-  for (const member of to) {
-    if (from.some((old) => sameMember(member, old))) continue
-    unwrapIpcResult(
-      await api.analysisGroups.addMember({
-        groupId,
-        caseId: member.caseId as number,
-        role: member.role,
-        affectedStatus: member.affectedStatus,
-        individualId: member.individualId ?? undefined
-      })
-    )
-  }
-}
-
-/** Best-effort undo of a failed edit: bring the stored group back to `original`. */
-async function restoreGroup(api: WindowAPI, groupId: number, original: GroupDraft): Promise<void> {
   try {
-    const current = draftFromGroup(unwrapIpcResult(await api.analysisGroups.get(groupId)))
-    if (current.name !== original.name) {
-      unwrapIpcResult(await api.analysisGroups.update(groupId, { name: original.name }))
-    }
-    await syncMembers(api, groupId, current.members, original.members)
-  } catch (err) {
-    logService.error(`Could not restore group ${groupId}: ${formatError(err)}`, 'group-draft')
-  }
-}
-
-async function deleteQuietly(api: WindowAPI, groupId: number): Promise<void> {
-  try {
-    unwrapIpcResult(await api.analysisGroups.delete(groupId))
+    unwrapIpcResult(await api.analysisGroups.delete(groupId, expected))
   } catch (err) {
     logService.error(`Could not roll back group ${groupId}: ${formatError(err)}`, 'group-draft')
   }
 }
 
+/** One per editor: it remembers a create that was not answered. */
+export const groupCreator = (api: WindowAPI): ReturnType<typeof createOnce<ListedAnalysisGroup>> =>
+  createOnce(async () => unwrapIpcResult(await api.analysisGroups.list()))
+
 /**
- * Persist a draft with the existing per-row IPC calls. The calls are not one transaction,
- * so a failure rolls back: a new group is deleted, an edited group is restored.
+ * Stores a draft; an edited group in one step, and only over the `expected`
+ * one. A new group whose members cannot be stored is deleted again.
  */
 export async function saveGroupDraft(
   api: WindowAPI,
   draft: GroupDraft,
-  original: GroupDraft | null
+  expected: ExpectedValues,
+  createGroup = groupCreator(api)
 ): Promise<number> {
-  const name = draft.name.trim()
-  if (draft.id === null) {
-    const groupId = unwrapIpcResult(
-      await api.analysisGroups.create({ name, groupType: draft.groupType })
-    ).id
-    try {
-      await syncMembers(api, groupId, [], draft.members)
-    } catch (err) {
-      // Without this a retry of Save would create a second, duplicate group.
-      await deleteQuietly(api, groupId)
-      throw err
-    }
-    return groupId
+  const { name, members } = groupValues(draft)
+  if (draft.id !== null) {
+    ownFamily(
+      unwrapIpcResult(await api.analysisGroups.update(draft.id, { name, members }, expected))
+    )
+    return draft.id
   }
-  const groupId = draft.id
+  const { record } = await createGroup(
+    async (group) =>
+      group.name === name &&
+      group.group_type === draft.groupType &&
+      unwrapIpcResult(await api.analysisGroups.get(group.id)).members.length === 0,
+    async () =>
+      unwrapIpcResult(await api.analysisGroups.create({ name, groupType: draft.groupType }))
+  )
   try {
-    if (original && original.name !== name) {
-      unwrapIpcResult(await api.analysisGroups.update(groupId, { name }))
-    }
-    await syncMembers(api, groupId, original?.members ?? [], draft.members)
+    unwrapIpcResult(await api.analysisGroups.update(record.id, { members }, { members: [[]] }))
   } catch (err) {
-    if (original) await restoreGroup(api, groupId, original)
+    // Without this a retry of Save would create a second, duplicate group.
+    if (!isFromOtherDatabase(err)) {
+      await deleteQuietly(api, record.id, { members: [[], members] })
+    }
     throw err
   }
-  return groupId
+  return record.id
 }

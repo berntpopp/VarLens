@@ -8,3 +8,9 @@ export function resolveHpoTermFlags(flags: HpoTermFlags): { excluded: boolean; k
   const excluded = flags.excluded === true
   return { excluded, key: !excluded && flags.key === true }
 }
+
+/** A stored term's status as one value; `null` stands for a term the case does not have. */
+export function hpoTermStatus(flags: HpoTermFlags): 'excluded' | 'key' | 'present' {
+  const { excluded, key } = resolveHpoTermFlags(flags)
+  return excluded ? 'excluded' : key ? 'key' : 'present'
+}

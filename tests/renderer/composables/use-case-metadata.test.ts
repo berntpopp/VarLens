@@ -192,7 +192,7 @@ describe('useCaseMetadata write cluster — IpcResult unwrapping', () => {
         row = { ...row!, ...updates }
         return row
       })
-      window.api.caseMetadata.setCohorts = vi.fn().mockResolvedValue(undefined)
+      window.api.caseMetadata.assignCohort = vi.fn().mockResolvedValue(undefined)
       const [result, appInstance] = withSetup(() => useCaseMetadata())
       app = appInstance
       result.metadataCache.value.set(1, makeFullMetadata())
@@ -246,7 +246,7 @@ describe('useCaseMetadata write cluster — IpcResult unwrapping', () => {
 
       const cached = result.metadataCache.value.get(caseId)
       expect(cached?.hpoTerms).toEqual([serverTerm])
-      expect(phenotypeChange.value).toEqual({ caseId })
+      expect(phenotypeChange.value).toMatchObject({ caseId, elsewhere: false })
     })
 
     it('re-renders computeds that read the cached HPO terms', async () => {
@@ -308,6 +308,10 @@ describe('useCaseMetadata write cluster — IpcResult unwrapping', () => {
       }
       const pending = deferred<unknown>()
       window.api.caseMetadata.assignHpoTerm = vi.fn().mockReturnValue(pending.promise)
+      // Read before the write: a status that was not on screen is not replaced.
+      window.api.caseMetadata.getFullMetadata = vi
+        .fn()
+        .mockResolvedValue(makeFullMetadata({ hpoTerms: [present] }))
 
       const [result, appInstance] = withSetup(() => useCaseMetadata())
       app = appInstance
@@ -324,7 +328,8 @@ describe('useCaseMetadata write cluster — IpcResult unwrapping', () => {
         caseId,
         present.hpo_id,
         present.hpo_label,
-        { excluded: true, key: true }
+        { excluded: true, key: true },
+        { status: ['key'] }
       )
       expect(result.metadataCache.value.get(caseId)?.hpoTerms).toEqual([
         { ...present, excluded: true, key: false }
@@ -367,7 +372,7 @@ describe('useCaseMetadata write cluster — IpcResult unwrapping', () => {
     const caseId = 1
 
     it('optimistically replaces cohorts and keeps them on success', async () => {
-      window.api.caseMetadata.setCohorts = vi.fn().mockResolvedValue(undefined)
+      window.api.caseMetadata.assignCohort = vi.fn().mockResolvedValue(undefined)
 
       const [result, appInstance] = withSetup(() => useCaseMetadata())
       app = appInstance
@@ -378,11 +383,11 @@ describe('useCaseMetadata write cluster — IpcResult unwrapping', () => {
 
       const cached = result.metadataCache.value.get(caseId)
       expect(cached?.cohorts).toEqual([fakeCohort])
-      expect(window.api.caseMetadata.setCohorts).toHaveBeenCalledWith(caseId, [fakeCohort.id])
+      expect(window.api.caseMetadata.assignCohort).toHaveBeenCalledWith(caseId, fakeCohort.id)
     })
 
-    it('reverts the optimistic cohort replacement when setCohorts fails', async () => {
-      window.api.caseMetadata.setCohorts = vi.fn().mockResolvedValue(fakeSerializableError)
+    it('reverts the optimistic cohort replacement when the assignment fails', async () => {
+      window.api.caseMetadata.assignCohort = vi.fn().mockResolvedValue(fakeSerializableError)
       window.api.caseMetadata.getFullMetadata = vi.fn().mockResolvedValue(makeFullMetadata())
 
       const [result, appInstance] = withSetup(() => useCaseMetadata())
@@ -407,6 +412,18 @@ describe('useCaseMetadata write cluster — IpcResult unwrapping', () => {
     })
   })
 
+  it('setCaseCohorts leaves a group alone that another user added meanwhile', async () => {
+    const stored = new Set([42, 7]) // 7 was added elsewhere and is not shown yet
+    window.api.caseMetadata.assignCohort = vi.fn(async (_id, id) => void stored.add(id)) as never
+    window.api.caseMetadata.removeCohort = vi.fn(async (_id, id) => void stored.delete(id)) as never
+    const [result, appInstance] = withSetup(() => useCaseMetadata())
+    app = appInstance
+    result.cohortGroupsCache.value.push(fakeCohort, { ...fakeCohort, id: 43, name: 'Trio B' })
+    result.metadataCache.value.set(1, makeFullMetadata({ cohorts: [fakeCohort] }))
+    await result.setCaseCohorts(1, [43])
+    expect([...stored].sort()).toEqual([43, 7])
+  })
+
   describe('removeHpoTerm', () => {
     const caseId = 1
     const existingTerm: CaseHpoTerm = {
@@ -429,7 +446,7 @@ describe('useCaseMetadata write cluster — IpcResult unwrapping', () => {
 
       const cached = result.metadataCache.value.get(caseId)
       expect(cached?.hpoTerms).toEqual([])
-      expect(phenotypeChange.value).toEqual({ caseId })
+      expect(phenotypeChange.value).toMatchObject({ caseId, elsewhere: false })
     })
 
     it('reverts the optimistic removal when removeHpoTerm fails', async () => {
@@ -491,6 +508,7 @@ describe('useCaseMetadata write cluster — IpcResult unwrapping', () => {
         app = appInstance
         const seeded = makeFullMetadata()
         seeded.metadata = { ...seeded.metadata!, [field]: previous }
+        window.api.caseMetadata.get = vi.fn().mockResolvedValue(seeded.metadata)
         result.metadataCache.value.set(caseId, seeded)
 
         await expect(call(result)).rejects.toMatchObject({ code: 'DB_ERROR' })
@@ -547,6 +565,7 @@ describe('useCaseMetadata write cluster — IpcResult unwrapping', () => {
       app = appInstance
       const seeded = makeFullMetadata()
       seeded.metadata = { ...seeded.metadata!, affected_status: 'unaffected' }
+      window.api.caseMetadata.get = vi.fn().mockResolvedValue(seeded.metadata)
       result.metadataCache.value.set(caseId, seeded)
 
       const firstUpdate = result.updateStatus(caseId, 'affected')
@@ -555,7 +574,8 @@ describe('useCaseMetadata write cluster — IpcResult unwrapping', () => {
       await flushPromises()
 
       expect(window.api.caseMetadata.upsert).toHaveBeenCalledTimes(1)
-      expect(result.metadataCache.value.get(caseId)?.metadata?.affected_status).toBe('affected')
+      // Its write waits, but it shows at once: what is picked next is compared with it.
+      expect(result.metadataCache.value.get(caseId)?.metadata?.affected_status).toBe('unknown')
 
       const firstFailure = expect(firstUpdate).rejects.toMatchObject({ code: 'DB_ERROR' })
       firstResult.resolve(fakeSerializableError)
@@ -570,6 +590,35 @@ describe('useCaseMetadata write cluster — IpcResult unwrapping', () => {
       expect(result.metadataCache.value.get(caseId)?.metadata?.affected_status).toBe('unknown')
     })
 
+    it('the last of three quick clicks wins, over what the server tells meanwhile', async () => {
+      let stored = { ...makeFullMetadata().metadata!, affected_status: 'unknown' as string }
+      const answers: Array<() => void> = []
+      window.api.caseMetadata.get = vi.fn(async () => stored) as never
+      window.api.caseMetadata.upsert = vi.fn(async (_id: number, updates: object) => {
+        await new Promise<void>((resolve) => answers.push(resolve))
+        return (stored = { ...stored, ...updates })
+      }) as never
+      const [result, appInstance] = withSetup(() => useCaseMetadata())
+      app = appInstance
+      result.metadataCache.value.set(caseId, { ...makeFullMetadata(), metadata: stored as never })
+      const shown = () => result.metadataCache.value.get(caseId)?.metadata?.affected_status
+
+      const clicks = (['affected', 'unaffected', 'affected'] as const).map((status) => {
+        const click = result.updateStatus(caseId, status)
+        // The picker only reports another value than the shown one.
+        expect(shown()).toBe(status)
+        return click
+      })
+      for (let i = 0; i < clicks.length; i++) {
+        await flushPromises()
+        expect(shown()).toBe('affected')
+        answers[i]()
+      }
+      await Promise.all(clicks)
+      expect(stored.affected_status).toBe('affected')
+      expect(shown()).toBe('affected')
+    })
+
     it('keeps the confirmed age when the queued newer age update fails', async () => {
       const firstResult = deferred<unknown>()
       const secondResult = deferred<unknown>()
@@ -582,6 +631,10 @@ describe('useCaseMetadata write cluster — IpcResult unwrapping', () => {
       app = appInstance
       const seeded = makeFullMetadata()
       seeded.metadata = { ...seeded.metadata!, age: 10 }
+      window.api.caseMetadata.get = vi
+        .fn()
+        .mockResolvedValueOnce(seeded.metadata)
+        .mockResolvedValue({ ...seeded.metadata, age: 20 })
       result.metadataCache.value.set(caseId, seeded)
 
       const firstUpdate = result.updateAge(caseId, 20)
@@ -590,7 +643,7 @@ describe('useCaseMetadata write cluster — IpcResult unwrapping', () => {
       await flushPromises()
 
       expect(window.api.caseMetadata.upsert).toHaveBeenCalledTimes(1)
-      expect(result.metadataCache.value.get(caseId)?.metadata?.age).toBe(20)
+      expect(result.metadataCache.value.get(caseId)?.metadata?.age).toBe(30)
 
       firstResult.resolve({ ...seeded.metadata!, age: 20 })
       await firstUpdate
@@ -609,7 +662,7 @@ describe('useCaseMetadata write cluster — IpcResult unwrapping', () => {
       const secondCohort: CohortGroup = { ...fakeCohort, id: 43, name: 'Trio B' }
       const firstResult = deferred<unknown>()
       const secondResult = deferred<unknown>()
-      window.api.caseMetadata.setCohorts = vi
+      window.api.caseMetadata.assignCohort = vi
         .fn()
         .mockReturnValueOnce(firstResult.promise)
         .mockReturnValueOnce(secondResult.promise)
@@ -627,14 +680,14 @@ describe('useCaseMetadata write cluster — IpcResult unwrapping', () => {
       const secondUpdate = result.setCaseCohorts(caseId, [secondCohort.id])
       await flushPromises()
 
-      expect(window.api.caseMetadata.setCohorts).toHaveBeenCalledTimes(1)
-      expect(result.metadataCache.value.get(caseId)?.cohorts).toEqual([fakeCohort])
+      expect(window.api.caseMetadata.assignCohort).toHaveBeenCalledTimes(1)
+      expect(result.metadataCache.value.get(caseId)?.cohorts).toEqual([secondCohort])
 
       firstResult.resolve(undefined)
       await firstUpdate
       await flushPromises()
 
-      expect(window.api.caseMetadata.setCohorts).toHaveBeenCalledTimes(2)
+      expect(window.api.caseMetadata.assignCohort).toHaveBeenCalledTimes(2)
       expect(result.metadataCache.value.get(caseId)?.cohorts).toEqual([secondCohort])
 
       const secondFailure = expect(secondUpdate).rejects.toMatchObject({ code: 'DB_ERROR' })
@@ -669,7 +722,8 @@ describe('useCaseMetadata write cluster — IpcResult unwrapping', () => {
 
       expect(window.api.caseMetadata.assignHpoTerm).toHaveBeenCalledTimes(1)
       expect(result.metadataCache.value.get(caseId)?.hpoTerms.map((term) => term.hpo_id)).toEqual([
-        'HP:0001250'
+        'HP:0001250',
+        secondTerm.hpo_id
       ])
 
       const firstFailure = expect(firstUpdate).rejects.toMatchObject({ code: 'DB_ERROR' })

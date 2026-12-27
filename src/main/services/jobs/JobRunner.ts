@@ -1,6 +1,7 @@
 import { ConflictError } from '../../ipc/errors'
 import { toSerializableError } from '../../ipc/serializable-error'
 import type { SerializableError } from '../../../shared/types/errors'
+import { keepAsStuck } from '../drive/stuck-threads'
 import type { Job, JobKind } from './types'
 
 /**
@@ -98,6 +99,7 @@ export class JobRunner {
   private inFlight = new Map<JobKind, Promise<unknown>>()
   private cancelHandlers = new Map<string, Array<() => void | Promise<void>>>()
   private controllers = new Map<string, AbortController>()
+  private giveUps = new Map<string, (error: Error) => void>()
   private listeners: Listener[] = []
   private pruneListeners: PruneListener[] = []
 
@@ -150,7 +152,15 @@ export class JobRunner {
     job.startedAt = Date.now()
     this.fireLifecycle(job)
 
-    const resultPromise = handler(ctx, params)
+    const work = handler(ctx, params)
+    const resultPromise = new Promise<R>((resolve, reject) => {
+      this.giveUps.set(id, (error) => {
+        const isOver = keepAsStuck()
+        work.then(isOver, isOver)
+        reject(error)
+      })
+      work.then(resolve, reject)
+    })
       .then((r) => {
         // Cooperative handlers (batch import, export) stop on abort and
         // RESOLVE with a partial result instead of throwing. That is still a
@@ -177,6 +187,7 @@ export class JobRunner {
         this.inFlight.delete(kind)
         this.controllers.delete(id)
         this.cancelHandlers.delete(id)
+        this.giveUps.delete(id)
       })
 
     this.inFlight.set(kind, resultPromise)
@@ -199,6 +210,15 @@ export class JobRunner {
         /* swallow — cancellation is best-effort */
       }
     }
+  }
+
+  /**
+   * Cancel a job without waiting for it: it hangs, for example on a network drive that
+   * does not answer. It ends with `error`, and another one of its kind may start.
+   */
+  giveUp(jobId: string, error: Error): void {
+    void this.cancel(jobId)
+    this.giveUps.get(jobId)?.(error)
   }
 
   /**

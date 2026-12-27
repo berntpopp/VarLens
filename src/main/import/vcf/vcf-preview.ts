@@ -3,9 +3,10 @@
  * Reads only headers + counts data lines without full parsing.
  */
 
-import { statSync, readdirSync } from 'node:fs'
+import { readdirSync } from 'node:fs'
 import { dirname, basename, extname, resolve as pathResolve } from 'node:path'
 import { createInterface } from 'node:readline'
+import { sourceStats } from '../source-file'
 import { createCappedLineStream } from '../stream-utils'
 import { parseVcfHeaderFromLines } from './vcf-header-parser'
 import { detectGenomeBuild, detectionBuild } from '../../../shared/genome/genome-build'
@@ -24,15 +25,12 @@ const MAX_COUNTED_LINES = 100_000
  * Reads headers for metadata and counts data lines for variant estimate.
  */
 export async function getVcfPreview(filePath: string): Promise<VcfPreviewResult> {
-  // statSync throws synchronously for a missing file, failing fast before
-  // the stream/Promise machinery below is even set up.
-  const fileSize = statSync(filePath).size
+  const fileSize = (await sourceStats(filePath)).size
+  // Shared capped reader guards against a giant single line and a
+  // decompression bomb -- see stream-utils.ts for the cap rationale.
+  const { stream, rawBytesRead } = await createCappedLineStream(filePath)
 
   return new Promise((resolve, reject) => {
-    // Shared capped reader guards against a giant single line and a
-    // decompression bomb -- see stream-utils.ts for the cap rationale.
-    const { stream, rawBytesRead } = createCappedLineStream(filePath)
-
     const rl = createInterface({ input: stream, crlfDelay: Infinity })
 
     const headerLines: string[] = []

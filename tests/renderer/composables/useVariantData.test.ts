@@ -84,12 +84,12 @@ describe('useVariantData', () => {
       expect(result.columnMeta.value).toEqual([])
     })
 
-    it('loading becomes false after loadVariants completes', async () => {
+    it('loading becomes false after loadCachedPage completes', async () => {
       const { result } = setup()
       await flushPromises()
 
-      // resetState sets loading=true intentionally (prevents flash); loadVariants resets it
-      await result.loadVariants()
+      // resetState sets loading=true intentionally (prevents flash); loadCachedPage resets it
+      await result.loadCachedPage()
       await flushPromises()
 
       expect(result.loading.value).toBe(false)
@@ -102,8 +102,8 @@ describe('useVariantData', () => {
       const { result } = setup(7)
       await flushPromises()
 
-      // Simulate the first loadVariants call (triggered by v-data-table-server in production)
-      await result.loadVariants()
+      // Simulate the first loadCachedPage call (triggered by v-data-table-server in production)
+      await result.loadCachedPage()
       await flushPromises()
 
       // The first page load includes includeUnfilteredCount=true as the 7th argument
@@ -137,7 +137,7 @@ describe('useVariantData', () => {
   // ─── 2. Filter propagation ────────────────────────────────────────────────────
 
   describe('filter propagation', () => {
-    it('passes filters to api.variants.query when loadVariants is called', async () => {
+    it('passes filters to api.variants.query when loadCachedPage is called', async () => {
       window.api.variants.query = vi.fn().mockResolvedValue({ data: [], total_count: 0 })
       const { result } = setup(1, { gene_symbol: 'BRCA1' })
       await flushPromises()
@@ -146,7 +146,7 @@ describe('useVariantData', () => {
       vi.clearAllMocks()
       window.api.variants.query = vi.fn().mockResolvedValue({ data: [], total_count: 0 })
 
-      await result.loadVariants()
+      await result.loadCachedPage()
       await flushPromises()
 
       const calls = (window.api.variants.query as ReturnType<typeof vi.fn>).mock.calls
@@ -277,7 +277,7 @@ describe('useVariantData', () => {
           return Promise.resolve({ data: [], total_count: 0 })
         })
 
-      await result.loadVariants()
+      await result.loadCachedPage()
       await flushPromises()
 
       // The captured filters must be a plain object — not a Vue reactive proxy
@@ -307,7 +307,7 @@ describe('useVariantData', () => {
           return Promise.resolve({ data: [], total_count: 0 })
         })
 
-      await result.loadVariants()
+      await result.loadCachedPage()
       await flushPromises()
 
       const serialized = JSON.parse(JSON.stringify(capturedFilters))
@@ -348,8 +348,8 @@ describe('useVariantData', () => {
       await nextTick()
       await flushPromises()
 
-      // Simulate the first loadVariants call after case switch (triggered by v-data-table-server)
-      await result.loadVariants()
+      // Simulate the first loadCachedPage call after case switch (triggered by v-data-table-server)
+      await result.loadCachedPage()
       await flushPromises()
 
       // The first page load after case switch includes includeUnfilteredCount=true
@@ -378,10 +378,11 @@ describe('useVariantData', () => {
       const { result, onCountsUpdate } = setup(1)
       await flushPromises()
 
-      // Manually trigger a loadVariants that returns data with a count
+      // A full page of rows, so that the total has to be counted
+      result.itemsPerPage.value = 1
       window.api.variants.query = vi.fn().mockResolvedValue({ data: [mockVariant], total_count: 7 })
 
-      await result.loadVariants()
+      await result.loadCachedPage()
       await flushPromises()
 
       expect(onCountsUpdate).toHaveBeenCalledWith(expect.objectContaining({ filtered: 7 }))
@@ -401,7 +402,7 @@ describe('useVariantData', () => {
       const { result } = setup(1)
       await flushPromises()
 
-      await result.loadVariants()
+      await result.loadCachedPage()
       await flushPromises()
 
       expect(window.api.annotations.batchGet).toHaveBeenCalledWith(
@@ -427,7 +428,7 @@ describe('useVariantData', () => {
       const { result } = setup(1)
       await flushPromises()
 
-      await result.loadVariants()
+      await result.loadCachedPage()
       await flushPromises()
 
       expect(window.api.annotations.batchGet).not.toHaveBeenCalled()

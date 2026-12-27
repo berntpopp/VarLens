@@ -387,7 +387,7 @@ describe.skipIf(!RUN)('cohort-summary drift detection — Sprint A C8 / Gate 10'
       const started = Date.now()
       await expect(
         transcripts.insertTranscriptAndSwitch(firstVariant, transcript as never)
-      ).resolves.toEqual({ success: true })
+      ).resolves.toMatchObject({ success: true })
       expect(Date.now() - started).toBeLessThan(5_000)
 
       // The user's change is committed although the summary could not be touched …
@@ -945,12 +945,10 @@ describe.skipIf(!RUN)('cohort-summary drift detection — Sprint A C8 / Gate 10'
     //    derived column (counts, flags, acmg_best, frequency).
     const N = 4
     const caseIds: number[] = []
-    const buildByCase = new Map<number, string>()
     for (let i = 0; i < N; i++) {
       const build = i % 2 === 0 ? 'GRCh38' : 'GRCh37'
       const id = await seedCase(`drift-case-${i}`, build)
       caseIds.push(id)
-      buildByCase.set(id, build)
     }
 
     // Shared GRCh38 coordinate carried by the two GRCh38 cases (indices 0, 2).
@@ -1029,18 +1027,15 @@ describe.skipIf(!RUN)('cohort-summary drift detection — Sprint A C8 / Gate 10'
       await client.query('BEGIN')
       try {
         for (const caseId of caseIds) {
-          const genomeBuild = buildByCase.get(caseId)!
           await repo.incrementalRemove({
             schema,
             client: client as never,
-            caseId,
-            genomeBuild
+            caseId
           })
           await repo.incrementalAdd({
             schema,
             client: client as never,
-            caseId,
-            genomeBuild
+            caseId
           })
         }
         await client.query('COMMIT')

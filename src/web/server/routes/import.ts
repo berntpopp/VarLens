@@ -1,12 +1,14 @@
 import { isAbsolute } from 'node:path'
 
+import type { FastifyBaseLogger, FastifyReply, FastifyRequest } from 'fastify'
+
 import {
-  assertNoActiveImport,
   cancelImport,
   getVcfMultiPreview,
   getVcfPreview,
   startImport,
-  startMultiFileImport
+  startMultiFileImport,
+  type MultiFileImportFileResult
 } from '../../../main/ipc/handlers/import-logic'
 import {
   ImportCaseNameArgSchema,
@@ -21,12 +23,14 @@ import {
 } from '../../../shared/api/schemas/import'
 import { getJsonFieldPreview } from '../../../main/import/json-preview'
 import type { MultiFileImportSpec } from '../../../shared/types/api'
-import { WEB_EVENT_COHORT_SUMMARY_REBUILT, WEB_EVENT_IMPORT_PROGRESS } from '../web-event-types'
+import { logThrownError, toThrownWebError } from '../dispatcher-errors'
+import { importRuns } from '../web-runs'
+import { acceptImport } from './accept-import'
+import { runStatusHandler } from './accept-run'
 import { serverPathImportDisabled, serverPathImportDisabledResponse } from './server-path-import'
 import { jobViewerOf } from './jobs'
 import type { OverrideHandler } from './types'
 import {
-  holdWebUploads,
   isWebUploadRef,
   replaceWebUploadPathWithRef,
   resolveWebUploadPath,
@@ -37,41 +41,19 @@ export function buildImportOverrides(): Record<string, OverrideHandler> {
   return {
     'import:jsonPreview': {
       async handle(args, request, reply) {
-        const validatedFilePath = ImportServerPathArgSchema.safeParse(args[0])
-        if (!validatedFilePath.success) {
-          reply.code(400)
-          return { error: 'invalid-file-path', message: 'filePath must be a non-empty string' }
-        }
-        const resolved = resolveImportPath(validatedFilePath.data, request.session.user?.id)
-        if (resolved === null) {
-          reply.code(isWebUploadRef(validatedFilePath.data) ? 404 : 403)
-          return isWebUploadRef(validatedFilePath.data)
-            ? { error: 'upload-not-found', message: 'Uploaded file is no longer available' }
-            : serverPathImportDisabledResponse()
-        }
-        return await getJsonFieldPreview(resolved.path)
+        const file = requireImportFile(args[0], request, reply)
+        if ('refusal' in file) return file.refusal
+        return await getJsonFieldPreview(file.path)
       }
     },
 
     'import:vcfPreview': {
       async handle(args, request, reply) {
-        const [filePath] = args
-        const validatedFilePath = ImportServerPathArgSchema.safeParse(filePath)
-        if (!validatedFilePath.success) {
-          reply.code(400)
-          return { error: 'invalid-file-path', message: 'filePath must be a non-empty string' }
-        }
+        const file = requireImportFile(args[0], request, reply)
+        if ('refusal' in file) return file.refusal
 
-        const resolved = resolveImportPath(validatedFilePath.data, request.session.user?.id)
-        if (resolved === null) {
-          reply.code(isWebUploadRef(validatedFilePath.data) ? 404 : 403)
-          return isWebUploadRef(validatedFilePath.data)
-            ? { error: 'upload-not-found', message: 'Uploaded file is no longer available' }
-            : serverPathImportDisabledResponse()
-        }
-
-        const preview = (await getVcfPreview(resolved.path)) as { filePath?: string }
-        return { ...preview, filePath: resolved.ref ?? resolved.path }
+        const preview = (await getVcfPreview(file.path)) as { filePath?: string }
+        return { ...preview, filePath: file.ref ?? file.path }
       }
     },
 
@@ -86,20 +68,10 @@ export function buildImportOverrides(): Record<string, OverrideHandler> {
         const resolvedPaths: string[] = []
         const pathToRef = new Map<string, string>()
         for (const raw of filePaths) {
-          const validatedFilePath = ImportServerPathArgSchema.safeParse(raw)
-          if (!validatedFilePath.success) {
-            reply.code(400)
-            return { error: 'invalid-file-path', message: 'filePath must be a non-empty string' }
-          }
-          const resolved = resolveImportPath(validatedFilePath.data, request.session.user?.id)
-          if (resolved === null) {
-            reply.code(isWebUploadRef(validatedFilePath.data) ? 404 : 403)
-            return isWebUploadRef(validatedFilePath.data)
-              ? { error: 'upload-not-found', message: 'Uploaded file is no longer available' }
-              : serverPathImportDisabledResponse()
-          }
-          resolvedPaths.push(resolved.path)
-          if (resolved.ref !== null) pathToRef.set(resolved.path, resolved.ref)
+          const file = requireImportFile(raw, request, reply)
+          if ('refusal' in file) return file.refusal
+          resolvedPaths.push(file.path)
+          if (file.ref !== null) pathToRef.set(file.path, file.ref)
         }
 
         const preview = (await getVcfMultiPreview(resolvedPaths)) as {
@@ -115,69 +87,50 @@ export function buildImportOverrides(): Record<string, OverrideHandler> {
     },
 
     'import:start': {
-      async handle(args, request, reply, { session, events }) {
-        const [filePath, caseName, vcfOptions] = args
+      async handle(args, request, reply, deps) {
+        const [filePath, caseName, vcfOptions, runId] = args
         if (invalidFieldProfile(vcfOptions)) {
           reply.code(400)
           return { error: 'invalid-field-profile', message: 'vcfOptions.fieldProfile is invalid' }
         }
-        const validatedFilePath = ImportServerPathArgSchema.safeParse(filePath)
-        if (!validatedFilePath.success) {
-          reply.code(400)
-          return { error: 'invalid-file-path', message: 'filePath must be a non-empty string' }
-        }
         const validatedCaseName = ImportCaseNameArgSchema.safeParse(caseName)
         if (!validatedCaseName.success) {
           reply.code(400)
-          return { error: 'invalid-case-name', message: 'caseName must be a non-empty string' }
+          return { error: 'invalid-case-name', message: 'caseName must be 1 to 255 characters' }
         }
         if (hasInvalidImportGenomeBuild(vcfOptions)) {
           reply.code(400)
           return { error: 'invalid-genome-build', message: 'genomeBuild is invalid' }
         }
-        const resolved = resolveImportPath(validatedFilePath.data, request.session.user?.id)
-        if (resolved === null) {
-          reply.code(isWebUploadRef(validatedFilePath.data) ? 404 : 403)
-          return isWebUploadRef(validatedFilePath.data)
-            ? { error: 'upload-not-found', message: 'Uploaded file is no longer available' }
-            : serverPathImportDisabledResponse()
-        }
+        const file = requireImportFile(filePath, request, reply)
+        if ('refusal' in file) return file.refusal
 
-        assertNoActiveImport()
-
-        const userId = request.session?.user?.id
-        events.publish(undefined, WEB_EVENT_COHORT_SUMMARY_REBUILT, { is_stale: true })
-        const stalePublished = true
-        const releaseUploads = holdWebUploads([validatedFilePath.data])
-        let imported = false
-        try {
-          const result = await startImport(
-            resolved.path,
-            validatedCaseName.data,
-            normalizeImportVcfOptions(vcfOptions),
-            () => session,
-            {
-              onProgress: (progress) => {
-                if (userId !== undefined) {
-                  events.publish(userId, WEB_EVENT_IMPORT_PROGRESS, progress)
-                }
-              }
-            }
-          )
-          imported = true
-          return result
-        } finally {
-          releaseUploads(imported)
-          if (stalePublished) {
-            events.publish(undefined, WEB_EVENT_COHORT_SUMMARY_REBUILT, { is_stale: false })
-          }
-        }
+        return acceptImport(
+          {
+            key: 'import:start',
+            runId,
+            uploads: [file.ref],
+            run: (callbacks) =>
+              startImport(
+                file.path,
+                validatedCaseName.data,
+                normalizeImportVcfOptions(vcfOptions),
+                () => deps.session,
+                callbacks
+              ),
+            outcomeOf: ({ caseId }) => (caseId === 0 ? 'cancelled' : 'completed'),
+            toAnswer: (result) => result
+          },
+          request,
+          reply,
+          deps
+        )
       }
     },
 
     'import:startMultiFile': {
-      async handle(args, request, reply, { session, events }) {
-        const [caseName, files, vcfOptions, filters] = args
+      async handle(args, request, reply, deps) {
+        const [caseName, files, vcfOptions, filters, runId] = args
         if (invalidFieldProfile(vcfOptions)) {
           reply.code(400)
           return { error: 'invalid-field-profile', message: 'vcfOptions.fieldProfile is invalid' }
@@ -185,7 +138,7 @@ export function buildImportOverrides(): Record<string, OverrideHandler> {
         const validatedCaseName = ImportCaseNameArgSchema.safeParse(caseName)
         if (!validatedCaseName.success) {
           reply.code(400)
-          return { error: 'invalid-case-name', message: 'caseName must be a non-empty string' }
+          return { error: 'invalid-case-name', message: 'caseName must be 1 to 255 characters' }
         }
         if (hasInvalidImportGenomeBuild(vcfOptions)) {
           reply.code(400)
@@ -200,18 +153,8 @@ export function buildImportOverrides(): Record<string, OverrideHandler> {
         const normalizedFiles: MultiFileImportSpec[] = []
         const pathToRef = new Map<string, string>()
         for (const raw of validatedFiles.data) {
-          const validatedFilePath = ImportServerPathArgSchema.safeParse(raw.filePath)
-          if (!validatedFilePath.success) {
-            reply.code(400)
-            return { error: 'invalid-file-path', message: 'filePath must be a non-empty string' }
-          }
-          const resolved = resolveImportPath(validatedFilePath.data, request.session.user?.id)
-          if (resolved === null) {
-            reply.code(isWebUploadRef(validatedFilePath.data) ? 404 : 403)
-            return isWebUploadRef(validatedFilePath.data)
-              ? { error: 'upload-not-found', message: 'Uploaded file is no longer available' }
-              : serverPathImportDisabledResponse()
-          }
+          const file = requireImportFile(raw.filePath, request, reply)
+          if ('refusal' in file) return file.refusal
           const validatedVariantType = ImportVariantTypeArgSchema.safeParse(raw.variantType)
           if (!validatedVariantType.success) {
             reply.code(400)
@@ -220,11 +163,11 @@ export function buildImportOverrides(): Record<string, OverrideHandler> {
           normalizedFiles.push(
             normalizeImportMultiFileSpec({
               ...raw,
-              filePath: resolved.path,
+              filePath: file.path,
               variantType: validatedVariantType.data
             })
           )
-          if (resolved.ref !== null) pathToRef.set(resolved.path, resolved.ref)
+          if (file.ref !== null) pathToRef.set(file.path, file.ref)
         }
 
         if (hasRawBedFilterPath(filters)) {
@@ -254,47 +197,48 @@ export function buildImportOverrides(): Record<string, OverrideHandler> {
           }
         }
 
-        assertNoActiveImport()
-
-        const userId = request.session?.user?.id
-        events.publish(undefined, WEB_EVENT_COHORT_SUMMARY_REBUILT, { is_stale: true })
-        const stalePublished = true
-        const releaseUploads = holdWebUploads([
-          ...pathToRef.values(),
-          (filters as { bedFile?: unknown } | null | undefined)?.bedFile
-        ])
-        let imported = false
-        try {
-          const result = await startMultiFileImport(
-            validatedCaseName.data,
-            normalizedFiles,
-            normalizeImportVcfOptions(vcfOptions),
-            () => session,
-            () => {
-              throw new Error('SQLite database is not available in web mode')
+        return acceptImport(
+          {
+            key: 'import:startMultiFile',
+            runId,
+            uploads: [
+              ...pathToRef.values(),
+              (filters as { bedFile?: unknown } | null | undefined)?.bedFile
+            ],
+            run: (callbacks) =>
+              startMultiFileImport(
+                validatedCaseName.data,
+                normalizedFiles,
+                normalizeImportVcfOptions(vcfOptions),
+                () => deps.session,
+                () => {
+                  throw new Error('SQLite database is not available in web mode')
+                },
+                callbacks,
+                normalizedFilters
+              ),
+            outcomeOf: ({ caseId, files: imported }) => {
+              const complete = imported.every((file) => file.error === undefined)
+              if (caseId !== 0) return complete ? 'completed' : 'partial'
+              // No case: every file failed, or the import was cancelled before the last.
+              return imported.length === normalizedFiles.length ? 'failed' : 'cancelled'
             },
-            {
-              onProgress: (progress) => {
-                if (userId !== undefined) {
-                  events.publish(userId, WEB_EVENT_IMPORT_PROGRESS, progress)
-                }
-              }
-            },
-            normalizedFilters
-          )
-          imported = result.files.every((file) => file.error === undefined)
-          return {
-            ...result,
-            files: result.files.map((file) => replaceWebUploadPathWithRef(file, pathToRef))
-          }
-        } finally {
-          releaseUploads(imported)
-          if (stalePublished) {
-            events.publish(undefined, WEB_EVENT_COHORT_SUMMARY_REBUILT, { is_stale: false })
-          }
-        }
+            toAnswer: (result) => ({
+              ...result,
+              files: result.files.map((file) =>
+                replaceWebUploadPathWithRef(withoutRawError(file, request.log), pathToRef)
+              )
+            })
+          },
+          request,
+          reply,
+          deps
+        )
       }
     },
+
+    // Web only: where a run stands, for a client that reconnected or missed the event.
+    'import:status': runStatusHandler(importRuns),
 
     'import:cancel': {
       async handle(_args, request, _reply, { jobs }) {
@@ -309,10 +253,50 @@ export function buildImportOverrides(): Record<string, OverrideHandler> {
   }
 }
 
-function resolveImportPath(
-  value: string,
-  userId: number | undefined
-): { path: string; ref: string | null } | null {
+interface ImportFile {
+  path: string
+  /** Set for an uploaded file: what the client calls it. */
+  ref: string | null
+}
+
+/** The file a request names, or the body of the refusal (status already set on `reply`). */
+function requireImportFile(
+  raw: unknown,
+  request: FastifyRequest,
+  reply: FastifyReply
+): ImportFile | { refusal: { error: string; message: string } } {
+  const parsed = ImportServerPathArgSchema.safeParse(raw)
+  if (!parsed.success) {
+    reply.code(400)
+    return {
+      refusal: { error: 'invalid-file-path', message: 'filePath must be a non-empty string' }
+    }
+  }
+  const file = resolveImportPath(parsed.data, request.session.user?.id)
+  if (file !== null) return file
+  if (isWebUploadRef(parsed.data)) {
+    reply.code(404)
+    return {
+      refusal: { error: 'upload-not-found', message: 'Uploaded file is no longer available' }
+    }
+  }
+  reply.code(403)
+  return { refusal: serverPathImportDisabledResponse() }
+}
+
+/** An error that is not written for the user goes to the log; the browser gets the general one. */
+function withoutRawError(
+  { errorCode, ...file }: MultiFileImportFileResult,
+  log: FastifyBaseLogger
+): MultiFileImportFileResult {
+  if (file.error === undefined || errorCode !== undefined) return file
+  const error = new Error(file.error)
+  const answer = toThrownWebError(error)
+  logThrownError(log, error, answer, 'import: file')
+  return { ...file, error: answer.body.userMessage }
+}
+
+function resolveImportPath(value: string, userId: number | undefined): ImportFile | null {
   if (isWebUploadRef(value)) {
     if (userId === undefined) return null
     const upload = resolveWebUploadRef(value, userId)

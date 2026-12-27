@@ -215,7 +215,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref, watch, watchEffect } from 'vue'
+import { computed, defineAsyncComponent, ref, watchEffect } from 'vue'
 import { SHORTCUTS } from '../config/keyboardShortcuts'
 import { useAuthStore } from '../stores/authStore'
 import DatabasePicker from './DatabasePicker.vue'
@@ -280,7 +280,7 @@ const appBarHeight = computed(() => remToPx(APP_BAR_HEIGHT_REM, rootFontPx.value
 watchEffect(() => {
   document.documentElement.style.setProperty('--app-bar-height', `${appBarHeight.value}px`)
 })
-const { getMetadata, loadMetadata } = useCaseMetadata()
+const { getMetadata, showMetadata } = useCaseMetadata()
 const multiFileImportAvailable = useCapabilityStore().canUse('multiFileImport')
 const { role, canWrite, canAdmin, writeBlockedReason, adminBlockedReason } = usePermissions()
 const { open: openShortlistRanking } = useShortlistRankingDialog()
@@ -290,15 +290,7 @@ const deleteAllReason = computed(
 )
 
 // Preload metadata when a case is selected so status/sex icons display immediately
-watch(
-  selectedCaseId,
-  (caseId) => {
-    if (caseId != null) {
-      loadMetadata(caseId)
-    }
-  },
-  { immediate: true }
-)
+showMetadata(() => selectedCaseId.value)
 
 defineEmits<{
   'show-case-metadata': []

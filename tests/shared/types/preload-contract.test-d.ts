@@ -67,6 +67,15 @@ describe('Preload contract alignment — compile-time IpcResult shapes', () => {
       IpcResult<unknown>
     >()
   })
+
+  it('exposes IpcResult for the database file dialogs', () => {
+    expectTypeOf<Awaited<ReturnType<WindowAPI['database']['selectFile']>>>().toEqualTypeOf<
+      IpcResult<string | null>
+    >()
+    expectTypeOf<Awaited<ReturnType<WindowAPI['database']['selectSaveLocation']>>>().toEqualTypeOf<
+      IpcResult<string | null>
+    >()
+  })
 })
 
 describe('debug domain — Sprint A PR-2 Gate 10c', () => {
@@ -162,9 +171,6 @@ describe('batch-import and system domains — C1 renderer unwrap guards', () => 
     >()
     expectTypeOf<Awaited<ReturnType<WindowAPI['system']['setWorkerThreads']>>>().toEqualTypeOf<
       IpcResult<void>
-    >()
-    expectTypeOf<Awaited<ReturnType<WindowAPI['system']['getWorkerThreads']>>>().toEqualTypeOf<
-      IpcResult<number>
     >()
   })
 })

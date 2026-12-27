@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { resolve } from 'node:path'
 
 import { DatabaseService } from '../../../src/main/database'
-import { AssociationDataBuilder } from '../../../src/main/database/AssociationDataBuilder'
+import { AssociationDataBuilder } from '../statistics/support/association-build'
 import { openCaseSummaryRemoval } from '../../../src/main/database/cohort-summary-case-removal'
 import { prepareStatements, streamInsertVcf } from '../../../src/main/workers/import-pipeline'
 import { deleteCasesIncrementally } from '../../../src/main/workers/delete-operations'
@@ -127,24 +127,9 @@ describe('split multi-allelic genotypes on SQLite', () => {
     expect(carriers('T')).toEqual(['S1 ./1', 'S4 1|.', 'S5 0/1'])
   })
 
-  it('the legacy incremental add and remove count like the rebuild', () => {
-    for (const sample of SAMPLES) service.cohortSummary.incrementalAdd(caseIds[sample])
-    expect(summaryOf(service.database)).toEqual(EXPECTED_SUMMARY)
-
-    service.cohortSummary.incrementalRemove(caseIds.S1)
-    service.cohortSummary.incrementalRemove(caseIds.S4)
-    expect(summaryOf(service.database)).toEqual({
-      'chr1:1000:A>G': { carrier_count: 2, het_count: 1, hom_count: 1 },
-      'chr1:1000:A>T': { carrier_count: 1, het_count: 1, hom_count: 0 },
-      'chr1:2000:C>T': { carrier_count: 2, het_count: 2, hom_count: 0 },
-      'chrX:5000:G>A': { carrier_count: 2, het_count: 1, hom_count: 1 }
-    })
-  })
-
   it('removing a case subtracts what the rebuild counted for it', async () => {
     service.cohortSummary.rebuild()
     await deleteCasesIncrementally(service.database, [caseIds.S1, caseIds.S4], {
-      deletingAll: false,
       summary: openCaseSummaryRemoval(service.database),
       isCancelled: () => false,
       onProgress: () => undefined

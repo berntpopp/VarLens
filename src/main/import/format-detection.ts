@@ -1,9 +1,9 @@
 import { createInterface } from 'node:readline'
 import { parser } from 'stream-json'
-import { pick } from 'stream-json/filters/pick.js'
-import { streamArray } from 'stream-json/streamers/stream-array.js'
-import { createJsonRecordBudget } from './json-resource-budget'
 import { compose, type Readable } from 'node:stream'
+import { ImportFileError } from '../ipc/errors'
+import { createJsonArrayStream, jsonVariantPaths } from './json-array-stream'
+import { canHoldSeveralSamples } from './json-samples'
 import type { FileFormat, FormatInfo } from './types'
 import { createCappedLineStream, createDecompressedStream } from './stream-utils'
 
@@ -12,6 +12,11 @@ const MAX_FORMAT_DETECTION_TOP_LEVEL_KEY_BYTES = 1024 * 1024
 const MAX_FORMAT_DETECTION_KEY_BYTES = 16 * 1024
 const MAX_FORMAT_DETECTION_TOKENS = 250_000
 const MAX_FORMAT_DETECTION_DEPTH = 64
+
+const NO_KEYS_MESSAGE = 'Could not detect file format: no top-level keys found'
+const UNKNOWN_CONTENT_MESSAGE =
+  'Could not detect file format: the file is empty, or it is neither JSON nor a VCF ' +
+  '(whose first line is ##fileformat=VCFv4.x)'
 
 interface JsonToken {
   name?: string
@@ -30,8 +35,8 @@ export class FormatDetectionLimitError extends Error {
  * VCF files start with "##fileformat=VCFv4"
  */
 async function isVcfFile(filePath: string): Promise<boolean> {
+  const { stream } = await createCappedLineStream(filePath)
   return new Promise((resolve, reject) => {
-    const { stream } = createCappedLineStream(filePath)
     const rl = createInterface({ input: stream, crlfDelay: Infinity })
     let settled = false
 
@@ -61,8 +66,16 @@ async function isVcfFile(filePath: string): Promise<boolean> {
  * - Columnar: first top-level key is the case ID
  * - Object: has 'metadata' and 'samples' keys, extracts first sample ID
  * - Simple: has 'variants' key at top level
+ *
+ * @param sample the sample to import from a JSON file with several (default: the first)
  */
-export async function detectFormat(filePath: string): Promise<FormatInfo> {
+export async function detectFormat(filePath: string, sample?: string): Promise<FormatInfo> {
+  const detected = await detectFileFormat(filePath)
+  if (sample === undefined || !canHoldSeveralSamples(detected)) return detected
+  return { ...detected, caseKey: sample, sampleChosen: true }
+}
+
+async function detectFileFormat(filePath: string): Promise<FormatInfo> {
   // Check for VCF first (before JSON detection)
   const ext = filePath.toLowerCase()
   if (ext.endsWith('.vcf') || ext.endsWith('.vcf.gz')) {
@@ -79,9 +92,10 @@ export async function detectFormat(filePath: string): Promise<FormatInfo> {
       return { format: 'vcf', caseKey: '' }
     }
   }
+  const source = await createDecompressedStream(filePath)
   return new Promise((resolve, reject) => {
     const stream = compose(
-      createDecompressedStream(filePath),
+      source,
       parser.asStream({ packKeys: false, packStrings: false, packNumbers: false })
     )
 
@@ -109,6 +123,22 @@ export async function detectFormat(filePath: string): Promise<FormatInfo> {
       resolve({ format, caseKey })
     }
 
+    const resolveUnwrapped = (): void => {
+      if (resolved) return
+      resolved = true
+      cleanup()
+      resolve({ format: 'columnar', caseKey: '', wrapped: false })
+    }
+
+    const resolveObjectFormat = (): void => {
+      if (resolved) return
+      resolved = true
+      cleanup()
+      extractFirstSampleId(filePath)
+        .then((sampleId) => resolve({ format: 'object', caseKey: sampleId }))
+        .catch(reject)
+    }
+
     const rejectFormat = (error: Error): void => {
       if (resolved) return
       resolved = true
@@ -117,6 +147,12 @@ export async function detectFormat(filePath: string): Promise<FormatInfo> {
     }
 
     let pendingDataKey = false
+    // `{ "<case>": { "header": [...], "data": [...] } }`, recognised by the arrays
+    // of the case object; the header alone can exceed the token budget.
+    let topLevelKey = ''
+    let caseArrays = new Set<string>()
+    let pendingCaseKey: string | null = null
+    let wrappedCase: string | null = null
 
     const processTopLevelKey = (key: string): void => {
       topLevelKeyCount += 1
@@ -130,6 +166,8 @@ export async function detectFormat(filePath: string): Promise<FormatInfo> {
         )
       }
       if (topLevelKeyCount === 1) firstTopLevelKey = key
+      topLevelKey = key
+      caseArrays = new Set()
       hasVariants ||= key === 'variants'
       hasMetadata ||= key === 'metadata'
       hasSamples ||= key === 'samples'
@@ -141,20 +179,35 @@ export async function detectFormat(filePath: string): Promise<FormatInfo> {
         return
       }
       if (hasMetadata && hasSamples) {
-        resolved = true
-        cleanup()
-        extractFirstSampleId(filePath)
-          .then((sampleId) => resolve({ format: 'object', caseKey: sampleId }))
-          .catch(reject)
+        resolveObjectFormat()
         return
       }
       if (hasData && hasHeader) {
-        resolved = true
-        cleanup()
-        resolve({ format: 'columnar', caseKey: '', wrapped: false })
+        resolveUnwrapped()
         return
       }
       if (firstTopLevelKey === 'data' && topLevelKeyCount === 1) pendingDataKey = true
+    }
+
+    /** A case object's `header` or `data` array began: with both, the format is known. */
+    const processCaseArray = (key: string): void => {
+      if (topLevelKey === 'metadata' || topLevelKey === 'samples') return
+      caseArrays.add(key)
+      wrappedCase ??= topLevelKey
+      if (caseArrays.size === 2) resolveFormat('columnar', topLevelKey)
+    }
+
+    /**
+     * The budget ran out before the format was certain: what has been seen
+     * decides, because the rest of a file this large is its variants.
+     */
+    const resolveAtLimit = (): void => {
+      if (hasSamples) resolveObjectFormat()
+      else if (wrappedCase !== null) resolveFormat('columnar', wrappedCase)
+      else if (hasHeader) resolveUnwrapped()
+      else {
+        rejectFormat(new FormatDetectionLimitError('JSON format detection token budget exceeded'))
+      }
     }
 
     stream.on('data', (data: JsonToken) => {
@@ -162,7 +215,7 @@ export async function detectFormat(filePath: string): Promise<FormatInfo> {
 
       tokenCount += 1
       if (tokenCount > MAX_FORMAT_DETECTION_TOKENS) {
-        rejectFormat(new FormatDetectionLimitError('JSON format detection token budget exceeded'))
+        resolveAtLimit()
         return
       }
 
@@ -183,17 +236,23 @@ export async function detectFormat(filePath: string): Promise<FormatInfo> {
       if (pendingDataKey && depth === 2) {
         pendingDataKey = false
         if (data.name === 'startArray') {
-          resolved = true
-          cleanup()
-          resolve({ format: 'columnar', caseKey: '', wrapped: false })
+          resolveUnwrapped()
           return
         }
         // startObject means wrapped columnar — fall through to normal detection
       }
+      if (pendingCaseKey !== null) {
+        if (data.name === 'startArray') processCaseArray(pendingCaseKey)
+        pendingCaseKey = null
+        if (resolved) return
+      }
 
       try {
         const key = keyReader.consume(data, depth)
-        if (key !== null && key.depth === 1) processTopLevelKey(key.value)
+        if (key?.depth === 1) processTopLevelKey(key.value)
+        else if (key?.depth === 2 && (key.value === 'header' || key.value === 'data')) {
+          pendingCaseKey = key.value
+        }
       } catch (error) {
         rejectFormat(error as Error)
       }
@@ -203,27 +262,28 @@ export async function detectFormat(filePath: string): Promise<FormatInfo> {
       if (resolved) return
 
       if (topLevelKeyCount === 0) {
-        rejectFormat(new Error('Could not detect file format: no top-level keys found'))
+        rejectFormat(
+          new ImportFileError(tokenCount === 0 ? UNKNOWN_CONTENT_MESSAGE : NO_KEYS_MESSAGE)
+        )
         return
       }
 
       if (hasVariants) {
         resolveFormat('simple', 'variants')
       } else if (hasMetadata || hasSamples) {
-        resolved = true
-        extractFirstSampleId(filePath)
-          .then((sampleId) => {
-            resolve({ format: 'object', caseKey: sampleId })
-          })
-          .catch(reject)
+        resolveObjectFormat()
       } else if (hasData && hasHeader) {
-        resolve({ format: 'columnar', caseKey: '', wrapped: false })
+        resolveUnwrapped()
       } else {
-        resolveFormat('columnar', firstTopLevelKey)
+        resolveFormat('columnar', wrappedCase ?? firstTopLevelKey)
       }
     })
 
-    stream.on('error', rejectFormat)
+    stream.on('error', (error) => {
+      // The parser fails on the first character of anything that is not JSON.
+      const isParserError = tokenCount === 0 && error.name === 'Error' && !('code' in error)
+      rejectFormat(isParserError ? new ImportFileError(UNKNOWN_CONTENT_MESSAGE) : error)
+    })
   })
 }
 
@@ -231,9 +291,10 @@ export async function detectFormat(filePath: string): Promise<FormatInfo> {
  * Extract the first sample ID from an object format file.
  */
 export async function extractFirstSampleId(filePath: string): Promise<string> {
+  const source = await createDecompressedStream(filePath)
   return new Promise((resolve, reject) => {
     const stream = compose(
-      createDecompressedStream(filePath),
+      source,
       parser.asStream({ packKeys: false, packStrings: false, packNumbers: false })
     )
 
@@ -294,7 +355,7 @@ export async function extractFirstSampleId(filePath: string): Promise<string> {
       if (sampleId !== null) {
         resolve(sampleId)
       } else {
-        reject(new Error('Could not extract sample ID from object format JSON'))
+        reject(new ImportFileError('Could not extract sample ID from object format JSON'))
       }
     })
 
@@ -359,50 +420,6 @@ export async function createDataPipeline(filePath: string): Promise<{
   stream: Readable
 }> {
   const formatInfo = await detectFormat(filePath)
-  let stream: Readable
-
-  switch (formatInfo.format) {
-    case 'simple':
-      stream = compose(
-        createDecompressedStream(filePath),
-        parser.asStream(),
-        pick.asStream({ filter: 'variants' }),
-        createJsonRecordBudget(),
-        streamArray.asStream()
-      )
-      break
-
-    case 'object': {
-      const samplePath = `samples.${formatInfo.caseKey}.variants`
-      stream = compose(
-        createDecompressedStream(filePath),
-        parser.asStream(),
-        pick.asStream({ filter: samplePath }),
-        createJsonRecordBudget(),
-        streamArray.asStream()
-      )
-      break
-    }
-
-    case 'columnar': {
-      const wrapped = formatInfo.wrapped !== false
-      const dataPath = wrapped ? `${formatInfo.caseKey}.data` : 'data'
-      stream = compose(
-        createDecompressedStream(filePath),
-        parser.asStream(),
-        pick.asStream({ filter: dataPath }),
-        createJsonRecordBudget(),
-        streamArray.asStream()
-      )
-      break
-    }
-
-    case 'vcf':
-      // VCF files are not JSON — createDataPipeline is not applicable.
-      throw new Error(
-        'VCF files cannot be processed through the JSON data pipeline. Use the VCF import pipeline instead.'
-      )
-  }
-
+  const stream = await createJsonArrayStream(filePath, jsonVariantPaths(formatInfo).data)
   return { formatInfo, stream }
 }

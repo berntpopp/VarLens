@@ -22,8 +22,13 @@ vi.mock('../../src/web/server/web-gene-reference', () => ({
 }))
 
 import { zipStream } from '../../src/shared/export/zip-stream'
-import { truncationNote } from '../../src/web/server/downloads/export-artifacts'
-import { MAX_XLSX_DATA_ROWS, xlsxStream } from '../../src/shared/export/xlsx-stream'
+import { truncationRows } from '../../src/shared/export/filter-summary'
+import {
+  MAX_CELL_CHARS,
+  MAX_XLSX_DATA_ROWS,
+  xlsxStream,
+  type XlsxStreamResult
+} from '../../src/shared/export/xlsx-stream'
 import { DownloadGrantRegistry } from '../../src/web/server/downloads/download-grants'
 import { buildDispatcher, registerDispatcher } from '../../src/web/server/dispatcher'
 import { registerExportDownloadRoutes } from '../../src/web/server/routes/export-download'
@@ -110,6 +115,31 @@ describe('xlsxStream', () => {
   })
 })
 
+describe('a text over the Excel cell limit', () => {
+  test.each([
+    ['one character too long', 'A'.repeat(MAX_CELL_CHARS + 1)],
+    ['markup, escaped after the cut', '<&'.repeat(MAX_CELL_CHARS)],
+    ['a character pair at the cut', `A${'\u{1F9EC}'.repeat(MAX_CELL_CHARS)}`]
+  ])('%s: marked, counted and within the limit', async (_name, long) => {
+    async function* rows(): AsyncGenerator<string[]> {
+      yield ['A'.repeat(MAX_CELL_CHARS), long]
+    }
+    const result: XlsxStreamResult = { rowCount: 0, truncated: false }
+    const buffer = await collect(
+      xlsxStream({ name: 'Data', header: ['fits', 'long'], rows: rows() }, result)
+    )
+    const sheet = XLSX.read(buffer, { type: 'buffer' }).Sheets.Data
+    const [row] = XLSX.utils.sheet_to_json<Record<string, string>>(sheet)
+    expect(row.fits).toBe('A'.repeat(MAX_CELL_CHARS))
+    expect(result.shortenedCells).toBe(1)
+    const [mark, kept] = [row.long.slice(0, row.long.indexOf(']') + 2), row.long.split('] ')[1]]
+    expect(mark).toBe(`[Shortened from ${long.length.toLocaleString('en-US')} characters] `)
+    expect(long.startsWith(kept)).toBe(true)
+    expect(row.long.length).toBeLessThanOrEqual(MAX_CELL_CHARS)
+    expect(row.long.length).toBeGreaterThan(MAX_CELL_CHARS - 3)
+  })
+})
+
 describe('DownloadGrantRegistry', () => {
   test('caps pending grants per user (oldest evicted)', () => {
     const grants = new DownloadGrantRegistry<string>({ maxPerUser: 2 })
@@ -183,9 +213,10 @@ describe('panel BED artifact', () => {
 
 describe('XLSX truncation note (#558)', () => {
   test('is one row when the Excel row cap cut the export, else none', () => {
-    expect(truncationNote({ rowCount: 5, truncated: false })).toEqual([])
-    expect(truncationNote({ rowCount: 5, truncated: true })).toEqual([
-      ['Truncated', 'Excel row limit reached; use CSV for all rows']
-    ])
+    expect(truncationRows({ rowCount: 5, truncated: false })).toEqual([])
+    const [row, ...rest] = truncationRows({ rowCount: 5, totalCount: 9, truncated: true })
+    expect(rest).toEqual([])
+    expect(row[0]).toBe('Truncated')
+    expect(row[1]).toContain('first 5 of 9 matching variants')
   })
 })

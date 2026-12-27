@@ -16,6 +16,22 @@
         <span class="text-caption ml-1">({{ panel.gene_count }})</span>
       </v-chip>
     </div>
+    <!-- Ids the list cannot name stay visible and removable, never hidden -->
+    <div v-if="unknownPanelIds.length > 0" class="d-flex flex-wrap ga-1 mb-2">
+      <v-chip
+        v-for="id in unknownPanelIds"
+        :key="id"
+        size="small"
+        closable
+        label
+        color="warning"
+        variant="flat"
+        data-testid="unknown-panel-chip"
+        @click:close="removePanel(id)"
+      >
+        Panel {{ id }} (not available)
+      </v-chip>
+    </div>
 
     <!-- Add panel dropdown -->
     <v-select
@@ -153,6 +169,12 @@ const activePanelItems = computed(() => {
     .map((id) => availablePanels.value.find((p) => p.id === id))
     .filter((p): p is PanelOption => p !== undefined)
 })
+
+const unknownPanelIds = computed(() =>
+  panelLoading.value
+    ? []
+    : props.activePanelIds.filter((id) => !availablePanels.value.some((p) => p.id === id))
+)
 
 // Available panels not yet active
 const availableToAdd = computed(() => {

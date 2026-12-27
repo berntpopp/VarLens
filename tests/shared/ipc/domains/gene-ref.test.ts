@@ -31,11 +31,6 @@ describe('gene-ref preload domain behavior', () => {
         }
       ])
       .mockResolvedValueOnce({
-        currentBuiltAt: 1704067200,
-        daysSinceBuilt: 45,
-        needsUpdate: false
-      })
-      .mockResolvedValueOnce({
         success: true,
         message: 'Updated successfully. 19000 genes loaded.'
       })
@@ -60,19 +55,13 @@ describe('gene-ref preload domain behavior', () => {
       ])
     )
 
-    await expect(api.checkUpdates()).resolves.toMatchObject({
-      currentBuiltAt: 1704067200,
-      needsUpdate: false
-    })
-
     await expect(api.update()).resolves.toMatchObject({
       success: true
     })
 
     expect(invoke).toHaveBeenNthCalledWith(1, 'gene-ref:info')
     expect(invoke).toHaveBeenNthCalledWith(2, 'gene-ref:assemblies')
-    expect(invoke).toHaveBeenNthCalledWith(3, 'gene-ref:check-updates')
-    expect(invoke).toHaveBeenNthCalledWith(4, 'gene-ref:update')
+    expect(invoke).toHaveBeenNthCalledWith(3, 'gene-ref:update')
   })
 
   it('preload index preserves gene-ref transport results when exposing window.api', async () => {
@@ -84,13 +73,6 @@ describe('gene-ref preload domain behavior', () => {
           builtAt: 1704067200
         }
       }
-      if (channel === 'gene-ref:check-updates') {
-        return {
-          code: ErrorCode.UNKNOWN_ERROR,
-          message: 'gene-ref:check-updates failed',
-          userMessage: 'Could not check for updates'
-        }
-      }
       if (channel === 'gene-ref:assemblies') {
         return [
           {
@@ -100,8 +82,9 @@ describe('gene-ref preload domain behavior', () => {
         ]
       }
       return {
-        success: false,
-        message: 'Update not available'
+        code: ErrorCode.DB_ERROR,
+        message: `${channel} failed`,
+        userMessage: 'Could not update'
       }
     })
     const exposeInMainWorld = vi.fn()
@@ -122,7 +105,6 @@ describe('gene-ref preload domain behavior', () => {
     const api = exposeInMainWorld.mock.calls[0]?.[1] as {
       geneRef: {
         info: () => Promise<unknown>
-        checkUpdates: () => Promise<unknown>
         assemblies: () => Promise<unknown>
         update: () => Promise<unknown>
       }
@@ -131,11 +113,6 @@ describe('gene-ref preload domain behavior', () => {
     await expect(api.geneRef.info()).resolves.toMatchObject({
       version: '2024.01',
       geneCount: 19000
-    })
-
-    await expect(api.geneRef.checkUpdates()).resolves.toMatchObject({
-      code: ErrorCode.UNKNOWN_ERROR,
-      message: 'gene-ref:check-updates failed'
     })
 
     await expect(api.geneRef.assemblies()).resolves.toEqual(
@@ -147,11 +124,11 @@ describe('gene-ref preload domain behavior', () => {
     )
 
     await expect(api.geneRef.update()).resolves.toMatchObject({
-      success: false
+      code: ErrorCode.DB_ERROR,
+      message: 'gene-ref:update failed'
     })
 
     expect(invoke).toHaveBeenCalledWith('gene-ref:info')
-    expect(invoke).toHaveBeenCalledWith('gene-ref:check-updates')
     expect(invoke).toHaveBeenCalledWith('gene-ref:assemblies')
     expect(invoke).toHaveBeenCalledWith('gene-ref:update')
   })

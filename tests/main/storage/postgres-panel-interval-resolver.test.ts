@@ -13,7 +13,10 @@ vi.mock('../../../src/main/database/geneReferenceLoader', () => ({
 import { PostgresPanelIntervalResolver } from '../../../src/main/storage/postgres/postgres-panel-interval-resolver'
 import { POSTGRES_VARIANT_COLUMN_DEFINITIONS } from '../../../src/main/storage/postgres/postgres-variant-columns'
 import { NUMERIC_COLUMN_FILTER_KEYS } from '../../../src/shared/filters/column-filter-validation'
-import { PanelRegionsUnavailableError } from '../../../src/shared/filters/panel-intervals'
+import {
+  PanelNotFoundError,
+  PanelRegionsUnavailableError
+} from '../../../src/shared/filters/panel-intervals'
 
 function sqlOf(call: unknown[]): string {
   return String(call[0]).replace(/\s+/g, ' ')
@@ -61,7 +64,12 @@ describe('PostgresPanelIntervalResolver', () => {
     const query = vi
       .fn()
       .mockResolvedValueOnce({ rows: [{ genome_build: 'GRCh37' }] })
-      .mockResolvedValueOnce({ rows: [{ hgnc_id: 'HGNC:1100' }] })
+      .mockResolvedValueOnce({
+        rows: [
+          { panel_id: '3', hgnc_id: 'HGNC:1100' },
+          { panel_id: '4', hgnc_id: 'HGNC:1100' }
+        ]
+      })
     const resolver = new PostgresPanelIntervalResolver({ query } as never, 'tenant')
 
     const resolved = await resolver.resolveCaseFilter({
@@ -73,7 +81,7 @@ describe('PostgresPanelIntervalResolver', () => {
     expect(sqlOf(query.mock.calls[0])).toContain('FROM "tenant"."cases" WHERE id = $1')
     expect(sqlOf(query.mock.calls[0])).not.toContain('"variants"')
     expect(query.mock.calls[0][1]).toEqual([42])
-    expect(sqlOf(query.mock.calls[1])).toContain('FROM "tenant"."panel_genes"')
+    expect(sqlOf(query.mock.calls[1])).toContain('JOIN "tenant"."panel_genes"')
     expect(query.mock.calls[1][1]).toEqual([[3, 4]])
     expect(geneReferenceMocks.getCoordinatesForGenes).toHaveBeenCalledWith(['HGNC:1100'], 'GRCh37')
     // Default padding is 5 kb; regions are not joined through case_active_panels.
@@ -120,7 +128,7 @@ describe('PostgresPanelIntervalResolver', () => {
     const query = vi
       .fn()
       .mockResolvedValueOnce({ rows: [{ genome_build: 'GRCh38', chr: '7' }] })
-      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [{ panel_id: '9', hgnc_id: null }] })
     const resolver = new PostgresPanelIntervalResolver({ query } as never, 'public')
 
     expect(await resolver.resolveCaseFilter({ case_id: 1, active_panel_ids: [9] })).toEqual({
@@ -129,12 +137,29 @@ describe('PostgresPanelIntervalResolver', () => {
     expect(geneReferenceMocks.getCoordinatesForGenes).not.toHaveBeenCalled()
   })
 
+  it('refuses a panel that does not exist instead of applying no restriction', async () => {
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce({ rows: [{ genome_build: 'GRCh38' }] })
+      .mockResolvedValueOnce({ rows: [{ panel_id: '3', hgnc_id: 'HGNC:1100' }] })
+    const resolver = new PostgresPanelIntervalResolver({ query } as never, 'public')
+
+    const rejection = resolver.resolveCaseFilter({ case_id: 1, active_panel_ids: [3, 9] })
+    await expect(rejection).rejects.toBeInstanceOf(PanelNotFoundError)
+    await expect(rejection).rejects.toMatchObject({ panelIds: [9] })
+  })
+
   it('rejects with a typed error when the panel has genes but none has coordinates for the build', async () => {
     geneReferenceMocks.getCoordinatesForGenes.mockReturnValue(new Map())
     const caseQuery = vi
       .fn()
       .mockResolvedValueOnce({ rows: [{ genome_build: 'GRCh37', chr: '7' }] })
-      .mockResolvedValueOnce({ rows: [{ hgnc_id: 'HGNC:1100' }, { hgnc_id: 'HGNC:1101' }] })
+      .mockResolvedValueOnce({
+        rows: [
+          { panel_id: '3', hgnc_id: 'HGNC:1100' },
+          { panel_id: '3', hgnc_id: 'HGNC:1101' }
+        ]
+      })
 
     const resolver = new PostgresPanelIntervalResolver({ query: caseQuery } as never, 'public')
     const rejection = resolver.resolveCaseFilter({ case_id: 1, active_panel_ids: [3] })
@@ -143,8 +168,7 @@ describe('PostgresPanelIntervalResolver', () => {
 
     const cohortQuery = vi
       .fn()
-      .mockResolvedValueOnce({ rows: [{ chr: '7' }] })
-      .mockResolvedValueOnce({ rows: [{ hgnc_id: 'HGNC:1100' }] })
+      .mockResolvedValueOnce({ rows: [{ panel_id: '3', hgnc_id: 'HGNC:1100' }] })
     const cohortResolver = new PostgresPanelIntervalResolver(
       { query: cohortQuery } as never,
       'public'
@@ -161,7 +185,7 @@ describe('PostgresPanelIntervalResolver', () => {
     const query = vi
       .fn()
       .mockResolvedValueOnce({ rows: [{ genome_build: 'GRCh38', chr: '7' }] })
-      .mockResolvedValueOnce({ rows: [{ hgnc_id: 'HGNC:1100' }] })
+      .mockResolvedValueOnce({ rows: [{ panel_id: '3', hgnc_id: 'HGNC:1100' }] })
     const resolver = new PostgresPanelIntervalResolver({ query } as never, 'public')
 
     await expect(resolver.resolveCaseFilter({ case_id: 1, active_panel_ids: [3] })).rejects.toThrow(

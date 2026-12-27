@@ -21,7 +21,7 @@ import { quoteIdentifier } from '../identifiers'
 type QueryClient = Pick<PoolClient, 'query'>
 
 /** Longer strings cannot be keys of the lookup's index; they rank as unknown. */
-const MAX_LOOKUP_KEY_LENGTH = 2000
+const MAX_LOOKUP_KEY_BYTES = 2000
 
 export async function fillClinvarSeverityLookup(
   client: QueryClient,
@@ -30,7 +30,7 @@ export async function fillClinvarSeverityLookup(
   const schemaName = quoteIdentifier(schema)
   const distinct = await client.query(
     `SELECT DISTINCT clinvar FROM ${schemaName}."variants_all"
-      WHERE clinvar IS NOT NULL AND length(clinvar) <= ${MAX_LOOKUP_KEY_LENGTH}`
+      WHERE clinvar IS NOT NULL AND octet_length(clinvar) <= ${MAX_LOOKUP_KEY_BYTES}`
   )
   const raw: string[] = []
   const ranks: number[] = []

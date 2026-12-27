@@ -52,7 +52,7 @@ shared.
 | --- | --- |
 | Upload staging index | upload on A, `import:start` on B → 404 |
 | Download grants (signed with a per-process key) | a link prepared on A is rejected by B |
-| Batch-import runs, job registry, SSE events | progress and cancel reach only the owning replica |
+| Runs (imports, case deletions, burden analyses) and their results, job registry, SSE events | progress and cancel reach only the owning replica |
 | Logout revocations | a logout on A is not honoured on B |
 | Rate-limit counters | every limit is multiplied by the replica count |
 

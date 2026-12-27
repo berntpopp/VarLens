@@ -21,7 +21,7 @@ export type ReferenceWindowLookup = (
 ) => string | null
 
 /** Symbolic (`<DEL>`), breakend (`A[chr2:1[`), spanning (`*`) or missing (`.`) ALT. */
-function isSymbolic(allele: string): boolean {
+export function isSymbolic(allele: string): boolean {
   return (
     allele === '*' ||
     allele === '.' ||
@@ -66,20 +66,29 @@ export function trimAlleles(pos: number, ref: string, alt: string): TrimmedAllel
  *    base (`pos - 1`) to both alleles and continue shifting left.
  * 2. Trim any common prefix while keeping at least 1 base in both `ref` and `alt`.
  *
- * Falls back to `trimAlleles` when `fetchWindow` is omitted, returns `null`, or
- * encounters a non-ACGT ambiguous base during left-shifting.
+ * Falls back to `trimAlleles` when `fetchWindow` is omitted, returns `null`, does
+ * not hold `ref` at `pos` (`onReferenceMismatch`), or encounters a non-ACGT
+ * ambiguous base during left-shifting.
  */
 export function leftAlignAlleles(
   pos: number,
   ref: string,
   alt: string,
-  fetchWindow?: ReferenceWindowLookup | null
+  fetchWindow?: ReferenceWindowLookup | null,
+  onReferenceMismatch?: () => void
 ): TrimmedAlleles {
   if (fetchWindow == null || isSymbolic(alt) || isSymbolic(ref) || ref === alt) {
     return trimAlleles(pos, ref, alt)
   }
   // Single-base substitutions cannot left-shift.
-  if (ref.length === 1 && alt.length === 1) return { pos, ref, alt }
+  if (ref.length === 1 && alt.length === 1) return trimAlleles(pos, ref, alt)
+  // A reference that does not hold this REF is of another genome build (or the
+  // record is wrong): shifting along it would move the variant somewhere else.
+  const window = fetchWindow(pos, pos + ref.length - 1)
+  if (window === null || window.toUpperCase() !== ref.toUpperCase()) {
+    onReferenceMismatch?.()
+    return trimAlleles(pos, ref, alt)
+  }
 
   let curPos = pos
   let curRef = ref

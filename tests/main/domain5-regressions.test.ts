@@ -93,8 +93,7 @@ describe('Domain 5 clinical genetics & import regression suite', () => {
     // Skewed Mendelian cohort: 2 cases with burden=1, 98 controls with burden=0
     const burden = [...Array(2).fill(1), ...Array(98).fill(0)]
     const y = [...Array(2).fill(1), ...Array(98).fill(0)]
-    const firth = firthLogisticRegression(burden, y)
-    expect(firth.converged).toBe(true)
+    const firth = firthLogisticRegression(burden, y)!
     expect(firth.beta).toBeGreaterThan(0)
     expect(firth.p_value).toBeLessThan(0.05)
 

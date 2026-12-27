@@ -192,8 +192,8 @@ describe('PostgresTagsRepository', () => {
     expect(client.query).toHaveBeenNthCalledWith(1, 'BEGIN')
     expect(client.query).toHaveBeenNthCalledWith(
       2,
-      'DELETE FROM "public"."variant_tags" WHERE case_id = $1 AND variant_id = $2',
-      [1, 2]
+      expect.stringContaining('DELETE FROM "public"."variant_tags"'),
+      [1, 2, [3, 4]]
     )
     expect(client.query).toHaveBeenNthCalledWith(
       3,

@@ -159,6 +159,8 @@ export interface CohortPaginatedResult {
   data: CohortVariant[]
   /** Total count of matching variants */
   total_count: number
+  /** `total_count` is the total although the request did not need it: reading the page told it. */
+  counted?: true
   /**
    * Optional same-load read warnings (Sprint A PR-3 C5). `staleSummary` is set
    * when the materialised cohort summary was served while a background rebuild
@@ -175,9 +177,37 @@ export interface CohortPaginatedResult {
 }
 
 /**
+ * Filters on what one case has, as in the case view. A cohort row matches when
+ * at least one carrier meets all of them, together with the INFO and SV/CNV/STR
+ * column filters (src/shared/sql/cohort-carrier-filter-sql.ts).
+ */
+export interface CohortCaseFilterParams {
+  /** A carrier has at least one of these tags on the variant */
+  tag_ids?: number[]
+  /** Show only starred variants */
+  starred_only?: boolean
+  /** Show only variants with comments */
+  has_comment?: boolean
+  /** Filter by ACMG classifications */
+  acmg_classifications?: string[]
+  /** Annotations the three filters above read: a carrier's own, or also the global one (default) */
+  annotation_scope?: 'case' | 'all'
+  /** A carrier has the variant in one of these modes (src/shared/types/inheritance.ts) */
+  inheritance_modes?: string[]
+  /** The family the family modes are judged in; absent = every family */
+  analysis_group_id?: number
+  /** Never changes which rows match, as in the case view */
+  consider_phasing?: boolean
+  de_novo_min_gq?: number
+  de_novo_min_dp?: number
+  de_novo_min_ab?: number
+  de_novo_max_parent_ab?: number
+}
+
+/**
  * Search/filter parameters for cohort queries
  */
-export interface CohortSearchParams {
+export interface CohortSearchParams extends CohortCaseFilterParams {
   /** Search term (gene symbol, chr:pos) */
   search_term?: string
   /** Column to sort by */
@@ -208,14 +238,8 @@ export interface CohortSearchParams {
   carrier_count_min?: number
   /** Maximum carrier count (integer >= 1; absent = off) */
   carrier_count_max?: number
-  /** Show only starred variants (global annotations) */
-  starred_only?: boolean
-  /** Show only variants with comments (global annotations) */
-  has_comment?: boolean
   /** Show only unreviewed hot variants: (HIGH or ClinVar P/LP) missing ACMG, star, comment, and tags (#149) */
   unreviewed_hot?: boolean
-  /** Filter by ACMG classifications (global annotations) */
-  acmg_classifications?: string[]
   /** Per-column typed filters (key = column name, value = operator + value) */
   column_filters?: ColumnFiltersParam
   /** Active panel IDs for region-based filtering */

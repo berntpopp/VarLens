@@ -2,11 +2,8 @@ import { describe, expect, test, vi } from 'vitest'
 import fastify from 'fastify'
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod'
 
-import {
-  buildDispatcher,
-  OPERATION_METRIC_KEYS,
-  registerDispatcher
-} from '../../src/web/server/dispatcher'
+import { buildDispatcher, registerDispatcher } from '../../src/web/server/dispatcher'
+import { OPERATION_METRIC_KEYS } from '../../src/web/server/operation-metrics'
 import { makeDeps, withSession } from './helpers/dispatcher-adapters'
 import { UniqueConstraintError } from '../../src/main/database/errors'
 import { AppMetrics, registerRequestMetrics } from '../../src/web/server/metrics'
@@ -282,7 +279,7 @@ describe('web dispatcher adapters: variants, transcripts, and errors', () => {
     expect(response.statusCode).toBe(500)
     expect(response.json()).toEqual({
       code: 'UNKNOWN',
-      message: 'database unavailable',
+      message: 'internal server error',
       userMessage: 'An unexpected error occurred. Please try again.'
     })
     await app.close()
@@ -467,6 +464,30 @@ describe('web dispatcher adapters: variants, transcripts, and errors', () => {
     await app.close()
   })
 
+  test('does not count an import that was only accepted: it is counted when it ends', async () => {
+    const { deps } = makeDeps()
+    const metrics = new AppMetrics({ app: 'varlens', environment: 'dev' })
+    deps.metrics = metrics
+    const app = fastify()
+    app.setValidatorCompiler(validatorCompiler)
+    app.setSerializerCompiler(serializerCompiler)
+    withSession(app)
+    registerDispatcher(app, deps, {
+      'import:start': {
+        async handle() {
+          return { accepted: true, runId: 'run-1' }
+        }
+      }
+    })
+    await app.inject({
+      method: 'POST',
+      url: '/api/import/start',
+      payload: { args: ['web-upload:x/case.vcf', 'Case'] }
+    })
+    expect(metrics.metricsText()).not.toMatch(/operation="import"/)
+    await app.close()
+  })
+
   test('does not count import file-pickers as import operations', async () => {
     const { deps } = makeDeps()
     const metrics = new AppMetrics({ app: 'varlens', environment: 'dev' })
@@ -611,7 +632,7 @@ describe('web dispatcher adapters: variants, transcripts, and errors', () => {
           entity_type: 'api_call',
           entity_key: 'transcripts:switch',
           old_value: null,
-          new_value: { success: true, method: 'transcripts:switch' },
+          new_value: { success: true, method: 'transcripts:switch', variant_id: 9 },
           user_name: 'admin',
           metadata: { source: 'web-dispatcher' }
         }
@@ -719,7 +740,7 @@ describe('web dispatcher adapters: variants, transcripts, and errors', () => {
 
     expect(response.statusCode).toBe(500)
     expect(response.json()).toMatchObject({
-      message: 'audit unavailable',
+      message: 'internal server error',
       userMessage: 'An unexpected error occurred. Please try again.'
     })
     expect(execute).toHaveBeenCalledWith({ type: 'tags:list', params: [] })
@@ -784,7 +805,7 @@ describe('web dispatcher adapters: variants, transcripts, and errors', () => {
     })
     expect(failedAuditResponse.statusCode).toBe(500)
     expect(failedAuditResponse.json()).toMatchObject({
-      message: 'audit unavailable',
+      message: 'internal server error',
       userMessage: 'An unexpected error occurred. Please try again.'
     })
     expect(failedAudit.writeExecute).toHaveBeenCalledWith({

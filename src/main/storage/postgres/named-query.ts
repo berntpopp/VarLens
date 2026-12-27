@@ -89,7 +89,7 @@ export interface RunNamedDynamicSpec {
 }
 
 export async function runNamed<R extends QueryResultRow>(
-  pool: Pool,
+  pool: Pick<Pool, 'query'>,
   spec: RunNamedSpec
 ): Promise<QueryResult<R>> {
   if (spec.name.includes('@')) {
@@ -105,7 +105,7 @@ export async function runNamed<R extends QueryResultRow>(
 }
 
 export async function runNamedDynamic<R extends QueryResultRow>(
-  pool: Pool,
+  pool: Pick<Pool, 'query'>,
   spec: RunNamedDynamicSpec
 ): Promise<QueryResult<R>> {
   if (spec.baseName.includes('@')) {
@@ -132,7 +132,7 @@ export async function runNamedDynamic<R extends QueryResultRow>(
 }
 
 async function executeWithFallback<R extends QueryResultRow>(
-  pool: Pool,
+  pool: Pick<Pool, 'query'>,
   name: string,
   text: string,
   values: unknown[]

@@ -1,390 +1,235 @@
 /**
- * Composable for variant annotation state management
+ * Annotations of variants (star, ACMG class and evidence, comments), per case
+ * and global: reading, loading and saving. An ACMG class is set with an Undo,
+ * see `useAcmgUndo.ts`.
  *
- * Provides reactive annotation state per variant with IPC-backed persistence.
- * Used by VariantTable for star toggle and ACMG display.
- *
- * This file is the public surface only. The shared cache lives in
- * `annotation-cache.ts`; loads and optimistic writes are implemented once in
- * `annotation-scoped-ops.ts` and bound here to the per-case / global pairs.
+ * This file is the public surface. The shared rows live in
+ * `annotation-cache.ts`, loads in `annotation-loads.ts`, and every save goes
+ * through `annotation-writes.ts`.
  */
-
-import { hasInjectionContext, inject, toValue, type InjectionKey, type MaybeRefOrGetter } from 'vue'
+import { hasInjectionContext, inject } from 'vue'
+import { BUILD_COPY, GENOME_BUILDS } from '../../../shared/config/genome-builds.config'
 import type { AcmgClassification } from '../../../shared/config/domain.config'
-import { useSettingsStore } from '../stores/settingsStore'
+import type {
+  GlobalAnnotationUpdates,
+  PerCaseAnnotationUpdates,
+  WindowAPI
+} from '../../../shared/types/api'
+import type { VariantAnnotation } from '../../../shared/types/database-entities'
+import { storedValueConflict, type ExpectedValues } from '../../../shared/types/expected-values'
+import { unwrapIpcResult, type IpcResult } from '../../../shared/types/errors'
+import { logService } from '../services/LogService'
 import { useApiService } from './useApiService'
 import { AppStateKey } from './useAppState'
 import {
-  annotationCache,
+  caseRow,
   clearAnnotationCache,
-  invalidateAnnotationGeneration,
-  isCacheOfBuild,
-  isKeyLoading,
-  resetAnnotationState,
-  variantKey,
-  type AnnotationCache,
+  globalRow,
+  outdatedCount,
+  readAnnotation,
+  readCaseAnnotation,
+  readGlobalAnnotation,
+  resetAnnotationCache,
+  type AnnotationRow,
+  type AnnotationRowRef,
   type VariantCoords
 } from './annotation-cache'
-import { createScopedAnnotationOps, globalScope } from './annotation-scoped-ops'
+import { errorText, loadAnnotationRows, type LoadVariant } from './annotation-loads'
+import { COMMENT_CHANGED, expectedOf, type SeenComments } from './useCommentDraft'
+import { buildGetter, type UseAnnotationsOptions } from './annotation-scope'
+import { lateMessage, NotSentError } from './annotation-messages'
+import { OtherDatabaseError, WriteNotAnsweredError, writeAnnotations } from './annotation-writes'
+import { isFromOtherDatabase } from '../utils/ipc-result'
 
-export { MAX_CACHE_SIZE, annotationCache } from './annotation-cache'
+export { AnnotationBuildKey, type UseAnnotationsOptions } from './annotation-scope'
 
-// Get current user name for audit trail
-function getUserName(): string | undefined {
-  try {
-    const settings = useSettingsStore()
-    return settings.userName || undefined
-  } catch {
-    // Pinia not available (e.g. in unit tests without store setup)
-    return undefined
+export type AnnotationUpdates = GlobalAnnotationUpdates & PerCaseAnnotationUpdates
+
+const NOT_SAVED = 'Annotation not saved. The change was reverted.'
+
+/** The updates as they are stored. */
+export function storedChange({ starred, ...rest }: AnnotationUpdates): AnnotationRow {
+  const change: AnnotationRow & { user_name?: string } = { ...rest }
+  delete change.user_name
+  return starred === undefined ? change : { ...change, starred: starred ? 1 : 0 }
+}
+
+function send(
+  api: WindowAPI,
+  row: AnnotationRowRef,
+  updates: AnnotationUpdates,
+  expected: ExpectedValues | undefined
+): Promise<IpcResult<AnnotationRow>> {
+  if (row.kind === 'case') {
+    return api.annotations.upsertPerCase(row.caseId, row.variantId, updates, expected)
+  }
+  const { chr, pos, ref, alt, build } = row
+  return api.annotations.upsertGlobal(chr, pos, ref, alt, updates, build, expected)
+}
+
+export interface SaveOptions {
+  logSource?: string
+  /**
+   * Runs before the save is sent, in its turn; a `NotSentError` calls it off.
+   * Gives the values that the save may replace; without them it replaces any.
+   */
+  beforeSend?: () => Promise<ExpectedValues>
+  /** What the user reads when the database holds another value: nothing was saved then. */
+  onConflict?: (stored: AnnotationRow) => string
+}
+
+export type SaveAnnotation = (
+  /** Null: a global annotation while the genome build is unknown. */
+  row: AnnotationRowRef | null,
+  updates: AnnotationUpdates,
+  what: string,
+  options?: SaveOptions
+) => Promise<boolean>
+
+/** Saves one row; resolves false when nothing was saved, after telling the user (#486). */
+export function useAnnotationSaver(): SaveAnnotation {
+  const { api } = useApiService()
+  const appState = hasInjectionContext() ? inject(AppStateKey, null) : null
+  return async (row, updates, what, { logSource = 'annotations', beforeSend, onConflict } = {}) => {
+    if (api === undefined) return false
+    let expected: ExpectedValues | undefined
+    try {
+      if (row === null) throw new Error('genome build unknown; global annotation not saved')
+      if (row.kind === 'global' && !GENOME_BUILDS.some((b) => b.id === row.build)) {
+        throw new NotSentError(BUILD_COPY.globalNotesNeedBuild)
+      }
+      await writeAnnotations(api, {
+        rows: [row],
+        change: storedChange(updates),
+        send: async () => unwrapIpcResult(await send(api, row, updates, expected)),
+        storedRow: (stored) => stored,
+        beforeSend: async () => void (expected = await beforeSend?.()),
+        onLate: (outcome) => appState?.showSnack(...lateMessage(outcome))
+      })
+      return true
+    } catch (error) {
+      const scope = row?.kind === 'case' ? '' : 'global '
+      logService.error(`Failed to save ${scope}${what}: ` + errorText(error), logSource)
+      if (isFromOtherDatabase(error)) return false // the view is gone
+      const conflict = storedValueConflict(error)
+      if (conflict !== null && onConflict !== undefined) {
+        appState?.showSnack(onConflict(conflict.stored ?? {}), 'error')
+        return false
+      }
+      const isExplained =
+        error instanceof NotSentError ||
+        error instanceof OtherDatabaseError ||
+        error instanceof WriteNotAnsweredError
+      appState?.showSnack(isExplained ? error.message : NOT_SAVED, 'error')
+      return false
+    }
   }
 }
 
-function coordsOf(chr: string, pos: number, ref: string, alt: string): VariantCoords {
-  return { chr, pos, ref, alt }
-}
-
-/**
- * Genome build of the variants a view shows: global annotations are keyed by
- * it (#577). The case and cohort views provide it; a component outside them
- * (the details panel) passes `useAnnotations({ genomeBuild })`.
- */
-export const AnnotationBuildKey: InjectionKey<MaybeRefOrGetter<string | null>> =
-  Symbol('annotationBuild')
-
-export interface UseAnnotationsOptions {
-  genomeBuild?: MaybeRefOrGetter<string | null>
-}
-
-/** The build of this caller: its option, else the view's, else unknown. */
-function buildGetter(options: UseAnnotationsOptions): () => string | null {
-  const source =
-    options.genomeBuild ?? (hasInjectionContext() ? inject(AnnotationBuildKey, null) : null)
-  return () => (source === null ? null : (toValue(source) ?? null))
-}
-
-/** Synchronous cache readers for both scopes. */
-function createAnnotationGetters(build: () => string | null) {
-  // Get annotations from cache; never another build's (#577).
-  function getAnnotations(
-    chr: string,
-    pos: number,
-    ref: string,
-    alt: string
-  ): AnnotationCache | undefined {
-    if (!isCacheOfBuild(build())) return undefined
-    return annotationCache.value.get(variantKey({ chr, pos, ref, alt }))
-  }
-
-  type Reader<T> = (chr: string, pos: number, ref: string, alt: string) => T
-
-  /** Build a getter that reads one value from the per-case or global slot. */
-  function slotReader<S extends keyof AnnotationCache, T>(
-    slot: S,
-    read: (value: AnnotationCache[S] | undefined) => T
-  ): Reader<T> {
-    return (chr, pos, ref, alt) => read(getAnnotations(chr, pos, ref, alt)?.[slot])
-  }
-
-  return {
-    getAnnotations,
-    // Check if variant is starred (per-case / globally)
-    isStarred: slotReader('perCase', (a) => a?.starred === 1 || false),
-    isGlobalStarred: slotReader('global', (a) => a?.starred === 1 || false),
-    // Check if loading
-    isLoading: ((chr, pos, ref, alt) =>
-      isKeyLoading(variantKey({ chr, pos, ref, alt }))) as Reader<boolean>,
-    // ACMG classification (per-case / global)
-    getAcmgClassification: slotReader<'perCase', AcmgClassification | null>(
-      'perCase',
-      (a) => a?.acmg_classification ?? null
-    ),
-    getGlobalAcmgClassification: slotReader<'global', AcmgClassification | null>(
-      'global',
-      (a) => a?.acmg_classification ?? null
-    ),
-    // Comments
-    getGlobalComment: slotReader('global', (a) => a?.global_comment ?? null),
-    getPerCaseComment: slotReader('perCase', (a) => a?.per_case_comment ?? null),
-    // ACMG evidence JSON (per-case / global)
-    getAcmgEvidence: slotReader('perCase', (a) => a?.acmg_evidence ?? null),
-    getGlobalAcmgEvidence: slotReader('global', (a) => a?.acmg_evidence ?? null)
-  }
-}
-
-type ScopedOps = ReturnType<typeof createScopedAnnotationOps>
+type Locus = [chr: string, pos: number, ref: string, alt: string]
+const at = ([chr, pos, ref, alt]: Locus): VariantCoords => ({ chr, pos, ref, alt })
 
 /** A per-case row to batch-load: coordinates plus its `variants.id`. */
-export type CaseBatchVariant = VariantCoords & { id: number }
+export type CaseBatchVariant = LoadVariant & { id: number }
 
-/** Per-case / global load functions. */
-function bindLoads(ops: ScopedOps, build: () => string | null) {
-  function loadAnnotations(
-    caseId: number,
-    chr: string,
-    pos: number,
-    ref: string,
-    alt: string,
-    variantId?: number
-  ): Promise<void> {
-    return ops.load(
-      {
-        kind: 'case',
-        caseId,
-        ...(typeof variantId === 'number' ? { variantId } : {}),
-        build: build()
-      },
-      coordsOf(chr, pos, ref, alt)
-    )
-  }
-
-  // Bulk load annotations for visible variants. Rows must carry their
-  // `variants.id` so the per-case lookup is bound to the row, not just its coordinates.
-  function loadAnnotationsBatch(caseId: number, variants: CaseBatchVariant[]): Promise<void> {
-    return ops.loadBatch({ kind: 'case', caseId, build: build() }, variants)
-  }
-
-  // Load global annotations only (for cohort mode - no caseId needed)
-  function loadGlobalAnnotations(
-    chr: string,
-    pos: number,
-    ref: string,
-    alt: string
-  ): Promise<void> {
-    return ops.load(globalScope(build()), coordsOf(chr, pos, ref, alt))
-  }
-
-  // Bulk load global annotations for cohort mode
-  function loadGlobalAnnotationsBatch(variants: VariantCoords[]): Promise<void> {
-    return ops.loadBatch(globalScope(build()), variants)
-  }
-
-  return {
-    loadAnnotations,
-    loadAnnotationsBatch,
-    loadGlobalAnnotations,
-    loadGlobalAnnotationsBatch
-  }
+export interface ToggleStarOptions {
+  /** The star the caller shows while the stored one is not loaded. */
+  initialStarred?: boolean
+  logSource?: string
 }
 
-/** Per-case / global star and comment writes. */
-function bindStarsAndComments(ops: ScopedOps, build: () => string | null) {
-  // Toggle star (per-case)
-  function toggleStar(
-    caseId: number,
-    variantId: number,
-    chr: string,
-    pos: number,
-    ref: string,
-    alt: string,
-    opts?: import('./annotation-cache').ToggleStarOptions
-  ): Promise<boolean> {
-    return ops.toggleStar(
-      { kind: 'case', caseId, variantId, build: build() },
-      coordsOf(chr, pos, ref, alt),
-      opts
-    )
-  }
+/** Of a comment: refused when another one is stored than the user has seen. */
+export const commentOptions = (
+  field: 'global_comment' | 'per_case_comment',
+  /** Without them the save replaces any comment. */
+  seen: SeenComments | undefined
+): SaveOptions =>
+  seen === undefined
+    ? {}
+    : {
+        beforeSend: async () => ({ [field]: expectedOf(seen) }),
+        onConflict: () => COMMENT_CHANGED
+      }
 
-  // Toggle global star (for cohort mode)
-  function toggleGlobalStar(chr: string, pos: number, ref: string, alt: string): Promise<boolean> {
-    return ops.toggleStar(globalScope(build()), coordsOf(chr, pos, ref, alt))
-  }
+/** Case and global saves of one field each. */
+function bindSaves(save: SaveAnnotation, build: () => string | null) {
+  const inCase = (caseId: number, variantId: number, locus: Locus): AnnotationRowRef =>
+    caseRow(caseId, variantId, at(locus))
+  const everywhere = (locus: Locus): AnnotationRowRef | null => globalRow(build(), at(locus))
 
-  // Upsert global comment with optimistic update
-  function upsertGlobalComment(
-    chr: string,
-    pos: number,
-    ref: string,
-    alt: string,
-    comment: string | null
-  ): Promise<boolean> {
-    return ops.upsertComment(globalScope(build()), coordsOf(chr, pos, ref, alt), comment)
-  }
-
-  // Upsert per-case comment with optimistic update
-  function upsertPerCaseComment(
-    caseId: number,
-    variantId: number,
-    chr: string,
-    pos: number,
-    ref: string,
-    alt: string,
-    comment: string | null
-  ): Promise<boolean> {
-    return ops.upsertComment(
-      { kind: 'case', caseId, variantId, build: build() },
-      coordsOf(chr, pos, ref, alt),
-      comment
-    )
-  }
-
-  // Delete global comment (sets to null, preserves other fields)
-  async function deleteGlobalComment(
-    chr: string,
-    pos: number,
-    ref: string,
-    alt: string
-  ): Promise<boolean> {
-    return upsertGlobalComment(chr, pos, ref, alt, null)
-  }
-
-  // Delete per-case comment (sets to null, preserves other fields)
-  async function deletePerCaseComment(
-    caseId: number,
-    variantId: number,
-    chr: string,
-    pos: number,
-    ref: string,
-    alt: string
-  ): Promise<boolean> {
-    return upsertPerCaseComment(caseId, variantId, chr, pos, ref, alt, null)
+  function toggle(row: AnnotationRowRef | null, opts: ToggleStarOptions = {}): Promise<boolean> {
+    const stored = row === null ? null : readAnnotation(row)
+    const isStarred =
+      stored?.starred === undefined ? opts.initialStarred === true : stored.starred === 1
+    return save(row, { starred: !isStarred }, 'star', { logSource: opts.logSource })
   }
 
   return {
-    toggleStar,
-    toggleGlobalStar,
-    upsertGlobalComment,
-    upsertPerCaseComment,
-    deleteGlobalComment,
-    deletePerCaseComment
-  }
-}
+    toggleStar: (
+      caseId: number,
+      variantId: number,
+      ...[chr, pos, ref, alt, opts]: [...Locus, ToggleStarOptions?]
+    ) => toggle(inCase(caseId, variantId, [chr, pos, ref, alt]), opts),
+    toggleGlobalStar: (...locus: Locus) => toggle(everywhere(locus)),
 
-/** Per-case / global ACMG classification writes. */
-function bindAcmg(ops: ScopedOps, build: () => string | null) {
-  // Set ACMG classification with optimistic update (per-case)
-  function setAcmgClassification(
-    caseId: number,
-    variantId: number,
-    chr: string,
-    pos: number,
-    ref: string,
-    alt: string,
-    classification: AcmgClassification | null
-  ): Promise<boolean> {
-    return ops.setAcmgClassification(
-      { kind: 'case', caseId, variantId, build: build() },
-      coordsOf(chr, pos, ref, alt),
-      classification
-    )
-  }
-
-  // Set global ACMG classification (for cohort mode)
-  function setGlobalAcmgClassification(
-    chr: string,
-    pos: number,
-    ref: string,
-    alt: string,
-    classification: AcmgClassification | null
-  ): Promise<boolean> {
-    return ops.setAcmgClassification(
-      globalScope(build()),
-      coordsOf(chr, pos, ref, alt),
-      classification
-    )
-  }
-
-  // Set ACMG classification and evidence together (per-case)
-  function setAcmgClassificationWithEvidence(
-    caseId: number,
-    variantId: number,
-    chr: string,
-    pos: number,
-    ref: string,
-    alt: string,
-    classification: AcmgClassification | null,
-    evidenceJson: string
-  ): Promise<boolean> {
-    return ops.setAcmgClassificationWithEvidence(
-      { kind: 'case', caseId, variantId, build: build() },
-      coordsOf(chr, pos, ref, alt),
-      classification,
-      evidenceJson
-    )
-  }
-
-  // Set global ACMG classification and evidence together (cohort mode)
-  function setGlobalAcmgClassificationWithEvidence(
-    chr: string,
-    pos: number,
-    ref: string,
-    alt: string,
-    classification: AcmgClassification | null,
-    evidenceJson: string
-  ): Promise<boolean> {
-    return ops.setAcmgClassificationWithEvidence(
-      globalScope(build()),
-      coordsOf(chr, pos, ref, alt),
-      classification,
-      evidenceJson
-    )
-  }
-
-  return {
-    setAcmgClassification,
-    setGlobalAcmgClassification,
-    setAcmgClassificationWithEvidence,
-    setGlobalAcmgClassificationWithEvidence
+    upsertGlobalComment: (
+      ...[chr, pos, ref, alt, text, seen]: [...Locus, string | null, SeenComments?]
+    ) =>
+      save(
+        everywhere([chr, pos, ref, alt]),
+        { global_comment: text },
+        'comment',
+        commentOptions('global_comment', seen)
+      ),
+    upsertPerCaseComment: (
+      caseId: number,
+      variantId: number,
+      ...[chr, pos, ref, alt, text, seen]: [...Locus, string | null, SeenComments?]
+    ) =>
+      save(
+        inCase(caseId, variantId, [chr, pos, ref, alt]),
+        { per_case_comment: text },
+        'comment',
+        commentOptions('per_case_comment', seen)
+      )
   }
 }
 
 export function useAnnotations(options: UseAnnotationsOptions = {}) {
   const { api } = useApiService()
-  // A failed write is rolled back; say so, or the user believes it was saved (#486).
-  const appState = hasInjectionContext() ? inject(AppStateKey, null) : null
-  const ops = createScopedAnnotationOps(api, getUserName, (message) =>
-    appState?.showSnack(message ?? 'Annotation not saved. The change was reverted.', 'error')
-  )
   const build = buildGetter(options)
-  const getters = createAnnotationGetters(build)
-  const loads = bindLoads(ops, build)
-  const marks = bindStarsAndComments(ops, build)
-  const acmg = bindAcmg(ops, build)
+  const saves = bindSaves(useAnnotationSaver(), build)
 
-  // Key order is part of the pinned public surface — keep it stable.
+  /** `null`: nothing stored; `undefined`: not loaded. */
+  const getGlobalAnnotation = (...locus: Locus): VariantAnnotation | null | undefined =>
+    readGlobalAnnotation(build(), at(locus))
+
   return {
-    getAnnotations: getters.getAnnotations,
-    isStarred: getters.isStarred,
-    isGlobalStarred: getters.isGlobalStarred,
-    isLoading: getters.isLoading,
-    getAcmgClassification: getters.getAcmgClassification,
-    getGlobalAcmgClassification: getters.getGlobalAcmgClassification,
-    loadAnnotations: loads.loadAnnotations,
-    loadAnnotationsBatch: loads.loadAnnotationsBatch,
-    loadGlobalAnnotations: loads.loadGlobalAnnotations,
-    loadGlobalAnnotationsBatch: loads.loadGlobalAnnotationsBatch,
-    toggleStar: marks.toggleStar,
-    toggleGlobalStar: marks.toggleGlobalStar,
-    // Clear cache (call on case switch)
+    /** The genome build whose global annotations are read and saved here. */
+    build,
+    getCaseAnnotation: readCaseAnnotation,
+    getGlobalAnnotation,
+    isGlobalStarred: (...locus: Locus): boolean => getGlobalAnnotation(...locus)?.starred === 1,
+    getGlobalAcmgClassification: (...locus: Locus): AcmgClassification | null =>
+      getGlobalAnnotation(...locus)?.acmg_classification ?? null,
+    getGlobalAcmgEvidence: (...locus: Locus): string | null =>
+      getGlobalAnnotation(...locus)?.acmg_evidence ?? null,
+    getGlobalComment: (...locus: Locus): string | null =>
+      getGlobalAnnotation(...locus)?.global_comment ?? null,
+    /** The case annotations of these rows, and their global ones once the build is known. */
+    loadAnnotationsBatch: async (caseId: number, variants: CaseBatchVariant[]): Promise<void> =>
+      void (await loadAnnotationRows(api, { caseId, build: build() }, variants)),
+    loadGlobalAnnotationsBatch: async (variants: VariantCoords[]): Promise<void> =>
+      void (await loadAnnotationRows(api, { caseId: null, build: build() }, variants)),
+    /** Rises when loaded rows were changed elsewhere: load the shown ones again. */
+    outdatedCount,
     clearCache: clearAnnotationCache,
-    getGlobalComment: getters.getGlobalComment,
-    getPerCaseComment: getters.getPerCaseComment,
-    upsertGlobalComment: marks.upsertGlobalComment,
-    upsertPerCaseComment: marks.upsertPerCaseComment,
-    deleteGlobalComment: marks.deleteGlobalComment,
-    deletePerCaseComment: marks.deletePerCaseComment,
-    setAcmgClassification: acmg.setAcmgClassification,
-    setGlobalAcmgClassification: acmg.setGlobalAcmgClassification,
-    getAcmgEvidence: getters.getAcmgEvidence,
-    getGlobalAcmgEvidence: getters.getGlobalAcmgEvidence,
-    setAcmgClassificationWithEvidence: acmg.setAcmgClassificationWithEvidence,
-    setGlobalAcmgClassificationWithEvidence: acmg.setGlobalAcmgClassificationWithEvidence,
-    // Page-change guards: drop in-flight batches of the case / cohort table.
-    invalidateAnnotationGeneration: () => invalidateAnnotationGeneration('case'),
-    invalidateGlobalAnnotationGeneration: () => invalidateAnnotationGeneration('global')
+    ...saves
   }
 }
 
-/**
- * Reset annotation cache and loading states for testing.
- *
- * Call this in beforeEach() to ensure test isolation.
- * Only exported for testing - not part of the public API.
- */
-export function _resetAnnotationsForTesting(): void {
-  resetAnnotationState()
-}
+/** Empties the shared rows, for tests. */
+export const _resetAnnotationsForTesting = resetAnnotationCache
 
 export {
   ACMG_CLASSIFICATIONS,

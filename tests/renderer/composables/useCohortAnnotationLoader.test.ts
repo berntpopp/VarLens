@@ -1,13 +1,13 @@
-/**
- * The cohort table's annotation hydration applies the page-change guard:
- * a global batch still in flight for the previous page is dropped.
- */
+/** The cohort table loads the global annotations of the rows it shows, one batch per page. */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { defineComponent, h, KeepAlive, ref } from 'vue'
+import { mount } from '@vue/test-utils'
 import { withSetup } from '../../utils/test-helpers'
 import { createMockApi } from '../../utils/mock-api'
 import { useCohortAnnotationLoader } from '@renderer/composables/useCohortAnnotationLoader'
-import { annotationCache, _resetAnnotationsForTesting } from '@renderer/composables/useAnnotations'
+import { _resetAnnotationsForTesting } from '@renderer/composables/useAnnotations'
+import { clearAnnotationCache, readGlobalAnnotation } from '@renderer/composables/annotation-cache'
 
 const PAGE_1 = [{ chr: 'chr1', pos: 100, ref: 'A', alt: 'G', variant_key: 'ignored' }]
 const PAGE_2 = [{ chr: 'chr2', pos: 200, ref: 'C', alt: 'T' }]
@@ -55,7 +55,7 @@ describe('useCohortAnnotationLoader', () => {
     )
     resolvers[0]({ 'chr1:100:A:G': EMPTY })
     await vi.runAllTimersAsync()
-    expect(annotationCache.value.has('chr1:100:A:G')).toBe(true)
+    expect(readGlobalAnnotation('GRCh38', PAGE_1[0])).toBeNull()
   })
 
   it('collapses rapid page changes into one batch for the last page', async () => {
@@ -74,7 +74,8 @@ describe('useCohortAnnotationLoader', () => {
     )
   })
 
-  it('drops a batch that resolves after the table moved to another page', async () => {
+  // The rows of a batch are stored by row and time, so a late one is as good as any.
+  it('keeps a batch that resolves after the table moved to another page', async () => {
     const { hydrate } = setup()
 
     hydrate(PAGE_1)
@@ -86,7 +87,29 @@ describe('useCohortAnnotationLoader', () => {
     resolvers[1]({ 'chr2:200:C:T': EMPTY })
     await vi.runAllTimersAsync()
 
-    expect([...annotationCache.value.keys()]).toEqual(['chr2:200:C:T'])
+    expect(readGlobalAnnotation('GRCh38', PAGE_1[0])).toBeNull()
+    expect(readGlobalAnnotation('GRCh38', PAGE_2[0])).toBeNull()
+  })
+
+  // KeepAlive: opening a case emptied the cache meanwhile.
+  it('loads the shown rows again when the view comes back', async () => {
+    const Cohort = defineComponent({
+      setup() {
+        useCohortAnnotationLoader({ genomeBuild: 'GRCh38' }).hydrate(PAGE_1)
+        return () => null
+      }
+    })
+    const isShown = ref(true)
+    const wrapper = mount(() => h(KeepAlive, () => (isShown.value ? h(Cohort) : null)))
+    app = wrapper
+    await vi.advanceTimersByTimeAsync(200)
+    resolvers[0]({})
+    isShown.value = false
+    await vi.advanceTimersByTimeAsync(0)
+    clearAnnotationCache()
+    isShown.value = true
+    await vi.advanceTimersByTimeAsync(200)
+    expect(window.api.annotations.batchGet).toHaveBeenCalledTimes(2)
   })
 
   it('issues no IPC for an empty page', async () => {

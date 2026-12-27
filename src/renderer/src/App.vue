@@ -34,6 +34,8 @@
       :scrim="tier === 'narrow'"
     >
       <AppSidebar
+        v-if="!isReopening"
+        :key="`cases-${databaseKey}`"
         :case-count="caseCount"
         @import-click="openImportDialog"
         @vcf-import-click="openVcfImportDialog"
@@ -42,6 +44,7 @@
           ref="caseListRef"
           @case-selected="handleCaseSelected"
           @case-deleted="handleCaseDeleted"
+          @deletion-settled="incrementDataGeneration"
           @cases-loaded="handleCasesLoaded"
           @cases-load-failed="markCasesLoadFailed"
           @edit-case="handleEditCase"
@@ -57,12 +60,15 @@
     <v-main id="main-content" tabindex="-1">
       <h1 class="visually-hidden" data-testid="view-heading">{{ viewTitle.heading }}</h1>
       <ChunkLoadErrorBanner />
-      <BuildReviewBanner @resolved="caseListRef?.refreshCases()" />
-      <router-view v-slot="{ Component }">
-        <keep-alive :max="2">
-          <component :is="Component" />
-        </keep-alive>
-      </router-view>
+      <DriveNotice @back="handleDriveBack" />
+      <template v-if="!isReopening">
+        <BuildReviewBanner :key="`builds-${databaseKey}`" @resolved="caseListRef?.refreshCases()" />
+        <router-view v-slot="{ Component }" :key="`view-${databaseKey}`">
+          <keep-alive :max="2">
+            <component :is="Component" />
+          </keep-alive>
+        </router-view>
+      </template>
     </v-main>
 
     <ImportStatusBar
@@ -72,7 +78,8 @@
     />
 
     <VariantDetailsPanel
-      v-if="detailsPanelMounted"
+      v-if="detailsPanelMounted && !isReopening"
+      :key="`details-${databaseKey}`"
       v-model:open="panelOpen"
       :variant="selectedPanelVariant"
       :case-id="activeTab === 'case' ? selectedCaseId : null"
@@ -90,9 +97,11 @@
     />
 
     <AppDialogHost
+      v-if="!isReplacingViews"
+      :key="`dialogs-${databaseKey}`"
       ref="dialogHostRef"
       @import-complete="handleImportComplete"
-      @batch-import-complete="handleDialogBatchImportComplete"
+      @batch-import-complete="handleBatchImportComplete"
       @metadata-changed="handleMetadataChanged"
     />
 
@@ -105,23 +114,15 @@
       :actions="shortcutActions"
       :extra-commands="paletteExtraCommands"
     />
-    <ProteinViewHost v-if="proteinViewMounted" />
+    <ProteinViewHost v-if="proteinViewMounted && !isReopening" :key="`protein-${databaseKey}`" />
 
     <ViewTransitionOverlay v-if="transitionOverlayMounted" :model-value="transitioning" />
   </v-app>
 </template>
 
 <script setup lang="ts">
-import {
-  ref,
-  computed,
-  watch,
-  onMounted,
-  onUnmounted,
-  provide,
-  defineAsyncComponent,
-  toRef
-} from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted, provide, defineAsyncComponent } from 'vue'
+import { storeToRefs } from 'pinia'
 import { useRouter } from 'vue-router'
 import { useDisplay } from 'vuetify'
 import AppToolbar from './components/AppToolbar.vue'
@@ -129,6 +130,7 @@ import AppSidebar from './components/AppSidebar.vue'
 import CaseList from './components/CaseList.vue'
 import A11yShell from './components/common/A11yShell.vue'
 import ChunkLoadErrorBanner from './components/common/ChunkLoadErrorBanner.vue'
+import DriveNotice from './components/DriveNotice.vue'
 import BuildReviewBanner from './components/case/BuildReviewBanner.vue'
 import { useViewTitle } from './composables/useViewTitle'
 import { useThemePreference } from './composables/useThemePreference'
@@ -144,7 +146,8 @@ import {
   filterShortcutCallbacks
 } from './composables/useFilterShortcutDispatch'
 import type { ShortcutActions } from './config/keyboardShortcuts'
-import { useDatabaseStore } from './stores/databaseStore'
+import { setDatabaseSwitchQuestion } from './stores/database-switch'
+import { openDatabaseCheck, useDatabaseStore } from './stores/databaseStore'
 import { useSettingsStore } from './stores/settingsStore'
 import { DATABASE_CONFIG } from '../../shared/config'
 import { useCaseMetadata } from './composables/useCaseMetadata'
@@ -159,6 +162,7 @@ import { AppStateKey, createAppState } from './composables/useAppState'
 import { useShellNavigation } from './composables/useShellNavigation'
 import { useShellLifecycle } from './composables/useShellLifecycle'
 import { useApiService } from './composables/useApiService'
+import { useEventsElsewhere } from './composables/useCaseEvents'
 import { useImportStatusStore } from './stores/importStatusStore'
 import { isWebRuntime } from './utils/runtime-mode'
 import {
@@ -190,12 +194,14 @@ const ViewTransitionOverlay = defineAsyncComponent(
 )
 const router = useRouter()
 const { api } = useApiService()
+useEventsElsewhere()
 const permissions = usePermissions()
 const importStore = useImportStatusStore()
 
 // Create and provide shared app state for child components
 const appState = createAppState()
 provide(AppStateKey, appState)
+setDatabaseSwitchQuestion(appState.confirmPanelLeave)
 const viewTitle = useViewTitle(appState)
 useThemePreference()
 installUrlStateSync(router)
@@ -248,7 +254,8 @@ const proteinViewMounted = useMountOnFirstOpen(() => appState.proteinViewOpen.va
 
 // Database store
 const databaseStore = useDatabaseStore()
-const databasePath = toRef(databaseStore, 'currentPath')
+// What shows the contents of a database is keyed by it: it starts anew with another one.
+const { databaseKey, isReopening, isReplacingViews, currentName } = storeToRefs(databaseStore)
 
 // Case metadata
 const { clearCache: clearMetadataCache } = useCaseMetadata()
@@ -262,7 +269,6 @@ const { resetToDefaults: resetFilterPreferences } = useFilterPreferences()
 // Component refs
 const dialogHostRef = ref<InstanceType<typeof AppDialogHostType> | null>(null)
 const caseListRef = ref<InstanceType<typeof CaseList> | null>(null)
-const databaseName = toRef(databaseStore, 'currentName')
 
 // Sidebar resize
 const {
@@ -301,6 +307,7 @@ const handleDeleteAllCases = async () => {
   }
   const confirmed = await dialogHostRef.value?.showDeleteAllCases(caseCount.value)
   if (confirmed === true) {
+    const isSameDatabase = openDatabaseCheck()
     // Progress and cancel are shown by the background-jobs panel meanwhile.
     try {
       const deleted = await deleteAllCases()
@@ -310,7 +317,8 @@ const handleDeleteAllCases = async () => {
       )
     } catch (error) {
       dialogHostRef.value?.showSnackbar(formatError(error, 'Deleting all cases failed.'), 'error')
-    } finally {
+    }
+    if (isSameDatabase()) {
       // Every case is gone: there is nothing left to apply a draft to.
       closePanelWithoutAsking()
       resetCaseContext()
@@ -329,7 +337,7 @@ const handleCaseSelected = async (
   createdAt: number
 ): Promise<void> => {
   // The list re-emits the case its highlight was put back on: nothing to open.
-  if (caseId === restoredCaseId) {
+  if (caseId === restoredCaseId && caseId === selectedCaseId.value) {
     restoredCaseId = null
     return
   }
@@ -364,13 +372,13 @@ const handleEditCase = async (
 const handleCasesLoaded = (count: number): void => {
   setCaseCount(count)
 }
+// The delete starts now; the data has changed only once it is settled.
 const handleCaseDeleted = (caseId: number): void => {
   if (selectedCaseId.value === caseId) {
     // No prompt: Apply would write into the case being deleted, Cancel would keep it selected.
     closePanelWithoutAsking()
     clearSelectedCase()
   }
-  incrementDataGeneration()
 }
 
 useShellNavigation({
@@ -391,11 +399,10 @@ watch(selectedCaseId, (id) => {
   if (caseListRef.value?.selectCase(id) === true && id !== null) restoredCaseId = id
 })
 
-const { handleDatabaseSwitched, handleImportComplete, handleBatchImportComplete } =
+const { handleDatabaseSwitched, handleDriveBack, handleImportComplete, handleBatchImportComplete } =
   useShellLifecycle({
     api,
-    currentDatabasePath: databasePath,
-    currentDatabaseName: databaseName,
+    currentDatabaseName: currentName,
     incrementDataGeneration,
     resetForDatabaseSwitch,
     clearMetadataCache,
@@ -428,10 +435,6 @@ function openVcfImportDialog(): void {
   if (!blockedWithoutDatabase()) void dialogHostRef.value?.showVcfImportDialog()
 }
 appState.setImportHandler(openImportDialog)
-
-const handleDialogBatchImportComplete = async (): Promise<void> => {
-  await handleBatchImportComplete()
-}
 
 const handleMetadataChanged = async (): Promise<void> => {
   if (!isWebRuntime()) return

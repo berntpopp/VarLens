@@ -1,6 +1,5 @@
 import { parentPort, workerData } from 'node:worker_threads'
 import { basename } from 'node:path'
-import { statSync } from 'node:fs'
 import type { Readable } from 'node:stream'
 import { Client, type ClientConfig } from 'pg'
 
@@ -27,16 +26,12 @@ import {
   profileCount
 } from '../storage/postgres/postgres-import-profile'
 import { quoteIdentifier } from '../storage/postgres/identifiers'
+import { errorForLog, errorStackForLog } from '../ipc/error-for-log'
+import { ImportFileError } from '../ipc/errors'
 import { classifyWorkerError } from '../storage/import-worker-errors'
 import { lockSummaryForWrite } from '../storage/postgres/cohort-summary-lock'
-import {
-  importDataReport,
-  resetUnrankedClinvar,
-  takeUnrankedClinvar,
-  unrankedClinvarLogLine
-} from '../import/unranked-clinvar'
-import { resetAfOutOfRange, takeAfOutOfRange } from '../import/af-out-of-range'
-import { resetAmbiguousCsqSites, takeAmbiguousCsqSites } from '../import/vcf/vcf-csq-allele'
+import { resetImportDataReport, takeImportDataReport } from '../import/import-data-report'
+import { endImportFile, noteRowSkipped } from '../import/import-outcome'
 import { publishDerivedDataForImport } from './postgres-import-publication'
 import {
   acquireWorkspaceImportLock,
@@ -49,8 +44,9 @@ import {
   markImportConnection,
   type ImportFence
 } from '../storage/postgres/postgres-import-fence'
-import { DATABASE_CONFIG, IMPORT_MESSAGES } from '../../shared/config'
+import { DATABASE_CONFIG } from '../../shared/config'
 import { createBoundedBatcher, getRecordBytes, resolveBatchSize } from '../import/bounded-batcher'
+import { abandonSources, isAbandoned, resetSources, sourceStats } from '../import/source-file'
 import { detectFormat as defaultDetectFormat } from '../import/format-detection'
 import type { FormatInfo } from '../import/types'
 import { createMapperPipeline as defaultCreateMapperPipeline } from './import-pipeline'
@@ -81,38 +77,36 @@ let cancelled = false
 // was escaping the per-file try/catch — root cause was an unhandled error
 // event on the readline-wrapped fs read stream.
 process.on('uncaughtException', (err) => {
-  console.warn('[postgres-import-worker] uncaughtException:', err.message, err.stack)
+  console.warn('[postgres-import-worker] uncaughtException:', errorStackForLog(err))
   parentPort?.postMessage({
     type: 'error',
     message: `uncaughtException: ${err.message}`,
-    cause: err.stack
+    cause: err.stack,
+    ...classifyWorkerError(err)
   } satisfies PostgresImportWorkerOutboundMessage)
 })
 process.on('unhandledRejection', (reason) => {
   const message = reason instanceof Error ? reason.message : String(reason)
   const stack = reason instanceof Error ? reason.stack : undefined
-
-  console.warn(
-    '[postgres-import-worker] unhandledRejection:',
-    stack !== undefined ? `${message}\n${stack}` : message
-  )
+  console.warn('[postgres-import-worker] unhandledRejection:', errorStackForLog(reason))
   parentPort?.postMessage({
     type: 'error',
     message: `unhandledRejection: ${message}`,
-    cause: stack
+    cause: stack,
+    ...classifyWorkerError(reason)
   } satisfies PostgresImportWorkerOutboundMessage)
 })
 
 export interface RunImportDeps {
   createClient: (config: ClientConfig) => Client
-  detectFormat: (filePath: string) => Promise<FormatInfo>
+  detectFormat: (filePath: string, sample?: string) => Promise<FormatInfo>
   createMapperPipeline: (
     filePath: string,
     formatInfo: FormatInfo,
     onSkip?: (reason: string) => void,
     fields?: FieldProfileResolver
   ) => Promise<Readable>
-  statFile: (filePath: string) => { size: number }
+  statFile: (filePath: string) => { size: number } | Promise<{ size: number }>
   isCancellationRequested?: () => boolean
   /** Byte budget per batch; defaults to DATABASE_CONFIG.BATCH_INSERT_MAX_BYTES. */
   maxBatchBytes?: number
@@ -136,7 +130,7 @@ export const defaultDeps: RunImportDeps = {
   createClient: (config) => new Client(config),
   detectFormat: defaultDetectFormat,
   createMapperPipeline: defaultCreateMapperPipeline,
-  statFile: (path: string) => ({ size: statSync(path).size }),
+  statFile: sourceStats,
   createVcfMappedStream: async (filePath, options) =>
     streamMappedVcfRows(
       filePath,
@@ -149,8 +143,20 @@ export const defaultDeps: RunImportDeps = {
     )
 }
 
+async function sizeForProvenance(deps: RunImportDeps, filePath: string): Promise<number> {
+  const stats = Promise.resolve(filePath).then(deps.statFile)
+  return (await stats.catch(() => null))?.size ?? 0
+}
+
+/** A cancel also ends what waits for the file (source-file.ts). */
+function failureMessage(error: unknown): string {
+  if (isAbandoned(error)) return POSTGRES_IMPORT_CANCELLATION_MESSAGE
+  return error instanceof Error ? error.message : String(error)
+}
+
 function recordParseSkip(args: { reason: string; errors: string[]; prefix?: string }): void {
   const { reason, errors, prefix } = args
+  noteRowSkipped(reason)
   if (errors.length < 10) {
     errors.push(prefix === undefined ? reason : `${prefix}: ${reason}`)
   }
@@ -196,39 +202,19 @@ export async function runImport(
   postMessage: (msg: PostgresImportWorkerOutboundMessage) => void
 ): Promise<void> {
   cancelled = false // reset at entry; the parentPort handler also resets, this covers test/direct paths
-  resetUnrankedClinvar()
-  resetAfOutOfRange()
-  resetAmbiguousCsqSites()
+  resetImportDataReport()
   // The worker is terminated when its final message arrives, so ClinVar
   // strings the import could not rank (and the out-of-range gnomAD AF count)
   // are reported just before it is sent.
   const post = (msg: PostgresImportWorkerOutboundMessage): void => {
     if (msg.type !== 'complete') return postMessage(msg)
-    const unrankedClinvar = takeUnrankedClinvar()
-    const afOutOfRange = takeAfOutOfRange()
-    const csqAmbiguousSites = takeAmbiguousCsqSites()
-    const name = start.caseName ?? start.filePath ?? 'import'
-    if (unrankedClinvar !== undefined) {
-      console.warn(`[postgres-import-worker] ${unrankedClinvarLogLine(name, unrankedClinvar)}`)
-    }
-    if (afOutOfRange !== undefined) {
-      console.warn(
-        `[postgres-import-worker] ${name}: ${IMPORT_MESSAGES.afOutOfRange(afOutOfRange)}`
-      )
-    }
-    if (csqAmbiguousSites !== undefined) {
-      console.warn(
-        `[postgres-import-worker] ${name}: ${IMPORT_MESSAGES.csqAmbiguousSites(csqAmbiguousSites)}`
-      )
-    }
+    // A cancelled import has no case, so it is not "empty" either.
+    const report = takeImportDataReport(
+      'postgres-import-worker',
+      msg.result.caseId > 0 ? msg.result.variantCount : undefined
+    )
     // With the result too: the log alone never reaches the user.
-    postMessage({
-      ...msg,
-      result: {
-        ...msg.result,
-        ...importDataReport({ unrankedClinvar, afOutOfRange, csqAmbiguousSites })
-      }
-    })
+    postMessage({ ...msg, result: { ...msg.result, ...report } })
   }
   const startedAt = Date.now()
   let batchSize = POSTGRES_JSON_IMPORT_BATCH_SIZE
@@ -289,7 +275,7 @@ export async function runImport(
       // caseKey/wrapped to select the correct mapper pipeline. Detection runs OUTSIDE
       // any transaction (it's a file-format sniffer; no DB work required), which lets
       // us decide whether to wrap the import in the VCF bracket transactions.
-      const formatInfo = await deps.detectFormat(filePath)
+      const formatInfo = await deps.detectFormat(filePath, start.vcfOptions?.selectedSample)
 
       if (formatInfo.format === 'vcf') {
         // Phase 16.1: search_document is a STORED generated column on the
@@ -308,12 +294,7 @@ export async function runImport(
             fallback: start.vcfOptions?.fallbackGenomeBuild
           })
           const vcfFileName = basename(filePath)
-          let vcfFileSize = 0
-          try {
-            vcfFileSize = deps.statFile(filePath).size
-          } catch {
-            // ignore — used only for provenance
-          }
+          const vcfFileSize = await sizeForProvenance(deps, filePath)
 
           const repo = new PostgresVcfImportRepository(start.schema)
           provisionalImport = await fenced(() =>
@@ -469,12 +450,7 @@ export async function runImport(
       beganTransaction = true
 
       const fileName = basename(filePath)
-      let fileSize = 0
-      try {
-        fileSize = deps.statFile(filePath).size
-      } catch {
-        // ignore — used only for provenance
-      }
+      const fileSize = await sizeForProvenance(deps, filePath)
 
       const repo = new PostgresJsonImportRepository(start.schema)
 
@@ -539,7 +515,7 @@ export async function runImport(
             : formatInfo.format === 'columnar'
               ? 'columnar'
               : (() => {
-                  throw new Error(`Unsupported JSON format: ${formatInfo.format}`)
+                  throw new ImportFileError(`Unsupported JSON format: ${formatInfo.format}`)
                 })()
 
       const { caseId, variantCount } = await repo.writeJsonImport(
@@ -592,11 +568,12 @@ export async function runImport(
           variantType: string
           variantCount: number
           error?: string
+          errorCode?: string
         }> = []
         let caseId = 0
         let totalVariantCount = 0
         let totalSkipped = 0
-        let lastSuccessfulFileName = ''
+        let firstImportedFileName = ''
         const parseErrors: string[] = []
         // One resolver for every file: one key names one source field across the case.
         // ponytail: a file that fails mid-way may leave its keys in the dictionary.
@@ -652,12 +629,7 @@ export async function runImport(
           let currentFileProvisional: PostgresProvisionalImport | null = null
           try {
             const fileName = basename(fileSpec.filePath)
-            let fileSize = 0
-            try {
-              fileSize = deps.statFile(fileSpec.filePath).size
-            } catch {
-              // ignore — used only for provenance
-            }
+            const fileSize = await sizeForProvenance(deps, fileSpec.filePath)
             let fileCaseId: number
             if (caseId === 0) {
               provisionalImport = await fenced(() =>
@@ -743,7 +715,8 @@ export async function runImport(
             if (isCancelled()) throw new Error(POSTGRES_IMPORT_CANCELLATION_MESSAGE)
             caseId = fileCaseId
             totalVariantCount += fileVariantCount
-            lastSuccessfulFileName = fileName
+            endImportFile(start.files.length > 1 ? fileName : '', fileVariantCount)
+            firstImportedFileName ||= fileName
             fileResults.push({
               filePath: fileSpec.filePath,
               variantType: fileSpec.variantType,
@@ -757,11 +730,9 @@ export async function runImport(
             })
           } catch (err) {
             caseId = caseIdBeforeFile
+            endImportFile('', null)
 
-            console.warn(
-              `[postgres-import-worker] file ${i} (${fileSpec.filePath}) failed:`,
-              err instanceof Error ? err.message : String(err)
-            )
+            console.warn(`[postgres-import-worker] file ${i} failed:`, errorForLog(err))
             // A superseded operation fails as a whole: no next file, and its
             // rows belong to the recovery that replaced it (outer handler).
             if (err instanceof ImportSupersededError) throw err
@@ -787,18 +758,20 @@ export async function runImport(
               )
               throw Object.assign(
                 new Error(
-                  `Failed to clean partial PostgreSQL rows for ${fileSpec.filePath}; import remains hidden for recovery`
+                  `Failed to clean partial PostgreSQL rows of file ${i + 1}; import remains hidden for recovery`
                 ),
                 { cause: rollbackErr }
               )
             }
-            const message = err instanceof Error ? err.message : String(err)
+            const message = failureMessage(err)
             if (message === POSTGRES_IMPORT_CANCELLATION_MESSAGE) break
+            const typed = classifyWorkerError(err)
             fileResults.push({
               filePath: fileSpec.filePath,
               variantType: fileSpec.variantType,
               variantCount: 0,
-              error: message
+              error: typed.userMessage ?? message,
+              errorCode: typed.code
             })
           }
         }
@@ -831,7 +804,7 @@ export async function runImport(
             await repo.finishProvisionalImport(
               client,
               caseId,
-              lastSuccessfulFileName,
+              firstImportedFileName,
               'vcf',
               fence,
               fields.dictionary()
@@ -874,7 +847,7 @@ export async function runImport(
       `postgres-import-worker: unknown mode: ${String((start as { mode: string }).mode)}`
     )
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err)
+    const message = failureMessage(err)
     if (beganTransaction) {
       try {
         await client.query('ROLLBACK')
@@ -907,10 +880,7 @@ export async function runImport(
     // Diagnostic: surface the actual worker error so failed perf runs are
     // analysable. The renderer test only sees an opaque IpcResult.
     if (message !== POSTGRES_IMPORT_CANCELLATION_MESSAGE) {
-      console.warn('[postgres-import-worker] runImport failed:', message)
-      if (err instanceof Error && err.stack !== undefined && err.stack !== '') {
-        console.warn(err.stack)
-      }
+      console.warn('[postgres-import-worker] runImport failed:', errorStackForLog(err))
     }
     if (message === POSTGRES_IMPORT_CANCELLATION_MESSAGE) {
       post({
@@ -949,10 +919,12 @@ if (parentPort) {
   port.on('message', (msg: PostgresImportWorkerInboundMessage) => {
     if (msg.type === 'cancel') {
       cancelled = true
+      abandonSources()
       return
     }
     if (msg.type === 'start') {
       cancelled = false
+      resetSources()
       void runImport(defaultDeps, msg, (out) => port.postMessage(out))
     }
   })

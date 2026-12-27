@@ -8,7 +8,12 @@ import { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 import * as XLSX from 'xlsx'
 
-import { SAME_ORIGIN_HEADERS, startWebDriver, type WebDriver } from '../helpers/web-driver'
+import {
+  importOnWeb,
+  SAME_ORIGIN_HEADERS,
+  startWebDriver,
+  type WebDriver
+} from '../helpers/web-driver'
 
 /**
  * Web-mode export downloads against a live buildApp + real PostgreSQL.
@@ -78,10 +83,12 @@ async function importCase(driver: WebDriver, caseName: string, rows: number): Pr
   })) as unknown as InjectResult
   expect(upload.statusCode, upload.body).toBe(200)
   const { ref } = upload.json() as { ref: string }
-  const imported = await driver.api('import', 'start', ref, caseName, { genomeBuild: 'GRCh38' })
-  expect(imported.statusCode, imported.body).toBe(200)
-  const result = imported.json() as { caseId: number; variantCount: number }
-  expect(result.variantCount).toBe(rows)
+  const result = (await importOnWeb(driver, 'start', [
+    ref,
+    caseName,
+    { genomeBuild: 'GRCh38' }
+  ])) as { caseId: number; variantCount: number }
+  expect(result).toMatchObject({ variantCount: rows })
   return result.caseId
 }
 
@@ -237,7 +244,7 @@ describe.skipIf(!isWebBuilt || !HAS_PG)('web export downloads (PostgreSQL)', () 
       { kind: 'variants', caseId: 0, caseName: 'x', filters: {} },
       { kind: 'variants', caseId, filters: {} },
       { kind: 'variants', caseId, caseName: 'x', filters: { gnomad_af_max: 7 } },
-      { kind: 'cohort', params: { limit: 0 } }
+      { kind: 'cohort', params: { limit: -1 } }
     ]
     for (const request of invalid) {
       const res = await driver.api('export', 'prepareDownload', request)

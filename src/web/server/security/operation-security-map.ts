@@ -26,11 +26,13 @@ import {
 } from './operation-policy'
 
 const POLL = 'High-frequency status poll; ids and counters only, no clinical data.'
-const BATCH_POLL =
-  'Status poll of the caller’s own batch import; the start of the batch is the audited write.'
+const RUN_POLL =
+  'Status poll of the caller’s own import, deletion or analysis, which is itself the audited write.'
+const IMPORT_AUDIT = 'api_write with the case id and the outcome, when the import ends'
 const SELF_SESSION = 'Reads only the caller’s own session identity.'
 const CAPABILITY = 'Backend capability/health probe; no clinical data.'
 const EGRESS_AUDIT = 'api_read reference lookup (egress audit, allowed or blocked)'
+const CASE_DELETE_AUDIT = 'api_write cases:delete, one row per deleted case'
 const CANCEL_LOOKUP = 'Aborts the caller’s own in-flight request; changes no stored data.'
 
 /** Methods the dispatcher serves (overrides and read/write autoroutes). */
@@ -70,17 +72,17 @@ export const DISPATCHER_SECURITY_MAP: Readonly<Record<string, OperationPolicy>> 
   'cases:availableBuilds': read(),
   'cases:buildReviews': read(),
   'cases:resolveBuildReviews': write('analyst'),
-  'cases:delete': write('analyst'),
-  'cases:startDelete': write('analyst'),
-  'cases:deleteBatch': write('analyst'),
-  'cases:deleteAll': write('admin'),
+  // The delete job writes one row per case as it goes: a job that is cancelled
+  // or fails half-way has deleted some, and "all" names none up front.
+  'cases:delete': writeAuditedByHandler(CASE_DELETE_AUDIT, 'analyst'),
+  'cases:startDelete': writeAuditedByHandler(CASE_DELETE_AUDIT, 'analyst'),
+  'cases:deleteBatch': writeAuditedByHandler(CASE_DELETE_AUDIT, 'analyst'),
+  'cases:deleteAll': writeAuditedByHandler(CASE_DELETE_AUDIT, 'admin'),
+  'cases:statusOfDelete': readExempt(RUN_POLL, 'analyst'),
 
   // ── case metadata ───────────────────────────────────────────────────────
   'case-metadata:get': read(),
   'case-metadata:listCohorts': read(),
-  'case-metadata:getCohortByName': read(),
-  'case-metadata:getCaseCohorts': read(),
-  'case-metadata:getHpoTerms': read(),
   'case-metadata:getDataInfo': read(),
   'case-metadata:listExternalIds': read(),
   'case-metadata:distinctHpoTerms': read(),
@@ -128,7 +130,11 @@ export const DISPATCHER_SECURITY_MAP: Readonly<Record<string, OperationPolicy>> 
   'cohort:getColumnMeta': read(),
   'cohort:getCarriers': read(),
   'cohort:getGeneBurden': read(),
-  'cohort:runAssociation': write(),
+  'cohort:runAssociation': writeAuditedByHandler(
+    'api_write with the outcome, when the analysis ends',
+    'analyst'
+  ),
+  'cohort:associationStatus': readExempt(RUN_POLL, 'analyst'),
   'cohort:cancelAssociation': write(),
 
   // ── classification / annotations / tags ─────────────────────────────────
@@ -137,10 +143,8 @@ export const DISPATCHER_SECURITY_MAP: Readonly<Record<string, OperationPolicy>> 
   'annotations:getForVariant': read(),
   'annotations:batchGet': read(),
   'annotations:upsertGlobal': write(),
-  'annotations:deleteGlobal': write(),
   'annotations:upsertPerCase': write(),
   'annotations:batchUpsertPerCase': write(),
-  'annotations:deletePerCase': write(),
   'tags:list': read(),
   'tags:getUsageCount': read(),
   'tags:getVariantTags': read(),
@@ -158,8 +162,9 @@ export const DISPATCHER_SECURITY_MAP: Readonly<Record<string, OperationPolicy>> 
   'export:prepareDownload': read('analyst'),
 
   // ── import ──────────────────────────────────────────────────────────────
-  'import:start': write(),
-  'import:startMultiFile': write(),
+  'import:start': writeAuditedByHandler(IMPORT_AUDIT, 'analyst'),
+  'import:startMultiFile': writeAuditedByHandler(IMPORT_AUDIT, 'analyst'),
+  'import:status': readExempt(RUN_POLL, 'analyst'),
   'import:cancel': write(),
   'import:vcfPreview': read('analyst'),
   'import:jsonPreview': read('analyst'),
@@ -173,7 +178,7 @@ export const DISPATCHER_SECURITY_MAP: Readonly<Record<string, OperationPolicy>> 
   'batch-import:inspectZip': read('analyst'),
   'batch-import:checkDuplicates': read('analyst'),
   // Polled every 15 s for the whole batch; owner-checked in the run registry.
-  'batch-import:status': readExempt(BATCH_POLL, 'analyst'),
+  'batch-import:status': readExempt(RUN_POLL, 'analyst'),
 
   // ── jobs ────────────────────────────────────────────────────────────────
   'jobs:get': readExempt(POLL),
@@ -245,9 +250,7 @@ export const DISPATCHER_SECURITY_MAP: Readonly<Record<string, OperationPolicy>> 
   'gnomad:getVariants': readAuditedByHandler(EGRESS_AUDIT, 'viewer'),
   'gnomad:getClinVarVariants': readAuditedByHandler(EGRESS_AUDIT, 'viewer'),
   'myvariant:fetch': readAuditedByHandler(EGRESS_AUDIT, 'viewer'),
-  'myvariant:clearCache': write('admin'),
   'spliceai:fetch': readAuditedByHandler(EGRESS_AUDIT, 'viewer'),
-  'spliceai:clearCache': write('admin'),
   'panels:searchPanelApp': readAuditedByHandler(EGRESS_AUDIT, 'viewer'),
   // Creating a panel from PanelApp / STRING is a curation write (analyst);
   // the lookup inside it is egress-audited separately.

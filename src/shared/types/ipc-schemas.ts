@@ -20,10 +20,16 @@
 
 import { z } from 'zod'
 import { DOMAIN_CONFIG } from '../config'
+import { MAX_COHORT_CURSOR_LENGTH } from '../sql/cohort-keyset'
 import { ACMG_CLASSIFICATIONS } from '../config/domain.config'
 import { normalizeAcmgClassification } from '../utils/acmg'
 import { EvidenceRulesetSchema } from './evidence-ruleset-schemas'
-import { SOLO_MODES, TRIO_MODES } from './inheritance'
+import {
+  CASE_FILTER_FIELDS,
+  nullishPositiveInt,
+  nullishStringArray,
+  nullishUnitNumber
+} from './case-filter-schemas'
 export {
   UsernameSchema,
   PasswordSchema,
@@ -32,6 +38,7 @@ export {
   ChangePasswordSchema,
   UserRoleSchema
 } from '../api/schemas/auth'
+export { PanelGenesSchema } from '../api/schemas/panels'
 export {
   TagIdSchema,
   TagCreateSchema,
@@ -48,22 +55,6 @@ export {
 const nullishString = () =>
   z
     .string()
-    .nullish()
-    .transform((val) => val ?? undefined)
-
-/**
- * Helper to create a nullish array that transforms null to undefined
- * Accepts: T[] | null | undefined -> outputs: T[] | undefined
- */
-const nullishStringArray = () =>
-  z
-    .array(z.string())
-    .nullish()
-    .transform((val) => val ?? undefined)
-
-const nullishNumberArray = () =>
-  z
-    .array(z.number().int().positive())
     .nullish()
     .transform((val) => val ?? undefined)
 
@@ -92,7 +83,7 @@ export const ColumnFilterSchema = z.object({
  */
 export const CohortSearchParamsSchema = z.object({
   // Pagination (optional per actual type)
-  limit: z.number().int().positive().max(10000).optional(),
+  limit: z.number().int().nonnegative().max(10000).optional(), // 0: only the count
   // Offset-based pagination
   offset: z
     .number()
@@ -149,11 +140,9 @@ export const CohortSearchParamsSchema = z.object({
     .nullish()
     .transform((val) => val ?? undefined),
 
-  // Annotation filters
-  starred_only: z.boolean().optional(),
-  has_comment: z.boolean().optional(),
+  // Tag, annotation and inheritance filters, as in the case view
+  ...CASE_FILTER_FIELDS,
   unreviewed_hot: z.boolean().optional(),
-  acmg_classifications: nullishStringArray(),
 
   // Per-column typed filters (operator + value)
   column_filters: z
@@ -181,8 +170,7 @@ export const CohortSearchParamsSchema = z.object({
   // Count optimization flag
   _count_needed: z.boolean().optional(),
 
-  // Opaque keyset cursor (default carrier-count sort); ignored when stale
-  cursor: z.string().max(2048).optional()
+  cursor: z.string().max(MAX_COHORT_CURSOR_LENGTH).optional() // opaque; ignored when stale
 })
 
 /**
@@ -217,28 +205,6 @@ export const CaseSearchParamsSchema = z.object({
  */
 export type ValidatedCaseSearchParams = z.infer<typeof CaseSearchParamsSchema>
 
-const nullishUnitNumber = () =>
-  z
-    .number()
-    .min(0)
-    .max(1)
-    .nullish()
-    .transform((val) => val ?? undefined)
-const nullishNonNegNumber = () =>
-  z
-    .number()
-    .int()
-    .nonnegative()
-    .nullish()
-    .transform((val) => val ?? undefined)
-const nullishPositiveInt = () =>
-  z
-    .number()
-    .int()
-    .positive()
-    .nullish()
-    .transform((val) => val ?? undefined)
-
 /**
  * Schema for variant filter parameters (partial, without case_id)
  * Matches Omit<VariantFilter, 'case_id'> in src/main/database/types.ts
@@ -268,16 +234,12 @@ export const VariantFilterPartialSchema = z.object({
   ref: nullishString(),
   alt: nullishString(),
 
-  // Tag & annotation filters
-  tag_ids: nullishNumberArray(),
-  starred_only: z.boolean().optional(),
-  has_comment: z.boolean().optional(),
-  acmg_classifications: nullishStringArray(),
+  // Tag, annotation and inheritance filters
+  ...CASE_FILTER_FIELDS,
   column_filters: z
     .record(z.string(), ColumnFilterSchema)
     .nullish()
     .transform((val) => val ?? undefined),
-  annotation_scope: z.enum(['case', 'all']).optional(),
 
   // Panel-based genomic interval filtering
   active_panel_ids: z
@@ -291,21 +253,6 @@ export const VariantFilterPartialSchema = z.object({
     .max(1000000)
     .nullish()
     .transform((val) => val ?? undefined),
-
-  // Inheritance mode filters
-  inheritance_modes: z
-    .array(z.enum([...SOLO_MODES, ...TRIO_MODES] as [string, ...string[]]))
-    .nullish()
-    .transform((val) => val ?? undefined),
-  analysis_group_id: nullishPositiveInt(),
-  consider_phasing: z
-    .boolean()
-    .nullish()
-    .transform((val) => val ?? undefined),
-  de_novo_min_gq: nullishNonNegNumber(),
-  de_novo_min_dp: nullishNonNegNumber(),
-  de_novo_min_ab: nullishUnitNumber(),
-  de_novo_max_parent_ab: nullishUnitNumber(),
 
   // Variant type discriminator filter (snv, indel, sv, cnv, str)
   variant_type: z
@@ -352,9 +299,9 @@ export type ValidatedSortItem = z.infer<typeof SortItemSchema>
 export const CaseIdSchema = z.number().int().positive()
 
 /**
- * Schema for pagination limit
+ * Schema for pagination limit; 0 asks for no rows, only for their count
  */
-export const LimitSchema = z.number().int().positive().max(1000)
+export const LimitSchema = z.number().int().nonnegative().max(1000)
 
 /**
  * Payload for variants:columnMeta IPC channel.
@@ -593,24 +540,6 @@ export const PanelCreateSchema = z.object({
     .record(z.string(), z.unknown())
     .nullish()
     .transform((val) => val ?? undefined)
-})
-
-/**
- * Schema for panel update
- */
-export const PanelUpdateSchema = z.object({
-  id: z.number().int().positive(),
-  name: z.string().min(1).max(200).optional(),
-  description: z.string().nullable().optional(),
-  version: z.string().nullable().optional()
-})
-
-/**
- * Schema for setting genes on a panel
- */
-export const PanelGenesSchema = z.object({
-  panelId: z.number().int().positive(),
-  genes: z.array(z.object({ hgncId: z.string().min(1), symbol: z.string().min(1) })).max(50000)
 })
 
 /**
@@ -928,27 +857,6 @@ export const FilterPresetUpdateSchema = z.object({
   sortOrder: z.number().int().optional()
 })
 
-/**
- * Runtime schema for a normalized `FilterPreset` object (NOT a raw DB
- * row). Raw rows must first be passed through
- * `FilterPresetRepository.rowToPreset`, which applies the pre-v27
- * backfill (`kind` defaults to `'filter'` when the column is absent or
- * `NULL`). This schema validates the post-repository shape, including
- * the `kind` discriminator introduced by migration v27.
- */
-export const FilterPresetSchema = z.object({
-  id: z.number().int().positive(),
-  name: z.string().min(1).max(100),
-  description: z.string().nullable(),
-  filterJson: z.record(z.string(), z.unknown()),
-  kind: FilterPresetKindSchema,
-  isBuiltIn: z.boolean(),
-  isVisible: z.boolean(),
-  sortOrder: z.number().int(),
-  createdAt: z.number().int().nonnegative(),
-  updatedAt: z.number().int().nonnegative()
-})
-
 export const FilterPresetReorderSchema = z.array(
   z.object({
     id: z.number().int().positive(),
@@ -971,14 +879,6 @@ export const AnalysisGroupCreateSchema = z.object({
     .max(1000)
     .nullish()
     .transform((val) => val ?? undefined)
-})
-
-/**
- * Schema for analysis group update
- */
-export const AnalysisGroupUpdateSchema = z.object({
-  name: z.string().min(1).max(200).optional(),
-  description: z.string().max(1000).nullable().optional()
 })
 
 /**

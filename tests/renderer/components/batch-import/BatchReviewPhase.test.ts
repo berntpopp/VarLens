@@ -6,6 +6,7 @@ import * as directives from 'vuetify/directives'
 
 import BatchReviewPhase from '../../../../src/renderer/src/components/batch-import/BatchReviewPhase.vue'
 import { BUILD_COPY } from '../../../../src/shared/config/genome-builds.config'
+import { IMPORT_MESSAGES } from '../../../../src/shared/config/import.config'
 
 const vuetify = createVuetify({ components, directives })
 
@@ -56,5 +57,32 @@ describe('BatchReviewPhase genome builds', () => {
     ])
     expect(wrapper.text()).not.toContain(BUILD_COPY.fallbackLabel)
     expect((wrapper.vm as unknown as { validate: () => boolean }).validate()).toBe(true)
+  })
+})
+
+describe('BatchReviewPhase files not checked for samples', () => {
+  it('advises what can help: importing the file alone, or splitting one that is alone', () => {
+    const slow = { ...file('slow.json'), samplesUnchecked: true }
+    expect(mountPhase([slow, file('a.vcf')]).text()).toContain('import such a file on its own')
+    const alone = mountPhase([slow]).text()
+    expect(alone).not.toContain('on its own')
+    expect(alone).toContain('split the file into one file per sample')
+  })
+})
+
+describe('BatchReviewPhase duplicates', () => {
+  it('says what an overwrite deletes and what stays', async () => {
+    const wrapper = mountPhase([file('a.vcf')])
+    await wrapper.setProps({ duplicateCount: 1, duplicateStrategy: 'overwrite' })
+    expect(wrapper.text().replace(/\s+/g, ' ')).toContain(IMPORT_MESSAGES.overwriteWarning)
+    for (const lost of [
+      'tags',
+      'HPO terms',
+      'case comments',
+      'active gene panels',
+      'cohort groups'
+    ])
+      expect(IMPORT_MESSAGES.overwriteWarning).toContain(lost)
+    expect(IMPORT_MESSAGES.overwriteWarning).toMatch(/Global .* stay/)
   })
 })

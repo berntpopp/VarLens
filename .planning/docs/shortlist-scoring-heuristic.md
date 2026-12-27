@@ -159,14 +159,21 @@ phenotype       = row.hpo_sim_score ?? 0
 
 ```
 impact =
-    cn == null                      → 0     ← cnv.neutralOrUnknownImpact
-    cn <= 0                         → 1.0   ← cnv.homozygousDeletionImpact
+    type == null                    → 0     ← cnv.neutralOrUnknownImpact
+    del, cn <= 0, cn != ref         → 1.0   ← cnv.homozygousDeletionImpact
                                             ← cnv.homozygousDeletionCnCutoff = 0
-    cn === 1                        → 0.66  ← cnv.partialLossOrGainImpact
-                                            ← cnv.heterozygousDeletionCn = 1
-    cn >= 3                         → 0.66  ← cnv.partialLossOrGainImpact
-                                            ← cnv.duplicationCnCutoff = 3
-    otherwise (cn === 2, diploid)   → 0     ← cnv.neutralOrUnknownImpact
+    otherwise (partial loss, gain)  → 0.66  ← cnv.partialLossOrGainImpact
+
+type (cnvType, src/shared/phenotype/cnv-score.ts; shared with the evidence ranking) =
+    sv_type DEL / DUP               → del / dup, whatever the copy number says
+    no sv_type or CNV               → cn < ref: del, cn > ref: dup, else null
+    any other sv_type               → null
+
+ref (referenceCopyNumber, same file) =
+    1 on chrX / chrY outside the PARs in a male
+    0 on chrY outside the PARs in a female
+    2 everywhere else, and when the case has no recorded sex
+    A call that crosses a PAR boundary counts as PAR when at least half of it lies there.
 
 pathogenicity = row.cnv_copy_number_quality == null
                   ? 0
@@ -179,7 +186,9 @@ phenotype     = row.hpo_sim_score ?? 0
 **Rationale:**
 - **Homozygous deletion → top tier** — full loss of both alleles is the clearest loss-of-function signal CNV data can provide.
 - **Het del OR dup → 0.66** — partial loss and gain events both matter clinically but don't carry the same weight as full bi-allelic loss.
-- **Neutral or unknown → 0** — diploid CN=2 contributes nothing; unknown is treated as neutral on purpose (caller didn't produce a usable number).
+- **Normal or unknown → 0** — the normal copy number of the locus contributes nothing: 2, or 1 on a male's chrX. A call with neither a copy number nor a DEL/DUP type is treated as neutral on purpose (caller didn't produce anything usable).
+- **A caller's DEL / DUP is at least 0.66** — also when its copy number equals ref: ref is a guess when the sex is not recorded or the call crosses a PAR boundary.
+- **DEL / DUP without a copy number → 0.66** — many callers report the type only. It can be a full loss, but the call does not say so.
 - **Quality saturation at 100** — most CNV callers report a ~0-100 phred-like scale; higher values clamp down to 1.0.
 - **Rarity placeholder 1.0** — no CNV frequency source wired.
 
@@ -362,7 +371,7 @@ bugs:
 | `compare.test.ts` | 12 tests — partition ordering, pin interactions, tie-breakers, null handling |
 | `score-snv.test.ts` | 11 tests — every branch (HIGH/MOD/LOW/MODIFIER/null, CADD null/saturation, AF null/common/rare, ClinVar P/LP/null) |
 | `score-sv.test.ts` | 9 tests — precise/imprecise, length buckets, null VAF, ClinVar |
-| `score-cnv.test.ts` | 10 tests — every CN bucket (0/1/2/3/6/null), quality null/normal/clamp |
+| `score-cnv.test.ts` | every CN bucket (0/1/2/3/6/null), DEL/DUP without CN, chrX/chrY by sex, quality null/normal/clamp |
 | `score-str.test.ts` | 9 tests — pathologic/intermediate/normal/null, known/unknown/empty disease |
 
 Plus the ShortlistService integration test
@@ -419,11 +428,9 @@ Every tunable constant in one table. Source:
 | Config path | Value | Purpose |
 |---|---|---|
 | `cnv.homozygousDeletionCnCutoff` | `0` | CN ≤ this → homozygous deletion |
-| `cnv.heterozygousDeletionCn` | `1` | CN === this → het deletion |
-| `cnv.duplicationCnCutoff` | `3` | CN ≥ this → duplication/gain |
 | `cnv.homozygousDeletionImpact` | `1.0` | Impact for CN ≤ 0 |
-| `cnv.partialLossOrGainImpact` | `0.66` | Impact for CN === 1 or ≥ 3 |
-| `cnv.neutralOrUnknownImpact` | `0` | Impact for CN === 2 or null |
+| `cnv.partialLossOrGainImpact` | `0.66` | Impact for any other CN that is not the normal one, or a DEL/DUP without CN |
+| `cnv.neutralOrUnknownImpact` | `0` | Impact for the normal CN of the locus, or an unknown one |
 | `cnv.qualitySaturationCeiling` | `100` | Quality saturation point |
 | `cnv.rarityPlaceholder` | `1.0` | Rarity (no CNV freq source) |
 

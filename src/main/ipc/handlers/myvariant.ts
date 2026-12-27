@@ -1,28 +1,26 @@
 import { wrapHandler } from '../errorHandler'
 import type { HandlerDependencies } from '../types'
-import {
-  MyVariantApiClient,
-  buildMyVariantHgvs,
-  resolveMyVariantAssembly
-} from '../../services/api/MyVariantApiClient'
-import { ApiCache } from '../../services/api/ApiCache'
+import { MyVariantApiClient, resolveMyVariantAssembly } from '../../services/api/MyVariantApiClient'
+import { SessionApiCache } from '../../services/api/SessionApiCache'
+import { OFFLINE_WITHOUT_CACHE } from '../../services/api/offline-result'
 import { networkStatus } from '../../services/network/NetworkStatus'
 import { VariantCoordsSchema } from '../../../shared/types/ipc-schemas'
+import type { MyVariantFetchResult } from '../../../shared/types/api-enrichment'
 import { mainLogger } from '../../services/MainLogger'
 
 /**
  * MyVariant.info IPC handlers
- * Channels: myvariant:fetch, myvariant:clearCache
+ * Channel: myvariant:fetch
  */
 
 // Singleton instances - lazy initialization
 let myVariantClient: MyVariantApiClient | null = null
-let apiCache: ApiCache | null = null
+let apiCache: SessionApiCache | null = null
 
 export function registerMyVariantHandlers({ ipcMain, getDb }: HandlerDependencies): void {
   function getMyVariantClient(): MyVariantApiClient {
     if (!myVariantClient) {
-      apiCache = new ApiCache(() => getDb().database)
+      apiCache = new SessionApiCache(getDb)
       myVariantClient = new MyVariantApiClient(apiCache)
     }
     return myVariantClient
@@ -42,7 +40,7 @@ export function registerMyVariantHandlers({ ipcMain, getDb }: HandlerDependencie
       alt: unknown,
       genomeBuild?: unknown
     ) => {
-      return wrapHandler(async () => {
+      return wrapHandler(async (): Promise<MyVariantFetchResult> => {
         // ANTI-07: Runtime validation at IPC boundary
         const validated = VariantCoordsSchema.safeParse({ chr, pos, ref, alt, genomeBuild })
         if (!validated.success) {
@@ -57,33 +55,10 @@ export function registerMyVariantHandlers({ ipcMain, getDb }: HandlerDependencie
         const assembly = resolveMyVariantAssembly(validated.data.genomeBuild)
         const isOnline = networkStatus.getStatus()
 
-        // If offline, try to get cached data
+        // If offline, answer from the cache
         if (!isOnline) {
-          const hgvs = buildMyVariantHgvs(
-            validated.data.chr,
-            validated.data.pos,
-            validated.data.ref,
-            validated.data.alt
-          )
-          const cacheKey = `myvariant:${assembly}:${hgvs}`
-          const cached = client.getCached(cacheKey)
-
-          if (cached) {
-            return {
-              success: true,
-              scores: client.extractScores(cached.data),
-              cacheInfo: {
-                cached: true,
-                cachedAt: cached.createdAt
-              }
-            }
-          }
-
-          return {
-            success: false,
-            error: 'No network connection and no cached data available',
-            offline: true
-          }
+          const { chr, pos, ref, alt } = validated.data
+          return (await client.cachedScores(chr, pos, ref, alt, assembly)) ?? OFFLINE_WITHOUT_CACHE
         }
 
         // Online - fetch normally
@@ -97,16 +72,4 @@ export function registerMyVariantHandlers({ ipcMain, getDb }: HandlerDependencie
       })
     }
   )
-
-  /**
-   * Clear myvariant cache
-   */
-  ipcMain.handle('myvariant:clearCache', async () => {
-    return wrapHandler(async () => {
-      if (myVariantClient) {
-        myVariantClient.clearCache()
-      }
-      return { success: true }
-    })
-  })
 }

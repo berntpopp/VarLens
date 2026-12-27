@@ -1,5 +1,6 @@
 import type { FieldOrigin } from '../config/import-fields.config'
 import type { BuildDetection } from '../genome/genome-build'
+import type { IgnoredFiles } from '../utils/importable-file'
 
 // Progress update for import callbacks
 export interface ProgressUpdate {
@@ -36,6 +37,8 @@ export interface ImportDataReport {
   afOutOfRange?: number
   /** Multi-allelic sites whose VEP CSQ could not be assigned to an ALT (#556). */
   csqAmbiguousSites?: number
+  /** Rows that are not in the case and why, or that the case is empty; ready to show. */
+  warnings?: string[]
 }
 
 // Result of import operation
@@ -45,6 +48,8 @@ export interface ImportResult extends ImportDataReport {
   skipped: number
   errors: string[] // Summary error messages
   elapsed: number // Total time in ms
+  /** The import was cancelled; `caseId` is 0 unless the case was complete by then. */
+  cancelled?: boolean
 }
 
 // Raw variant row from columnar format (before mapping)
@@ -58,6 +63,16 @@ export interface DataDictionaries {
   transcript: Record<string, string> // Transcript ID -> name
   hpoSimScore: Record<string, number> // ID -> HPO similarity score
   moi: Record<string, string> // ID -> mode of inheritance abbreviation
+}
+
+/** The variant files of a ZIP archive, extracted for a batch import. */
+export interface ZipExtraction {
+  files: string[]
+  errors: string[]
+  /** Entries left out because they are not variant files. */
+  ignored: IgnoredFiles
+  /** Names the temporary directory for `cleanupZipTemp`. */
+  extractionId: string
 }
 
 // Batch import types
@@ -152,4 +167,6 @@ export interface FormatInfo {
   caseKey: string
   /** For columnar: whether data/header are wrapped under caseKey (default true) */
   wrapped?: boolean
+  /** `caseKey` was chosen by the user: its variants are read, and no others are missed. */
+  sampleChosen?: boolean
 }

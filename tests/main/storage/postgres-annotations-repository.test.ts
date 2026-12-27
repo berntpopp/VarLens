@@ -117,7 +117,9 @@ describe('PostgresAnnotationsRepository', () => {
     const spec = query.mock.calls[1][0] as { text: string; values: unknown[] }
     const sql = spec.text
     const params = spec.values
-    expect(sql).toContain('ON CONFLICT (chr, pos, ref, alt, genome_build) DO UPDATE')
+    expect(sql).toContain(
+      'ON CONFLICT (chr, pos, "public"."allele_key"(ref, alt), genome_build) DO UPDATE'
+    )
     expect(sql).toContain('"public"."variant_annotations"')
     expect(sql).not.toContain('unsupported_field')
     expect(params).toStrictEqual([
@@ -1526,12 +1528,14 @@ describe.skipIf(!RUN)('annotation-flag write-hooks — Sprint A C5a', () => {
         acmg_classification: 'Benign',
         user_name: 'analyst-b'
       })
+      // Handled from the start: it may reject while pWriteA is still awaited.
+      const refusedB = expect(pWriteB).rejects.toBeInstanceOf(InvalidParametersError)
       await waitForAdvisoryWaiters(2)
 
       await probe.query('COMMIT')
 
       await expect(pWriteA).resolves.toBeDefined()
-      await expect(pWriteB).rejects.toBeInstanceOf(InvalidParametersError)
+      await refusedB
 
       // 2. Cross-pool batch vs single-row under summary-lock + target-lock contention
       await monitor.query('BEGIN')

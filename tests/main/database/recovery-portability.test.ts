@@ -200,7 +200,7 @@ describe('recovery sidecar portability (openDatabase end-to-end)', () => {
     const sourceKeyId = keyStore.getKeyIdForPath(sourcePath)
     expect(sourceKeyId).not.toBeNull()
     if (sourceKeyId === null) throw new Error('expected source key')
-    expect(keyStore.setPassphrase(sourceKeyId, PASSPHRASE)).toMatchObject({ ok: true })
+    expect(await keyStore.setPassphrase(sourceKeyId, PASSPHRASE)).toMatchObject({ ok: true })
     await sourceManager.close()
 
     await createDatabase(
@@ -250,7 +250,9 @@ describe('recovery sidecar portability (openDatabase end-to-end)', () => {
     if (staleKeyId === null) throw new Error('expected stale managed key')
     const staleResolved = destinationKeyStore.resolveKeyForPath(stalePath)
     expect(staleResolved.ok).toBe(true)
-    expect(destinationKeyStore.setPassphrase(staleKeyId, PASSPHRASE)).toMatchObject({ ok: true })
+    expect(await destinationKeyStore.setPassphrase(staleKeyId, PASSPHRASE)).toMatchObject({
+      ok: true
+    })
     await staleManager.close()
 
     await createDatabase({ path: replacementPath }, () => replacementManager, sourceKeyStore)
@@ -259,7 +261,9 @@ describe('recovery sidecar portability (openDatabase end-to-end)', () => {
     if (replacementKeyId === null) throw new Error('expected replacement managed key')
     const replacementResolved = sourceKeyStore.resolveKeyForPath(replacementPath)
     expect(replacementResolved.ok).toBe(true)
-    expect(sourceKeyStore.setPassphrase(replacementKeyId, PASSPHRASE)).toMatchObject({ ok: true })
+    expect(await sourceKeyStore.setPassphrase(replacementKeyId, PASSPHRASE)).toMatchObject({
+      ok: true
+    })
     replacementManager
       .getCurrent()
       .database.exec('CREATE TABLE restored_marker (label TEXT NOT NULL)')

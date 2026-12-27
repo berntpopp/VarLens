@@ -31,17 +31,24 @@ function normalizeSchemaForOpenApi(schema: unknown): unknown {
   return normalized
 }
 
-export function toOpenApiJsonSchema(schema: z.ZodType): JsonSchema {
-  const jsonSchema = z.toJSONSchema(schema, { target: 'draft-7' }) as JsonSchema
+/** `io`: what a client sends (`input`) may leave out more than what the server answers. */
+export function toOpenApiJsonSchema(
+  schema: z.ZodType,
+  io: 'input' | 'output' = 'output'
+): JsonSchema {
+  const jsonSchema = z.toJSONSchema(schema, { target: 'draft-7', io }) as JsonSchema
   delete jsonSchema.$schema
   return normalizeSchemaForOpenApi(jsonSchema) as JsonSchema
 }
 
-function jsonContent(schema: z.ZodType): Record<string, unknown> {
+function jsonContent(
+  schema: z.ZodType,
+  io: 'input' | 'output' = 'output'
+): Record<string, unknown> {
   return {
     content: {
       'application/json': {
-        schema: toOpenApiJsonSchema(schema)
+        schema: toOpenApiJsonSchema(schema, io)
       }
     }
   }
@@ -96,7 +103,7 @@ export function dispatcherMethodOperation(options: {
     post: {
       tags: [options.tag],
       summary: options.summary,
-      requestBody: jsonContent(options.body),
+      requestBody: jsonContent(options.body, 'input'),
       responses: {
         200: {
           description: 'OK',

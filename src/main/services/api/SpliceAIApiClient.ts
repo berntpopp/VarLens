@@ -13,7 +13,7 @@ import Bottleneck from 'bottleneck'
 import { bareContig } from '../../../shared/utils/contig'
 import { canonicalGenomeBuildId } from '../../../shared/config/genome-builds.config'
 import { z } from 'zod'
-import { ApiCache } from './ApiCache'
+import type { ResponseCache } from './ApiCache'
 import { mainLogger } from '../MainLogger'
 import { API_CONFIG } from '../../../shared/config'
 import { apiFetch } from './http-fetch'
@@ -99,14 +99,18 @@ export interface SpliceAIFetchError {
 
 export type SpliceAIResult = SpliceAIFetchResult | SpliceAIFetchError
 
+function spliceAiCacheKey(assembly: '38' | '37', variantId: string): string {
+  return `spliceai:${assembly}:${variantId}`
+}
+
 export class SpliceAIApiClient {
-  private cache: ApiCache
+  private cache: ResponseCache
   private limiter: Bottleneck
   // Broad Institute's public SpliceAI API on Google Cloud Run
   private readonly baseUrl38 = 'https://spliceai-38-xwkwwwxdwq-uc.a.run.app'
   private readonly baseUrl37 = 'https://spliceai-37-xwkwwwxdwq-uc.a.run.app'
 
-  constructor(cache: ApiCache) {
+  constructor(cache: ResponseCache) {
     this.cache = cache
 
     // Courtesy rate limiting - 5 req/sec
@@ -147,32 +151,10 @@ export class SpliceAIApiClient {
 
     // Format: 17-43092919-G-A
     const variantId = buildSpliceAiVariantId(chr, pos, ref, alt)
-    const cacheKey = `spliceai:${assembly}:${variantId}`
+    const cacheKey = spliceAiCacheKey(assembly, variantId)
 
-    // Check cache first
-    const cached = this.cache.get(cacheKey)
-    if (cached) {
-      try {
-        const data = SpliceAIResponseSchema.parse(JSON.parse(cached.data))
-        const scores = this.extractScores(data)
-        if (scores) {
-          return {
-            success: true,
-            scores,
-            cacheInfo: {
-              cached: true,
-              cachedAt: cached.createdAt
-            }
-          }
-        }
-      } catch (e) {
-        mainLogger.warn(
-          `Corrupted SpliceAI cache entry for ${cacheKey}: ` +
-            (e instanceof Error ? e.message : String(e)),
-          'api'
-        )
-      }
-    }
+    const cached = await this.cachedScores(chr, pos, ref, alt, assembly)
+    if (cached !== null) return cached
 
     try {
       const rawResponse = await this.limiter.schedule(() => this.makeRequest(variantId, assembly))
@@ -285,21 +267,25 @@ export class SpliceAIApiClient {
     }
   }
 
-  /**
-   * Get cached response
-   */
-  getCached(cacheKey: string): { data: SpliceAIResponse; createdAt: number } | null {
-    const cached = this.cache.get(cacheKey)
+  /** The stored scores of a variant, or null; same result shape as a fresh lookup. */
+  async cachedScores(
+    chr: string,
+    pos: number,
+    ref: string,
+    alt: string,
+    assembly: '38' | '37' = '38'
+  ): Promise<SpliceAIFetchResult | null> {
+    const cacheKey = spliceAiCacheKey(assembly, buildSpliceAiVariantId(chr, pos, ref, alt))
+    const cached = await this.cache.get(cacheKey)
     if (!cached) return null
 
     try {
-      const data = SpliceAIResponseSchema.parse(JSON.parse(cached.data))
-      return { data, createdAt: cached.createdAt }
+      const scores = this.extractScores(SpliceAIResponseSchema.parse(JSON.parse(cached.data)))
+      if (scores === null) return null
+      return { success: true, scores, cacheInfo: { cached: true, cachedAt: cached.createdAt } }
     } catch (e) {
       mainLogger.warn(
-        'Corrupted SpliceAI cache entry for ' +
-          cacheKey +
-          ': ' +
+        `Corrupted SpliceAI cache entry for ${cacheKey}: ` +
           (e instanceof Error ? e.message : String(e)),
         'api'
       )
@@ -307,7 +293,7 @@ export class SpliceAIApiClient {
     }
   }
 
-  clearCache(): void {
-    this.cache.clearByPrefix('spliceai:')
+  async clearCache(): Promise<void> {
+    await this.cache.clearByPrefix('spliceai:')
   }
 }

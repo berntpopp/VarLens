@@ -4,29 +4,22 @@
  * Checks that:
  * 1. All empty values display as '--' (not '-', '—', or 'N/A')
  * 2. No inconsistent placeholders appear in variant or cohort tables
- * 3. Sorting by a column with null values places nulls at the bottom
  *
  * Run with: npx playwright test tests/e2e/empty-values.e2e.ts
  */
 import {
   test,
   expect,
-  _electron as electron,
   type ElectronApplication,
   type Page
 } from '@playwright/test'
+import { launchSeededApp } from './helpers/seeded-app'
 
 let app: ElectronApplication
 let window: Page
 
 test.beforeAll(async () => {
-  app = await electron.launch({
-    args: ['./out/main/index.js'],
-    env: {
-      ...process.env,
-      NODE_ENV: 'production'
-    }
-  })
+  app = await launchSeededApp('cases')
   window = await app.firstWindow()
   await window.waitForSelector('.v-application', { timeout: 15000 })
 
@@ -92,87 +85,6 @@ test('variant table uses consistent "--" for empty values', async ({}, testInfo)
   console.log(`Variant table: '--'=${doubleDashCount} cells found`)
 
   await window.screenshot({ path: testInfo.outputPath('02-empty-values-check.png') })
-})
-
-// eslint-disable-next-line no-empty-pattern
-test('sorting a column places null values last', async ({}, testInfo) => {
-  const table = window.locator('.v-data-table')
-  if ((await table.count()) === 0) {
-    test.skip(true, 'No variant table visible')
-    return
-  }
-
-  // Find CADD column header
-  const caddHeader = window.locator('table th').filter({ hasText: /CADD/ })
-  if ((await caddHeader.count()) === 0) {
-    test.skip(true, 'CADD column not visible')
-    return
-  }
-
-  // Click to sort ascending
-  await caddHeader.click()
-  await window.waitForTimeout(1500)
-
-  // Find CADD column index
-  const headers = window.locator('table th')
-  const headerCount = await headers.count()
-  let caddIndex = -1
-  for (let i = 0; i < headerCount; i++) {
-    const text = await headers.nth(i).textContent()
-    if (text && text.includes('CADD')) {
-      caddIndex = i
-      break
-    }
-  }
-
-  if (caddIndex === -1) {
-    test.skip(true, 'Could not find CADD column index')
-    return
-  }
-
-  const rows = window.locator('table tbody tr')
-  const rowCount = await rows.count()
-  if (rowCount < 3) {
-    test.skip(true, 'Not enough rows to verify sort')
-    return
-  }
-
-  // Collect CADD values and check that nulls ('--') are at the end
-  const values: string[] = []
-  for (let i = 0; i < rowCount; i++) {
-    const val = (await rows.nth(i).locator('td').nth(caddIndex).textContent())?.trim() ?? ''
-    values.push(val)
-  }
-
-  const firstNullIndex = values.indexOf('--')
-  if (firstNullIndex >= 0) {
-    // All values after the first '--' should also be '--'
-    for (let i = firstNullIndex; i < values.length; i++) {
-      expect(values[i], `Row ${i}: nulls should be contiguous at the end`).toBe('--')
-    }
-  }
-
-  await window.screenshot({ path: testInfo.outputPath('03-sort-asc.png') })
-
-  // Click again for descending
-  await caddHeader.click()
-  await window.waitForTimeout(1500)
-
-  // Re-check — nulls should still be at the end in descending sort
-  const descValues: string[] = []
-  for (let i = 0; i < rowCount; i++) {
-    const val = (await rows.nth(i).locator('td').nth(caddIndex).textContent())?.trim() ?? ''
-    descValues.push(val)
-  }
-
-  const firstNullDesc = descValues.indexOf('--')
-  if (firstNullDesc >= 0) {
-    for (let i = firstNullDesc; i < descValues.length; i++) {
-      expect(descValues[i], `Row ${i} desc: nulls should be contiguous at the end`).toBe('--')
-    }
-  }
-
-  await window.screenshot({ path: testInfo.outputPath('04-sort-desc.png') })
 })
 
 // eslint-disable-next-line no-empty-pattern

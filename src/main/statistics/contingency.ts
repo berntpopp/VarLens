@@ -7,8 +7,10 @@
  */
 import { calledAlleleCount, genotypeCallKey } from '../../shared/utils/genotype'
 import type {
+  GeneCarrierCounts,
   GeneContingencyData,
-  SampleBurdenData,
+  PackedGene,
+  RunSample,
   SiteExclusionCounts,
   SiteExclusionReason
 } from './types'
@@ -196,13 +198,7 @@ function carrierCounts(
   sites: Site[],
   groupA_ids: number[],
   groupB_ids: number[]
-): Pick<
-  GeneContingencyData,
-  | 'groupA_carrier_count'
-  | 'groupA_non_carrier_count'
-  | 'groupB_carrier_count'
-  | 'groupB_non_carrier_count'
-> {
+): Omit<GeneCarrierCounts, 'gene_symbol' | 'sites_excluded'> {
   const carriers = new Set<number>()
   for (const { calls } of sites) {
     for (const [caseId, data] of calls) if ((data.dosage ?? 0) > 0) carriers.add(caseId)
@@ -230,41 +226,68 @@ function meanCadd(calls: CaseCalls, allIds: number[]): number | null {
   return count > 0 ? sum / count : null
 }
 
-function geneSamples(
+function packSites(
   sites: Site[],
   allIds: number[],
-  frequencyIds: number[],
-  groupASet: Set<number>,
+  frequencyIds: number[]
+): Pick<PackedGene, 'variant_mafs' | 'variant_cadds' | 'calls'> {
+  const sampleIndex = new Map(allIds.map((id, index) => [id, index]))
+  const calls: number[] = []
+  sites.forEach((site, siteIndex) => {
+    for (const [caseId, { dosage }] of site.calls) {
+      if (dosage !== null && dosage > 0) calls.push(sampleIndex.get(caseId)!, siteIndex, dosage)
+    }
+  })
+  return {
+    // ALT allele frequency p; computeWeight takes the weight at min(p, 1 - p).
+    variant_mafs: sites.map((site) => Math.max(site.frequency, 1e-8)),
+    variant_cadds: sites.map((site) => meanCadd(site.calls, frequencyIds)),
+    calls: Uint32Array.from(calls)
+  }
+}
+
+/** Group and covariates of the selected samples, group A first: the sample order of every gene. */
+export function runSamples(
+  groupA_ids: number[],
+  groupB_ids: number[],
   covariateMap: Map<number, number[]>
-): SampleBurdenData[] {
-  // ALT allele frequency p; computeWeight takes the weight at min(p, 1 - p).
-  const variantMafs = sites.map((site) => Math.max(site.frequency, 1e-8))
-  const variantCadds = sites.map((site) => meanCadd(site.calls, frequencyIds))
-  return allIds.map((caseId) => ({
-    group: groupASet.has(caseId) ? 1 : 0,
-    dosages: sites.map((site) => site.calls.get(caseId)?.dosage ?? 0),
-    variant_mafs: variantMafs,
-    variant_cadds: variantCadds,
-    covariate_values: covariateMap.get(caseId) ?? []
-  }))
+): RunSample[] {
+  const samples = (ids: number[], group: 0 | 1): RunSample[] =>
+    ids.map((id) => ({ group, covariate_values: covariateMap.get(id) ?? [] }))
+  return [...samples(groupA_ids, 1), ...samples(groupB_ids, 0)]
+}
+
+/** The per-sample inputs of one gene. A sample without a call at a site has dosage 0 there. */
+export function expandGene(gene: PackedGene, samples: RunSample[]): GeneContingencyData {
+  const { variant_mafs, variant_cadds, calls, ...counts } = gene
+  const dosages = samples.map(() => new Array<number>(variant_mafs.length).fill(0))
+  for (let i = 0; i < calls.length; i += 3) dosages[calls[i]][calls[i + 1]] = calls[i + 2]
+  return {
+    ...counts,
+    samples: samples.map((sample, i) => ({
+      ...sample,
+      dosages: dosages[i],
+      variant_mafs,
+      variant_cadds
+    }))
+  }
 }
 
 /**
  * Group the stored rows by gene → site → case and build the per-gene carrier
- * table plus per-sample burden inputs. A site with a missing dosage in any
- * selected sample is used for no sample; nothing is imputed.
+ * table plus the burden inputs. A site with a missing dosage in any selected
+ * sample is used for no sample; nothing is imputed.
  */
-export function buildGeneContingencyData(
+export function packGenes(
   rows: AssociationVariantRow[],
   groupA_ids: number[],
   groupB_ids: number[],
   covariateMap: Map<number, number[]>
-): GeneContingencyData[] {
+): PackedGene[] {
   const allIds = [...groupA_ids, ...groupB_ids]
-  const groupASet = new Set(groupA_ids)
   const testedIds = allIds.filter((id) => hasCompleteCovariates(covariateMap.get(id) ?? []))
   const frequencyIds = testedIds.length > 0 ? testedIds : allIds
-  const results: GeneContingencyData[] = []
+  const results: PackedGene[] = []
   for (const [geneSymbol, variantMap] of groupRows(rows)) {
     // Frequencies and weights describe the samples the regression tests (burden.ts).
     const { sites, sites_excluded } = eligibleSites(variantMap, allIds, frequencyIds)
@@ -272,7 +295,7 @@ export function buildGeneContingencyData(
       gene_symbol: geneSymbol,
       ...carrierCounts(sites, groupA_ids, groupB_ids),
       sites_excluded,
-      samples: geneSamples(sites, allIds, frequencyIds, groupASet, covariateMap)
+      ...packSites(sites, allIds, frequencyIds)
     })
   }
   return results

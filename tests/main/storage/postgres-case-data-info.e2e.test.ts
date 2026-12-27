@@ -136,6 +136,23 @@ describe.skipIf(!RUN)('Postgres case_data_info writers — real instance', () =>
     })
     await repo.finishProvisionalImport(client as never, provisional.caseId, 'c.vcf.gz', 'vcf')
     expect(await dataInfo(provisional.caseId)).toMatchObject({ import_file_name: 'c.vcf.gz' })
+
+    // As on SQLite, provenance that is already there is kept.
+    const second = await repo.beginProvisionalImport(client as never, {
+      caseName: 'provisional-case-2',
+      filePath: '/tmp/d.vcf.gz',
+      fileSize: 1,
+      genomeBuild: 'GRCh38'
+    })
+    await client.query(
+      `INSERT INTO "${schema}"."case_data_info"
+         (case_id, import_file_name, import_file_type, created_at, updated_at)
+       VALUES ($1, 'first.vcf.gz', 'vcf', 1, 1)
+       ON CONFLICT (case_id) DO UPDATE SET import_file_name = 'first.vcf.gz'`,
+      [second.caseId]
+    )
+    await repo.finishProvisionalImport(client as never, second.caseId, 'd.vcf.gz', 'vcf')
+    expect(await dataInfo(second.caseId)).toMatchObject({ import_file_name: 'first.vcf.gz' })
   })
 
   it('metadata upsert creates then updates the row without losing provenance', async () => {

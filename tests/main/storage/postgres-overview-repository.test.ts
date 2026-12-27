@@ -27,6 +27,20 @@ describe('PostgresOverviewRepository', () => {
       if (sql.includes('"cohort_gene_summary"') && sql.includes('AS genes_with_variants')) {
         return { rows: [{ genes_with_variants: '4' }] }
       }
+      if (sql.includes('"variant_annotations"')) {
+        return {
+          rows: [
+            {
+              starred_variants: '6',
+              pathogenic: '1',
+              likely_pathogenic: '2',
+              vus: '3',
+              likely_benign: '4',
+              benign: '5'
+            }
+          ]
+        }
+      }
       if (sql.includes('FROM "public"."cases" c')) {
         return {
           rows: [
@@ -79,13 +93,13 @@ describe('PostgresOverviewRepository', () => {
         unique_variants: 8,
         avg_variants_per_case: 5,
         genes_with_variants: 4,
-        starred_variants: 0,
+        starred_variants: 6,
         acmg_counts: {
-          pathogenic: 0,
-          likely_pathogenic: 0,
-          vus: 0,
-          likely_benign: 0,
-          benign: 0
+          pathogenic: 1,
+          likely_pathogenic: 2,
+          vus: 3,
+          likely_benign: 4,
+          benign: 5
         }
       },
       cases: [

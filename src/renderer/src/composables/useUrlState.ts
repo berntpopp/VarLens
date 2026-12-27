@@ -25,7 +25,12 @@ import {
   watch,
   type ComputedRef
 } from 'vue'
-import type { LocationQuery, LocationQueryRaw, Router } from 'vue-router'
+import type {
+  LocationQuery,
+  LocationQueryRaw,
+  RouteLocationNormalizedLoaded,
+  Router
+} from 'vue-router'
 import { VIEW_STATE_KEYS } from '../utils/url-state/view-state-memory'
 
 export type ViewRoute = 'case' | 'cohort'
@@ -75,6 +80,36 @@ function currentRoute(): ViewRoute | null {
   return name === 'case' || name === 'cohort' ? name : null
 }
 
+/** The route that still shows a view of a database that is not open any more. */
+let outdatedRoute: RouteLocationNormalizedLoaded | null = null
+/** Rises with every database that is left; a restore of an earlier one stops. */
+let databasesLeft = 0
+
+function currentQuery(target: Router): LocationQuery {
+  const route = target.currentRoute.value
+  return route === outdatedRoute ? {} : route.query
+}
+
+/**
+ * Another database was opened. Its case, tag, panel and family ids are others
+ * than those in the URL, in the bindings of the views (which the shell mounts
+ * anew) and in a restore or a write under way: none of that is applied again.
+ */
+export function leaveUrlState(): void {
+  if (router === null) return
+  databasesLeft++
+  for (const b of bindings) if (b.key !== 'case') bindings.delete(b)
+  const route = router.currentRoute.value
+  const target = { path: '/case', query: {} }
+  const { fullPath } = router.resolve(target)
+  if (route.fullPath !== fullPath) {
+    outdatedRoute = route
+    selfNavigations.add(fullPath)
+  }
+  // Also from `/case` itself: a navigation under way is called off.
+  void router.replace(target).catch(() => undefined)
+}
+
 function queryValue(query: LocationQuery, key: string): string | undefined {
   const raw = query[key]
   const value = Array.isArray(raw) ? raw[0] : raw
@@ -101,7 +136,8 @@ function flushWrites(): void {
     if (usePush) settling.value--
   }
   const route = currentRoute()
-  if (router === null || route === null || restoring > 0) {
+  const isLeaving = router?.currentRoute.value === outdatedRoute
+  if (router === null || route === null || restoring > 0 || isLeaving) {
     settled()
     return
   }
@@ -152,7 +188,8 @@ function scheduleWrite(binding: UrlParamBinding): void {
 async function restoreFromRoute(): Promise<void> {
   const route = currentRoute()
   if (router === null || route === null) return
-  const query = router.currentRoute.value.query
+  const database = databasesLeft
+  const query = currentQuery(router)
   const ordered = [...bindings]
     .filter((b) => b.route === route)
     .sort((a, b) => a.priority - b.priority)
@@ -166,6 +203,7 @@ async function restoreFromRoute(): Promise<void> {
       // run before the next binding applies on top of them.
       await nextTick()
       await nextTick()
+      if (database !== databasesLeft) return
     }
   } finally {
     restoring--
@@ -196,7 +234,7 @@ export function useUrlParam(binding: UrlParamBinding): void {
 
   // Restore on registration (reload / deep link): URL wins over defaults.
   if (router !== null && currentRoute() === binding.route) {
-    const value = queryValue(router.currentRoute.value.query, binding.key)
+    const value = queryValue(currentQuery(router), binding.key)
     if (value !== undefined && value !== binding.read()) {
       // Deferred a microtask: the owner may still be mid-setup.
       restoring++
@@ -243,7 +281,7 @@ export function useViewStatePending(route: ViewRoute): ComputedRef<boolean> {
   return computed(() => {
     if (router === null || currentRoute() !== route) return false
     if (settling.value > 0) return true
-    const query = router.currentRoute.value.query
+    const query = currentQuery(router)
     return VIEW_STATE_KEYS.some(
       (key) =>
         queryValue(query, key) !== undefined &&
@@ -256,6 +294,7 @@ export function useViewStatePending(route: ViewRoute): ComputedRef<boolean> {
 export function _resetUrlStateForTesting(): void {
   bindings.clear()
   router = null
+  outdatedRoute = null
   restoring = 0
   settling.value = 0
   flushScheduled = false

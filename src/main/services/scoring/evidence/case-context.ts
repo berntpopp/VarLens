@@ -80,8 +80,6 @@ export interface DerivedFields {
 }
 
 export type CaseAlleleLookup = DerivedFields
-export const lookupCaseContext = (ctx: GeneContext, row: LightRow): DerivedFields =>
-  ctx.derived(row)
 
 export interface GeneContext {
   info: CaseInfo

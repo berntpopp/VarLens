@@ -191,7 +191,7 @@ function addInheritanceFilters(
   }
 
   if (modes.includes('candidate_compound_het')) {
-    conditions.push(candidateCompoundHetSql('v', qualifyingRowsSql()))
+    conditions.push(candidateCompoundHetSql('v', qualifyingRowsSql(), 'postgres'))
   }
 
   // Bound only when a trio mode reads them: PostgreSQL rejects a parameter
@@ -253,7 +253,7 @@ function addTrioInheritanceFilters(
   }
   if (modes.includes('autosomal_recessive')) conditions.push(autosomalRecessiveSql(trio, 'v'))
   if (modes.includes('compound_het')) {
-    conditions.push(`(v.id IN (${compoundHetPairIdsSql(trio, qualifyingRowsSql())}))`)
+    conditions.push(`(v.id IN (${compoundHetPairIdsSql(trio, qualifyingRowsSql(), 'postgres')}))`)
   }
   if (modes.includes('autosomal_dominant')) conditions.push(autosomalDominantSql(trio, 'v'))
   if (modes.includes('x_recessive')) conditions.push(xRecessiveSql(trio, 'v'))

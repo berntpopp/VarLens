@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
 import { CaseIdSchema } from '../../types/ipc-schemas'
+import { identifierSchema } from './identifier'
 
 // Argument schemas shared by the desktop IPC handlers and the web dispatcher.
 export const CohortIdSchema = z.number().int().positive()
@@ -41,7 +42,7 @@ export const HpoTermFlagsSchema = z
 
 export const HpoTermAssignSchema = z.object({
   caseId: CaseIdSchema,
-  hpoId: z.string().min(1),
+  hpoId: identifierSchema('The HPO ID'),
   hpoLabel: z.string().min(1),
   flags: HpoTermFlagsSchema.optional()
 })
@@ -65,7 +66,7 @@ export const DataInfoUpsertSchema = z.object({
 
 export const ExternalIdUpsertSchema = z.object({
   caseId: CaseIdSchema,
-  idType: z.string().min(1),
+  idType: identifierSchema('The type of the external ID'),
   idValue: z.string().min(1)
 })
 

@@ -46,6 +46,10 @@
               shortlist apply the same panel regions.
             </div>
           </template>
+          <div v-else-if="warning.kind === 'empty'" class="text-caption mt-2">
+            The table shows the variants of all genes, and so do exports and the shortlist. Add
+            genes to the panel, or clear the panel filter.
+          </div>
           <div v-else class="text-caption mt-2">
             Some panel genes may not be applied to this table. Reload the view to check again.
           </div>

@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { DatabaseService } from '../../../../src/main/database/DatabaseService'
 import type { GeneReferenceDb } from '../../../../src/main/database/GeneReferenceDb'
-import { generateBedContent } from '../../../../src/main/ipc/handlers/panels-logic'
+import { generateBedContentForSession } from '../../../../src/main/ipc/handlers/panels-session'
+import { SqliteStorageSession } from '../../../../src/main/storage/sqlite/SqliteStorageSession'
 
 describe('panel BED export — chromosome names', () => {
   let db: DatabaseService
@@ -22,8 +23,9 @@ describe('panel BED export — chromosome names', () => {
   it.each([
     ['GRCh38', 'chr17'],
     ['GRCh37', '17']
-  ])('%s regions use the build reference names (%s)', (assembly, chr) => {
-    const { lines } = generateBedContent(panelId, assembly, 0, () => db, geneRef)
+  ])('%s regions use the build reference names (%s)', async (assembly, chr) => {
+    const session = new SqliteStorageSession({ databaseService: db, dbPool: null })
+    const { lines } = await generateBedContentForSession(session, panelId, assembly, 0, geneRef)
     expect(lines[1]).toBe(`${chr}\t99\t200\tG1`)
   })
 })
