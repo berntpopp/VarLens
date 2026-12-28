@@ -160,9 +160,12 @@ describe('semantic theme tokens', () => {
   it('selected inheritance chips are readable (their fill and text come from Vuetify)', () => {
     const css = readFileSync('node_modules/vuetify/dist/vuetify.css', 'utf8')
     for (const { mode, color } of Object.values(INHERITANCE_MODE_META)) {
-      const rule = (property: string): string | undefined =>
-        new RegExp(`\\.bg-${color} \\{\\s*${property}: (#\\w+)`).exec(css)?.[1]
-      const [fill, text] = [rule('background-color'), rule('color')]
+      const block = new RegExp(`\\.bg-${color}\\s*\\{([^}]*)\\}`).exec(css)?.[1]
+      const prop = (property: string): string | undefined =>
+        block === undefined
+          ? undefined
+          : new RegExp(`(?:^|[;\\s])${property}:\\s*(#\\w+)`).exec(block)?.[1]
+      const [fill, text] = [prop('background-color'), prop('color')]
       if (fill === undefined || text === undefined)
         throw new Error(`${color} is not a Vuetify colour`)
       expect(Color.contrast(fill, text, 'WCAG21'), mode).toBeGreaterThanOrEqual(4.5)
