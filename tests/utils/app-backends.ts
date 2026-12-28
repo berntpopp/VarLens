@@ -262,6 +262,9 @@ async function stubEventSource(): Promise<{ restore: () => void }> {
 export async function startWeb(): Promise<AppBackend> {
   await bundleWorkers({ 'postgres-import-worker.js': 'src/main/workers/postgres-import-worker.ts' })
   const uploads = mkdtempSync(join(tmpdir(), 'varlens-web-uploads-'))
+  if (process.resourcesPath === undefined) {
+    Object.defineProperty(process, 'resourcesPath', { value: uploads, configurable: true })
+  }
   vi.stubEnv('VARLENS_WEB_UPLOAD_DIR', uploads)
   vi.stubEnv('VARLENS_LOG_LEVEL', 'silent')
   const driver = await startWebDriver()

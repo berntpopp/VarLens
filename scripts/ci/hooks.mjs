@@ -138,6 +138,8 @@ if (isMain) {
     else throw new Error('Usage: node scripts/ci/hooks.mjs install|pre-push [remote]')
   } catch (error) {
     process.stderr.write(`${error.message}\n`)
+    if (error.output) process.stderr.write(`${error.output}\n`)
+    if (error.logFile) process.stderr.write(`Full log: ${error.logFile}\n`)
     process.exitCode = 1
   }
 }
