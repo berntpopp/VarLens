@@ -35,10 +35,11 @@ export interface GenomeBuildDef {
     mitoAliases: readonly string[]
   }
   /**
-   * External-link placeholders: `{build_ucsc}`, `{dataset_gnomad}`, and the
-   * UCSC name of this build's rCRS mitochondrion (`{chr_ucsc}` of MT).
+   * External-link placeholders: `{build_ucsc}`, `{dataset_gnomad}`,
+   * `{ensembl_host}`, and the UCSC name of this build's rCRS mitochondrion
+   * (`{chr_ucsc}` of MT).
    */
-  links?: { ucscDb: string; gnomadDataset: string; ucscRcrsMito: string }
+  links?: { ucscDb: string; gnomadDataset: string; ucscRcrsMito: string; ensemblHost: string }
 }
 
 export const GENOME_BUILDS = [
@@ -59,7 +60,12 @@ export const GENOME_BUILDS = [
     ],
     mito: { chrM: 16_569, MT: 16_569 },
     naming: { primaryPrefix: 'chr', mito: 'chrM', mitoAliases: ['M', 'MT'] },
-    links: { ucscDb: 'hg38', gnomadDataset: 'gnomad_r4', ucscRcrsMito: 'chrM' },
+    links: {
+      ucscDb: 'hg38',
+      gnomadDataset: 'gnomad_r4',
+      ucscRcrsMito: 'chrM',
+      ensemblHost: 'www.ensembl.org'
+    },
     contigs: {
       1: 248_956_422,
       2: 242_193_529,
@@ -108,7 +114,12 @@ export const GENOME_BUILDS = [
     // hg19 chrM / M (NC_001807) is a different sequence: never renamed to MT.
     naming: { primaryPrefix: '', mito: 'MT', mitoAliases: ['MT'] },
     // hg19's chrM is NC_001807; its rCRS is chrMT (hg19.p13.plusMT).
-    links: { ucscDb: 'hg19', gnomadDataset: 'gnomad_r2_1', ucscRcrsMito: 'chrMT' },
+    links: {
+      ucscDb: 'hg19',
+      gnomadDataset: 'gnomad_r2_1',
+      ucscRcrsMito: 'chrMT',
+      ensemblHost: 'grch37.ensembl.org'
+    },
     contigs: {
       1: 249_250_621,
       2: 243_199_373,

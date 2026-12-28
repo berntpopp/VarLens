@@ -11,8 +11,15 @@ import { useExternalLinksStore, type ExternalLinkConfig } from '../stores/extern
 import { logService } from '../services/LogService'
 import { formatError } from '../utils/ipc-result'
 import { unwrapIpcResult } from '../../../shared/types/errors'
-import { resolveUrlTemplate, buildOmimUrl, type VariantLinkData } from '../utils/externalLinks'
-import type { Variant } from '../../../shared/types/api'
+import {
+  resolveLinkGenomeBuild,
+  resolveUrlTemplate,
+  buildOmimUrl,
+  toVariantLinkData,
+  type LinkSubject,
+  type VariantLinkData
+} from '../utils/externalLinks'
+import { buildGetter } from './annotation-scope'
 
 interface SnackbarState {
   visible: boolean
@@ -23,6 +30,7 @@ interface SnackbarState {
 export function useVariantLinks() {
   const { api } = useApiService()
   const linksStore = useExternalLinksStore()
+  const getBuild = buildGetter({})
 
   // Snackbar state for error feedback
   const snackbar = ref<SnackbarState>({
@@ -32,14 +40,7 @@ export function useVariantLinks() {
   })
 
   /** Extract link-relevant data from a variant row */
-  const getVariantLinkData = (item: Variant): VariantLinkData => ({
-    chr: item.chr,
-    pos: item.pos,
-    ref: item.ref,
-    alt: item.alt,
-    gene_symbol: item.gene_symbol ?? null,
-    mim_number: item.omim_mim_number ?? null
-  })
+  const getVariantLinkData = (item: LinkSubject): VariantLinkData => toVariantLinkData(item)
 
   /** Build OMIM entry URL from a MIM number */
   const buildOmimEntryUrl = (mimNumber: string | null): string | null => {
@@ -47,13 +48,20 @@ export function useVariantLinks() {
   }
 
   /** Resolve a link by ID for a given variant */
-  const resolveLink = (linkId: string, item: Variant): string | null => {
+  const resolveLink = (
+    linkId: string,
+    item: LinkSubject,
+    genomeBuild?: string | null
+  ): string | null => {
     const link = linksStore.enabledLinks.find((l) => l.id === linkId)
     if (link === undefined) return null
     return resolveUrlTemplate(
       link.urlTemplate,
       getVariantLinkData(item),
-      linksStore.genomeBuild,
+      resolveLinkGenomeBuild(
+        genomeBuild ?? item.genome_build ?? getBuild(),
+        linksStore.genomeBuild
+      ),
       link.requiredFields
     )
   }

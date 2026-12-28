@@ -11,9 +11,9 @@
       </v-card-title>
       <v-divider />
       <v-card-text>
-        <!-- Genome Build Selector -->
+        <!-- Fallback Genome Build Selector -->
         <div class="mb-4">
-          <div class="text-subtitle-2 text-medium-emphasis mb-2">Genome Build</div>
+          <div class="text-subtitle-2 text-medium-emphasis mb-2">Fallback Genome Build</div>
           <v-btn-toggle
             v-model="buildSelection"
             color="primary"
@@ -26,7 +26,7 @@
             <v-btn value="GRCh38" size="small">GRCh38</v-btn>
           </v-btn-toggle>
           <div class="text-caption text-medium-emphasis mt-1">
-            Affects build-dependent URLs (gnomAD dataset, UCSC db)
+            Used only when a case or variant has no genome build
           </div>
         </div>
 
@@ -161,10 +161,15 @@
                       <div><code>{ref}</code> - Reference allele (e.g., "A")</div>
                       <div><code>{alt}</code> - Alternate allele (e.g., "G")</div>
                       <div><code>{gene}</code> - Gene symbol (e.g., "BRCA1")</div>
+                      <div><code>{mim_number}</code> - OMIM MIM number (e.g., "113705")</div>
                       <div><code>{build}</code> - Genome build (GRCh37 or GRCh38)</div>
                       <div><code>{build_ucsc}</code> - UCSC build (hg19 or hg38)</div>
                       <div>
                         <code>{dataset_gnomad}</code> - gnomAD dataset (gnomad_r2_1 or gnomad_r4)
+                      </div>
+                      <div>
+                        <code>{ensembl_host}</code> - Ensembl host (grch37.ensembl.org or
+                        www.ensembl.org)
                       </div>
                       <div><code>{pos_start}</code> - Position - 25 (min 1)</div>
                       <div><code>{pos_end}</code> - Position + 25</div>
@@ -268,6 +273,7 @@ const columnOptions = [
   { title: 'Chromosome', value: 'chr' },
   { title: 'ClinVar', value: 'clinvar' },
   { title: 'Gene Symbol', value: 'gene_symbol' },
+  { title: 'OMIM', value: 'omim_mim_number' },
   { title: 'Links column', value: 'virtual' }
 ]
 
@@ -277,7 +283,8 @@ const requiredFieldOptions = [
   { title: 'pos', value: 'pos' },
   { title: 'ref', value: 'ref' },
   { title: 'alt', value: 'alt' },
-  { title: 'gene', value: 'gene' }
+  { title: 'gene', value: 'gene' },
+  { title: 'mim_number', value: 'mim_number' }
 ]
 
 // Validation
