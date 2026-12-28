@@ -71,6 +71,9 @@ function queueRestore(): void {
     .finally(() => settling.value--)
 }
 let flushScheduled = false
+let writeInFlight = false
+let flushAfterFlight = false
+let writeGeneration = 0
 let pendingPush = false
 /** Paths we navigated to ourselves; their route change must not re-apply state. */
 const selfNavigations = new Set<string>()
@@ -129,11 +132,22 @@ export function queryForRoute(route: ViewRoute): LocationQueryRaw {
 
 function flushWrites(): void {
   flushScheduled = false
+  if (writeInFlight) {
+    flushAfterFlight = true
+    return
+  }
   const usePush = pendingPush
   pendingPush = false
+  const generation = writeGeneration
   // A history step holds view queries until its navigation (and view memory) settled.
+  // Defer release by one tick so useViewStateMemory's flush:'pre' route watcher
+  // runs and increments settling before the hold drops.
   const settled = (): void => {
-    if (usePush) settling.value--
+    if (usePush) {
+      void nextTick(() => {
+        if (generation === writeGeneration) settling.value--
+      })
+    }
   }
   const route = currentRoute()
   const isLeaving = router?.currentRoute.value === outdatedRoute
@@ -159,6 +173,7 @@ function flushWrites(): void {
   }
   const targetPath = router.resolve({ query: next }).fullPath
   selfNavigations.add(targetPath)
+  writeInFlight = true
   const navigation = usePush ? router.push({ query: next }) : router.replace({ query: next })
   void navigation
     .then((failure) => {
@@ -169,7 +184,19 @@ function flushWrites(): void {
     .catch(() => {
       selfNavigations.delete(targetPath)
     })
-    .finally(settled)
+    .finally(() => {
+      if (generation === writeGeneration) {
+        writeInFlight = false
+        if (flushAfterFlight) {
+          flushAfterFlight = false
+          if (!flushScheduled) {
+            flushScheduled = true
+            void Promise.resolve().then(flushWrites)
+          }
+        }
+      }
+      settled()
+    })
 }
 
 function scheduleWrite(binding: UrlParamBinding): void {
@@ -298,6 +325,9 @@ export function _resetUrlStateForTesting(): void {
   restoring = 0
   settling.value = 0
   flushScheduled = false
+  writeInFlight = false
+  flushAfterFlight = false
+  writeGeneration++
   pendingPush = false
   selfNavigations.clear()
   restoreChain = Promise.resolve()

@@ -111,10 +111,22 @@ export async function runLighthouseFlow(
   state: GateServerState,
   preset: LighthousePreset
 ): Promise<FlowRun> {
+  // Match the Lighthouse preset's native window size so clearing CDP device
+  // emulation between flow steps does not snap desktop to Chrome's 800x600
+  // default (< md 960px), which turns the open Cases sidebar into a narrow-mode
+  // overlay whose scrim covers the Variant details close button.
+  const windowSize = preset === 'desktop' ? '1350,940' : '412,823'
+  // Gate --no-sandbox behind VARLENS_E2E_NO_SANDBOX=1 (same opt-out as packaged-electron-app.ts).
+  const sandboxArgs = process.env.VARLENS_E2E_NO_SANDBOX === '1' ? ['--no-sandbox'] : []
   const browser = await puppeteer.launch({
     executablePath: chromium.executablePath(),
     headless: true,
-    args: ['--no-first-run', '--no-default-browser-check']
+    args: [
+      '--no-first-run',
+      '--no-default-browser-check',
+      `--window-size=${windowSize}`,
+      ...sandboxArgs
+    ]
   })
   try {
     const page = await browser.newPage()

@@ -103,6 +103,9 @@ WORKDIR /app
 # tini: PID 1 init that forwards signals and reaps zombies. Cheap insurance
 # for any future subprocess (workers, native helpers) and the standard
 # Docker-best-practice posture.
+# Default 0 preserves local/PR BuildKit cache; publish-web.yml passes
+# github.run_id so published images always pull fresh Debian security patches.
+ARG APT_CACHE_BUST=0
 RUN apt-get update \
  && apt-get upgrade -y \
  && apt-get install -y --no-install-recommends tini wget ca-certificates \

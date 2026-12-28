@@ -159,7 +159,10 @@ async function executeGate(stage, context) {
   const command = (executable, args, overrides = {}) =>
     runCommand(executable, args, { ...options, env: { ...env, ...overrides } })
   if (stage.command) {
-    const overrides = { ...stage.env }
+    const overrides = {
+      ...stage.env,
+      ...(stage.id === 'ui-gates' && context.noSandbox ? { VARLENS_E2E_NO_SANDBOX: '1' } : {})
+    }
     const args = [...stage.args]
     await command(stage.command, args, overrides)
     for (const path of stage.requiredFiles ?? []) {
