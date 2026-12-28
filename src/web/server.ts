@@ -144,7 +144,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     trustProxy: resolveTrustProxy(process.env) as false | string,
     logController: new LogController({ requestIdLogLabel: 'request_id' }),
     logger: options.logger ?? {
-      level: process.env.VARLENS_LOG_LEVEL ?? (process.env.VITEST === 'true' ? 'silent' : 'info'),
+      level: process.env.VARLENS_LOG_LEVEL ?? 'info',
       serializers: {
         req: serializeRequestForTechnicalLog,
         err: (error) => serializeErrorForTechnicalLog(error)

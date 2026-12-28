@@ -129,7 +129,8 @@ export async function startWebDriver(
         passwordHash,
         displayName: 'Web Gate Admin'
       },
-      metrics: options.metrics
+      metrics: options.metrics,
+      logger: process.env.VARLENS_LOG_LEVEL ? undefined : { level: 'silent' }
     })
 
     const loginRes = (await app.inject({
