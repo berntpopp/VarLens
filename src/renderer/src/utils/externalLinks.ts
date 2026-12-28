@@ -5,7 +5,10 @@
  * Each function returns string | null (null when required data is missing).
  */
 
-import { genomeBuildLinks } from '../../../shared/config/genome-builds.config'
+import {
+  canonicalGenomeBuildId,
+  genomeBuildLinks
+} from '../../../shared/config/genome-builds.config'
 import { normalizeContigName } from '../../../shared/sql/chromosome-order'
 import { bareContig } from '../../../shared/utils/contig'
 
@@ -22,6 +25,31 @@ function ucscContig(stored: string | null, bare: string, rcrsMito: string): stri
 
 /** Genome build type for variant data */
 export type GenomeBuild = 'GRCh37' | 'GRCh38'
+
+/**
+ * Resolve a variant/case/cohort genome build string to a link-supported build,
+ * falling back to the user's configured fallback build when absent or unknown.
+ */
+export function resolveLinkGenomeBuild(
+  build: string | null | undefined,
+  fallback: GenomeBuild
+): GenomeBuild {
+  if (build == null || build === '') return fallback
+  const canonical = canonicalGenomeBuildId(build)
+  return canonical === 'GRCh37' || canonical === 'GRCh38' ? canonical : fallback
+}
+
+/** The row fields link templates may reference (case, cohort, or shortlist). */
+export interface LinkSubject {
+  chr: string | null
+  pos: number | null
+  ref: string | null
+  alt: string | null
+  gene_symbol?: string | null
+  omim_mim_number?: string | null
+  omim_id?: string | null
+  genome_build?: string | null
+}
 
 /**
  * Build OMIM entry page URL by MIM number
@@ -47,6 +75,18 @@ export interface VariantLinkData {
   alt: string | null
   gene_symbol: string | null
   mim_number?: string | null
+}
+
+/** Convert a case, cohort, or shortlist row into URL template data. */
+export function toVariantLinkData(item: LinkSubject): VariantLinkData {
+  return {
+    chr: item.chr ?? null,
+    pos: item.pos ?? null,
+    ref: item.ref ?? null,
+    alt: item.alt ?? null,
+    gene_symbol: item.gene_symbol ?? null,
+    mim_number: item.omim_mim_number ?? item.omim_id ?? null
+  }
 }
 
 /**
@@ -82,7 +122,12 @@ export function resolveUrlTemplate(
   }
 
   // Build variable map for substitution
-  const { ucscDb: buildUcsc, gnomadDataset: datasetGnomad, ucscRcrsMito } = genomeBuildLinks(build)
+  const {
+    ucscDb: buildUcsc,
+    gnomadDataset: datasetGnomad,
+    ucscRcrsMito,
+    ensemblHost
+  } = genomeBuildLinks(build)
   // `{chr}` is the bare (Ensembl/GRC) name whatever the stored form, so a
   // template's own `chr{chr}` never doubles the prefix; `{chr_ucsc}` is UCSC's.
   const chr = data.chr == null || data.chr === '' ? '' : bareContig(data.chr)
@@ -100,6 +145,7 @@ export function resolveUrlTemplate(
     build: build,
     build_ucsc: buildUcsc,
     dataset_gnomad: datasetGnomad,
+    ensembl_host: ensemblHost,
     pos_start: String(posStart),
     pos_end: String(posEnd)
   }

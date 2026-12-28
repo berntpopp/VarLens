@@ -151,10 +151,10 @@
       </template>
 
       <!-- OMIM MIM number with clickable link to OMIM entry -->
-      <template #[`item.omim_mim_number`]="{ value }">
+      <template #[`item.omim_mim_number`]="{ item, value }">
         <ExternalLinkCell
-          v-if="value && buildOmimEntryUrl(value)"
-          :url="buildOmimEntryUrl(value)!"
+          v-if="value && (item.render.links.omim_mim_number ?? buildOmimEntryUrl(value))"
+          :url="(item.render.links.omim_mim_number ?? buildOmimEntryUrl(value))!"
           :label="value"
           :aria-label="`OMIM ${value} (opens in a new tab)`"
           @click="openExternalLink"

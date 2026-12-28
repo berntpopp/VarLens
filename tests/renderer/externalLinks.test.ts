@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest'
-import { buildOmimUrl, resolveUrlTemplate } from '../../src/renderer/src/utils/externalLinks'
+import {
+  buildOmimUrl,
+  resolveLinkGenomeBuild,
+  resolveUrlTemplate,
+  toVariantLinkData
+} from '../../src/renderer/src/utils/externalLinks'
 
 describe('buildOmimUrl', () => {
   it('returns correct URL for valid MIM number', () => {
@@ -132,6 +137,101 @@ describe('resolveUrlTemplate', () => {
     const data = { chr: '1', pos: 12345, ref: null, alt: null, gene_symbol: null }
     const url = resolveUrlTemplate(template, data, 'GRCh38', ['chr'])
     expect(url).toBe('https://example.com/gnomad_r4')
+  })
+
+  it('ensembl_host resolves to grch37.ensembl.org for GRCh37 and www.ensembl.org for GRCh38', () => {
+    const template =
+      'https://{ensembl_host}/Homo_sapiens/Location/View?r={chr}:{pos_start}-{pos_end}'
+    const data = { chr: 'chr17', pos: 43051399, ref: 'T', alt: 'A', gene_symbol: 'BRCA1' }
+    expect(resolveUrlTemplate(template, data, 'GRCh37', ['chr', 'pos'])).toBe(
+      'https://grch37.ensembl.org/Homo_sapiens/Location/View?r=17:43051374-43051424'
+    )
+    expect(resolveUrlTemplate(template, data, 'GRCh38', ['chr', 'pos'])).toBe(
+      'https://www.ensembl.org/Homo_sapiens/Location/View?r=17:43051374-43051424'
+    )
+  })
+
+  it('resolves mim_number when present and returns null when required and missing', () => {
+    const template = 'https://omim.org/entry/{mim_number}'
+    expect(
+      resolveUrlTemplate(
+        template,
+        { chr: '17', pos: 100, ref: 'A', alt: 'G', gene_symbol: 'BRCA1', mim_number: '113705' },
+        'GRCh38',
+        ['mim_number']
+      )
+    ).toBe('https://omim.org/entry/113705')
+    expect(
+      resolveUrlTemplate(
+        template,
+        { chr: '17', pos: 100, ref: 'A', alt: 'G', gene_symbol: 'BRCA1', mim_number: null },
+        'GRCh38',
+        ['mim_number']
+      )
+    ).toBeNull()
+  })
+})
+
+describe('resolveLinkGenomeBuild', () => {
+  it.each([
+    ['GRCh38', 'GRCh37', 'GRCh38'],
+    ['GRCh37', 'GRCh38', 'GRCh37'],
+    ['hg38', 'GRCh37', 'GRCh38'],
+    ['hg19', 'GRCh38', 'GRCh37'],
+    ['GRCh37.p13', 'GRCh38', 'GRCh37'],
+    ['GRCh38.p14', 'GRCh37', 'GRCh38'],
+    ['T2T-CHM13', 'GRCh38', 'GRCh38'],
+    ['T2T-CHM13', 'GRCh37', 'GRCh37'],
+    ['unknown', 'GRCh37', 'GRCh37'],
+    ['', 'GRCh38', 'GRCh38'],
+    [null, 'GRCh37', 'GRCh37'],
+    [undefined, 'GRCh38', 'GRCh38']
+  ] as const)('normalizes %s with fallback %s -> %s', (build, fallback, expected) => {
+    expect(resolveLinkGenomeBuild(build, fallback)).toBe(expected)
+  })
+})
+
+describe('toVariantLinkData', () => {
+  it('maps both Variant.omim_mim_number and CohortVariant.omim_id to mim_number', () => {
+    expect(
+      toVariantLinkData({
+        chr: '17',
+        pos: 43051399,
+        ref: 'T',
+        alt: 'A',
+        gene_symbol: 'BRCA1',
+        omim_mim_number: '113705'
+      })
+    ).toEqual({
+      chr: '17',
+      pos: 43051399,
+      ref: 'T',
+      alt: 'A',
+      gene_symbol: 'BRCA1',
+      mim_number: '113705'
+    })
+
+    expect(
+      toVariantLinkData({
+        chr: '7',
+        pos: 117559590,
+        ref: 'A',
+        alt: 'G',
+        gene_symbol: 'CFTR',
+        omim_id: '602421'
+      })
+    ).toEqual({
+      chr: '7',
+      pos: 117559590,
+      ref: 'A',
+      alt: 'G',
+      gene_symbol: 'CFTR',
+      mim_number: '602421'
+    })
+
+    expect(
+      toVariantLinkData({ chr: '1', pos: 100, ref: 'A', alt: 'T', gene_symbol: null }).mim_number
+    ).toBeNull()
   })
 })
 

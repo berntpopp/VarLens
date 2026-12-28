@@ -7,20 +7,19 @@
  * resolve under their column key; links configured as `virtual` resolve
  * under `_link_<id>` and render together in the single Links column.
  */
-import { computed, type ComputedRef } from 'vue'
+import { computed, type ComputedRef, type MaybeRefOrGetter } from 'vue'
 import { useExternalLinksStore, type ExternalLinkConfig } from '../stores/externalLinksStore'
-import { resolveUrlTemplate, type GenomeBuild } from '../utils/externalLinks'
+import {
+  resolveLinkGenomeBuild,
+  resolveUrlTemplate,
+  toVariantLinkData,
+  type GenomeBuild,
+  type LinkSubject
+} from '../utils/externalLinks'
 import { linkAbbreviation, linkOutKey } from '../utils/link-outs'
+import { buildGetter } from './annotation-scope'
 
-/** The row fields link templates may reference. */
-export interface LinkSubject {
-  chr: string
-  pos: number
-  ref: string
-  alt: string
-  gene_symbol?: string | null
-  omim_mim_number?: string | null
-}
+export type { LinkSubject }
 
 export type LinkResolver = (item: LinkSubject) => string | null
 
@@ -34,7 +33,7 @@ export interface LinkOutDef {
 
 export function buildLinkResolvers(
   links: readonly ExternalLinkConfig[],
-  genomeBuild: GenomeBuild
+  fallbackBuild: GenomeBuild
 ): Record<string, LinkResolver> {
   const resolvers: Record<string, LinkResolver> = {}
   for (const link of links) {
@@ -42,15 +41,8 @@ export function buildLinkResolvers(
     resolvers[key] = (item) =>
       resolveUrlTemplate(
         link.urlTemplate,
-        {
-          chr: item.chr ?? null,
-          pos: item.pos ?? null,
-          ref: item.ref ?? null,
-          alt: item.alt ?? null,
-          gene_symbol: item.gene_symbol ?? null,
-          mim_number: item.omim_mim_number ?? null
-        },
-        genomeBuild,
+        toVariantLinkData(item),
+        resolveLinkGenomeBuild(item.genome_build, fallbackBuild),
         link.requiredFields
       )
   }
@@ -77,13 +69,17 @@ export function resolveRowLinks(
   return links
 }
 
-export function useLinkResolvers(): {
+export function useLinkResolvers(genomeBuild?: MaybeRefOrGetter<string | null>): {
   resolvers: ComputedRef<Record<string, LinkResolver>>
   linkOuts: ComputedRef<LinkOutDef[]>
 } {
   const linksStore = useExternalLinksStore()
+  const getBuild = buildGetter({ genomeBuild })
   const resolvers = computed(() =>
-    buildLinkResolvers(linksStore.enabledLinks, linksStore.genomeBuild)
+    buildLinkResolvers(
+      linksStore.enabledLinks,
+      resolveLinkGenomeBuild(getBuild(), linksStore.genomeBuild)
+    )
   )
   const linkOuts = computed(() => buildLinkOutDefs(linksStore.enabledLinks))
   return { resolvers, linkOuts }

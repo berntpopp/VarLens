@@ -34,10 +34,12 @@ export interface ExternalLinkConfig {
 
 /**
  * Built-in templates of earlier versions that a stored configuration may still
- * hold. `{chr}` is now the bare name, so UCSC needs `{chr_ucsc}`.
+ * hold. `{chr}` is now the bare name, so UCSC needs `{chr_ucsc}`, and Ensembl
+ * selects its host per build via `{ensembl_host}`.
  */
 const RETIRED_DEFAULT_TEMPLATES: Readonly<Record<string, string>> = {
-  ucsc: 'https://genome.ucsc.edu/cgi-bin/hgTracks?db={build_ucsc}&position={chr}%3A{pos_start}-{pos_end}'
+  ucsc: 'https://genome.ucsc.edu/cgi-bin/hgTracks?db={build_ucsc}&position={chr}%3A{pos_start}-{pos_end}',
+  ensembl: 'https://grch37.ensembl.org/Homo_sapiens/Location/View?r={chr}:{pos_start}-{pos_end}'
 }
 
 /**
@@ -134,7 +136,7 @@ function getDefaultLinks(): ExternalLinkConfig[] {
       id: 'ensembl',
       name: 'Ensembl',
       urlTemplate:
-        'https://grch37.ensembl.org/Homo_sapiens/Location/View?r={chr}:{pos_start}-{pos_end}',
+        'https://{ensembl_host}/Homo_sapiens/Location/View?r={chr}:{pos_start}-{pos_end}',
       column: 'virtual',
       requiredFields: ['chr', 'pos'],
       enabled: true,
@@ -208,7 +210,7 @@ function saveLinks(links: ExternalLinkConfig[]): void {
 export const useExternalLinksStore = defineStore('externalLinks', () => {
   // State
   const links = ref<ExternalLinkConfig[]>(loadLinks())
-  const genomeBuild = ref<GenomeBuild>('GRCh37')
+  const genomeBuild = ref<GenomeBuild>('GRCh38')
 
   // Computed
   const enabledLinks = computed(() => links.value.filter((link) => link.enabled))
@@ -227,10 +229,18 @@ export const useExternalLinksStore = defineStore('externalLinks', () => {
     const domains = new Set<string>()
     for (const link of enabledLinks.value) {
       try {
-        // Extract domain from template by replacing variables with dummy values
-        const dummyUrl = link.urlTemplate.replace(/\{[^}]+\}/g, 'x')
-        const url = new URL(dummyUrl)
-        domains.add(url.hostname)
+        // Expand {ensembl_host} to both Ensembl hosts before dummy-substituting variables
+        const templates = link.urlTemplate.includes('{ensembl_host}')
+          ? [
+              link.urlTemplate.replace(/\{ensembl_host\}/g, 'www.ensembl.org'),
+              link.urlTemplate.replace(/\{ensembl_host\}/g, 'grch37.ensembl.org')
+            ]
+          : [link.urlTemplate]
+        for (const tpl of templates) {
+          const dummyUrl = tpl.replace(/\{[^}]+\}/g, 'x')
+          const url = new URL(dummyUrl)
+          domains.add(url.hostname)
+        }
       } catch (e) {
         logService.warn(
           'Skipping invalid URL template for link "' + link.id + '": ' + formatError(e),

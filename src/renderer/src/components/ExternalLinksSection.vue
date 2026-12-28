@@ -23,7 +23,7 @@
           {{ link.name }}
         </v-tooltip>
         <span class="text-body-small text-center text-truncate external-link-label">
-          {{ getLinkLabel(link.id) }}
+          {{ getLinkLabel(link) }}
         </span>
       </div>
 
@@ -90,7 +90,11 @@ import { computed, ref, watch } from 'vue'
 import { useExternalLinksStore } from '../stores/externalLinksStore'
 import { useApiService } from '../composables/useApiService'
 import { useCapabilityStore } from '../stores/capabilityStore'
-import { resolveUrlTemplate } from '../utils/externalLinks'
+import {
+  resolveLinkGenomeBuild,
+  resolveUrlTemplate,
+  toVariantLinkData
+} from '../utils/externalLinks'
 import { logService } from '../services/LogService'
 import { formatError } from '../utils/ipc-result'
 import { unwrapIpcResult } from '../../../shared/types/errors'
@@ -150,7 +154,7 @@ function getLinkIcon(linkId: string): string {
 /**
  * Map link IDs to short display labels
  */
-function getLinkLabel(linkId: string): string {
+function getLinkLabel(link: { id: string; name: string }): string {
   const labelMap: Record<string, string> = {
     gnomad: 'gnomAD',
     ucsc: 'UCSC',
@@ -164,38 +168,30 @@ function getLinkLabel(linkId: string): string {
     ensembl: 'Ensembl'
   }
 
-  return labelMap[linkId] ?? linkId
+  return labelMap[link.id] ?? link.name
 }
 
 /**
  * Get only links that can be resolved with current variant data
  */
 const visibleLinks = computed(() => {
-  return externalLinksStore.enabledLinks
-    .map((link) => {
-      // Convert variant to VariantLinkData interface
-      const variantData = {
-        chr: props.variant.chr,
-        pos: props.variant.pos,
-        ref: props.variant.ref,
-        alt: props.variant.alt,
-        gene_symbol: props.variant.gene_symbol,
-        mim_number: null // Not in current schema
-      }
+  const variantData = toVariantLinkData(props.variant)
+  const activeBuild = resolveLinkGenomeBuild(
+    props.genomeBuild ?? ('genome_build' in props.variant ? props.variant.genome_build : null),
+    externalLinksStore.genomeBuild
+  )
 
-      const resolvedUrl = resolveUrlTemplate(
+  return externalLinksStore.enabledLinks
+    .map((link) => ({
+      id: link.id,
+      name: link.name,
+      resolvedUrl: resolveUrlTemplate(
         link.urlTemplate,
         variantData,
-        externalLinksStore.genomeBuild,
+        activeBuild,
         link.requiredFields
       )
-
-      return {
-        id: link.id,
-        name: link.name,
-        resolvedUrl
-      }
-    })
+    }))
     .filter((link) => link.resolvedUrl !== null)
 })
 
