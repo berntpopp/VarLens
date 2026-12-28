@@ -300,7 +300,8 @@ export const WINDOW_API_SAMPLE_ARGS: WindowApiSampleArgs = {
     reactivateUser: ['ana'],
     setRole: ['ana', 'viewer'],
     resetPassword: ['ana', 'Temporary-pass-2'],
-    changePassword: ['password-1', 'Temporary-pass-3']
+    changePassword: ['password-1', 'Temporary-pass-3'],
+    desktopStatus: []
   },
   presets: {
     list: [],
