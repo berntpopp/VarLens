@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 // @ts-expect-error Repository CLI modules are tested directly.
-import { parsePushUpdates, outgoingHistory, validatePushTargets } from '../../scripts/ci/hooks.mjs'
+import {
+  parsePushUpdates,
+  outgoingHistory,
+  validatePushTargets,
+  resolvePushOptions
+} from '../../scripts/ci/hooks.mjs'
 const a = 'a'.repeat(40)
 const b = 'b'.repeat(40)
 const zero = '0'.repeat(40)
@@ -71,6 +76,27 @@ describe('pre-push ref validation', () => {
     await expect(
       validatePushTargets(updates, { head: a, peel: (ref: string) => (ref.startsWith(b) ? b : a) })
     ).rejects.toThrow(/checkout|check out/i)
+  })
+  it('selects push tier for branches, full tier for version tags, and honors VARLENS_PUSH_GATE', () => {
+    expect(resolvePushOptions([], {})).toEqual({ full: false, tier: 'push' })
+    expect(resolvePushOptions([], { VARLENS_PUSH_GATE: 'preflight' })).toEqual({
+      full: false,
+      tier: 'preflight'
+    })
+    expect(resolvePushOptions([], { VARLENS_PUSH_GATE: 'full' })).toEqual({
+      full: true,
+      tier: 'full'
+    })
+    expect(resolvePushOptions([{ remoteRef: 'refs/tags/v1.2.3' }], {})).toEqual({
+      full: true,
+      tier: 'full'
+    })
+    expect(
+      resolvePushOptions([{ remoteRef: 'refs/tags/v1.2.3' }], { VARLENS_PUSH_GATE: 'push' })
+    ).toEqual({
+      full: true,
+      tier: 'full'
+    })
   })
 })
 

@@ -49,7 +49,11 @@ export function writeReceipt(path, receipt) {
   writeFileSync(temporary, JSON.stringify(receipt, null, 2), { mode: 0o600 })
   renameSync(temporary, path)
 }
-export async function matchesReceipt(receipt, inputs, { cwd = process.cwd() } = {}) {
+export async function matchesReceipt(
+  receipt,
+  inputs,
+  { cwd = process.cwd(), verifyOutputs = true } = {}
+) {
   if (!receipt || hashValue(receipt.inputs) !== hashValue(inputs)) return false
   if (!Array.isArray(receipt.stages) || receipt.stages.length !== inputs.stages.length) return false
   if (
@@ -65,6 +69,8 @@ export async function matchesReceipt(receipt, inputs, { cwd = process.cwd() } = 
       hashValue([...new Set(inputs.requiredOutputs)].sort())
   )
     return false
+  if (!verifyOutputs) return true
+  if (receipt.cwd && receipt.cwd !== cwd) return true
   try {
     return (
       hashValue(receipt.outputs) === hashValue(await digestPaths(cwd, Object.keys(receipt.outputs)))

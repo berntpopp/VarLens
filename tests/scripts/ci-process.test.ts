@@ -5,12 +5,23 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 // @ts-expect-error Repository CLI modules are tested directly.
-import { gateEnvironment, runCommand, signalAbort } from '../../scripts/ci/process.mjs'
+import {
+  gateEnvironment,
+  isCompactOutput,
+  runCommand,
+  signalAbort
+} from '../../scripts/ci/process.mjs'
 describe('isolated gate processes', () => {
   it('allowlists host plumbing and strips injected modes, Git routing and credentials', () => {
     const env = gateEnvironment({
       PATH: '/bin',
       HOME: '/tmp',
+      VARLENS_COMPACT: '1',
+      VARLENS_PUSH_GATE: 'preflight',
+      AI_AGENT: '1',
+      CLAUDECODE: '1',
+      CODEX: '1',
+      GEMINI_CLI: '1',
       GIT_DIR: '/wrong',
       GIT_WORK_TREE: '/wrong',
       NODE_OPTIONS: '--require evil',
@@ -25,7 +36,17 @@ describe('isolated gate processes', () => {
       PATH: '/bin',
       HOME: '/tmp',
       CI: '1',
-      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false',
+      NO_COLOR: '1',
+      NPM_CONFIG_AUDIT: 'false',
+      NPM_CONFIG_FUND: 'false',
+      NPM_CONFIG_LOGLEVEL: 'error',
+      VARLENS_COMPACT: '1',
+      VARLENS_PUSH_GATE: 'preflight',
+      AI_AGENT: '1',
+      CLAUDECODE: '1',
+      CODEX: '1',
+      GEMINI_CLI: '1'
     })
     for (const key of [
       'GIT_DIR',
@@ -54,6 +75,39 @@ describe('isolated gate processes', () => {
     signals.emit('SIGINT')
     termination.dispose()
     for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP']) expect(signals.listenerCount(name)).toBe(0)
+  })
+  it('detects compact output mode for agents, non-TTY streams and explicit overrides', () => {
+    expect(isCompactOutput({}, { isTTY: true })).toBe(false)
+    expect(isCompactOutput({}, { isTTY: false })).toBe(true)
+    expect(isCompactOutput({ VARLENS_COMPACT: '1' }, { isTTY: true })).toBe(true)
+    expect(isCompactOutput({ VARLENS_COMPACT: '0', AI_AGENT: '1' }, { isTTY: false })).toBe(false)
+    for (const flag of ['AI_AGENT', 'CLAUDECODE', 'CODEX', 'GEMINI_CLI']) {
+      expect(isCompactOutput({ [flag]: '1' }, { isTTY: true }), flag).toBe(true)
+    }
+  })
+  it('attaches only the last 100 lines on quiet failure while keeping the full log file', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'varlens-quiet-fail-'))
+    const logFile = join(directory, 'commands.log')
+    try {
+      const error = await runCommand(
+        process.execPath,
+        [
+          '-e',
+          'for (let i = 1; i <= 150; i++) console.log("line-" + i); console.error("err-final"); process.exit(2)'
+        ],
+        { quiet: true, logFile }
+      ).catch((err: Error & { output?: string; logFile?: string }) => err)
+      expect(error).toBeInstanceOf(Error)
+      const tailLines = (error.output ?? '').split('\n')
+      expect(tailLines).toHaveLength(100)
+      expect(error.output).not.toContain('line-1\n')
+      expect(error.output).toContain('line-150')
+      expect(error.output).toContain('err-final')
+      expect(error.logFile).toBe(logFile)
+      expect(readFileSync(logFile, 'utf8')).toContain('line-1\n')
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
   })
   it('propagates nonzero exits and terminates aborted children', async () => {
     await expect(

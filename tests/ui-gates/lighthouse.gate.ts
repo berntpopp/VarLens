@@ -52,6 +52,7 @@ test.describe.serial('lighthouse', () => {
   })
 
   test('mobile (recorded only, not gated)', async () => {
+    test.skip(process.env.UI_GATES_SKIP_MOBILE === '1', 'Skipped on PRs; recorded on main/release')
     const runs = await collect('mobile', 1)
     const results = evaluateBudgets(runs, DESKTOP_BUDGETS, {})
     writeFileSync(`${OUT}/mobile-recorded.md`, `${formatResultTable(results)}\n`)

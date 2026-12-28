@@ -38,6 +38,14 @@ import { isolateTransformTemp } from './scripts/vitest/transform-temp.mjs'
  */
 
 const coverageEnabled = process.env.COVERAGE === '1'
+const compactOutput = Boolean(
+  process.env.CI ||
+  process.env.VARLENS_COMPACT === '1' ||
+  process.env.AI_AGENT ||
+  process.env.CLAUDECODE ||
+  process.env.CODEX ||
+  process.env.GEMINI_CLI
+)
 
 // The forks pool reads transformed modules from files below the runner's
 // temporary directory. Keep them in this worktree (ignored, and outside the
@@ -59,6 +67,9 @@ export default defineConfig({
 
     // Re-enabled after the project split (see file docblock above).
     fileParallelism: true,
+
+    silent: process.env.VITEST_VERBOSE === '1' ? false : 'passed-only',
+    reporters: compactOutput ? ['dot'] : ['default'],
 
     // Memory-safe defaults for forked workers.
     //

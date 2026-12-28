@@ -442,7 +442,9 @@ function contract(open: () => Promise<ImportTarget>): void {
   })
 }
 
-describe('imported values on SQLite', () => contract(openSqliteImportTarget))
+describe.skipIf(process.env.VARLENS_POSTGRES_ONLY === '1')('imported values on SQLite', () =>
+  contract(openSqliteImportTarget)
+)
 describe.skipIf(!RUN_POSTGRES_E2E)('imported values on PostgreSQL', () =>
   contract(openPostgresImportTarget)
 )

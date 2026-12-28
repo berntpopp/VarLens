@@ -4,29 +4,69 @@ import { parseArgs } from 'node:util'
 import { git } from './process.mjs'
 
 const LANES = ['code', 'web', 'docker', 'docs', 'screenshots', 'full']
+const BASELINE_JSONS = new Set([
+  'scripts/agent-health-baseline.json',
+  'scripts/parity-baseline.json',
+  'scripts/typecheck-tests-baseline.json'
+])
+const PROSE_PATTERN =
+  /^(?:\.planning\/.*\.(?:md|txt)|(?:README|CHANGELOG|LICENSE|CONTRIBUTING)(?:(?:\.md|\.txt)|[-_][A-Za-z0-9._-]+)?|(?:AGENTS|CLAUDE)\.md)$/
+const SHARED_DB_WEB_PATTERNS = [
+  /^src\/main\/storage\/postgres\//,
+  /^src\/main\/database\//,
+  /^src\/main\/import\//,
+  /^src\/main\/workers\/postgres-/,
+  /^tests\/main\/.*postgres/,
+  /^tests\/main\/storage\/[^/]*parity/,
+  /^tests\/main\/storage\/(?:list-reads|parallel-saves|app-bad-files)\.test\.ts$/,
+  /^tests\/main\/workers\/import-.*\.e2e\.test\.ts$/,
+  /^tests\/test-data\//
+]
+function enable(selection, lanes, reason) {
+  for (const lane of lanes) selection[lane] = true
+  selection.reasons.push(reason)
+}
 export function classifyChanges(paths) {
   const selection = Object.fromEntries(LANES.map((lane) => [lane, false]))
   selection.reasons = []
   for (const path of [...new Set(paths)]) {
-    if (
-      /^\.planning\/.*\.(md|txt)$/.test(path) ||
-      /^(README|CHANGELOG|LICENSE|CONTRIBUTING)(\.md|\.txt)?$/.test(path)
-    ) {
+    if (PROSE_PATTERN.test(path)) {
       selection.reasons.push(`prose: ${path}`)
       continue
     }
-    if (/^docs\/(?!\.vitepress\/).+\.(md|png|jpe?g|svg|webp|gif)$/.test(path)) {
-      selection.docs = true
-      selection.reasons.push(`documentation: ${path}`)
+    if (/^docs\//.test(path)) {
+      enable(selection, ['docs'], `documentation: ${path}`)
       continue
     }
-    if (/^(src|tests)\//.test(path)) {
-      for (const lane of LANES.filter((lane) => lane !== 'full')) selection[lane] = true
-      selection.reasons.push(`application or test input: ${path}`)
+    if (BASELINE_JSONS.has(path)) {
+      enable(selection, ['code'], `baseline: ${path}`)
       continue
     }
-    for (const lane of LANES) selection[lane] = true
-    selection.reasons.push(`full validation: ${path}`)
+    if (path === 'tests/e2e/screenshots.e2e.ts') {
+      enable(selection, ['code', 'docs', 'screenshots'], `screenshots spec: ${path}`)
+      continue
+    }
+    if (/^(?:src|tests)\/renderer\//.test(path)) {
+      enable(selection, ['code', 'web', 'screenshots'], `renderer: ${path}`)
+      continue
+    }
+    if (/^(?:src\/web|tests\/(?:web|web-gate|web-smoke|ui-gates))\//.test(path)) {
+      enable(selection, ['code', 'web', 'docker'], `web: ${path}`)
+      continue
+    }
+    if (/^(?:src|tests)\/shared\//.test(path)) {
+      enable(selection, ['code', 'web'], `shared: ${path}`)
+      continue
+    }
+    if (SHARED_DB_WEB_PATTERNS.some((pattern) => pattern.test(path))) {
+      enable(selection, ['code', 'web', 'docker'], `shared storage/import: ${path}`)
+      continue
+    }
+    if (/^(?:src\/(?:main|preload)|tests)\//.test(path)) {
+      enable(selection, ['code'], `desktop: ${path}`)
+      continue
+    }
+    enable(selection, LANES, `full validation: ${path}`)
   }
   return selection
 }

@@ -27,7 +27,8 @@ import Fastify, {
   LogController,
   type FastifyInstance,
   type FastifyReply,
-  type FastifyRequest
+  type FastifyRequest,
+  type FastifyServerOptions
 } from 'fastify'
 
 import { getPostgresStorageConfig } from '../main/storage/config'
@@ -107,6 +108,7 @@ export interface AdminBootstrapOptions {
 export interface BuildAppOptions {
   admin?: AdminBootstrapOptions
   metrics?: AppMetrics
+  logger?: FastifyServerOptions['logger']
 }
 
 export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyInstance> {
@@ -141,8 +143,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     // Cast: Fastify's types omit the hop count its runtime (proxy-addr) accepts.
     trustProxy: resolveTrustProxy(process.env) as false | string,
     logController: new LogController({ requestIdLogLabel: 'request_id' }),
-    logger: {
-      level: process.env.VARLENS_LOG_LEVEL ?? 'info',
+    logger: options.logger ?? {
+      level: process.env.VARLENS_LOG_LEVEL ?? (process.env.VITEST === 'true' ? 'silent' : 'info'),
       serializers: {
         req: serializeRequestForTechnicalLog,
         err: (error) => serializeErrorForTechnicalLog(error)

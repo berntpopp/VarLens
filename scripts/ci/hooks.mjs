@@ -75,6 +75,16 @@ export function installHooks({ cwd = process.cwd() } = {}) {
   git(['config', '--worktree', 'core.hooksPath', destination], { cwd })
   return destination
 }
+export function resolvePushOptions(tags, env = process.env) {
+  if (tags.length > 0) return { full: true, tier: 'full' }
+  const tier =
+    env.VARLENS_PUSH_GATE === 'full'
+      ? 'full'
+      : env.VARLENS_PUSH_GATE === 'preflight'
+        ? 'preflight'
+        : 'push'
+  return { full: tier === 'full', tier }
+}
 export async function prePush({ cwd = process.cwd(), input, remote = 'origin' }) {
   const updates = parsePushUpdates(input)
   if (updates.every((entry) => entry.deleted)) return { deleted: true }
@@ -90,11 +100,13 @@ export async function prePush({ cwd = process.cwd(), input, remote = 'origin' })
       throw new Error(`Tag ${tag.remoteRef} does not match package version v${pkg.version}`)
   }
   const { runPreflight } = await import('./run.mjs')
+  const { full, tier } = resolvePushOptions(tags, process.env)
   const result = await runPreflight({
     cwd,
     remote,
     base: `${remote}/main`,
-    full: tags.length > 0,
+    full,
+    tier,
     push: true
   })
   for (const tag of tags) {

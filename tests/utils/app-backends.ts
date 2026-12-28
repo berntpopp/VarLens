@@ -352,10 +352,13 @@ export async function runBurden(
 }
 
 export const RUN_POSTGRES = process.env.VARLENS_RUN_POSTGRES_E2E === '1'
+const POSTGRES_ONLY = RUN_POSTGRES && process.env.VARLENS_POSTGRES_ONLY === '1'
 
 /** Row label and starter of each backend, for `describe.each`. */
 export const APP_BACKENDS: Array<[name: string, start: () => Promise<AppBackend>]> = [
-  ['desktop on SQLite', startDesktop],
+  ...(POSTGRES_ONLY
+    ? []
+    : ([['desktop on SQLite', startDesktop]] as Array<[string, () => Promise<AppBackend>]>)),
   ...(RUN_POSTGRES
     ? ([['web on PostgreSQL', startWeb]] as Array<[string, () => Promise<AppBackend>]>)
     : [])

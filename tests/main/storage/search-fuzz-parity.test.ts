@@ -326,7 +326,7 @@ async function startPostgres(): Promise<Backend> {
 // ── The comparison ────────────────────────────────────────────────────────
 
 describe.each([
-  ['SQLite', startSqlite, true] as const,
+  ['SQLite', startSqlite, process.env.VARLENS_POSTGRES_ONLY !== '1'] as const,
   ['PostgreSQL', startPostgres, RUN] as const
 ])('random searches: %s', (_name, start, isEnabled) => {
   let backend: Backend

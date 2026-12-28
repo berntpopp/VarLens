@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { existsSync } from 'fs'
 import { resolve } from 'path'
 
@@ -31,10 +31,12 @@ describe.skipIf(!isWebBuilt || !HAS_PG)('JSON logs to stdout', () => {
     }) as typeof process.stdout.write
 
     try {
+      vi.stubEnv('VARLENS_LOG_LEVEL', 'info')
       const app = await buildApp()
       await app.inject({ method: 'GET', url: '/healthz' })
       await app.close()
     } finally {
+      vi.unstubAllEnvs()
       process.stdout.write = originalWrite
     }
 

@@ -363,88 +363,91 @@ const valuesSql = ({ rows }: TableRows): string =>
     .map((row) => `(${row.map((v) => (typeof v === 'string' ? `'${v}'` : `${v}`)).join(', ')})`)
     .join(', ')
 
-describe('compound het with and without the index — SQLite', () => {
-  let service: DatabaseService
-  let backend: Backend
+describe.skipIf(process.env.VARLENS_POSTGRES_ONLY === '1')(
+  'compound het with and without the index — SQLite',
+  () => {
+    let service: DatabaseService
+    let backend: Backend
 
-  beforeAll(() => {
-    service = new DatabaseService(':memory:')
-    const db = service.database
-    const rebuild = async (): Promise<void> => service.cohortSummary.rebuild()
-    backend = {
-      run: async (sql) => db.exec(sql),
-      insert: async (tables) => {
-        for (const t of tables) {
-          if (t.rows.length > 0)
-            db.exec(`INSERT INTO ${t.table} (${t.columns}) VALUES ${valuesSql(t)}`)
-        }
-      },
-      rebuild,
-      publish: async (caseId) => {
-        const session = openImportSummarySession(db, {
-          forceRebuild: false,
-          rebuild: () => service.cohortSummary.rebuild(),
-          onWarning: (message) => expect.unreachable(message)
-        })
-        session.addCase(caseId)
-        session.finish()
-      },
-      deleteCase: (caseId) =>
-        deleteCasesIncrementally(db, [caseId], {
-          isCancelled: () => false,
-          onProgress: () => undefined,
-          summary: openSummaryRemovalForDelete(db, false)
-        }),
-      previousVersion: async () => {
-        const at = 'pos IN (SELECT MIN(pos) FROM cohort_variant_summary)'
-        db.exec(`DELETE FROM cohort_variant_summary WHERE ${at}`)
-        db.exec(
-          variantSummaryInsertSql(` WHERE v.pos NOT IN (SELECT pos FROM cohort_variant_summary)`)
-        )
-        db.exec(UPDATE_PER_CASE_ANNOTATION_FLAGS_SQL)
-      },
-      fill: async (variants = VARIANTS_PER_STEP) => {
-        const locked = async (work: () => void): Promise<void> => db.transaction(work)()
-        return !(
-          await fillCompoundHetIndexStep(
-            db,
-            { alone: variants, child: variants, rows: variants },
-            locked
+    beforeAll(() => {
+      service = new DatabaseService(':memory:')
+      const db = service.database
+      const rebuild = async (): Promise<void> => service.cohortSummary.rebuild()
+      backend = {
+        run: async (sql) => db.exec(sql),
+        insert: async (tables) => {
+          for (const t of tables) {
+            if (t.rows.length > 0)
+              db.exec(`INSERT INTO ${t.table} (${t.columns}) VALUES ${valuesSql(t)}`)
+          }
+        },
+        rebuild,
+        publish: async (caseId) => {
+          const session = openImportSummarySession(db, {
+            forceRebuild: false,
+            rebuild: () => service.cohortSummary.rebuild(),
+            onWarning: (message) => expect.unreachable(message)
+          })
+          session.addCase(caseId)
+          session.finish()
+        },
+        deleteCase: (caseId) =>
+          deleteCasesIncrementally(db, [caseId], {
+            isCancelled: () => false,
+            onProgress: () => undefined,
+            summary: openSummaryRemovalForDelete(db, false)
+          }),
+        previousVersion: async () => {
+          const at = 'pos IN (SELECT MIN(pos) FROM cohort_variant_summary)'
+          db.exec(`DELETE FROM cohort_variant_summary WHERE ${at}`)
+          db.exec(
+            variantSummaryInsertSql(` WHERE v.pos NOT IN (SELECT pos FROM cohort_variant_summary)`)
           )
-        ).done
-      },
-      readable: async () => readableCompoundHetIndex(db, COMPOUND_HET_MODES),
-      cohortView: (params) => service.cohort.getCohortVariants(params),
-      caseView: async (filter) => service.variants.getVariants(filter, 1000, 0).data
-    }
-    backend.run(
-      `INSERT OR REPLACE INTO tags (id, name, color, created_at) VALUES (1, 'm1', '#0', 0), (2, 'm2', '#0', 0), (3, 'm3', '#0', 0)`
+          db.exec(UPDATE_PER_CASE_ANNOTATION_FLAGS_SQL)
+        },
+        fill: async (variants = VARIANTS_PER_STEP) => {
+          const locked = async (work: () => void): Promise<void> => db.transaction(work)()
+          return !(
+            await fillCompoundHetIndexStep(
+              db,
+              { alone: variants, child: variants, rows: variants },
+              locked
+            )
+          ).done
+        },
+        readable: async () => readableCompoundHetIndex(db, COMPOUND_HET_MODES),
+        cohortView: (params) => service.cohort.getCohortVariants(params),
+        caseView: async (filter) => service.variants.getVariants(filter, 1000, 0).data
+      }
+      backend.run(
+        `INSERT OR REPLACE INTO tags (id, name, color, created_at) VALUES (1, 'm1', '#0', 0), (2, 'm2', '#0', 0), (3, 'm3', '#0', 0)`
+      )
+    })
+    afterAll(() => service.close())
+
+    it(`${SQLITE_COHORTS} random cohorts`, { timeout: 180_000 }, () =>
+      compareCohorts(backend, SQLITE_COHORTS)
     )
-  })
-  afterAll(() => service.close())
 
-  it(`${SQLITE_COHORTS} random cohorts`, { timeout: 180_000 }, () =>
-    compareCohorts(backend, SQLITE_COHORTS)
-  )
+    it('a search with the index reads no carrier', () => readsNoCarrier(backend))
 
-  it('a search with the index reads no carrier', () => readsNoCarrier(backend))
+    it('small pages with a filter on the carrier reach every match', () => pagesReachAll(backend))
 
-  it('small pages with a filter on the carrier reach every match', () => pagesReachAll(backend))
-
-  it('notices that the rows of the summary were numbered anew', async () => {
-    const db = service.database
-    for (const table of ROOT_TABLES) await backend.run(`DELETE FROM ${table}`)
-    await backend.insert(tableRows(randomFamilyCohort(3)))
-    await backend.rebuild()
-    while (await backend.fill());
-    expect(await backend.readable()).not.toBeNull()
-    // What VACUUM and a change of the password do to a table without an INTEGER PRIMARY KEY.
-    db.exec('UPDATE cohort_variant_summary SET rowid = rowid + 100')
-    expect(await backend.readable()).toBeNull()
-    expect(compoundHetIndexNeedsFill(db)).toBe(true)
-    await compareAndFill(backend, randomFamilyCohort(3), 3, 'renumbered')
-  })
-})
+    it('notices that the rows of the summary were numbered anew', async () => {
+      const db = service.database
+      for (const table of ROOT_TABLES) await backend.run(`DELETE FROM ${table}`)
+      await backend.insert(tableRows(randomFamilyCohort(3)))
+      await backend.rebuild()
+      while (await backend.fill());
+      expect(await backend.readable()).not.toBeNull()
+      // What VACUUM and a change of the password do to a table without an INTEGER PRIMARY KEY.
+      db.exec('UPDATE cohort_variant_summary SET rowid = rowid + 100')
+      expect(await backend.readable()).toBeNull()
+      expect(compoundHetIndexNeedsFill(db)).toBe(true)
+      await compareAndFill(backend, randomFamilyCohort(3), 3, 'renumbered')
+    })
+  }
+)
 
 describe.skipIf(!RUN)('compound het with and without the index — PostgreSQL', () => {
   const schema = `vt_het_index_${randomBytes(4).toString('hex')}`
