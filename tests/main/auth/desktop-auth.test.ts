@@ -73,13 +73,15 @@ function fakes() {
       return true
     })
   }
+  const jobs = new JobRunner()
   const deps: DesktopAuthDependencies = {
     manager: vi.fn(() => manager as unknown as DatabaseManager),
     openDefaultDatabase: vi.fn(async () => {
       state.open = true
     }),
     reloadWindows: vi.fn(),
-    jobs: new JobRunner(),
+    jobs,
+    cancelImport: vi.fn(),
     lockSignals: {
       idleSeconds: () => 0,
       idleState: () => 'active',
@@ -93,7 +95,7 @@ function fakes() {
     log: vi.fn(),
     waitForWork: async () => undefined
   }
-  return { state, manager, deps }
+  return { state, manager, deps, jobs }
 }
 
 describe('desktop auth mode at startup', () => {
@@ -207,7 +209,7 @@ describe('a desktop session', () => {
   it('clears what the session left once its data is closed', async () => {
     const { deps, manager } = fakes()
     const order: string[] = []
-    manager.lock.mockImplementation(async () => {
+    manager.lockSession.mockImplementation(async () => {
       order.push('data closed')
       return true
     })
@@ -220,7 +222,7 @@ describe('a desktop session', () => {
 
   it('still clears the session when closing the data fails', async () => {
     const { deps, manager } = fakes()
-    manager.lock.mockRejectedValueOnce(new Error('disk gone'))
+    manager.lockSession.mockRejectedValueOnce(new Error('disk gone'))
     const auth = installDesktopAuth(sourceWith(PLATFORM), deps)!
     await auth.startSession('subject-1')
     await auth.lock('user')
@@ -239,20 +241,35 @@ describe('a desktop session', () => {
   })
 
   it('cancels running jobs and forgets finished ones on lock', async () => {
-    const { deps } = fakes()
+    const { deps, jobs } = fakes()
     const auth = installDesktopAuth(sourceWith(PLATFORM), deps)!
     await auth.startSession('subject-1')
-    const done = deps.jobs.enqueue('export', {}, async () => undefined)
+    const done = jobs.enqueue('export', {}, async () => undefined)
     await done.result
-    const running = deps.jobs.enqueue('import_batch', {}, (context) => {
+    const running = jobs.enqueue('import_batch', {}, (context) => {
       return new Promise<void>((_, reject) => {
         context.signal.addEventListener('abort', () => reject(new Error('cancelled')))
       })
     })
     await auth.lock('user')
     await running.result.catch(() => undefined)
-    expect(deps.jobs.list({ status: 'running' })).toHaveLength(0)
-    expect(deps.jobs.get(done.id)).toBeUndefined()
+    expect(deps.cancelImport).toHaveBeenCalledOnce()
+    expect(jobs.list({ status: 'running' })).toHaveLength(0)
+    expect(jobs.get(done.id)).toBeUndefined()
+  })
+
+  it('still completes lock if cancelImport throws', async () => {
+    const { deps, manager, state } = fakes()
+    ;(deps.cancelImport as ReturnType<typeof vi.fn>).mockImplementationOnce(() => {
+      throw new Error('import cancel failed')
+    })
+    const auth = installDesktopAuth(sourceWith(PLATFORM), deps)!
+    await auth.startSession('subject-1')
+    await auth.lock('user')
+    expect(deps.cancelImport).toHaveBeenCalledOnce()
+    expect(manager.lockSession).toHaveBeenCalledOnce()
+    expect(state.open).toBe(false)
+    expect(deps.clearSessionState).toHaveBeenCalledOnce()
   })
 
   it('waits for the last close and refuses to unlock over leftover data', async () => {

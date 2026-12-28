@@ -1,7 +1,7 @@
 /**
- * The open guard's seam in DatabaseManager (#295): without a guard an open
- * failure is wrapped as before, whatever error class it has; with one, an
- * AppError keeps its own code and message, so a refusal says why.
+ * The open guard's seam in DatabaseManager (#295): an AppError (including an
+ * open guard refusal) keeps its own code and message, while plain errors are
+ * wrapped as DatabaseError.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'fs'
@@ -19,7 +19,7 @@ vi.mock('../../../src/main/storage/sqlite/createSqliteStorageSession', () => ({
 }))
 
 import { DatabaseError } from '../../../src/main/database/errors'
-import { ConflictError } from '../../../src/main/ipc/errors'
+import { ConflictError, ForbiddenError } from '../../../src/main/ipc/errors'
 import { DatabaseManager } from '../../../src/main/services/DatabaseManager'
 import { RecentDatabasesService } from '../../../src/main/services/RecentDatabasesService'
 
@@ -34,20 +34,29 @@ describe('DatabaseManager open errors', () => {
   })
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
-  it('wraps every failure without a guard, an AppError included', async () => {
+  it('passes AppError through and wraps plain errors as DatabaseError', async () => {
     const path = join(dir, 'a.db')
+    await expect(manager.open(path)).rejects.toBe(opening.failure)
+    await expect(manager.switchDatabase(path)).rejects.toBe(opening.failure)
+    await expect(manager.createDatabase(path)).rejects.toBe(opening.failure)
+
+    opening.failure = new Error('disk full')
     await expect(manager.open(path)).rejects.toBeInstanceOf(DatabaseError)
     await expect(manager.switchDatabase(path)).rejects.toBeInstanceOf(DatabaseError)
     await expect(manager.createDatabase(path)).rejects.toBeInstanceOf(DatabaseError)
   })
 
-  it('lets an AppError through once a guard is installed', async () => {
-    manager.setOpenGuard({ checkKey: () => undefined, checkSession: async () => undefined })
+  it('propagates openGuard refusals without wrapping', async () => {
+    const refusal = new ForbiddenError('Blocked by guard', 'Blocked by guard')
+    manager.setOpenGuard({
+      checkKey: () => {
+        throw refusal
+      },
+      checkSession: async () => undefined
+    })
     const path = join(dir, 'a.db')
-    await expect(manager.open(path)).rejects.toBe(opening.failure)
-    await expect(manager.switchDatabase(path)).rejects.toBe(opening.failure)
-    await expect(manager.createDatabase(path)).rejects.toBe(opening.failure)
-    opening.failure = new Error('disk full')
-    await expect(manager.open(path)).rejects.toBeInstanceOf(DatabaseError)
+    await expect(manager.open(path)).rejects.toBe(refusal)
+    await expect(manager.switchDatabase(path)).rejects.toBe(refusal)
+    await expect(manager.createDatabase(path)).rejects.toBe(refusal)
   })
 })

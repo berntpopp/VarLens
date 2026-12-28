@@ -6,6 +6,7 @@ import { comparablePath } from '../../security/path-facts'
 import { createSqliteStorageSession } from '../../storage/sqlite/createSqliteStorageSession'
 import type { StorageSession } from '../../storage/session'
 import type { CancellableSwitches } from '../cancellable-switches'
+import type { ExistingDatabaseBinding } from '../database-session-lock'
 import { fileDeletions } from '../jobs/running-work'
 import { mainLogger } from '../MainLogger'
 import { changeOn, DRIVE_LIMIT_MS, DriveNotAnsweringError, onDrive } from './drive-files'
@@ -50,13 +51,30 @@ export class DatabaseFiles {
   ) {}
 
   /** Opens and migrates the file in a worker. Only for a `creation` one that is not there. */
-  async open(path: string, key?: string, creation?: Creation): Promise<StorageSession> {
+  async open(
+    path: string,
+    key?: string,
+    creation?: Creation,
+    beforeMigrate?: (binding: ExistingDatabaseBinding) => void
+  ): Promise<StorageSession> {
     let opening: Creation['opening']
     const own = await this.use(path)
     try {
       await this.whenLeftAlone(path)
       // One that is taken back under another path was not waited for.
       this.assertFree(own, ['delete', 'undo'])
+      if (
+        creation === undefined &&
+        beforeMigrate !== undefined &&
+        path !== ':memory:' &&
+        path !== ''
+      ) {
+        const binding = await this.switches.unlessGivenUp(
+          path,
+          onDrive({ task: 'readPlatformBinding' }, path, key)
+        )
+        beforeMigrate(binding)
+      }
       opening = migrateSqliteOffThread(path, key, creation !== undefined)
       if (creation !== undefined) Object.assign(creation, { opening, files: own.files })
       const migration = await this.switches.unlessGivenUp(path, opening)

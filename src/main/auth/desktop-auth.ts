@@ -14,6 +14,7 @@ import { getDbKeyStore, setOsKeyWrapAllowed } from '../database/db-key-store-ins
 import { initDatabaseManagerSafe } from '../database/index'
 import { openConfiguredDatabase } from '../database/startup'
 import { triggerStartupRebuildIfNeeded } from '../ipc/handlers/cohort'
+import { cancelImport } from '../ipc/handlers/import-logic'
 import { apiFetch } from '../services/api/http-fetch'
 import type { DatabaseManager, OpenGuard } from '../services/DatabaseManager'
 import type { JobRunner } from '../services/jobs/JobRunner'
@@ -43,6 +44,8 @@ export interface DesktopAuthDependencies {
   /** Reload every window: into the app after a sign-in, the sign-in screen after a lock. */
   reloadWindows(): void
   jobs: Pick<JobRunner, 'list' | 'cancel' | 'pruneTerminalJobs'>
+  /** Cancel an active single/multi-file import (runs outside JobRunner). */
+  cancelImport(): void
   lockSignals: LockSignals
   fetch: Fetch
   /** Opens the authorization request in the system browser. */
@@ -209,6 +212,11 @@ export class DesktopAuth {
     this.provider.lock()
     this.deps.log('info', `Desktop session locked: ${reason}`)
     for (const job of this.deps.jobs.list({ status: 'running' })) void this.deps.jobs.cancel(job.id)
+    try {
+      this.deps.cancelImport()
+    } catch (error) {
+      this.deps.log('warn', `Cancelling an active import on lock failed: ${message(error)}`)
+    }
     this.pendingClose = this.closeData()
     try {
       this.deps.reloadWindows()
@@ -317,6 +325,7 @@ function electronDependencies(): DesktopAuthDependencies {
       for (const window of BrowserWindow.getAllWindows()) window.webContents.reload()
     },
     jobs: jobRunner,
+    cancelImport,
     lockSignals: electronLockSignals(),
     fetch: apiFetch,
     openBrowser,

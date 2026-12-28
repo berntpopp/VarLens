@@ -6,6 +6,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { existsSync, mkdtempSync, rmSync } from 'fs'
+import Database from 'better-sqlite3-multiple-ciphers'
 import type { IpcMain } from 'electron'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -25,6 +26,7 @@ import { migrateCurrentToEncrypted } from '../../../src/main/ipc/handlers/databa
 import { platformIdentity, platformOpenGuard } from '../../../src/main/auth/database-binding'
 import { ErrorCode, isIpcError } from '../../../src/shared/types/errors'
 import type { StorageSession } from '../../../src/main/storage/session'
+import type { DriveWatch } from '../../../src/main/services/drive/drive-watch'
 import { SqliteStorageSession } from '../../../src/main/storage/sqlite/SqliteStorageSession'
 
 /** Like db-key-store-instance: with `osWrap` off, new wraps fail and old ones still unwrap. */
@@ -97,11 +99,22 @@ describe('desktop sign-in data rules', () => {
     })
     expect(manager.getCurrentPath()).toBeNull()
     expect(addRecent).not.toHaveBeenCalled()
-    // The refused session is closed with its key dropped.
+    // Pre-migration read-only check rejects before any read-write session is created.
+    expect(closeForLock).not.toHaveBeenCalled()
+
+    // When a post-open checkSession rejects (e.g. race condition), the session is closed with its key dropped.
+    manager.setOpenGuard({
+      checkKey: () => undefined,
+      checkSession: async () => {
+        throw new ForbiddenError('Refused after open', 'Refused after open')
+      }
+    })
+    await expect(manager.open(path, key.dek)).rejects.toBeInstanceOf(ForbiddenError)
     expect(closeForLock).toHaveBeenCalledOnce()
     addRecent.mockRestore()
     closeForLock.mockRestore()
 
+    guard()
     subject = 'subject-a'
     await manager.open(path, key.dek)
     expect(manager.getCurrentPath()).toBe(path)
@@ -278,15 +291,68 @@ describe('desktop sign-in data rules', () => {
     })
   })
 
-  it('locks: closes the database and drops the key copy', async () => {
+  it('locks: closes the database, drops the key copy, and clears sessionId and file reservation', async () => {
     guard()
     const path = join(dir, 'l.db')
     await createDatabase({ path }, () => manager, keyStore)
     const service = manager.getCurrent()
     expect(service.getEncryptionKey()).toBeDefined()
+    expect(manager.getSessionId()).not.toBeNull()
     await expect(manager.lockSession()).resolves.toBe(true)
     expect(manager.getCurrentPath()).toBeNull()
+    expect(manager.getSessionId()).toBeNull()
     expect(service.getEncryptionKey()).toBeUndefined()
+    // DatabaseFiles reservation must be released so the file is no longer considered in use.
+    await expect(manager.whileFileIsDeleted(path, async () => 'released')).resolves.toBe('released')
+  })
+
+  it('locks cleanly without hanging when the open database drive is lost', async () => {
+    guard()
+    const path = join(dir, 'lost.db')
+    await createDatabase({ path }, () => manager, keyStore)
+    const service = manager.getCurrent()
+    const drive = (manager as unknown as { drive: DriveWatch | null }).drive
+    expect(drive).not.toBeNull()
+    let finish: () => void = () => undefined
+    const hungWork = trackDatabaseWorker('rebuild', new Promise<void>((r) => (finish = r)))
+    drive!.lose()
+    // Lost drive gives up hung work, drops the key, clears reservations, and returns true.
+    await expect(manager.lockSession()).resolves.toBe(true)
+    expect(manager.getCurrentPath()).toBeNull()
+    expect(manager.getSessionId()).toBeNull()
+    expect(service.getEncryptionKey()).toBeUndefined()
+    await expect(manager.whileFileIsDeleted(path, async () => 'released')).resolves.toBe('released')
+    finish()
+    await hungWork.catch(() => undefined)
+  })
+
+  it('rejects an older-schema database owned by another account without running write migrations', async () => {
+    const path = join(dir, 'older-schema.db')
+    const raw = new Database(path)
+    try {
+      raw.exec(
+        'CREATE TABLE database_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);' +
+          'PRAGMA user_version = 1;'
+      )
+      raw
+        .prepare("INSERT INTO database_settings (key, value) VALUES ('platform_identity', ?)")
+        .run(platformIdentity(ISSUER, 'subject-a'))
+    } finally {
+      raw.close()
+    }
+
+    subject = 'subject-b'
+    guard()
+    await expect(manager.open(path)).rejects.toBeInstanceOf(ForbiddenError)
+    expect(manager.getCurrentPath()).toBeNull()
+
+    // Verify user_version is still 1 (no write migration ran on disk).
+    const verify = new Database(path, { readonly: true })
+    try {
+      expect(verify.pragma('user_version', { simple: true })).toBe(1)
+    } finally {
+      verify.close()
+    }
   })
 
   it('closes nothing while work runs against the database', async () => {

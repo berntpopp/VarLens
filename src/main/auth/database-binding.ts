@@ -14,8 +14,9 @@
  *   sign-in, so the local accounts' gate would refuse every call there.
  */
 import { ErrorCode } from '../../shared/types/errors'
+import { readDb } from '../database/read-db'
 import { AppError, ForbiddenError } from '../ipc/errors'
-import type { OpenGuard } from '../services/DatabaseManager'
+import type { ExistingDatabaseBinding, OpenGuard } from '../services/DatabaseManager'
 import { SqliteStorageSession } from '../storage/sqlite/SqliteStorageSession'
 
 export interface OpenGuardDependencies {
@@ -35,6 +36,18 @@ function refuse(message: string): ForbiddenError {
   return new ForbiddenError(message, message)
 }
 
+const LOCAL_ACCOUNTS_REFUSED =
+  'This database uses local accounts, which are switched off while this VarLens signs in through your organisation.'
+const OTHER_ACCOUNT_REFUSED =
+  'This database belongs to another account. Sign in with that account to open it.'
+
+function checkBinding(binding: ExistingDatabaseBinding, identity: string): void {
+  if (binding.isAccountsEnabled) throw refuse(LOCAL_ACCOUNTS_REFUSED)
+  if (binding.platformIdentity !== undefined && binding.platformIdentity !== identity) {
+    throw refuse(OTHER_ACCOUNT_REFUSED)
+  }
+}
+
 export function platformOpenGuard(deps: OpenGuardDependencies): OpenGuard {
   const signedIn = (): string => {
     const identity = deps.identity()
@@ -52,6 +65,9 @@ export function platformOpenGuard(deps: OpenGuardDependencies): OpenGuard {
         )
       }
     },
+    checkExisting(binding) {
+      checkBinding(binding, signedIn())
+    },
     async checkSession(session) {
       if (!(session instanceof SqliteStorageSession)) {
         throw refuse(
@@ -59,18 +75,14 @@ export function platformOpenGuard(deps: OpenGuardDependencies): OpenGuard {
         )
       }
       const identity = signedIn()
-      const auth = session.getDatabaseService().auth
-      if (auth.isAccountsEnabled()) {
-        throw refuse(
-          'This database uses local accounts, which are switched off while this VarLens signs in through your organisation.'
-        )
-      }
-      if (auth.platformIdentity() === undefined) await auth.bindPlatformIdentity(identity)
-      // Read back: a binding that already existed is never overwritten.
-      if (auth.platformIdentity() !== identity) {
-        throw refuse(
-          'This database belongs to another account. Sign in with that account to open it.'
-        )
+      const db = session.getDatabaseService()
+      const initial = await readDb(db, 'platform:binding')
+      checkBinding(initial, identity)
+      if (initial.platformIdentity === undefined) {
+        await db.auth.bindPlatformIdentity(identity)
+        // Read back: a binding that already existed is never overwritten.
+        const bound = await readDb(db, 'platform:binding')
+        if (bound.platformIdentity !== identity) throw refuse(OTHER_ACCOUNT_REFUSED)
       }
     }
   }

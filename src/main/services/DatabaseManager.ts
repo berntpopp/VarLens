@@ -28,8 +28,15 @@ import {
   giveUpDatabaseWork,
   listActiveDatabaseWork
 } from './jobs/database-activity'
-import { SqliteStorageSession } from '../storage/sqlite/SqliteStorageSession'
+import {
+  closeBestEffort,
+  closeSessionForLock,
+  type ExistingDatabaseBinding,
+  type OpenGuard
+} from './database-session-lock'
 import type { StorageSession } from '../storage/session'
+
+export type { ExistingDatabaseBinding, OpenGuard }
 
 /** A longer step on the open file, see `withLifecycleLock`. */
 interface Lock {
@@ -80,26 +87,11 @@ export class DatabaseManager {
     this.openGuard = guard
   }
 
-  /**
-   * Create a DatabaseManager
-   *
-   * @param recentDatabases - Service for managing recent databases list
-   */
   constructor(recentDatabases: RecentDatabasesService) {
     this.recentDatabases = recentDatabases
   }
 
-  /**
-   * Open a database at the specified path
-   *
-   * Closes current database if open. Validates encryption password if provided. The file
-   * must exist: only `createDatabase` makes a new one.
-   *
-   * @param dbPath - Path to the database file
-   * @param key - Optional encryption key
-   * @throws WrongPasswordError if password is incorrect
-   * @throws DatabaseError if database cannot be opened
-   */
+  /** Open an existing database at `dbPath`, closing the current one first. */
   async open(dbPath: string, key?: string): Promise<void> {
     if (this.isInLock()) return this.openUnlocked(dbPath, key)
     return this.serialize(() => this.openUnlocked(dbPath, key))
@@ -124,13 +116,7 @@ export class DatabaseManager {
     await this.open(path, key)
   }
 
-  /**
-   * Detect if a database is encrypted without fully opening it
-   *
-   * @param dbPath - Path to the database file
-   * @returns Object indicating if password is needed
-   * @throws DatabaseError if database cannot be read
-   */
+  /** Detect if a database is encrypted without fully opening it. */
   openDetectEncryption(dbPath: string): Promise<{ needsPassword: boolean }> {
     return onDrive({ task: 'detectEncryption' }, dbPath)
   }
@@ -139,16 +125,7 @@ export class DatabaseManager {
     return this.openDetectEncryption(path)
   }
 
-  /**
-   * Create a new database at the specified path
-   *
-   * Opens the new database first and closes the current one after, so a failed
-   * creation leaves the current database open. Creates encrypted database if key provided.
-   *
-   * @param dbPath - Path for the new database file
-   * @param key - Optional encryption key
-   * @throws DatabaseError if database cannot be created
-   */
+  /** Create a new database at `dbPath`, keeping the current one open on failure. */
   async createDatabase(dbPath: string, key?: string): Promise<void> {
     return this.serialize(() => this.createDatabaseUnlocked(dbPath, key))
   }
@@ -172,17 +149,7 @@ export class DatabaseManager {
     await this.createDatabase(path, key)
   }
 
-  /**
-   * Switch to a different database with rollback on failure
-   *
-   * Implements safe switching: if new database fails to open,
-   * the previous database is restored.
-   *
-   * @param newPath - Path to the database to switch to
-   * @param key - Optional encryption key
-   * @throws WrongPasswordError if password is incorrect
-   * @throws DatabaseError if switch fails and rollback succeeds
-   */
+  /** Switch to a different database, keeping the previous one open on failure. */
   async switchDatabase(newPath: string, key?: string): Promise<void> {
     return this.serialize(() => this.switchDatabaseUnlocked(newPath, key))
   }
@@ -218,7 +185,10 @@ export class DatabaseManager {
   private async openInstead(dbPath: string, key?: string, creation?: Creation): Promise<void> {
     // A refusal here never opens the file.
     this.openGuard?.checkKey(key)
-    const session = await this.files.open(dbPath, key, creation)
+    const beforeMigrate = this.openGuard?.checkExisting
+      ? (binding: ExistingDatabaseBinding) => this.openGuard!.checkExisting!(binding)
+      : undefined
+    const session = await this.files.open(dbPath, key, creation, beforeMigrate)
     try {
       await this.openGuard?.checkSession(session)
       await this.replaceSession(session, dbPath)
@@ -340,20 +310,15 @@ export class DatabaseManager {
     return this.lock
   }
 
-  /**
-   * Desktop sign-in lock (#295): close and drop the key; false while work runs.
-   * Inside `withLifecycleLock` it runs at once, otherwise in the lifecycle queue,
-   * so a lock never interleaves with an open, switch, close or migration.
-   */
+  /** Desktop sign-in lock (#295): close and drop the key; false while work runs. */
   async lockSession(): Promise<boolean> {
     if (this.isInLock()) return this.lockSessionUnlocked()
     return this.serialize(() => this.lockSessionUnlocked())
   }
 
   private async lockSessionUnlocked(): Promise<boolean> {
-    const drive = this.drive
-    if (drive?.state === 'lost') {
-      await giveUpDatabaseWork(new DriveNotAnsweringError(drive.path))
+    if (this.drive?.state === 'lost') {
+      await giveUpDatabaseWork(new DriveNotAnsweringError(this.drive.path))
     }
     if (listActiveDatabaseWork().length > 0) return false
     const session = this.currentSession
@@ -364,26 +329,7 @@ export class DatabaseManager {
       return true
     }
     try {
-      if (drive?.state === 'lost') {
-        if (session instanceof SqliteStorageSession) session.getDatabaseService().discardKey()
-        const unfinished = session.giveUp?.(new DriveNotAnsweringError(drive.path)) ?? null
-        if (unfinished !== null) this.leftWork.leave(drive.path, unfinished)
-      } else {
-        const closing =
-          session instanceof SqliteStorageSession ? session.closeForLock() : session.close()
-        if (drive === null) {
-          await closing
-        } else {
-          const isLost = new Promise<void>((done) => {
-            drive.onceLost(() => {
-              const unfinished = session.giveUp?.(new DriveNotAnsweringError(drive.path)) ?? null
-              if (unfinished !== null) this.leftWork.leave(drive.path, unfinished)
-              done()
-            })
-          })
-          await Promise.race([closing, isLost])
-        }
-      }
+      await closeSessionForLock(session, this.drive, this.leftWork)
     } finally {
       this.watchDrive(null)
       this.files.closed(session)
@@ -536,11 +482,7 @@ export class DatabaseManager {
     return (session as unknown as { getDatabaseService(): DatabaseService }).getDatabaseService()
   }
 
-  /**
-   * Get the current database path
-   *
-   * @returns Path to current database, or null if none open
-   */
+  /** Path to the current SQLite database, or null if none is open. */
   getCurrentPath(): string | null {
     if (this.currentSession?.workspace.kind !== 'sqlite') {
       return null
@@ -549,11 +491,7 @@ export class DatabaseManager {
     return this.currentSession.workspace.path
   }
 
-  /**
-   * Get information about the current database
-   *
-   * @returns Database info object, or null if no database is open
-   */
+  /** Metadata for the current database, or null if none is open. */
   getCurrentInfo(): {
     sessionId: string
     path: string
@@ -605,20 +543,10 @@ export class DatabaseManager {
     })
   }
 
-  /**
-   * Get the recent databases list
-   *
-   * @returns Array of recent databases
-   */
   getRecentDatabases(): RecentDatabase[] {
     return this.recentDatabases.getRecent()
   }
 
-  /**
-   * Remove a database from the recent list
-   *
-   * @param dbPath - Path to the database to remove from recent list
-   */
   removeRecentDatabase(dbPath: string): void {
     this.recentDatabases.removeRecent(dbPath)
   }
@@ -650,21 +578,4 @@ export class DatabaseManager {
   }
 }
 
-/** Desktop sign-in checks (#295): each throws an AppError to refuse. */
-export interface OpenGuard {
-  /** Before the file is touched; `key` is undefined for a plaintext database. */
-  checkKey(key: string | undefined): void
-  /** On a new session, before it becomes current. */
-  checkSession(session: StorageSession): Promise<void>
-}
-
 const text = (error: unknown): string => (error instanceof Error ? error.message : String(error))
-
-async function closeBestEffort(session: StorageSession): Promise<void> {
-  try {
-    if (session instanceof SqliteStorageSession) await session.closeForLock()
-    else await session.close()
-  } catch (error) {
-    mainLogger.warn(`Failed to close the new session: ${text(error)}`, 'DatabaseManager')
-  }
-}

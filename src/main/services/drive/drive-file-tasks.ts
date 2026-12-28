@@ -27,9 +27,12 @@ import {
   writeRecoverySidecar,
   type RecoverySidecar
 } from '../../database/recovery-sidecar'
-import { FileNotOpenedError } from '../../database/opening-error'
+import { FileNotOpenedError, openingError } from '../../database/opening-error'
+import { quoteSqlLiteral } from '../../database/journal-mode'
 import { removeRekeyLeftovers } from '../../database/rekeyed-copy'
+import { assertNotHexLiteralKey } from '../../database/sqlcipher-key-guard'
 import { isCannotOpenError, isNotADatabaseError } from '../../database/sqlite-error'
+import type { ExistingDatabaseBinding } from '../database-session-lock'
 import { InvalidParametersError } from '../../ipc/errors'
 import { readPathFacts, realPathOf, tryRealpath } from '../../security/path-facts'
 import { beginChange } from './change-gate'
@@ -83,6 +86,8 @@ export const DRIVE_FILE_TASKS = {
   removeRecoverySidecar: (path: string): void => removeRecoverySidecar(path),
 
   detectEncryption,
+
+  readPlatformBinding,
 
   removeRekeyLeftovers: (path: string): void => removeRekeyLeftovers(path, beginChange),
 
@@ -147,6 +152,40 @@ function detectEncryption(dbPath: string): { needsPassword: boolean } {
     )
   } finally {
     testDb?.close()
+  }
+}
+
+function readPlatformBinding(dbPath: string, key?: string): ExistingDatabaseBinding {
+  let db: Database.Database | null = null
+  try {
+    if (key !== undefined && key !== '') assertNotHexLiteralKey(key)
+    db = new Database(dbPath, { fileMustExist: true, readonly: true })
+    if (key !== undefined && key !== '') {
+      db.pragma(`key='${quoteSqlLiteral(key)}'`)
+    }
+    db.pragma(`busy_timeout = ${DATABASE_CONFIG.BUSY_TIMEOUT_MS}`)
+    const hasSettings = db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'database_settings'")
+      .get()
+    if (hasSettings === undefined) {
+      return { isAccountsEnabled: false, platformIdentity: undefined }
+    }
+    const rows = db
+      .prepare(
+        "SELECT key, value FROM database_settings WHERE key IN ('accounts_enabled', 'platform_identity')"
+      )
+      .all() as Array<{ key: string; value: string }>
+    let isAccountsEnabled = false
+    let platformIdentity: string | undefined
+    for (const row of rows) {
+      if (row.key === 'accounts_enabled') isAccountsEnabled = row.value === 'true'
+      else if (row.key === 'platform_identity') platformIdentity = row.value
+    }
+    return { isAccountsEnabled, platformIdentity }
+  } catch (error) {
+    throw openingError(error, { dbPath, encryptionKey: key })
+  } finally {
+    db?.close()
   }
 }
 
