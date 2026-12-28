@@ -80,7 +80,8 @@ const SERIAL_PG_TEST_FILES = new Set([
 ])
 const ISOLATED_PG_SCHEMA_RE =
   /CREATE\s+SCHEMA|PostgresMigrationRunner|startWebDriver|APP_BACKENDS|\bstartWeb\b|openPostgresImportTarget|createTestSchema|withTestSchema|CREATE\s+TEMP\s+TABLE/
-const SHARED_PG_MUTATION_RE = /DISABLE\s+TRIGGER|ALTER\s+TABLE\s+varlens_audit/i
+const SHARED_PG_MUTATION_RE =
+  /DISABLE\s+TRIGGER|ALTER\s+TABLE\s+varlens_audit|\bpg_locks\b|\bpg_advisory|\bpg_stat_activity\b/i
 
 export function partitionPostgresTests(files, readContent = (path) => readFileSync(path, 'utf8')) {
   const parallelFiles = []
