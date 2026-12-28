@@ -73,12 +73,31 @@ describe('raw ipcMain holders (desktop sign-in)', () => {
       'src/main/index.ts',
       'src/main/ipc/domains/debug.ts',
       'src/main/ipc/domains/jobs.ts',
-      'src/main/ipc/index.ts'
+      'src/main/ipc/index.ts',
+      'src/main/unsaved-question.ts (webContents.ipc)',
+      'src/main/unsaved-question.ts (webContents.ipc)'
     ])
     expect([
       ...onlyDefaultParameter('src/main/ipc/domains/debug.ts', 'rawIpcMain'),
       ...onlyDefaultParameter('src/main/ipc/domains/jobs.ts', 'rawIpcMain')
     ]).toEqual([])
+
+    // unsaved-question.ts only listens for the close-confirmation ack (a request number, no data).
+    const unsavedIpcUses = sourceFile('src/main/unsaved-question.ts')
+      .getDescendantsOfKind(SyntaxKind.PropertyAccessExpression)
+      .filter((access) => access.getName() === 'ipc')
+      .map((access) => {
+        const method = access.getParent()?.asKind(SyntaxKind.PropertyAccessExpression)
+        const call = method?.getParent()?.asKind(SyntaxKind.CallExpression)
+        if (!method || !call || method.getExpression() !== access) {
+          return `other use: ${access.getParentOrThrow().getText()}`
+        }
+        return `${method.getName()}(${call.getArguments()[0]?.getText()})`
+      })
+    expect(unsavedIpcUses.sort()).toEqual([
+      "off('database:savedForQuit')",
+      "on('database:savedForQuit')"
+    ])
 
     // The entry keeps one raw listener, a startup milestone without data, and
     // passes ipcMain nowhere else.

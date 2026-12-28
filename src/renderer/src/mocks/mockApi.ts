@@ -7,6 +7,7 @@
  */
 
 import { mockAssociationApi } from './associationMock'
+import { mockAuthApi } from './authMock'
 import type { WindowAPI, CommentCategory } from '../../../shared/types/api'
 import { MOCK_SQLITE_CAPABILITIES } from './storageCapabilitiesMock'
 import { mockReferenceServicesApi } from './referenceServicesMock'
@@ -1016,20 +1017,7 @@ export const mockApi: WindowAPI = {
     query: async () => ({ data: [], total_count: 0 })
   },
 
-  auth: {
-    login: async () => ({ success: true, user: { id: 1, username: 'demo', role: 'admin' } }),
-    logout: async () => {},
-    currentUser: async () => ({ id: 1, username: 'demo', role: 'admin' }),
-    isAccountsEnabled: async () => false,
-    createUser: async () => {},
-    listUsers: async () => [],
-    deactivateUser: async () => {},
-    reactivateUser: async () => {},
-    setRole: async () => {},
-    resetPassword: async () => {},
-    changePassword: async () => {},
-    desktopStatus: async () => ({ mode: 'none' as const })
-  },
+  auth: mockAuthApi,
 
   presets: mockPresetsApi,
 
