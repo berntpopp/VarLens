@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.93.0] — 2026-12-28
+
+Desktop platform sign-in, build-aware external links, and dependency/security updates.
+Also includes everything prepared as 0.92.0, which was never published.
+
+### Added
+
+- Optional machine-managed desktop platform sign-in via system-browser OIDC PKCE, deny-by-default
+  IPC access gate, per-database user identity binding with pre-migration ownership verification,
+  and automatic session lock with encryption-key discard and import cancellation (#707, #708,
+  #709). Desktop behavior is unchanged when no admin configuration file is present.
+
+### Fixed
+
+- External links now use the active case or cohort genome build instead of a single global build
+  setting, preventing GRCh38 cases from opening GRCh37 coordinates (#693, #769).
+- The built-in Ensembl external link switches between `www.ensembl.org` (GRCh38) and
+  `grch37.ensembl.org` (GRCh37) via `{ensembl_host}` and auto-migrates retired defaults (#694,
+  #769).
+- Variant details panel and cohort rows now pass `omim_mim_number` / `omim_id` so MIM-based
+  external links render reliably, and custom link labels display the link name instead of its
+  internal ID (#696, #769).
+- Serialized overlapping URL-state write navigations so stored view memory restores consistently
+  on case open (#768).
+
+### Security & Dependencies
+
+- Updated Fastify to 5.12.10 (`GHSA-7qrp-hgc9-5878`), `github/codeql-action/upload-sarif` to
+  4.39.7 (`GHSA-r4rr-x8p7-qv2x`), and rolled up production and development dependencies including
+  Electron 43.10.1, Vuetify 4.4.2, `@pinia/colada` 2.0.2, and `puppeteer-core` 26.1.0 (#759,
+  #760, #764, #768).
+- Remediated all 19 open Dependabot advisories (`tar` 8.2.3 via `node-gyp` 13.2.0 and
+  `app-builder-lib`, and `glob` 14.0.9 for `js-beautify`) and prevented stale `apt-get upgrade`
+  Docker cache layers on web publishes (#768).
+
 ## [0.92.0] — 2026-12-27
 
 Correctness, data-safety and speed release: the findings of the code audit of 2026-12-22 (#763).
