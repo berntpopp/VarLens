@@ -86,3 +86,8 @@ async function realDatabaseFiles(path: string): Promise<string[]> {
 export function __resetDatabasePathAllowlistForTests(): void {
   dialogAllowedDatabasePaths.clear()
 }
+
+/** Forget every enrolled database path (desktop sign-in lock, #295). */
+export function clearAllowedDatabasePaths(): void {
+  dialogAllowedDatabasePaths.clear()
+}

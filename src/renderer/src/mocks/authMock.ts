@@ -13,5 +13,8 @@ export const mockAuthApi: WindowAPI['auth'] = {
   setRole: async () => {},
   resetPassword: async () => {},
   changePassword: async () => {},
-  desktopStatus: async () => ({ mode: 'none' })
+  desktopStatus: async () => ({ mode: 'none' }),
+  desktopSignIn: async () => ({ outcome: 'cancelled' }),
+  desktopCancelSignIn: async () => {},
+  desktopLock: async () => {}
 }

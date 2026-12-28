@@ -114,6 +114,11 @@ const READS = {
   },
   'phenotype:profiles': ({ db }: ReadSource, caseId: number | null) =>
     db.metadata.getPhenotypeProfiles(caseId),
+  /** Desktop platform sign-in (#295): local-accounts flag and bound identity. */
+  'platform:binding': ({ db }: ReadSource) => ({
+    isAccountsEnabled: db.auth.isAccountsEnabled(),
+    platformIdentity: db.auth.platformIdentity()
+  }),
   'presets:list': ({ db }: ReadSource) => db.filterPresets.listPresets(),
 
   /** What an opened database needs first. */

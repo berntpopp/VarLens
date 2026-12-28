@@ -9,6 +9,7 @@ import vuetify from './plugins/vuetify'
 import router from './router'
 import { installOverlayEscapeGuard } from './utils/overlay-escape-guard'
 import { installOverlayFocusReturn } from './utils/overlay-focus-return'
+import { clearViewState } from './utils/url-state/view-state-memory'
 import './assets/styles/main.scss'
 import type { WindowAPI } from '../../shared/types/api'
 
@@ -44,6 +45,8 @@ async function bootstrap(): Promise<void> {
   const desktopAuth = useDesktopAuthStore(pinia)
   await desktopAuth.load()
   if (desktopAuth.required) {
+    // Locked or between accounts: the last account's remembered views go.
+    clearViewState()
     const { default: SignInApp } = await import('./SignInApp.vue')
     const signIn = createApp(SignInApp)
     signIn.use(pinia)
