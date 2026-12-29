@@ -16,7 +16,7 @@ export default defineConfig({
   workers: 1,
   fullyParallel: false,
   retries: 0,
-  reporter: [['list']],
+  reporter: process.env.CI || !process.stdout.isTTY ? [['dot']] : [['list']],
   use: {
     browserName: 'chromium',
     baseURL: gateBaseURL(),

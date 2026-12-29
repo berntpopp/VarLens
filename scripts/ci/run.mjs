@@ -8,14 +8,15 @@ import {
   rmSync,
   writeFileSync
 } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { tmpdir } from 'node:os'
 import { randomBytes } from 'node:crypto'
-import { gateEnvironment, git, runCommand, signalAbort } from './process.mjs'
+import { gateEnvironment, git, isCompactOutput, runCommand, signalAbort } from './process.mjs'
 import { fullSelection, resolveChanges } from './changes.mjs'
 import { selectStages, executeStages, stageEnvironment } from './stages.mjs'
+import { runAffectedTests } from './affected-tests.mjs'
 import { acquireLock } from './lock.mjs'
 import { ensureDependencies, installedFingerprint } from './dependencies.mjs'
 import { materializeFixtures } from './fixtures.mjs'
@@ -69,6 +70,35 @@ export async function validateWorkflows({
     .filter(Boolean)
   if (scripts.length) await runTool('shellcheck', ['--external-sources', ...scripts], options)
 }
+const SERIAL_PG_TEST_FILES = new Set([
+  'postgres-vcf-import-repository.copy.test.ts',
+  'postgres-connection-loss.test.ts',
+  'postgres-migrations-registration.test.ts',
+  'postgres-audit-immutability.test.ts',
+  'postgres-migrations-idempotent.test.ts',
+  'postgres-association-streaming.test.ts'
+])
+const ISOLATED_PG_SCHEMA_RE =
+  /CREATE\s+SCHEMA|PostgresMigrationRunner|startWebDriver|APP_BACKENDS|\bstartWeb\b|openPostgresImportTarget|createTestSchema|withTestSchema|CREATE\s+TEMP\s+TABLE/
+const SHARED_PG_MUTATION_RE =
+  /DISABLE\s+TRIGGER|ALTER\s+TABLE\s+varlens_audit|\bpg_locks\b|\bpg_advisory|\bpg_stat_activity\b/i
+
+export function partitionPostgresTests(files, readContent = (path) => readFileSync(path, 'utf8')) {
+  const parallelFiles = []
+  const serialFiles = []
+  for (const file of files) {
+    const content = readContent(file)
+    if (
+      SERIAL_PG_TEST_FILES.has(basename(file)) ||
+      !ISOLATED_PG_SCHEMA_RE.test(content) ||
+      SHARED_PG_MUTATION_RE.test(content)
+    )
+      serialFiles.push(file)
+    else parallelFiles.push(file)
+  }
+  return { parallelFiles, serialFiles }
+}
+
 export async function runPostgresTests({
   cwd = process.cwd(),
   env = gateEnvironment(process.env, {
@@ -76,7 +106,8 @@ export async function runPostgresTests({
     VARLENS_RECOVERY_KEY_DIR: process.env.VARLENS_RECOVERY_KEY_DIR
   }),
   signal,
-  logFile
+  logFile,
+  quiet = false
 } = {}) {
   if (!env.VARLENS_PG_URL) throw new Error('VARLENS_PG_URL is required for PostgreSQL tests')
   if (!existsSync(join(cwd, 'out/web/server.cjs')))
@@ -86,7 +117,7 @@ export async function runPostgresTests({
   await runCommand(
     process.execPath,
     ['--eval', "require('./out/web/server.cjs').buildApp().then(app => app.close())"],
-    { cwd, env, signal, logFile }
+    { cwd, env, signal, logFile, quiet }
   )
   const files = []
   function visit(directory) {
@@ -102,11 +133,31 @@ export async function runPostgresTests({
   }
   visit(join(cwd, 'tests/main'))
   if (!files.length) throw new Error('PostgreSQL test inventory is empty')
-  await runCommand(
-    'npx',
-    ['--no-install', 'vitest', 'run', '--project', 'main', '--maxWorkers=1', ...files],
-    { cwd, env: { ...env, VARLENS_RUN_POSTGRES_E2E: '1' }, signal, logFile }
-  )
+  const { parallelFiles, serialFiles } = partitionPostgresTests(files)
+  const pgEnv = { ...env, VARLENS_RUN_POSTGRES_E2E: '1', VARLENS_POSTGRES_ONLY: '1' }
+  const parallelWorkers = process.env.CI ? '3' : '4'
+  if (parallelFiles.length) {
+    await runCommand(
+      'npx',
+      [
+        '--no-install',
+        'vitest',
+        'run',
+        '--project',
+        'main',
+        `--maxWorkers=${parallelWorkers}`,
+        ...parallelFiles
+      ],
+      { cwd, env: pgEnv, signal, logFile, quiet }
+    )
+  }
+  if (serialFiles.length) {
+    await runCommand(
+      'npx',
+      ['--no-install', 'vitest', 'run', '--project', 'main', '--maxWorkers=1', ...serialFiles],
+      { cwd, env: pgEnv, signal, logFile, quiet }
+    )
+  }
 }
 
 export async function scanSecrets({ cwd, env, commit, remote, signal }) {
@@ -153,11 +204,21 @@ async function playwright(spec, context, extraEnv = {}, extraArgs = []) {
 async function executeGate(stage, context) {
   const { cwd, options } = context
   const env = stageEnvironment(stage, context.env, context.postgres?.env)
-  process.stdout.write(`\n[preflight] ${stage.id}\n`)
+  if (!context.compact) process.stdout.write(`\n[preflight] ${stage.id}\n`)
   for (const output of stage.clean ?? [])
     rmSync(join(cwd, output), { recursive: true, force: true })
   const command = (executable, args, overrides = {}) =>
     runCommand(executable, args, { ...options, env: { ...env, ...overrides } })
+  if (stage.id === 'desktop-tests' && context.tier === 'push') {
+    await runAffectedTests({
+      cwd,
+      base: context.base,
+      changedPaths: context.changedPaths,
+      selection: context.selection,
+      execute: (executable, args) => command(executable, args)
+    })
+    return
+  }
   if (stage.command) {
     const overrides = {
       ...stage.env,
@@ -244,21 +305,26 @@ async function executeGate(stage, context) {
       throw new Error(`No executor for required gate ${stage.id}`)
   }
 }
-async function refreshBase({ cwd, remote, base, env, signal }) {
+async function refreshBase({ cwd, remote, base, env, signal, quiet = false }) {
   if (!/^[a-zA-Z0-9_.-]+$/.test(remote))
     throw new Error('Preflight requires a named Git remote (for example origin)')
   // Fetch all configured remote branches so secret ranges and main reachability
   // describe the remote now, rather than the last developer fetch.
-  await runCommand('git', ['fetch', '--no-tags', '--prune', remote], { cwd, env, signal })
+  await runCommand('git', ['fetch', '--no-tags', '--prune', remote], { cwd, env, signal, quiet })
   try {
     return git(['rev-parse', '--verify', `${base}^{commit}`], { cwd })
   } catch {
     return null
   }
 }
+function needsDesktopBuild(cwd, selection, paths) {
+  if (selection.full || !existsSync(join(cwd, 'out/main/db-worker.js'))) return true
+  return paths.some((p) => /^(?:src\/(?:main|preload|shared)\/|tests\/main\/workers\/)/.test(p))
+}
 export async function runPreflight({
   cwd = process.cwd(),
   full = false,
+  tier,
   cleanInstall = false,
   dryRun = false,
   base = 'origin/main',
@@ -267,6 +333,8 @@ export async function runPreflight({
   noSandbox = false
 } = {}) {
   cwd = resolve(cwd)
+  const effectiveTier = full ? 'full' : (tier ?? 'preflight')
+  const compact = isCompactOutput()
   try {
     noSandbox ||= git(['config', '--bool', '--get', 'varlens.ciNoSandbox'], { cwd }) === 'true'
   } catch {
@@ -282,9 +350,15 @@ export async function runPreflight({
   }
   const screenshotsMissing = !verifyScreenshots(screenshots)
   if (dryRun) {
-    const selection = full ? fullSelection('explicit full preflight') : initial.selection
-    const stages = selectStages(selection, { screenshotsMissing })
+    const selection =
+      effectiveTier === 'full' ? fullSelection('explicit full preflight') : initial.selection
+    const stages = selectStages(selection, {
+      screenshotsMissing,
+      tier: effectiveTier,
+      needsDesktopBuild: needsDesktopBuild(cwd, selection, initial.paths)
+    })
     const plan = {
+      tier: effectiveTier,
       base: initial.base,
       selection,
       stages: stages.map(({ id, side }) => ({ id, side })),
@@ -300,6 +374,7 @@ export async function runPreflight({
   assertNoLocalEnv(cwd)
   const stateDir = resolve(cwd, git(['rev-parse', '--git-path', 'varlens-ci'], { cwd }))
   const commonDir = resolve(cwd, git(['rev-parse', '--git-common-dir'], { cwd }))
+  const receiptDir = join(commonDir, 'varlens-ci', 'receipts')
   const releaseWorktree = acquireLock(join(stateDir, 'run.lock'))
   let releaseCommon
   const termination = signalAbort()
@@ -308,17 +383,41 @@ export async function runPreflight({
     releaseCommon = acquireLock(join(commonDir, 'varlens-ci-heavy.lock'))
     const env = gateEnvironment()
     const signal = termination.signal
-    const baseCommit = await refreshBase({ cwd, remote, base, env, signal })
+    const baseCommit = await refreshBase({ cwd, remote, base, env, signal, quiet: compact })
     const changes = resolveChanges({ cwd, base, workingTree: true })
-    const selection = full ? fullSelection('explicit full preflight') : changes.selection
-    const stages = selectStages(selection, { screenshotsMissing })
-    process.stdout.write(
-      `${JSON.stringify({ base: changes.base, selection, stages: stages.map((stage) => stage.id) }, null, 2)}\n`
-    )
+    const selection =
+      effectiveTier === 'full' ? fullSelection('explicit full preflight') : changes.selection
+    const stages = selectStages(selection, {
+      screenshotsMissing,
+      tier: effectiveTier,
+      needsDesktopBuild: needsDesktopBuild(cwd, selection, changes.paths)
+    })
+    if (compact)
+      process.stdout.write(
+        `[preflight] tier=${effectiveTier} stages=${stages.map((s) => s.id).join(',')}\n`
+      )
+    else
+      process.stdout.write(
+        `${JSON.stringify({ tier: effectiveTier, base: changes.base, selection, stages: stages.map((stage) => stage.id) }, null, 2)}\n`
+      )
     const logDir = join(stateDir, 'logs', `${Date.now()}`)
     mkdirSync(logDir, { recursive: true })
-    const options = { cwd, env, signal, logFile: join(logDir, 'commands.log') }
-    context = { cwd, env, options, commit: snapshot.commit, remote, screenshots, noSandbox }
+    const logFile = join(logDir, 'commands.log')
+    const options = { cwd, env, signal, logFile, quiet: compact }
+    context = {
+      cwd,
+      env,
+      options,
+      commit: snapshot.commit,
+      base: changes.base,
+      changedPaths: changes.paths,
+      selection,
+      tier: effectiveTier,
+      compact,
+      remote,
+      screenshots,
+      noSandbox
+    }
     const execute = (command, args, overrides) =>
       runCommand(command, args, { ...options, ...overrides })
     const dependencies = await ensureDependencies({
@@ -339,10 +438,9 @@ export async function runPreflight({
       tools: await toolFingerprint({ cwd, env, signal })
     }
     const inputs = {
-      commit: snapshot.commit,
       tree: snapshot.tree,
-      base: changes.base,
-      policy: await digestPaths(cwd, ['scripts/ci', 'Makefile', 'AGENTS.md', 'package-lock.json']),
+      tier: effectiveTier,
+      policy: await digestPaths(cwd, ['scripts/ci', 'Makefile', 'package-lock.json']),
       toolchain,
       dependencies,
       generatedFixtures: snapshot.generatedFixtures,
@@ -351,18 +449,20 @@ export async function runPreflight({
       screenshotFingerprint: selection.docs ? fingerprint : null,
       electronNoSandbox: noSandbox
     }
-    const recordPath = join(stateDir, 'receipts', `${snapshot.commit}-${hashValue(inputs)}.json`)
+    const recordPath = join(receiptDir, `${snapshot.tree}-${hashValue(inputs)}.json`)
     const prior = readReceipt(recordPath)
-    if (!cleanInstall && baseCommit && (await matchesReceipt(prior, inputs, { cwd }))) {
+    const needsDockerStage = stages.some((stage) => stage.id === 'docker')
+    const canReuse =
+      !cleanInstall &&
+      baseCommit &&
+      (await matchesReceipt(prior, inputs, { cwd })) &&
+      (!needsDockerStage || Boolean(prior?.container?.imageId))
+    if (canReuse) {
       process.stdout.write(
         'Reusing verified deterministic gates; refreshing outgoing-history and vulnerability scans.\n'
       )
       await scanSecrets({ ...options, commit: snapshot.commit, remote })
-      if (selection.docker) {
-        if (!prior.container?.imageId)
-          throw new Error(
-            'Saved Docker image identity is absent; rerun make preflight-full PREFLIGHT_ARGS=--clean-install'
-          )
+      if (needsDockerStage) {
         context.container = {
           ...prior.container,
           scan: await scanContainer(prior.container.imageId, options)
@@ -385,7 +485,15 @@ export async function runPreflight({
     }
     const results = await executeStages(stages, (stage) => executeGate(stage, context), {
       signal,
-      onResult: (result) => writeReceipt(join(logDir, `${result.id}.json`), result)
+      onResult: (result) => {
+        writeReceipt(join(logDir, `${result.id}.json`), result)
+        if (compact) {
+          const label = result.status === 'passed' ? 'ok' : 'FAILED'
+          process.stdout.write(
+            `[preflight] ${result.id} ... ${label} (${(result.durationMs / 1000).toFixed(1)}s)\n`
+          )
+        }
+      }
     })
     signal.throwIfAborted()
     assertUnchanged(snapshot, snapshotSource(cwd))
@@ -409,6 +517,9 @@ export async function runPreflight({
     assertUnchanged(snapshot, snapshotSource(cwd))
     signal.throwIfAborted()
     writeReceipt(recordPath, {
+      cwd,
+      commit: snapshot.commit,
+      base: changes.base,
       inputs,
       outputs,
       stages: results,
@@ -445,6 +556,7 @@ if (isMain) {
     const { values } = parseArgs({
       options: {
         full: { type: 'boolean' },
+        tier: { type: 'string' },
         'clean-install': { type: 'boolean' },
         'dry-run': { type: 'boolean' },
         base: { type: 'string' },
@@ -459,6 +571,7 @@ if (isMain) {
     else
       await runPreflight({
         full: values.full,
+        tier: values.tier,
         cleanInstall: values['clean-install'],
         dryRun: values['dry-run'],
         base: values.base,
@@ -466,9 +579,11 @@ if (isMain) {
         noSandbox: values['electron-no-sandbox']
       })
   } catch (error) {
-    process.stderr.write(
-      `Preflight failed: ${error.message}\n${error.stdout ?? ''}${error.stderr ?? ''}`
-    )
+    const details = error.output
+      ? `${error.output}\n`
+      : `${error.stdout ?? ''}${error.stderr ?? ''}`
+    const logHint = error.logFile ? `Full log: ${error.logFile}\n` : ''
+    process.stderr.write(`Preflight failed: ${error.message}\n${details}${logHint}`)
     process.exitCode = 1
   }
 }

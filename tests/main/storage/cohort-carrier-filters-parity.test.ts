@@ -81,38 +81,41 @@ async function compareWithModel(backend: Backend): Promise<number> {
 /** Enough filters must match something, or the comparison would prove little. */
 const MIN_MATCHED = (DATASETS * FILTERS_PER_DATASET) / 5
 
-describe('cohort carrier filters equal their definition — SQLite', () => {
-  let db: DatabaseService
-  beforeAll(() => {
-    db = new DatabaseService(':memory:')
-    const tag = db.database.prepare(
-      'INSERT OR REPLACE INTO tags (id, name, color, created_at) VALUES (?, ?, ?, 0)'
-    )
-    for (const id of [1, 2, 3]) tag.run(id, `model-${id}`, '#000000')
-  })
-  afterAll(() => db.close())
+describe.skipIf(process.env.VARLENS_POSTGRES_ONLY === '1')(
+  'cohort carrier filters equal their definition — SQLite',
+  () => {
+    let db: DatabaseService
+    beforeAll(() => {
+      db = new DatabaseService(':memory:')
+      const tag = db.database.prepare(
+        'INSERT OR REPLACE INTO tags (id, name, color, created_at) VALUES (?, ?, ?, 0)'
+      )
+      for (const id of [1, 2, 3]) tag.run(id, `model-${id}`, '#000000')
+    })
+    afterAll(() => db.close())
 
-  it(`${DATASETS} random cohorts`, { timeout: 120_000 }, async () => {
-    const backend: Backend = {
-      load: async (cohort) => {
-        db.database.transaction(() => {
-          for (const table of ROOT_TABLES) db.database.exec(`DELETE FROM ${table}`)
-          for (const { table, columns, rows } of tableRows(cohort)) {
-            const placeholders = columns.replace(/\w+/g, '?')
-            const insert = db.database.prepare(
-              `INSERT INTO ${table} (${columns}) VALUES (${placeholders})`
-            )
-            for (const row of rows) insert.run(...row)
-          }
-        })()
-        db.cohortSummary.rebuild()
-      },
-      read: (filter) => readAsView(filter, (params) => db.cohort.getCohortVariants(params)),
-      export: async (filter) => [...db.cohort.iterateCohortVariants(filter, 1000)].map(keyOf)
-    }
-    expect(await compareWithModel(backend)).toBeGreaterThan(MIN_MATCHED)
-  })
-})
+    it(`${DATASETS} random cohorts`, { timeout: 120_000 }, async () => {
+      const backend: Backend = {
+        load: async (cohort) => {
+          db.database.transaction(() => {
+            for (const table of ROOT_TABLES) db.database.exec(`DELETE FROM ${table}`)
+            for (const { table, columns, rows } of tableRows(cohort)) {
+              const placeholders = columns.replace(/\w+/g, '?')
+              const insert = db.database.prepare(
+                `INSERT INTO ${table} (${columns}) VALUES (${placeholders})`
+              )
+              for (const row of rows) insert.run(...row)
+            }
+          })()
+          db.cohortSummary.rebuild()
+        },
+        read: (filter) => readAsView(filter, (params) => db.cohort.getCohortVariants(params)),
+        export: async (filter) => [...db.cohort.iterateCohortVariants(filter, 1000)].map(keyOf)
+      }
+      expect(await compareWithModel(backend)).toBeGreaterThan(MIN_MATCHED)
+    })
+  }
+)
 
 describe.skipIf(!RUN)('cohort carrier filters equal their definition — PostgreSQL', () => {
   const schema = `vt_carrier_filters_${randomBytes(4).toString('hex')}`

@@ -53,8 +53,17 @@ jobs:
           node-version-file: '.nvmrc'
           cache: npm
       - name: Install formatting tools without native compilation
-        run: npm ci --ignore-scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund --loglevel=error
+      - name: Restore formatter cache (PR read-only)
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # actions/cache/restore@v6.1.0
+        with:
+          path: .cache/prettier
+          key: prettier-${{ runner.os }}-${{ hashFiles('package.json', 'package-lock.json', '.prettierignore', 'scripts/format.mjs') }}-${{ github.sha }}
+          restore-keys: |
+            prettier-${{ runner.os }}-${{ hashFiles('package.json', 'package-lock.json', '.prettierignore', 'scripts/format.mjs') }}-
       - name: Restore formatter cache
+        if: github.event_name != 'pull_request'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # actions/cache@v6.1.0
         with:
           path: .cache/prettier
@@ -133,7 +142,7 @@ jobs:
           key: native-${{ env.VARLENS_NATIVE_RUNTIME }}-${{ runner.os }}-${{ runner.arch }}-node${{ steps.electron-ver.outputs.node-abi }}-electron${{ steps.electron-ver.outputs.ver }}-mod${{ steps.electron-ver.outputs.mod }}-${{ hashFiles('.nvmrc', 'scripts/native/**') }}
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --no-audit --no-fund --loglevel=error
 
       # checks runs Vitest under Node, so assert the NODE ABI, not electron.
       - name: Assert native ABI
@@ -141,8 +150,19 @@ jobs:
 
       # Cache TypeScript --incremental build info. Partial restores are fine
       # because tsc/vue-tsc use content hashes inside .tsbuildinfo to decide
-      # what to recheck. Pattern per actions/cache#459 discussion.
+      # what to recheck. PRs restore read-only to protect the 10 GB cache quota.
+      - name: Restore tsbuildinfo cache (PR read-only)
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # actions/cache/restore@v6.1.0
+        with:
+          path: .cache/tsbuildinfo
+          key: tsbuildinfo-${{ runner.os }}-${{ hashFiles('package-lock.json', 'tsconfig*.json') }}-${{ github.sha }}
+          restore-keys: |
+            tsbuildinfo-${{ runner.os }}-${{ hashFiles('package-lock.json', 'tsconfig*.json') }}-
+            tsbuildinfo-${{ runner.os }}-
+
       - name: Restore tsbuildinfo cache
+        if: github.event_name != 'pull_request'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # actions/cache@v6.1.0
         with:
           path: .cache/tsbuildinfo
@@ -157,26 +177,16 @@ jobs:
       - name: Run type check
         run: make typecheck
 
-      # DbPool integration needs the emitted worker. electron-vite 5 has no
-      # supported skipRenderer build flag, so use its complete JS build here.
-      # Compilation leaves the native addon on the Node ABI used by Vitest.
+      # On push-to-main, run the full single-runner coverage suite here (Vitest
+      # evaluates per-file V8 thresholds per process, so sharded coverage does
+      # not merge cleanly). PRs and workflow_dispatch run 3-way sharded tests
+      # in the parallel `unit-tests` job below.
       - name: Build fresh worker artifacts for integration tests
+        if: github.event_name == 'push'
         run: |
           rm -rf out/main out/preload out/renderer
           npm run build
           test -s out/main/db-worker.js
-
-      # Coverage only on push-to-main — PRs and manual `workflow_dispatch`
-      # reruns (e.g. re-generating installers past the 30-day rerun window)
-      # run plain `vitest run` for speed. Gated on "not push" rather than an
-      # explicit pull_request/workflow_dispatch OR so a future event type
-      # defaults to running tests, not silently skipping them: release.yml
-      # selects the newest Build run on a SHA as its "CI passed" gate, so a
-      # test step that silently no-ops on some event would let an untested
-      # run satisfy that gate.
-      - name: Run tests
-        if: github.event_name != 'push'
-        run: make test
 
       - name: Run tests with coverage (main)
         if: github.event_name == 'push'
@@ -189,15 +199,70 @@ jobs:
           name: coverage
           path: coverage/coverage-summary.json
 
+  # ── 2b. Sharded desktop unit tests (PR / workflow_dispatch) ────────
+  # Runs in parallel with `checks` and `package` so PR feedback finishes in
+  # ~3 min instead of waiting ~8.5 min on a single runner. Push-to-main runs
+  # full single-runner coverage inside `checks` above.
+  unit-tests:
+    name: Unit tests (${{ matrix.shard }}/3)
+    env:
+      VARLENS_NATIVE_RUNTIME: node
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && github.event.pull_request.draft != true && github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout@v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # actions/setup-node@v7.2.0
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'npm'
+
+      - name: Resolve native toolchain identity
+        id: electron-ver
+        shell: bash
+        run: |
+          {
+            echo "ver=$(node -p "require('./package-lock.json').packages['node_modules/electron'].version")"
+            echo "node-abi=$(node -p 'process.versions.modules')"
+            echo "mod=$(node -p "require('./package-lock.json').packages['node_modules/better-sqlite3-multiple-ciphers'].version")"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Restore native ABI cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # actions/cache@v6.1.0
+        with:
+          path: .cache/native
+          key: native-${{ env.VARLENS_NATIVE_RUNTIME }}-${{ runner.os }}-${{ runner.arch }}-node${{ steps.electron-ver.outputs.node-abi }}-electron${{ steps.electron-ver.outputs.ver }}-mod${{ steps.electron-ver.outputs.mod }}-${{ hashFiles('.nvmrc', 'scripts/native/**') }}
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund --loglevel=error
+
+      - name: Assert native ABI
+        run: node scripts/native/assert-native-abi.mjs node
+
+      # DbPool integration needs the emitted worker; keep the Node ABI intact.
+      - name: Build fresh worker artifacts for integration tests
+        run: |
+          rm -rf out/main out/preload out/renderer
+          npm run build
+          test -s out/main/db-worker.js
+
+      - name: Run tests (shard ${{ matrix.shard }}/3)
+        run: npx vitest run --project main --project renderer --shard=${{ matrix.shard }}/3 --reporter=dot --silent=passed-only
+
   # ── 3. Cross-platform compiled-build validation ────────────────────
-  # Only runs after `checks` passes. Validates that electron-vite +
-  # electron-builder can produce a working artifact on each target OS.
-  # Uses `actions/checkout` + `setup-node` fresh on each runner — the
-  # Electron-ABI native binary can't be shared with the Ubuntu checks
-  # job because it's a different Node environment.
+  # Runs in parallel with `checks` and `unit-tests`; the `ci` aggregate job
+  # still requires all selected lanes to succeed, and `release.yml` requires
+  # the full Build workflow to succeed. Uses `actions/checkout` + `setup-node`
+  # fresh on each runner — the Electron-ABI native binary can't be shared with
+  # the Node-ABI lanes.
   package:
     name: Package (${{ matrix.os }})
-    needs: [changes, checks]
+    needs: changes
     if: needs.changes.outputs.code == 'true' && github.event.pull_request.draft != true
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -255,7 +320,7 @@ jobs:
           key: native-${{ env.VARLENS_NATIVE_RUNTIME }}-${{ runner.os }}-${{ runner.arch }}-node${{ steps.electron-ver.outputs.node-abi }}-electron${{ steps.electron-ver.outputs.ver }}-mod${{ steps.electron-ver.outputs.mod }}-${{ hashFiles('.nvmrc', 'scripts/native/**') }}
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --no-audit --no-fund --loglevel=error
 
       - name: Assert native ABI
         shell: bash
@@ -460,6 +525,41 @@ jobs:
       - name: Run Web CI
         uses: ./.github/actions/setup-web-ci
         with:
+          run-ui-gates: 'false'
+
+  ui-gates:
+    name: UI quality gates
+    needs: changes
+    if: needs.changes.outputs.web == 'true' && github.event.pull_request.draft != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
+        env:
+          POSTGRES_DB: varlens_web_ci
+          POSTGRES_USER: varlens
+          POSTGRES_PASSWORD: varlens
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U varlens -d varlens_web_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      VARLENS_NATIVE_RUNTIME: node
+      VARLENS_PG_URL: postgres://varlens:varlens@127.0.0.1:5432/varlens_web_ci
+      VARLENS_RECOVERY_KEY_DIR: /tmp/varlens-web-ci-secrets
+      UI_GATES_LH_RUNS: ${{ github.event_name == 'pull_request' && '1' || '3' }}
+      UI_GATES_SKIP_MOBILE: ${{ github.event_name == 'pull_request' && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout@v7.0.1
+
+      - name: Run UI quality gates
+        uses: ./.github/actions/setup-web-ci
+        with:
+          run-web-tests: 'false'
           run-ui-gates: 'true'
 
   docker:
@@ -506,7 +606,7 @@ jobs:
   # Stable required check: selected lanes must report success, including cancellation.
   ci:
     name: CI
-    needs: [changes, secrets-scan, workflows, checks, package, web-ci, docker]
+    needs: [changes, secrets-scan, workflows, checks, unit-tests, package, web-ci, ui-gates, docker]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

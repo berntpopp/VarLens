@@ -34,8 +34,26 @@ const HOST_ENV = [
   'https_proxy',
   'no_proxy',
   // Location only: where the gate keeps large disposable files (scratch.mjs).
-  'VARLENS_CI_SCRATCH_DIR'
+  'VARLENS_CI_SCRATCH_DIR',
+  // Output formatting and push tier selection only (no credentials/git routing).
+  'VARLENS_COMPACT',
+  'VARLENS_PUSH_GATE',
+  'AI_AGENT',
+  'CLAUDECODE',
+  'CODEX',
+  'GEMINI_CLI'
 ]
+export function isCompactOutput(source = process.env, stream = process.stdout) {
+  if (source.VARLENS_COMPACT === '0') return false
+  if (source.VARLENS_COMPACT === '1') return true
+  if (source.AI_AGENT || source.CLAUDECODE || source.CODEX || source.GEMINI_CLI) return true
+  return !stream?.isTTY
+}
+export function tailLines(text, maxLines = 100) {
+  if (!text) return ''
+  const lines = text.replace(/\r?\n$/, '').split(/\r?\n/)
+  return lines.slice(-maxLines).join('\n')
+}
 export function gateEnvironment(source = process.env, overrides = {}) {
   return {
     ...Object.fromEntries(
@@ -43,6 +61,10 @@ export function gateEnvironment(source = process.env, overrides = {}) {
     ),
     CI: '1',
     CSC_IDENTITY_AUTO_DISCOVERY: 'false',
+    NO_COLOR: '1',
+    NPM_CONFIG_AUDIT: 'false',
+    NPM_CONFIG_FUND: 'false',
+    NPM_CONFIG_LOGLEVEL: 'error',
     ...overrides
   }
 }
@@ -89,11 +111,13 @@ export function runCommand(
     })
     let stdout = ''
     let stderr = ''
+    let combined = ''
     let timer
     const collect = (stream, chunk) => {
       const value = chunk.toString()
       if (stream === 'stdout') stdout = (stdout + value).slice(-1024 * 1024)
       else stderr = (stderr + value).slice(-1024 * 1024)
+      combined = (combined + value).slice(-1024 * 1024)
       if (!quiet) process[stream].write(value)
       if (logFile) appendFileSync(logFile, value)
     }
@@ -130,8 +154,16 @@ export function runCommand(
       if (signal?.aborted) terminate(true)
       cleanup()
       if (signal?.aborted) reject(new Error('Preflight aborted'))
-      else if (code !== 0) reject(new Error(`${command} failed (${killed ?? code})`))
-      else resolve({ stdout, stderr, code })
+      else if (code !== 0) {
+        const error = new Error(`${command} failed (${killed ?? code})`)
+        if (quiet) {
+          const tail = tailLines(combined, 100)
+          error.output = tail
+          error.stderr = tail ? `${tail}\n` : ''
+        }
+        if (logFile) error.logFile = logFile
+        reject(error)
+      } else resolve({ stdout, stderr, code })
     })
   })
 }

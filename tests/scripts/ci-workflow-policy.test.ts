@@ -7,8 +7,10 @@ function results(code = 'true', web = 'true', docker = 'true') {
     'secrets-scan': { result: 'success' },
     workflows: { result: 'success' },
     checks: { result: 'success' },
+    'unit-tests': { result: 'success' },
     package: { result: 'success' },
     'web-ci': { result: 'success' },
+    'ui-gates': { result: 'success' },
     docker: { result: 'success' }
   }
 }
@@ -17,20 +19,36 @@ describe('hosted aggregate fails closed', () => {
   test.each(['pull_request', 'push', 'workflow_dispatch'])(
     '%s accepts successful selected lanes',
     (eventName) => {
-      expect(evaluateHostedResults({ eventName, event: {}, needs: results() })).toEqual([])
+      const needs = results()
+      if (eventName === 'push') needs['unit-tests'].result = 'skipped'
+      expect(evaluateHostedResults({ eventName, event: {}, needs })).toEqual([])
     }
   )
 
+  test('PR requires unit-tests and ui-gates when their lanes are selected', () => {
+    const missingUnit = results()
+    missingUnit['unit-tests'].result = 'failure'
+    expect(
+      evaluateHostedResults({ eventName: 'pull_request', event: {}, needs: missingUnit })
+    ).not.toEqual([])
+
+    const missingUi = results()
+    missingUi['ui-gates'].result = 'failure'
+    expect(
+      evaluateHostedResults({ eventName: 'pull_request', event: {}, needs: missingUi })
+    ).not.toEqual([])
+  })
+
   test('docs-only PR deliberately skips code lanes', () => {
     const needs = results('false', 'false', 'false')
-    for (const job of ['checks', 'package', 'web-ci', 'docker'] as const)
+    for (const job of ['checks', 'unit-tests', 'package', 'web-ci', 'ui-gates', 'docker'] as const)
       needs[job].result = 'skipped'
     expect(evaluateHostedResults({ eventName: 'pull_request', event: {}, needs })).toEqual([])
   })
 
   test('draft PR keeps policy and secrets required but permits heavy skips', () => {
     const needs = results()
-    for (const job of ['checks', 'package', 'web-ci', 'docker'] as const)
+    for (const job of ['checks', 'unit-tests', 'package', 'web-ci', 'ui-gates', 'docker'] as const)
       needs[job].result = 'skipped'
     const input = { eventName: 'pull_request', event: { pull_request: { draft: true } }, needs }
     expect(evaluateHostedResults(input)).toEqual([])

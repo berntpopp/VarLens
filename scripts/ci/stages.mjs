@@ -1,3 +1,24 @@
+const DESKTOP_TEST_ARGS = [
+  '--no-install',
+  'vitest',
+  'run',
+  '--project',
+  'main',
+  '--project',
+  'renderer'
+]
+const PUSH_STAGE_IDS = new Set([
+  'setup',
+  'format',
+  'workflows',
+  'secrets',
+  'agent-check',
+  'quality',
+  'node',
+  'desktop-build',
+  'desktop-tests'
+])
+
 // Ordered, explicit gate contract. Hosted-only obligations never receive a local pass.
 export const GATE_MANIFEST = [
   { id: 'setup', side: 'both', lane: 'always', action: 'setup' },
@@ -24,17 +45,7 @@ export const GATE_MANIFEST = [
     side: 'both',
     lane: 'code',
     command: 'npx',
-    args: [
-      '--no-install',
-      'vitest',
-      'run',
-      '--project',
-      'main',
-      '--project',
-      'renderer',
-      '--coverage'
-    ],
-    env: { COVERAGE: '1' }
+    args: [...DESKTOP_TEST_ARGS]
   },
   {
     id: 'web-build',
@@ -106,10 +117,32 @@ export const GATE_MANIFEST = [
   { id: 'merge-result', side: 'hosted-only', lane: 'code' },
   { id: 'signing-and-publication', side: 'hosted-only', lane: 'code' }
 ]
+function withDesktopTestOptions(stage, withCoverage) {
+  if (stage.id !== 'desktop-tests') return stage
+  return withCoverage
+    ? { ...stage, args: [...DESKTOP_TEST_ARGS, '--coverage'], env: { COVERAGE: '1' } }
+    : { ...stage, args: [...DESKTOP_TEST_ARGS] }
+}
 export function selectStages(
   selection,
-  { platform = process.platform, screenshotsMissing = false } = {}
+  {
+    platform = process.platform,
+    screenshotsMissing = false,
+    tier = 'preflight',
+    needsDesktopBuild = true
+  } = {}
 ) {
+  if (tier === 'push') {
+    const lanes = {
+      always: true,
+      code: Boolean(selection.code),
+      electron: Boolean(selection.code && needsDesktopBuild)
+    }
+    return GATE_MANIFEST.filter(
+      (gate) => gate.side !== 'hosted-only' && PUSH_STAGE_IDS.has(gate.id) && lanes[gate.lane]
+    ).map((gate) => withDesktopTestOptions(gate, false))
+  }
+  const withCoverage = tier === 'full' || selection.full === true
   const capture = selection.docs && (selection.screenshots || screenshotsMissing)
   const lanes = {
     ...selection,
@@ -118,7 +151,9 @@ export function selectStages(
     capture,
     'linux-package': selection.code && platform === 'linux'
   }
-  return GATE_MANIFEST.filter((gate) => gate.side !== 'hosted-only' && lanes[gate.lane])
+  return GATE_MANIFEST.filter((gate) => gate.side !== 'hosted-only' && lanes[gate.lane]).map(
+    (gate) => withDesktopTestOptions(gate, withCoverage)
+  )
 }
 export async function executeStages(stages, executor, { signal, onResult = () => {} } = {}) {
   const results = []

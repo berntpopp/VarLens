@@ -14,33 +14,27 @@ afterEach(() =>
   temporary.splice(0).forEach((path) => rmSync(path, { recursive: true, force: true }))
 )
 describe('deterministic successful receipts', () => {
-  it('binds exact commit, merge base, stages, policy, toolchain, dependencies and outputs', async () => {
+  it('binds exact tree, tier, stages, policy, toolchain, dependencies and local outputs', async () => {
     const cwd = mkdtempSync(join(tmpdir(), 'varlens-receipt-'))
     temporary.push(cwd)
     writeFileSync(join(cwd, 'output'), 'built')
     const inputs = {
-      commit: 'abc',
-      tree: 'tree',
-      base: 'base',
+      tree: 'tree-sha-1',
+      tier: 'full',
       policy: 'policy',
       toolchain: 'tools',
       dependencies: 'deps',
-      stages: ['quality']
+      generatedFixtures: [],
+      stages: ['quality'],
+      requiredOutputs: ['output'],
+      electronNoSandbox: false
     }
     const outputs = await digestPaths(cwd, ['output'])
-    const receipt = { inputs, outputs, stages: [{ id: 'quality', status: 'passed' }] }
+    const receipt = { cwd, inputs, outputs, stages: [{ id: 'quality', status: 'passed' }] }
     const path = join(cwd, 'record.json')
     writeReceipt(path, receipt)
     expect(await matchesReceipt(readReceipt(path), inputs, { cwd })).toBe(true)
-    for (const field of [
-      'commit',
-      'tree',
-      'base',
-      'policy',
-      'toolchain',
-      'dependencies',
-      'stages'
-    ]) {
+    for (const field of ['tree', 'tier', 'policy', 'toolchain', 'dependencies', 'stages']) {
       expect(await matchesReceipt(receipt, { ...inputs, [field]: 'changed' }, { cwd }), field).toBe(
         false
       )
@@ -50,6 +44,59 @@ describe('deterministic successful receipts', () => {
     writeFileSync(path, '{broken')
     expect(readReceipt(path)).toBeNull()
   })
+
+  it('allows identical-tree reuse across commits and worktrees while still failing closed on input mismatch', async () => {
+    const worktreeA = mkdtempSync(join(tmpdir(), 'varlens-receipt-a-'))
+    const worktreeB = mkdtempSync(join(tmpdir(), 'varlens-receipt-b-'))
+    temporary.push(worktreeA, worktreeB)
+    writeFileSync(join(worktreeA, 'output'), 'built')
+    const inputs = {
+      tree: 'shared-tree-sha',
+      tier: 'full',
+      policy: 'policy',
+      toolchain: 'tools',
+      dependencies: 'deps',
+      generatedFixtures: [],
+      stages: ['quality'],
+      requiredOutputs: ['output'],
+      electronNoSandbox: false
+    }
+    const outputs = await digestPaths(worktreeA, ['output'])
+    const receipt = {
+      cwd: worktreeA,
+      commit: '2dc9cb4cc',
+      inputs,
+      outputs,
+      stages: [{ id: 'quality', status: 'passed' }]
+    }
+    // Identical tree on another commit in the same worktree (outputs still verified locally).
+    expect(await matchesReceipt(receipt, inputs, { cwd: worktreeA })).toBe(true)
+    // Identical tree in another worktree (outputs do not need to exist in worktreeB).
+    expect(await matchesReceipt(receipt, inputs, { cwd: worktreeB })).toBe(true)
+    // Any deterministic input mismatch still fails closed across worktrees.
+    expect(
+      await matchesReceipt(receipt, { ...inputs, tree: 'different-tree' }, { cwd: worktreeB })
+    ).toBe(false)
+    expect(
+      await matchesReceipt(receipt, { ...inputs, electronNoSandbox: true }, { cwd: worktreeB })
+    ).toBe(false)
+    // verifyOutputs: false skips local disk hashing but still checks inputs and stages.
+    writeFileSync(join(worktreeA, 'output'), 'changed')
+    expect(await matchesReceipt(receipt, inputs, { cwd: worktreeA, verifyOutputs: true })).toBe(
+      false
+    )
+    expect(await matchesReceipt(receipt, inputs, { cwd: worktreeA, verifyOutputs: false })).toBe(
+      true
+    )
+    expect(
+      await matchesReceipt(
+        receipt,
+        { ...inputs, policy: 'changed' },
+        { cwd: worktreeA, verifyOutputs: false }
+      )
+    ).toBe(false)
+  })
+
   it('never accepts missing output or incomplete stages', async () => {
     const cwd = mkdtempSync(join(tmpdir(), 'varlens-receipt-'))
     temporary.push(cwd)

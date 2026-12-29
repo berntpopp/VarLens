@@ -262,6 +262,9 @@ async function stubEventSource(): Promise<{ restore: () => void }> {
 export async function startWeb(): Promise<AppBackend> {
   await bundleWorkers({ 'postgres-import-worker.js': 'src/main/workers/postgres-import-worker.ts' })
   const uploads = mkdtempSync(join(tmpdir(), 'varlens-web-uploads-'))
+  if (process.resourcesPath === undefined) {
+    Object.defineProperty(process, 'resourcesPath', { value: uploads, configurable: true })
+  }
   vi.stubEnv('VARLENS_WEB_UPLOAD_DIR', uploads)
   vi.stubEnv('VARLENS_LOG_LEVEL', 'silent')
   const driver = await startWebDriver()
@@ -352,10 +355,13 @@ export async function runBurden(
 }
 
 export const RUN_POSTGRES = process.env.VARLENS_RUN_POSTGRES_E2E === '1'
+const POSTGRES_ONLY = RUN_POSTGRES && process.env.VARLENS_POSTGRES_ONLY === '1'
 
 /** Row label and starter of each backend, for `describe.each`. */
 export const APP_BACKENDS: Array<[name: string, start: () => Promise<AppBackend>]> = [
-  ['desktop on SQLite', startDesktop],
+  ...(POSTGRES_ONLY
+    ? []
+    : ([['desktop on SQLite', startDesktop]] as Array<[string, () => Promise<AppBackend>]>)),
   ...(RUN_POSTGRES
     ? ([['web on PostgreSQL', startWeb]] as Array<[string, () => Promise<AppBackend>]>)
     : [])

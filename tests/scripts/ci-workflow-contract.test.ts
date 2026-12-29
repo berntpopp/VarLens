@@ -15,9 +15,17 @@ describe('hosted gate contracts', () => {
     expect(workflow('web-ci')).not.toContain('pull_request:')
     expect(workflow('web-ci')).toContain('VarLens-Web')
     expect(workflow('web-ci')).toContain('workflow_dispatch:')
-    for (const name of ['checks', 'package', 'web-ci', 'docker']) {
+    for (const name of ['checks', 'unit-tests', 'package', 'web-ci', 'ui-gates', 'docker']) {
       expect(job(build, name)).toContain('github.event.pull_request.draft != true')
     }
+    expect(job(build, 'package')).toContain('needs: changes')
+    expect(job(build, 'package')).not.toContain('needs: [changes, checks]')
+    expect(job(build, 'ui-gates')).toContain('needs: changes')
+    expect(job(build, 'web-ci')).toContain("run-ui-gates: 'false'")
+    expect(job(build, 'ui-gates')).toContain("run-web-tests: 'false'")
+    expect(job(build, 'ui-gates')).toContain("run-ui-gates: 'true'")
+    expect(job(build, 'ci')).toContain('unit-tests')
+    expect(job(build, 'ci')).toContain('ui-gates')
     expect(job(build, 'secrets-scan')).not.toContain('draft')
     expect(job(build, 'workflows')).not.toContain('draft')
     expect(job(build, 'workflows')).toContain('node scripts/ci/run.mjs --workflows')
@@ -62,6 +70,7 @@ describe('hosted gate contracts', () => {
 
     for (const [file, name, runtime] of [
       ['build', 'checks', 'node'],
+      ['build', 'unit-tests', 'node'],
       ['build', 'package', 'electron'],
       ['docs', 'build-screenshots', 'electron']
     ]) {
@@ -77,19 +86,30 @@ describe('hosted gate contracts', () => {
       expect(source).toContain('uses: ./.github/actions/setup-web-ci')
     }
 
+    const uiGates = job(workflow('build'), 'ui-gates')
+    expect(uiGates).toContain('VARLENS_NATIVE_RUNTIME: node')
+    expect(uiGates).toContain('uses: ./.github/actions/setup-web-ci')
+
     expect(workflow('build')).toContain('path: .cache/prettier')
+    expect(workflow('build')).toContain('uses: actions/cache/restore@')
+    expect(setupWebCi).toContain('path: .cache/precompress')
+    expect(setupWebCi).toContain('path: ~/.cache/ms-playwright')
     expect(workflow('build')).not.toContain('.eslintcache')
     expect(workflow('build')).not.toContain('.prettiercache')
   })
 
   test('hosted desktop tests receive fresh built workers while retaining the Node ABI', () => {
-    const checks = job(workflow('build'), 'checks')
-    const build = checks.indexOf('npm run build')
-    expect(build).toBeGreaterThan(checks.indexOf('node scripts/native/assert-native-abi.mjs node'))
-    expect(build).toBeLessThan(checks.indexOf('- name: Run tests'))
-    expect(checks.slice(0, build)).toContain('rm -rf out/main out/preload out/renderer')
-    expect(checks).toContain('test -s out/main/db-worker.js')
-    expect(checks).not.toContain('rebuild:electron')
+    for (const name of ['checks', 'unit-tests']) {
+      const source = job(workflow('build'), name)
+      const build = source.indexOf('npm run build')
+      expect(build).toBeGreaterThan(
+        source.indexOf('node scripts/native/assert-native-abi.mjs node')
+      )
+      expect(build).toBeLessThan(source.indexOf('- name: Run tests'))
+      expect(source.slice(0, build)).toContain('rm -rf out/main out/preload out/renderer')
+      expect(source).toContain('test -s out/main/db-worker.js')
+      expect(source).not.toContain('rebuild:electron')
+    }
   })
 
   test('Docker gates use bounded builders and PRs never write the layer cache', () => {

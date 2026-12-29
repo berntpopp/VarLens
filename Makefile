@@ -1,4 +1,4 @@
-.PHONY: quick preflight preflight-full workflows hooks-install tools-setup web-gate-postgres-tests help rebuild dev dev-postgres web-dev build build-web build-web-server build-web-renderer preview lint lint-check agent-check test test-watch test-coverage perf-build perf-build-compare web-ci web-gate web-gate-static web-gate-integration web-gate-postgres web-gate-parity web-parity-e2e web-smoke web-test-report web-data-gather web-data-prepare web-data-verify web-ipc-fixtures typecheck dist dist-linux dist-mac dist-win package package-linux package-mac package-win clean clean-all install reinstall all ci ci-full ci-build ci-checks ci-startup-smoke ci-package-linux ci-packaged-smoke-linux ci-actions docs docs-dev docs-preview docs-screenshots pg-up pg-down pg-logs pg-psql pg-query-perf pg-seed-dev pg-hosted-smoke pg-reset ui-gates ui-gates-build ui-gates-axe ui-gates-lighthouse core-flow-gates perf-interaction-gates simulate
+.PHONY: quick preflight preflight-full workflows hooks-install tools-setup web-gate-postgres-tests help rebuild dev dev-postgres web-dev build build-web build-web-server build-web-renderer preview lint lint-check agent-check test test-watch test-coverage test-affected perf-build perf-build-compare web-ci web-gate web-gate-static web-gate-integration web-gate-postgres web-gate-parity web-parity-e2e web-smoke web-test-report web-data-gather web-data-prepare web-data-verify web-ipc-fixtures typecheck dist dist-linux dist-mac dist-win package package-linux package-mac package-win clean clean-all install reinstall all ci ci-full ci-build ci-checks ci-startup-smoke ci-package-linux ci-packaged-smoke-linux ci-actions docs docs-dev docs-preview docs-screenshots pg-up pg-down pg-logs pg-psql pg-query-perf pg-seed-dev pg-hosted-smoke pg-reset ui-gates ui-gates-build ui-gates-axe ui-gates-lighthouse core-flow-gates perf-interaction-gates simulate
 
 # Default target - show help
 .DEFAULT_GOAL := help
@@ -204,6 +204,9 @@ test-watch: rebuild-node ## Run tests in watch mode
 test-coverage: rebuild-node ## Run tests with coverage report
 	npm run test:coverage
 
+test-affected: rebuild-node ## Run only Vitest files affected by current branch changes
+	node scripts/ci/affected-tests.mjs
+
 perf-build: ## Measure build pipeline stage timings (LABEL=name, optional ONLY=id,id)
 	node scripts/perf/measure-build.mjs $(or $(LABEL),local) $(if $(ONLY),--only $(ONLY),)
 
@@ -298,10 +301,10 @@ ui-gates: ## Run all UI quality gates (axe light/dark + Lighthouse budgets) agai
 	@$(ui_gates_pg_env) $(UI_GATES_PLAYWRIGHT)
 
 ui-gates-axe: ## Run the axe gate only (5 key states x light/dark, 0 serious/critical)
-	@$(ui_gates_pg_env) $(UI_GATES_PLAYWRIGHT) tests/ui-gates/a11y.gate.ts
+	@$(ui_gates_pg_env) $(UI_GATES_PLAYWRIGHT) --fully-parallel --workers=2 tests/ui-gates/a11y.gate.ts
 
 ui-gates-lighthouse: ## Run the Lighthouse gate only (desktop budgets gated, mobile recorded)
-	@$(ui_gates_pg_env) $(UI_GATES_PLAYWRIGHT) tests/ui-gates/lighthouse.gate.ts
+	@$(ui_gates_pg_env) $(UI_GATES_PLAYWRIGHT) --workers=1 tests/ui-gates/lighthouse.gate.ts
 
 core-flow-gates: ## VCF import, filter, export, classify and delete through the Electron UI (needs `make rebuild build`)
 	$(XVFB_RUN)npx playwright test tests/e2e/core-flows.e2e.ts --workers=1

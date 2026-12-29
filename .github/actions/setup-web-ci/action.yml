@@ -2,6 +2,10 @@ name: Setup Web CI
 description: Sets up Node, native ABI cache, dependencies, and runs web CI gates
 
 inputs:
+  run-web-tests:
+    description: Whether to run web-ci static, integration, and PostgreSQL tests
+    required: false
+    default: 'true'
   run-ui-gates:
     description: Whether to run UI quality gates (axe + Lighthouse)
     required: false
@@ -24,6 +28,7 @@ runs:
           echo "ver=$(node -p "require('./package-lock.json').packages['node_modules/electron'].version")"
           echo "node-abi=$(node -p 'process.versions.modules')"
           echo "mod=$(node -p "require('./package-lock.json').packages['node_modules/better-sqlite3-multiple-ciphers'].version")"
+          echo "pw=$(node -p "require('./package-lock.json').packages['node_modules/@playwright/test'].version")"
         } >> "$GITHUB_OUTPUT"
 
     - name: Restore native ABI cache
@@ -34,20 +39,59 @@ runs:
 
     - name: Install dependencies
       shell: bash
-      run: npm ci
+      run: npm ci --no-audit --no-fund --loglevel=error
 
     - name: Assert native ABI
       shell: bash
       run: node scripts/native/assert-native-abi.mjs node
 
+    - name: Restore precompress cache (PR read-only)
+      if: ${{ github.event_name == 'pull_request' }}
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # actions/cache/restore@v6.1.0
+      with:
+        path: .cache/precompress
+        key: precompress-${{ runner.os }}-${{ hashFiles('package-lock.json', 'vite.web-renderer.config.ts', 'scripts/web/**') }}-${{ github.sha }}
+        restore-keys: |
+          precompress-${{ runner.os }}-${{ hashFiles('package-lock.json', 'vite.web-renderer.config.ts', 'scripts/web/**') }}-
+          precompress-${{ runner.os }}-
+
+    - name: Restore and save precompress cache
+      if: ${{ github.event_name != 'pull_request' }}
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # actions/cache@v6.1.0
+      with:
+        path: .cache/precompress
+        key: precompress-${{ runner.os }}-${{ hashFiles('package-lock.json', 'vite.web-renderer.config.ts', 'scripts/web/**') }}-${{ github.sha }}
+        restore-keys: |
+          precompress-${{ runner.os }}-${{ hashFiles('package-lock.json', 'vite.web-renderer.config.ts', 'scripts/web/**') }}-
+          precompress-${{ runner.os }}-
+
     - name: Run opt-in web gate
+      if: ${{ inputs.run-web-tests == 'true' }}
       shell: bash
       run: make web-ci
 
+    - name: Build web bundle for UI gates
+      if: ${{ inputs.run-ui-gates == 'true' && inputs.run-web-tests != 'true' }}
+      shell: bash
+      run: make ui-gates-build
+
+    - name: Cache Playwright Chromium
+      if: ${{ inputs.run-ui-gates == 'true' }}
+      id: pw-cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # actions/cache@v6.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: ${{ runner.os }}-playwright-${{ steps.electron-ver.outputs.pw }}
+
     - name: Install Playwright Chromium
+      if: ${{ inputs.run-ui-gates == 'true' && steps.pw-cache.outputs.cache-hit != 'true' }}
+      shell: bash
+      run: npx playwright install chromium
+
+    - name: Install Playwright Chromium OS dependencies
       if: ${{ inputs.run-ui-gates == 'true' }}
       shell: bash
-      run: npx playwright install --with-deps chromium
+      run: npx playwright install-deps chromium
 
     - name: Allow Chrome to use unprivileged user namespaces (Ubuntu 24.04)
       if: ${{ inputs.run-ui-gates == 'true' }}

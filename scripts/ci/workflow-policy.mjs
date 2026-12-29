@@ -19,8 +19,11 @@ export function evaluateHostedResults({ eventName, event = {}, needs }) {
   }
   const draft = eventName === 'pull_request' && event.pull_request?.draft === true
   if (!draft) {
-    if (selection.code === 'true') for (const name of ['checks', 'package']) requireSuccess(name)
-    if (selection.web === 'true') requireSuccess('web-ci')
+    if (selection.code === 'true') {
+      for (const name of ['checks', 'package']) requireSuccess(name)
+      if (eventName !== 'push') requireSuccess('unit-tests')
+    }
+    if (selection.web === 'true') for (const name of ['web-ci', 'ui-gates']) requireSuccess(name)
     if (selection.docker === 'true') requireSuccess('docker')
   }
   return errors
